@@ -1,4 +1,15 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import {
+  createEgressMonitoredFetch,
+  installGlobalEgressCircuitBreaker,
+} from './egressCircuitBreaker';
+import { guardAndPrepareUpload, UploadSizeLimitError } from './uploadGuard';
+
+// Install global /rest/v1/ egress circuit-breaker once at module load
+installGlobalEgressCircuitBreaker();
+
+const monitoredFetch: typeof fetch | undefined =
+  typeof fetch === 'function' ? createEgressMonitoredFetch(fetch.bind(globalThis)) : undefined;
 
 // Canonical single-source-of-truth Supabase client and portal management module
 export const DEFAULT_SUPABASE_URL = 'https://cyjnpuneruonskfzpmqo.supabase.co';
@@ -22,11 +33,12 @@ if (!envUrl || !envKey) {
   console.info('[Supabase Singleton] Active with built-in default project connection for Nexus Core.');
 }
 
-// Single canonical Supabase client instance across the entire app bundle
-export const supabase: SupabaseClient = createClient(
+// Single canonical raw Supabase client instance across the entire app bundle
+const rawSingletonClient: SupabaseClient = createClient(
   SUPABASE_URL,
   SUPABASE_KEY,
   {
+    ...(monitoredFetch ? { global: { fetch: monitoredFetch } } : {}),
     auth: {
       storage: typeof window !== 'undefined' ? window.localStorage : undefined,
       storageKey: 'nexus_core_auth_token',
@@ -38,7 +50,7 @@ export const supabase: SupabaseClient = createClient(
   }
 );
 
-export const rawClient: SupabaseClient = supabase;
+export const rawClient: SupabaseClient = rawSingletonClient;
 
 let queryBuilderWrapper: ((builder: any, table: string) => any) | null = null;
 export function setQueryBuilderWrapper(wrapper: (builder: any, table: string) => any) {
@@ -128,8 +140,8 @@ export function getRawSupabase(customPortalType?: 'band' | 'promoter' | 'creativ
   }
 
   if (!customUrl && !customKey) {
-    rawSupabaseInstances[portalType] = supabase;
-    return supabase;
+    rawSupabaseInstances[portalType] = rawSingletonClient;
+    return rawSingletonClient;
   }
 
   const url = getSupabaseUrlForPortal(portalType);
@@ -142,6 +154,7 @@ export function getRawSupabase(customPortalType?: 'band' | 'promoter' | 'creativ
 
   try {
     const raw = createClient(url, key, {
+      ...(monitoredFetch ? { global: { fetch: monitoredFetch } } : {}),
       auth: {
         storage: typeof window !== 'undefined' ? window.localStorage : undefined,
         persistSession: true,
@@ -213,15 +226,7 @@ export async function ensureValidSupabaseAuthSession(client: SupabaseClient | an
   }
 }
 
-export function getSupabase(customPortalType?: 'band' | 'promoter' | 'creative'): SupabaseClient | null {
-  const portalType = customPortalType || getActivePortalType();
-  const raw = getRawSupabase(portalType);
-  if (!raw) return null;
-
-  if (proxiedSupabaseInstances[portalType]) {
-    return proxiedSupabaseInstances[portalType];
-  }
-
+function wrapSupabaseClient(raw: SupabaseClient, portalTypeLabel: string = 'default'): SupabaseClient {
   try {
     const proxied = new Proxy(raw, {
       get(target, prop, receiver) {
@@ -259,12 +264,14 @@ export function getSupabase(customPortalType?: 'band' | 'promoter' | 'creative')
 
                           await ensureValidSupabaseAuthSession(target);
 
+                          const parsedCacheSeconds =
+                            typeof optionsArg?.cacheControl === 'string' && /^\d+$/.test(optionsArg.cacheControl)
+                              ? Number(optionsArg.cacheControl)
+                              : 0;
                           const updatedOptions = {
                             ...optionsArg,
                             cacheControl:
-                              typeof optionsArg?.cacheControl === 'string' && /^\d+$/.test(optionsArg.cacheControl)
-                                ? optionsArg.cacheControl
-                                : '31536000',
+                              parsedCacheSeconds >= 31536000 ? String(parsedCacheSeconds) : '31536000',
                             upsert: optionsArg?.upsert ?? true,
                           };
 
@@ -273,7 +280,26 @@ export function getSupabase(customPortalType?: 'band' | 'promoter' | 'creative')
                             (fileArg && typeof fileArg === 'object' && 'type' in fileArg && typeof fileArg.type === 'string' && fileArg.type.startsWith('video/')) ||
                             (typeof pathArg === 'string' && /\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(pathArg));
 
-                          let processedFile = fileArg;
+                          const isTestConnectionProbe =
+                            typeof pathArg === 'string' && pathArg.startsWith('_test_connection_');
+
+                          const guardResult = await guardAndPrepareUpload(fileArg, {
+                            bucketName,
+                            pathOrToken: typeof pathArg === 'string' ? pathArg : undefined,
+                            skipCompressionForTestProbe: isTestConnectionProbe,
+                          });
+
+                          if (!guardResult.ok) {
+                            return {
+                              data: null,
+                              error: new UploadSizeLimitError(
+                                guardResult.errorMessage || 'File exceeds 5 MB upload limit.',
+                                guardResult.byteSize
+                              ),
+                            };
+                          }
+
+                          const processedFile = guardResult.payload;
 
                           if (isVideoFile) {
                             let videoMime = 'video/mp4';
@@ -284,21 +310,8 @@ export function getSupabase(customPortalType?: 'band' | 'promoter' | 'creative')
                               else if (/\.mov$/i.test(pathArg)) videoMime = 'video/quicktime';
                             }
                             updatedOptions.contentType = videoMime;
-                          } else if (fileArg && typeof fileArg === 'object' && 'type' in fileArg && typeof fileArg.type === 'string' && fileArg.type.startsWith('image/')) {
-                            try {
-                              const { compressAndTranscodeImageToWebP } = await import('./storageManager');
-                              processedFile = await compressAndTranscodeImageToWebP(fileArg);
-                              if (
-                                processedFile &&
-                                typeof processedFile === 'object' &&
-                                'type' in processedFile &&
-                                processedFile.type
-                              ) {
-                                updatedOptions.contentType = processedFile.type;
-                              }
-                            } catch (err) {
-                              console.error(`[STORAGE PROXY] Image auto-compression failed, uploading original:`, err);
-                            }
+                          } else if (guardResult.contentType) {
+                            updatedOptions.contentType = guardResult.contentType;
                           }
 
                           let result;
@@ -353,12 +366,27 @@ export function getSupabase(customPortalType?: 'band' | 'promoter' | 'creative')
         return Reflect.get(target, prop, receiver);
       },
     });
-    proxiedSupabaseInstances[portalType] = proxied;
     return proxied;
   } catch (err) {
-    console.error(`Failed to create proxy wrapper for Supabase client [${portalType}]:`, err);
+    console.error(`Failed to create proxy wrapper for Supabase client [${portalTypeLabel}]:`, err);
     return raw;
   }
+}
+
+export const supabase: SupabaseClient = wrapSupabaseClient(rawSingletonClient, 'singleton');
+
+export function getSupabase(customPortalType?: 'band' | 'promoter' | 'creative'): SupabaseClient | null {
+  const portalType = customPortalType || getActivePortalType();
+  const raw = getRawSupabase(portalType);
+  if (!raw) return null;
+
+  if (proxiedSupabaseInstances[portalType]) {
+    return proxiedSupabaseInstances[portalType];
+  }
+
+  const proxied = wrapSupabaseClient(raw, portalType);
+  proxiedSupabaseInstances[portalType] = proxied;
+  return proxied;
 }
 
 export type { SupabaseClient };

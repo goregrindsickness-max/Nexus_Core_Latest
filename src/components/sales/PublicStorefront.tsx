@@ -3,11 +3,24 @@ import {
   Ticket, Activity, Sliders, Users, Trash, Edit2, Copy, Check, Plus, AlertTriangle, Zap, Play 
 } from 'lucide-react';
 import { TicketTier, Offer, EventLineup, StorefrontTicketItem } from '../../types';
+import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../supabase';
 import CrewTerminal from './CrewTerminal';
 import DoorCrewWorkspace from '../portals/Promoter/DoorCrewWorkspace';
 
+export interface StorefrontSelectableEvent {
+  id: string;
+  name: string;
+  date?: string;
+  venue_name?: string;
+  capacity?: number;
+  breakeven_expenses?: number;
+  ticket_tiers?: any[];
+}
+
 interface PublicStorefrontProps {
   ticketingEventId: string;
+  availableEvents?: StorefrontSelectableEvent[];
+  onSelectEventId?: (eventId: string) => void;
   sandboxTiers: TicketTier[];
   setSandboxTiers: React.Dispatch<React.SetStateAction<TicketTier[]>>;
   lineups: EventLineup[];
@@ -17,10 +30,16 @@ interface PublicStorefrontProps {
   handleUpdateTicketTierSold: (eventId: string, tierId: string, currentSold: number) => void;
   triggerNotification?: (msg: string) => void;
   playLocalBeep?: (freq?: number, type?: OscillatorType, duration?: number) => void;
+  promoterViewMode?: 'simple' | 'full';
+  openCrewTerminalInitially?: boolean;
+  onCrewTerminalClose?: () => void;
+  venueCapacity?: number;
 }
 
 export default function PublicStorefront({
   ticketingEventId,
+  availableEvents = [],
+  onSelectEventId,
   sandboxTiers,
   setSandboxTiers,
   lineups,
@@ -30,13 +49,30 @@ export default function PublicStorefront({
   handleUpdateTicketTierSold,
   triggerNotification = (msg) => console.log(msg),
   playLocalBeep = () => {},
+  promoterViewMode = 'full',
+  openCrewTerminalInitially = false,
+  onCrewTerminalClose,
+  venueCapacity = 0,
 }: PublicStorefrontProps) {
 
   // Active Tab state: 'sales', 'inventory', 'affiliate'
   const [activeTab, setActiveTab] = useState<'sales' | 'inventory' | 'affiliate'>('sales');
+  const [settledAffiliateIds, setSettledAffiliateIds] = useState<Set<string>>(new Set());
   
   // Door Crew mode modal launcher
-  const [showCrewTerminal, setShowCrewTerminal] = useState(false);
+  const [showCrewTerminal, setShowCrewTerminal] = useState<boolean>(Boolean(openCrewTerminalInitially));
+
+  useEffect(() => {
+    if (openCrewTerminalInitially) {
+      setShowCrewTerminal(true);
+    }
+  }, [openCrewTerminalInitially]);
+
+  useEffect(() => {
+    if (promoterViewMode === 'simple' && activeTab === 'affiliate') {
+      setActiveTab('sales');
+    }
+  }, [promoterViewMode, activeTab]);
 
   // Core ticketing state loaded from localStorage
   const [items, setItems] = useState<StorefrontTicketItem[]>([]);
@@ -54,8 +90,9 @@ export default function PublicStorefront({
 
   // Break-even states
   const [estExpenses, setEstExpenses] = useState<number>(() => {
+    if (!ticketingEventId) return 0;
     const saved = localStorage.getItem(`nexus_breakeven_expenses_${ticketingEventId}`);
-    return saved ? parseInt(saved) || 2500 : 2500;
+    return saved ? parseInt(saved, 10) || 0 : 0;
   });
   const [simulatedTicketPrice, setSimulatedTicketPrice] = useState<number>(25);
 
@@ -65,9 +102,72 @@ export default function PublicStorefront({
   const [selectedSku, setSelectedSku] = useState<string>('all');
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
+  const selectedEventObj = availableEvents.find((ev) => ev.id === ticketingEventId) || null;
+
+  // Persist event ticket tiers & breakeven expenses to Supabase (schema-resilient)
+  const persistEventTicketingToSupabase = async (
+    eventId: string,
+    showItems: StorefrontTicketItem[],
+    expensesVal: number
+  ) => {
+    if (!eventId || eventId === 'demo-sandbox' || !navigator.onLine) return;
+    const supabase = getSupabase();
+    if (!supabase) return;
+
+    const normalizedTiers = showItems.map((it) => ({
+      id: it.id,
+      sku: it.sku,
+      name: it.name,
+      details: it.details,
+      price: it.price,
+      capacity: it.capacity,
+      sold: it.sold || 0,
+      comped: it.comped || 0,
+      printed: it.printed || 0,
+      lowStockThreshold: it.lowStockThreshold || 5,
+      show_id: eventId,
+    }));
+
+    // 1. Sync to public.shows metadata columns if row exists
+    try {
+      const targetShowUuid = ensureUUID(eventId);
+      await executeWithSchemaResilience(
+        async (clean) => await supabase.from('shows').update(clean).eq('id', targetShowUuid),
+        {
+          ticket_tiers: normalizedTiers,
+          breakeven_expenses: expensesVal,
+        }
+      );
+    } catch (_) {}
+
+    // 2. Sync to dedicated event_ticket_tiers table if provisioned
+    try {
+      if (normalizedTiers.length > 0) {
+        const rows = normalizedTiers.map((t) => ({
+          id: ensureUUID(t.id),
+          event_id: eventId,
+          show_id: ensureUUID(eventId),
+          sku: t.sku,
+          name: t.name,
+          details: t.details,
+          price: t.price,
+          capacity: t.capacity,
+          sold: t.sold,
+          comped: t.comped,
+          printed: t.printed,
+          low_stock_threshold: t.lowStockThreshold,
+        }));
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('event_ticket_tiers').upsert(clean, { onConflict: 'id' }),
+          rows
+        );
+      }
+    } catch (_) {}
+  };
+
   // Auto-generate SKU from name
   useEffect(() => {
-    if (name && !customSku) {
+    if (name && !customSku && ticketingEventId) {
       const cleanName = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().substring(0, 5);
       const cleanEvent = ticketingEventId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().substring(0, 5);
       const randomSfx = Math.floor(100 + Math.random() * 900);
@@ -75,45 +175,40 @@ export default function PublicStorefront({
     }
   }, [name, ticketingEventId]);
 
-  // Load items from localStorage
+  // Load items from localStorage + Supabase (no auto-seeded demo inventory)
   const loadItems = () => {
+    if (!ticketingEventId) {
+      setItems([]);
+      return;
+    }
     try {
       const savedStr = localStorage.getItem('nexus_storefront_tickets_list');
-      let allItems: StorefrontTicketItem[] = savedStr ? JSON.parse(savedStr) : [];
-      let showItems = allItems.filter(item => item.show_id === ticketingEventId);
-      
-      if (showItems.length === 0) {
-        // Seed initial items if empty
-        const cleanEvent = ticketingEventId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().substring(0, 4);
-        const seeds: StorefrontTicketItem[] = [
-          {
-            id: `seed-bundle-${ticketingEventId}`,
-            sku: `SKU-${cleanEvent}-BUNDLE-01`,
-            name: 'VIP Backstage Bundle',
-            details: 'Includes direct priority skip-the-line check-in, premium limited event poster, and an official tour tee claimable at Merch booths.',
-            price: 150,
-            capacity: 50,
-            sold: 12,
-            show_id: ticketingEventId,
-            lowStockThreshold: 10
-          },
-          {
-            id: `seed-ga-${ticketingEventId}`,
-            sku: `SKU-${cleanEvent}-GEN-501`,
-            name: 'General Admission Pass',
-            details: 'Standard admission to main floor arena. Holographic souvenir wristband included with ticket check-in at the gate.',
-            price: 45,
-            capacity: 350,
-            sold: 142,
-            show_id: ticketingEventId,
-            lowStockThreshold: 25
-          }
-        ];
-        const updatedAll = [...allItems, ...seeds];
-        localStorage.setItem('nexus_storefront_tickets_list', JSON.stringify(updatedAll));
-        showItems = seeds;
+      const allItems: StorefrontTicketItem[] = savedStr ? JSON.parse(savedStr) : [];
+      const cleanedItems = allItems.filter(item => !item.id?.startsWith('seed-'));
+      if (cleanedItems.length !== allItems.length) {
+        try { localStorage.setItem('nexus_storefront_tickets_list', JSON.stringify(cleanedItems)); } catch (_) {}
       }
-      setItems(showItems);
+      const showItems = cleanedItems.filter(item => item.show_id === ticketingEventId);
+      if (showItems.length > 0) {
+        setItems(showItems);
+      } else if (Array.isArray(selectedEventObj?.ticket_tiers) && selectedEventObj!.ticket_tiers!.length > 0) {
+        const mapped: StorefrontTicketItem[] = selectedEventObj!.ticket_tiers!.map((t: any, idx: number) => ({
+          id: String(t.id || `pkg-${idx}`),
+          sku: t.sku || `SKU-${ticketingEventId.slice(0, 5).toUpperCase()}-${idx + 1}`,
+          name: t.name || 'General Admission',
+          details: t.details || 'General admission credential package included with immediate check-in.',
+          price: Number(t.price ?? 0) || 0,
+          capacity: Math.max(1, Number(t.capacity ?? 100) || 100),
+          sold: Number(t.sold ?? 0) || 0,
+          comped: Number(t.comped ?? 0) || 0,
+          printed: Number(t.printed ?? 0) || 0,
+          show_id: ticketingEventId,
+          lowStockThreshold: Number(t.lowStockThreshold ?? t.low_stock_threshold ?? 5) || 5,
+        }));
+        setItems(mapped);
+      } else {
+        setItems([]);
+      }
     } catch (e) {
       console.error('Error loading ticketing items:', e);
       setItems([]);
@@ -122,27 +217,92 @@ export default function PublicStorefront({
 
   useEffect(() => {
     loadItems();
+    if (!ticketingEventId) {
+      setEstExpenses(0);
+      return;
+    }
+    const savedExp = localStorage.getItem(`nexus_breakeven_expenses_${ticketingEventId}`);
+    if (savedExp !== null) {
+      setEstExpenses(parseInt(savedExp, 10) || 0);
+    } else if (selectedEventObj?.breakeven_expenses !== undefined) {
+      setEstExpenses(Number(selectedEventObj.breakeven_expenses) || 0);
+    } else {
+      setEstExpenses(0);
+    }
+
+    // Hydrate from Supabase if online
+    let cancelled = false;
+    const hydrateFromSupabase = async () => {
+      if (ticketingEventId === 'demo-sandbox' || !navigator.onLine) return;
+      const supabase = getSupabase();
+      if (!supabase) return;
+      try {
+        const targetUuid = ensureUUID(ticketingEventId);
+        const { data: showRow } = await supabase
+          .from('shows')
+          .select('ticket_tiers, breakeven_expenses')
+          .eq('id', targetUuid)
+          .maybeSingle();
+        if (cancelled) return;
+        if (showRow) {
+          if (typeof (showRow as any).breakeven_expenses === 'number' && !savedExp) {
+            setEstExpenses((showRow as any).breakeven_expenses);
+          }
+          if (Array.isArray((showRow as any).ticket_tiers) && (showRow as any).ticket_tiers.length > 0) {
+            const dbItems: StorefrontTicketItem[] = (showRow as any).ticket_tiers.map((t: any, idx: number) => ({
+              id: String(t.id || `pkg-${idx}`),
+              sku: t.sku || `SKU-${ticketingEventId.slice(0, 5).toUpperCase()}-${idx + 1}`,
+              name: t.name || 'General Admission',
+              details: t.details || 'General admission credential package included with immediate check-in.',
+              price: Number(t.price ?? 0) || 0,
+              capacity: Math.max(1, Number(t.capacity ?? 100) || 100),
+              sold: Number(t.sold ?? 0) || 0,
+              comped: Number(t.comped ?? 0) || 0,
+              printed: Number(t.printed ?? 0) || 0,
+              show_id: ticketingEventId,
+              lowStockThreshold: Number(t.lowStockThreshold ?? 5) || 5,
+            }));
+            setItems((prev) => (prev.length > 0 ? prev : dbItems));
+          }
+        }
+      } catch (_) {}
+    };
+    void hydrateFromSupabase();
+    return () => {
+      cancelled = true;
+    };
   }, [ticketingEventId]);
 
   // Save expenses when changed
   useEffect(() => {
+    if (!ticketingEventId) return;
     localStorage.setItem(`nexus_breakeven_expenses_${ticketingEventId}`, estExpenses.toString());
+    const timer = setTimeout(() => {
+      void persistEventTicketingToSupabase(ticketingEventId, items, estExpenses);
+    }, 600);
+    return () => clearTimeout(timer);
   }, [estExpenses, ticketingEventId]);
 
   // Handle Create Package
   const handleCreateItem = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!ticketingEventId) {
+      triggerNotification('⚠️ Select or create an event first before adding ticket tiers.');
+      return;
+    }
     if (!name.trim()) return;
 
     try {
       const newItem: StorefrontTicketItem = {
         id: 'pkg-' + Math.random().toString(36).substr(2, 9),
-        sku: customSku.trim() || `SKU-${ticketingEventId.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        sku: customSku.trim() || `SKU-${ticketingEventId.toUpperCase().slice(0, 6)}-${Math.floor(1000 + Math.random() * 9000)}`,
         name: name.trim(),
         details: details.trim() || 'General admission credential package included with immediate check-in.',
         price: Math.max(0, price),
         capacity: Math.max(1, capacity),
         sold: 0,
+        comped: 0,
+        printed: 0,
         show_id: ticketingEventId,
         lowStockThreshold: Math.max(0, lowStockThreshold)
       };
@@ -157,6 +317,9 @@ export default function PublicStorefront({
 
       const updated = [...allItems, newItem];
       localStorage.setItem('nexus_storefront_tickets_list', JSON.stringify(updated));
+      const updatedForShow = updated.filter((it) => it.show_id === ticketingEventId);
+      setItems(updatedForShow);
+      void persistEventTicketingToSupabase(ticketingEventId, updatedForShow, estExpenses);
       
       // Reset form
       setName('');
@@ -166,8 +329,7 @@ export default function PublicStorefront({
       setLowStockThreshold(5);
       setCustomSku('');
       
-      loadItems();
-      triggerNotification('🎟️ Ticket package created & added to active inventory!');
+      triggerNotification('🎟️ Ticket package created & synced to active event!');
       playLocalBeep(880, 'sine', 0.05);
     } catch (err) {
       console.error(err);
@@ -208,6 +370,9 @@ export default function PublicStorefront({
         };
 
         localStorage.setItem('nexus_storefront_tickets_list', JSON.stringify(allItems));
+        const updatedForShow = allItems.filter((it) => it.show_id === ticketingEventId);
+        setItems(updatedForShow);
+        void persistEventTicketingToSupabase(ticketingEventId, updatedForShow, estExpenses);
         setEditingId(null);
         
         // Reset forms
@@ -218,8 +383,7 @@ export default function PublicStorefront({
         setLowStockThreshold(5);
         setCustomSku('');
 
-        loadItems();
-        triggerNotification('💾 Ticket package details saved successfully!');
+        triggerNotification('💾 Ticket package details saved & synced!');
         playLocalBeep(660, 'sine', 0.04);
       }
     } catch (e) {
@@ -229,17 +393,76 @@ export default function PublicStorefront({
 
   // Delete Package
   const handleDeleteItem = (itemId: string) => {
-    if (!confirm('Are you sure you want to retire this package SKU from public storefront?')) return;
-    
     try {
       const savedStr = localStorage.getItem('nexus_storefront_tickets_list');
       const allItems: StorefrontTicketItem[] = savedStr ? JSON.parse(savedStr) : [];
       const filtered = allItems.filter(i => i.id !== itemId);
       localStorage.setItem('nexus_storefront_tickets_list', JSON.stringify(filtered));
+      const updatedForShow = filtered.filter((it) => it.show_id === ticketingEventId);
+      setItems(updatedForShow);
+      void persistEventTicketingToSupabase(ticketingEventId, updatedForShow, estExpenses);
       
-      loadItems();
       triggerNotification('🗑️ Ticket package retired and removed!');
       playLocalBeep(330, 'sawtooth', 0.08);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  // Manual Override: Comp & Print counts
+  const handleManualOverride = (itemId: string, action: 'comp' | 'print') => {
+    try {
+      const savedStr = localStorage.getItem('nexus_storefront_tickets_list');
+      const allItems: StorefrontTicketItem[] = savedStr ? JSON.parse(savedStr) : [];
+      let updatedTarget: StorefrontTicketItem | null = null;
+      const nextAll = allItems.map((it) => {
+        if (it.id !== itemId) return it;
+        if (action === 'comp') {
+          const nextComped = (it.comped || 0) + 1;
+          const nextSold = Math.min(it.capacity, (it.sold || 0) + 1);
+          updatedTarget = { ...it, comped: nextComped, sold: nextSold };
+          return updatedTarget;
+        } else {
+          const nextPrinted = (it.printed || 0) + 1;
+          updatedTarget = { ...it, printed: nextPrinted };
+          return updatedTarget;
+        }
+      });
+
+      // If item came from Supabase hydrate and wasn't in localStorage yet, update local state & store
+      const finalAll = updatedTarget
+        ? nextAll
+        : [
+            ...allItems,
+            ...items
+              .filter((it) => it.id === itemId)
+              .map((it) => {
+                updatedTarget =
+                  action === 'comp'
+                    ? { ...it, comped: (it.comped || 0) + 1, sold: Math.min(it.capacity, (it.sold || 0) + 1) }
+                    : { ...it, printed: (it.printed || 0) + 1 };
+                return updatedTarget;
+              }),
+          ];
+
+      localStorage.setItem('nexus_storefront_tickets_list', JSON.stringify(finalAll));
+      const updatedForShow = finalAll.filter((it) => it.show_id === ticketingEventId);
+      setItems(updatedForShow);
+      void persistEventTicketingToSupabase(ticketingEventId, updatedForShow, estExpenses);
+
+      if (updatedTarget) {
+        if (action === 'comp') {
+          handleUpdateTicketTierSold(ticketingEventId, itemId, (updatedTarget as StorefrontTicketItem).sold || 0);
+          triggerNotification(
+            `🎟️ Issued 1 Comp for "${(updatedTarget as StorefrontTicketItem).name}" (Comps: ${(updatedTarget as StorefrontTicketItem).comped || 1})`
+          );
+        } else {
+          triggerNotification(
+            `🖨️ Logged +1 Printed ticket for "${(updatedTarget as StorefrontTicketItem).name}" (Printed: ${(updatedTarget as StorefrontTicketItem).printed || 1})`
+          );
+        }
+        playLocalBeep(action === 'comp' ? 620 : 780, 'sine', 0.04);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -252,17 +475,30 @@ export default function PublicStorefront({
   
   const ratio = estExpenses > 0 ? (ticketRevenue / estExpenses) : 0;
   const ratioPercent = Math.min(Math.round(ratio * 100), 100);
-  const isBreakedEven = ticketRevenue >= estExpenses;
+  const hasFinancialActivity = estExpenses > 0 || ticketRevenue > 0;
+  const isBreakedEven = estExpenses > 0 && ticketRevenue >= estExpenses;
   const surplusAmount = ticketRevenue - estExpenses;
 
   // Affiliate network calculations
   const directSales = localSalesList.filter(s => s.show_id === ticketingEventId);
   const bandAttributionsMap: Record<string, { name: string; qty: number; gross: number }> = {};
   
-  // Populate from active event offers
-  const attachedOffers = promoterOffers.filter(o => o.event_id === ticketingEventId);
+  // Populate from active event offers & lineup records
+  const attachedOffers = promoterOffers.filter(
+    o => o.event_id === ticketingEventId || o.show_id === ticketingEventId
+  );
   attachedOffers.forEach(o => {
-    bandAttributionsMap[o.band_id] = { name: o.band_name, qty: 0, gross: 0 };
+    if (o.band_id) {
+      bandAttributionsMap[o.band_id] = { name: o.band_name, qty: 0, gross: 0 };
+    }
+  });
+  const matchedLineup = lineups.find((l) => l.id === ticketingEventId);
+  (matchedLineup?.lineup || []).forEach((act: any) => {
+    const bId = String(act?.band_id || act?.id || '');
+    const bName = act?.band_name || act?.custom_name || act?.name;
+    if (bId && bName && !bandAttributionsMap[bId]) {
+      bandAttributionsMap[bId] = { name: bName, qty: 0, gross: 0 };
+    }
   });
 
   let directVenueQty = 0;
@@ -304,19 +540,17 @@ export default function PublicStorefront({
   const totalGrossRevenue = affiliateRows.reduce((sum, r) => sum + r.gross, 0);
   const totalPayout = affiliateRows.reduce((sum, r) => sum + r.payout, 0);
 
-  // Band list for affiliate referral link generator
-  const affiliateBands = ticketingEventId === 'demo-sandbox' 
-    ? [
-        { band_id: 'b1', band_name: 'Void Walkers' },
-        { band_id: 'b2', band_name: 'Goregrind Sickness' },
-        { band_id: 'b3', band_name: 'Apostate Legion' }
-      ]
-    : promoterOffers.filter(o => o.event_id === ticketingEventId).map(o => ({
-        band_id: o.band_id,
-        band_name: o.band_name
-      }));
+  // Band list for affiliate referral link generator (real event lineup & offers only)
+  const affiliateBands = Object.entries(bandAttributionsMap).map(([band_id, meta]) => ({
+    band_id,
+    band_name: meta.name,
+  }));
 
   const handleCopyPartnerLink = () => {
+    if (!ticketingEventId) {
+      triggerNotification('⚠️ Select an active event first to generate a partner link.');
+      return;
+    }
     const band = affiliateBands.find(b => b.band_id === selectedBandId);
     let link = `${window.location.origin}/pay?show_id=${ticketingEventId}`;
     if (band) {
@@ -334,12 +568,29 @@ export default function PublicStorefront({
   };
 
   if (showCrewTerminal) {
+    const crewTickets = directSales.map((s: any, idx: number) => ({
+      id: String(s.id || `sale-${idx}`),
+      name: s.buyer_name || s.customer_name || s.name || 'Ticket Holder',
+      sku: s.sku || s.ticket_sku || `SKU-${(ticketingEventId || 'EVENT').toUpperCase().slice(0, 6)}`,
+      variant: s.tier_name || s.variant || 'General Admission',
+      scanned: Boolean(s.scanned)
+    }));
+    const derivedCap = totalCapacity > 0 ? totalCapacity : (selectedEventObj?.capacity || venueCapacity || 0);
+    const derivedDoorPrice = items.length > 0 ? items[0].price : 25;
     return (
       <div className="w-full flex-grow animate-fadeIn flex flex-col">
         <DoorCrewWorkspace 
-          onClose={() => setShowCrewTerminal(false)} 
+          onClose={() => {
+            setShowCrewTerminal(false);
+            onCrewTerminalClose?.();
+          }} 
           triggerNotification={triggerNotification}
           playLocalBeep={playLocalBeep}
+          initialTickets={crewTickets}
+          venueCapacity={derivedCap}
+          doorTicketPrice={derivedDoorPrice}
+          eventId={ticketingEventId}
+          showName={selectedEventObj?.name || ''}
         />
       </div>
     );
@@ -350,6 +601,38 @@ export default function PublicStorefront({
       <h1 className="text-2xl font-mono uppercase tracking-wider font-black text-yellow-500 mb-3 text-center pt-5">
         🎟️ TICKETING & SALES MANAGER
       </h1>
+
+      {/* Active Event Selector Strip */}
+      <div className="mb-3 bg-zinc-950/90 border border-zinc-900 rounded-xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_#facc15]" />
+          <span className="text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400">
+            ACTIVE EVENT:
+          </span>
+        </div>
+        {availableEvents.length === 0 ? (
+          <div className="flex-1 text-[11px] font-mono text-zinc-500 sm:text-right">
+            No promoter shows yet — create a show in WORKSPACE to attach ticket tiers.
+          </div>
+        ) : (
+          <select
+            aria-label="Active Event Selector"
+            value={ticketingEventId}
+            onChange={(e) => {
+              onSelectEventId?.(e.target.value);
+              playLocalBeep(620, 'sine', 0.03);
+            }}
+            className="flex-1 sm:max-w-md bg-black border border-yellow-500/30 focus:border-yellow-400 rounded-lg px-3 py-2 text-xs font-mono font-bold text-yellow-400 outline-none cursor-pointer"
+          >
+            {availableEvents.map((ev, idx) => (
+              <option key={`${ev.id}-${idx}`} value={ev.id} className="bg-zinc-950 text-white">
+                {(ev.date || 'TBA')} — {ev.name}{ev.venue_name ? ` @ ${ev.venue_name}` : ''}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
       {/* Sub-tab Navigation Switched Strip with Launch Crew Door on the right */}
       <div className="flex flex-col lg:flex-row w-full gap-2 justify-between items-stretch lg:items-center mb-1 select-none">
         <div className="flex flex-1 border border-zinc-900 bg-zinc-950 text-xs rounded-xl overflow-hidden shadow-2xl">
@@ -361,7 +644,7 @@ export default function PublicStorefront({
                 : 'border-transparent text-zinc-500 hover:text-zinc-300'
             }`}
           >
-            📊 Tab 1: Live Sales Tracking
+            📊 Live Sales Tracking
           </button>
           <button
             onClick={() => setActiveTab('inventory')}
@@ -371,18 +654,20 @@ export default function PublicStorefront({
                 : 'border-transparent text-zinc-500 hover:text-zinc-300'
             }`}
           >
-            🛠️ Tab 2: Inventory Builder
+            🛠️ Inventory Builder
           </button>
-          <button
-            onClick={() => setActiveTab('affiliate')}
-            className={`flex-1 py-3 text-center transition-all cursor-pointer border-b ${
-              activeTab === 'affiliate'
-                ? 'border-yellow-400 text-yellow-400 font-bold bg-yellow-400/5'
-                : 'border-transparent text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            🤝 Tab 3: Affiliate Networks
-          </button>
+          {promoterViewMode !== 'simple' && (
+            <button
+              onClick={() => setActiveTab('affiliate')}
+              className={`flex-1 py-3 text-center transition-all cursor-pointer border-b ${
+                activeTab === 'affiliate'
+                  ? 'border-yellow-400 text-yellow-400 font-bold bg-yellow-400/5'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              🤝 Affiliate Networks
+            </button>
+          )}
         </div>
 
         <button
@@ -420,14 +705,27 @@ export default function PublicStorefront({
                   <tbody>
                     {items.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-8 text-center text-zinc-650">
-                          No active ticket packages built yet. Navigate to Tab 2 to create stock items.
+                        <td colSpan={5} className="py-8 text-center text-zinc-500">
+                          <div className="flex flex-col items-center justify-center gap-3">
+                            <span>No active ticket tiers created yet for this show.</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveTab('inventory');
+                                playLocalBeep(660, 'sine', 0.04);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-black font-black text-[10px] uppercase tracking-wider cursor-pointer transition-all shadow-[0_0_12px_rgba(234,179,8,0.25)]"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Create First Ticket Tier
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ) : (
                       items.map((item, idx) => {
                         const isLowStock = (item.capacity - (item.sold || 0)) <= (item.lowStockThreshold || 5);
-                        const percentSold = Math.round(((item.sold || 0) / item.capacity) * 100);
+                        const percentSold = item.capacity > 0 ? Math.min(100, Math.round(((item.sold || 0) / item.capacity) * 100)) : 0;
 
                         return (
                           <tr key={item.id ? `pub-store-item-${item.id}-${idx}` : `pub-store-item-${idx}`} className="border-b border-zinc-900/60 hover:bg-zinc-950/45 transition-colors">
@@ -476,9 +774,13 @@ export default function PublicStorefront({
               <div className="flex justify-between items-center border-b border-zinc-900 pb-2">
                 <span className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold">BREAK EVEN TRACKING PANEL</span>
                 <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded ${
-                  isBreakedEven ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/10 text-amber-500 border border-amber-500/30'
+                  !hasFinancialActivity
+                    ? 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                    : isBreakedEven
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-amber-500/10 text-amber-500 border border-amber-500/30'
                 }`}>
-                  {isBreakedEven ? '🟢 BREACH ACQUIRED' : '🔴 RECOVERY MODE'}
+                  {!hasFinancialActivity ? '⚪ AWAITING BUDGET' : isBreakedEven ? '🟢 BREACH ACQUIRED' : '🔴 RECOVERY MODE'}
                 </span>
               </div>
 
@@ -495,14 +797,29 @@ export default function PublicStorefront({
                   <input 
                     type="number"
                     value={estExpenses || ''}
-                    onChange={(e) => setEstExpenses(parseInt(e.target.value) || 0)}
+                    onChange={(e) => setEstExpenses(parseInt(e.target.value, 10) || 0)}
                     className="w-24 bg-transparent text-yellow-500 font-black text-center text-xs outline-none focus:ring-0"
-                    placeholder="2500"
+                    placeholder="0"
                   />
                 </div>
               </div>
 
-              {/* Amortization Wheel Row */}
+              {promoterViewMode === 'simple' && (
+                <div className="flex items-center justify-between text-[11px] font-mono bg-black/40 border border-zinc-900 rounded-lg px-3 py-2">
+                  <span className="text-zinc-400">
+                    Invoiced Receipts: <strong className="text-white">${ticketRevenue.toLocaleString()}</strong>
+                  </span>
+                  <span className="text-zinc-400">
+                    {isBreakedEven ? 'Net Profit:' : 'Remaining to Breakeven:'}{' '}
+                    <strong className={isBreakedEven ? 'text-emerald-400' : 'text-amber-500'}>
+                      {isBreakedEven ? `+$${surplusAmount.toLocaleString()}` : `$${Math.abs(surplusAmount).toLocaleString()}`}
+                    </strong>
+                  </span>
+                </div>
+              )}
+
+              {/* Amortization Wheel Row (Full Command only) */}
+              {promoterViewMode !== 'simple' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Visual Radial Gauge representation */}
                 <div className="bg-black/40 border border-zinc-900 rounded-lg p-3 flex items-center gap-5">
@@ -532,7 +849,7 @@ export default function PublicStorefront({
                       <strong className="text-white">${ticketRevenue.toLocaleString()}</strong>
                     </div>
                     <div className="flex justify-between items-center text-[10px] text-zinc-400">
-                      <span>Breakeven Deficit:</span>
+                      <span>{isBreakedEven ? 'Net Profit:' : 'Remaining to Breakeven:'}</span>
                       <strong className={isBreakedEven ? 'text-emerald-400' : 'text-amber-500'}>
                         {isBreakedEven ? `+$${surplusAmount.toLocaleString()}` : `-$${Math.abs(surplusAmount).toLocaleString()}`}
                       </strong>
@@ -565,6 +882,7 @@ export default function PublicStorefront({
                   </div>
                 </div>
               </div>
+              )}
             </div>
           </div>
         )}
@@ -719,15 +1037,21 @@ export default function PublicStorefront({
                           {item.details || 'Will-Call collection credentials included.'}
                         </p>
 
-                        <div className="flex justify-between text-[9px] text-zinc-500 font-mono pt-1.5 border-t border-zinc-900/60">
+                        <div className="flex flex-wrap justify-between gap-2 text-[9px] text-zinc-500 font-mono pt-1.5 border-t border-zinc-900/60">
                           <span>STOCK LIMIT: <strong>{item.capacity} units</strong></span>
                           <span>THRESHOLD ALERT: <strong>{item.lowStockThreshold || 5} units</strong></span>
+                          {((item.comped || 0) > 0 || (item.printed || 0) > 0) && (
+                            <span className="text-yellow-500/80">
+                              COMPS: <strong>{item.comped || 0}</strong> • PRINTED: <strong>{item.printed || 0}</strong>
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       {/* Action Overlays */}
                       <div className="flex justify-end gap-2 mt-3 pt-2 border-t border-zinc-900/50">
                         <button
+                          type="button"
                           onClick={() => startEditing(item)}
                           className="p-1 px-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white rounded text-[10px] uppercase font-mono flex items-center gap-1 cursor-pointer transition-colors"
                           title="Modify item details"
@@ -736,6 +1060,7 @@ export default function PublicStorefront({
                           <span>EDIT</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDeleteItem(item.id)}
                           className="p-1 px-2.5 bg-red-950/20 hover:bg-red-950/40 border border-red-900/40 text-red-400 hover:text-red-300 rounded text-[10px] uppercase font-mono flex items-center gap-1 cursor-pointer transition-colors"
                           title="Retire item"
@@ -746,8 +1071,20 @@ export default function PublicStorefront({
                       </div>
                       <div className="flex items-center space-x-1 mt-2 pt-2 border-t border-zinc-900">
                         <span className="text-[10px] text-zinc-500 uppercase flex-1">Manual Override:</span>
-                        <button type="button" className="bg-zinc-900 border border-zinc-800 text-zinc-400 text-[11px] px-2 py-1 rounded cursor-pointer hover:bg-zinc-800 transition-colors">➖ Comp</button>
-                        <button type="button" className="bg-zinc-900 border border-zinc-800 text-zinc-400 text-[11px] px-2 py-1 rounded cursor-pointer hover:bg-zinc-800 transition-colors">➕ Print</button>
+                        <button
+                          type="button"
+                          onClick={() => handleManualOverride(item.id, 'comp')}
+                          className="bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-yellow-400 text-[11px] px-2 py-1 rounded cursor-pointer hover:bg-zinc-800 transition-colors"
+                        >
+                          ➖ Comp{item.comped ? ` (${item.comped})` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleManualOverride(item.id, 'print')}
+                          className="bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-yellow-400 text-[11px] px-2 py-1 rounded cursor-pointer hover:bg-zinc-800 transition-colors"
+                        >
+                          ➕ Print{item.printed ? ` (${item.printed})` : ''}
+                        </button>
                       </div>
                     </div>
                   ))
@@ -796,8 +1133,25 @@ export default function PublicStorefront({
                           )}
                         </td>
                         <td className="py-1.5 px-1.5 text-right">
-                          <button className="text-[10px] font-mono font-bold bg-yellow-500/10 border border-yellow-500/20 hover:bg-yellow-500 hover:text-neutral-950 text-yellow-500 px-2 py-1 rounded transition-all cursor-pointer">
-                            💸 CLEAR SETTLEMENT
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSettledAffiliateIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(row.id);
+                                return next;
+                              });
+                              triggerNotification(`💸 Settlement cleared for ${row.name} ($${row.payout.toLocaleString()})`);
+                              playLocalBeep(720, 'sine', 0.04);
+                            }}
+                            disabled={settledAffiliateIds.has(row.id)}
+                            className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-all cursor-pointer ${
+                              settledAffiliateIds.has(row.id)
+                                ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 cursor-default'
+                                : 'bg-yellow-500/10 border border-yellow-500/20 hover:bg-yellow-500 hover:text-neutral-950 text-yellow-500'
+                            }`}
+                          >
+                            {settledAffiliateIds.has(row.id) ? '✅ SETTLED' : '💸 CLEAR SETTLEMENT'}
                           </button>
                         </td>
                       </tr>

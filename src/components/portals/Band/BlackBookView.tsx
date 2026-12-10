@@ -1,13 +1,18 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, MapPin, Users, Mail, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw } from 'lucide-react';
-import { Offer, UserReview, Venue } from '../../../types';
+import { Search, MapPin, Users, Mail, Phone, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw, Ban, Wrench, KeyRound, Briefcase } from 'lucide-react';
+import { Offer, UserReview, Venue, VenueCrewMember } from '../../../types';
 import { RoutingBeacon } from '../Promoter/PromoterPortalView';
-import { getSupabase } from '../../../supabase';
+import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { handleSendMessage as sendDbMessage } from '../../../store/useChatStore';
 import VenueReputationCard from './VenueReputationCard';
+import { batchResolveVenueBuyers, lookupResolvedBuyerForVenue, ResolvedVenueBuyersMap } from './TalentBuyerRow';
+import { queryPaginatedVenues, queryDeletedVenues } from '../../../hooks/useVenues';
 import { seedVenuesForCities, classifyPlace, isIrrelevantPlace } from '../../../services/musicBrainzSeederService';
-import { getAllBlackBookVenues, BUILT_IN_BLACK_BOOK_VENUES } from '../../../services/venueSearchService';
+import { searchPhotonVenues, geocodePlacePhoton, filterVenuesByRadius, VenueResult } from '../../../services/venueSearchService';
+import { fetchCachedPromotersDirectory } from '../../../lib/supabaseQueryCache';
+import { resolveLocationCoordinates } from '../../../lib/geoResolution';
+import { createMonogramPlaceholderSvg } from '../../../utils/imageFallbacks';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
 
 /**
@@ -52,15 +57,27 @@ export function detectDefunctReason(venue: any): string | null {
   return null;
 }
 
+function isMissingColumnError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || err?.details || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the')
+  );
+}
 
 interface BlackBookViewProps {
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   userProfile: any;
   setUserProfile?: React.Dispatch<React.SetStateAction<any>>;
+  activeBandId?: string;
   activeBandName: string;
   offers?: Offer[];
   onUpdateOffer?: (offer: Offer) => void;
+  onCreateOffer?: (offer: Offer) => void;
   userReviews?: UserReview[];
   venues?: Venue[];
   setVenues?: React.Dispatch<React.SetStateAction<Venue[]>>;
@@ -71,7 +88,7 @@ interface BlackBookViewProps {
 
 const mockVenues: any[] = [];
 
-export default function BlackBookView({ onBack, triggerNotification, userProfile, setUserProfile, activeBandName, offers = [], onUpdateOffer, userReviews = [], venues = [], setVenues, initialTab = 'directory', hideTabs = false, disableScrollToTop = false }: BlackBookViewProps) {
+export default function BlackBookView({ onBack, triggerNotification, userProfile, setUserProfile, activeBandId, activeBandName, offers = [], onUpdateOffer, onCreateOffer, userReviews = [], venues = [], setVenues, initialTab = 'directory', hideTabs = false, disableScrollToTop = false }: BlackBookViewProps) {
   const [activeTab, setActiveTab] = useState<'directory' | 'beacons'>(initialTab);
   const [beacons, setBeacons] = useState<RoutingBeacon[]>([]);
   const [offerFilter, setOfferFilter] = useState<'all' | 'pending' | 'accepted' | 'renegotiating'>('all');
@@ -399,9 +416,54 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   });
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
 
-  // Category filter state: venue | studio | rehearsal | saved (Live Stages by default)
-  const [categoryFilter, setCategoryFilter] = useState<'venue' | 'studio' | 'rehearsal' | 'saved'>('venue');
+  // Category filter state: venue | studio | rehearsal | promoter | saved (Live Stages by default)
+  const [categoryFilter, setCategoryFilter] = useState<'venue' | 'studio' | 'rehearsal' | 'promoter' | 'saved'>('venue');
   const [selectedCityFilter, setSelectedCityFilter] = useState<string | null>(null);
+  const [standbyFilterOnly, setStandbyFilterOnly] = useState<boolean>(false);
+  const [radiusMiles, setRadiusMiles] = useState<number | null>(null);
+
+  // Pagination, batched buyers, promoters & OSM discovery states
+  const [venuesPage, setVenuesPage] = useState(0);
+  const [hasMoreVenues, setHasMoreVenues] = useState(true);
+  const [isLoadingVenues, setIsLoadingVenues] = useState(false);
+  const [isLoadingMoreVenues, setIsLoadingMoreVenues] = useState(false);
+  const [resolvedBuyersMap, setResolvedBuyersMap] = useState<ResolvedVenueBuyersMap>({
+    byEmail: {},
+    byName: {},
+    byPromoterId: {},
+  });
+  const [promotersList, setPromotersList] = useState<any[]>([]);
+  const [loadingPromoters, setLoadingPromoters] = useState(false);
+  const [osmDiscoveryResults, setOsmDiscoveryResults] = useState<VenueResult[]>([]);
+  const [loadingOsm, setLoadingOsm] = useState(false);
+  const [savingOsmId, setSavingOsmId] = useState<string | null>(null);
+
+  // Play a Show (Pitch + Offer Draft), Rent Room & Crew Roster modals
+  const [pitchOfferForm, setPitchOfferForm] = useState({
+    targetDate: '',
+    guaranteeAmount: '500',
+    showType: 'standard' as 'standard' | 'festival',
+  });
+  const [rentRoomVenue, setRentRoomVenue] = useState<any>(null);
+  const [rentRoomForm, setRentRoomForm] = useState({
+    date: '',
+    holdType: 'First Hold',
+    rentalBudget: '',
+    message: '',
+  });
+  const [isSubmittingRentRoom, setIsSubmittingRentRoom] = useState(false);
+  const [crewRosterVenue, setCrewRosterVenue] = useState<any>(null);
+  const [crewRosterMembers, setCrewRosterMembers] = useState<VenueCrewMember[]>([]);
+  const [loadingCrewRoster, setLoadingCrewRoster] = useState(false);
+  const [crewRosterForm, setCrewRosterForm] = useState({
+    crew_name: '',
+    role: 'FOH Engineer',
+    email: '',
+    phone: '',
+    day_rate: '',
+    availability_notes: '',
+  });
+  const [isSavingCrewMember, setIsSavingCrewMember] = useState(false);
 
   // Delete Hub Modal State & Long Press tracking
   const [hubToDelete, setHubToDelete] = useState<{
@@ -433,6 +495,8 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     genreFit: 85,
     payoutRating: 4.5,
     loadInRating: 4.0,
+    is_standby_open: false,
+    standby_notes: '',
     notes: '',
     intelNote: ''
   });
@@ -449,173 +513,211 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   const [auditCustomTerm, setAuditCustomTerm] = useState('');
   const [isPurging, setIsPurging] = useState(false);
 
-  // Load venues from database and local storage on mount with overrides & classifications
+  const normalizeDbVenueRow = useCallback((v: any, idx = 0, customOverrides: Record<string, any> = {}) => {
+    const cls = classifyPlace(v.name, v.place_type || v.type || v.category || v.source);
+    const defaultPlaceType = v.place_type || cls.place_type;
+
+    let effectiveCapacity = v.capacity;
+    if (effectiveCapacity === 350 && (defaultPlaceType === 'studio' || defaultPlaceType === 'rehearsal')) {
+      effectiveCapacity = 0;
+    } else if (effectiveCapacity === undefined || effectiveCapacity === null) {
+      effectiveCapacity = cls.estimated_capacity;
+    }
+
+    const nameSlug = (v.name || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
+    const citySlug = (v.city || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
+    const stableId = (v.id && typeof v.id === 'string' && v.id.trim().length > 0 && v.id !== 'undefined' && v.id !== 'null')
+      ? v.id
+      : `v_${nameSlug}_${citySlug}_${idx}`;
+
+    const baseItem = {
+      id: stableId,
+      name: v.name,
+      address: v.address || v.streetAddress || '',
+      full_address: v.full_address || v.fullAddress || '',
+      city: v.city || '',
+      state: v.state || v.state_province || '',
+      state_province: v.state_province || v.state || '',
+      country: v.country || 'USA',
+      lat: v.lat,
+      lng: v.lng,
+      place_type: defaultPlaceType,
+      capacity: effectiveCapacity,
+      email: v.email || v.booking_email || v.contactEmail || '',
+      booking_email: v.booking_email || v.email || v.contactEmail || '',
+      phone: v.phone || v.contactPhone || '',
+      website: v.website || '',
+      genreFit: v.genre_fit ?? v.genreFit ?? 85,
+      payoutRating: v.payout_rating ?? v.payoutRating ?? 4.5,
+      loadInRating: v.load_in_rating ?? v.loadInRating ?? 4.0,
+      buyers: v.buyers || v.talent_buyer || v.contactName || (defaultPlaceType === 'studio' ? 'Studio Manager' : 'Local Booking Coordinator'),
+      talent_buyer: v.talent_buyer || v.buyers || '',
+      sound_specs: v.sound_specs || '',
+      load_in_notes: v.load_in_notes || '',
+      promoter_id: v.promoter_id || '',
+      is_standby_open: Boolean(v.is_standby_open),
+      standby_notes: v.standby_notes || '',
+      is_blacklisted: Boolean(v.is_blacklisted),
+      blacklist_reason: v.blacklist_reason || '',
+      created_by: v.created_by || 'SYSTEM',
+      updated_by: v.updated_by || 'SYSTEM',
+      updated_at: v.updated_at || '',
+      deleted_at: v.deleted_at ?? null,
+      intelEntries: Array.isArray(v.intel_entries)
+        ? v.intel_entries
+        : Array.isArray(v.intelEntries)
+          ? v.intelEntries
+          : [
+              v.lat && v.lng ? `GPS: [${v.lat}, ${v.lng}] calibrated for tour routing.` : 'Verified place directory.'
+            ],
+      source: v.source || 'MusicBrainz',
+    };
+
+    if (customOverrides[baseItem.id]) {
+      return { ...baseItem, ...customOverrides[baseItem.id] };
+    }
+    return baseItem;
+  }, []);
+
+  // Load initial paginated venues (explicit columns, deleted_at IS NULL), deleted archive, and promoters
   useEffect(() => {
-    const loadPersistedVenues = async () => {
-      let dbVenues: any[] = [];
-      const supabase = getSupabase();
-      if (supabase) {
-        try {
-          const { data, error } = await supabase.from('venues').select('*');
-          if (!error && data && data.length > 0) {
-            dbVenues = data;
-          }
-        } catch (_) {}
-      }
-
-      // Fetch server-persisted venues cache
-      let serverVenues: any[] = [];
-      try {
-        const res = await authFetch('/api/venues');
-        if (res.ok) {
-          const sData = await res.json();
-          if (sData.success && Array.isArray(sData.venues)) {
-            serverVenues = sData.venues;
-          }
-        }
-      } catch (_) {}
-
-      let cachedVenues: any[] = [];
-      try {
-        const bbVenues = await getAllBlackBookVenues();
-        if (Array.isArray(bbVenues) && bbVenues.length > 0) {
-          cachedVenues = bbVenues.map(v => ({
-            id: v.id,
-            name: v.name,
-            address: v.fullAddress || v.streetAddress || '',
-            city: v.city,
-            state_province: v.state || 'USA',
-            country: v.country || 'USA',
-            capacity: typeof v.capacity === 'number' ? v.capacity : 500,
-            genre_fit: v.genreFit || 90,
-            payout_rating: v.payoutRating || 4.8,
-            load_in_rating: v.loadInRating || 4.5,
-            source: v.source || 'blackbook'
-          }));
-        }
-      } catch (_) {}
-
-      try {
-        const local = localStorage.getItem('nexus_musicbrainz_venues');
-        if (local) {
-          const parsed = JSON.parse(local);
-          if (Array.isArray(parsed)) {
-            cachedVenues = [...cachedVenues, ...parsed];
-          }
-        }
-      } catch (_) {}
-
-      // Load custom overrides if user has edited details
+    let active = true;
+    const loadInitialDirectory = async () => {
+      setIsLoadingVenues(true);
       let customOverrides: Record<string, any> = {};
       try {
         const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
         if (overridesStr) customOverrides = JSON.parse(overridesStr);
+      } catch {}
+
+      try {
+        const { venues: pageZero, hasMore } = await queryPaginatedVenues({ page: 0, pageSize: 30 });
+        if (!active) return;
+
+        setHasMoreVenues(hasMore);
+        setVenuesPage(0);
+
+        const combined = pageZero
+          .filter((v) => !v.deleted_at && !isIrrelevantPlace(v))
+          .map((v, idx) => normalizeDbVenueRow(v, idx, customOverrides));
+
+        if (combined.length > 0) {
+          setLocalVenues((prev) => {
+            const existingIds = new Set(prev.map((p) => p.id).filter(Boolean));
+            const existingKeys = new Set(
+              prev.map((p) => `${(p.name || '').toLowerCase().trim()}_${(p.city || '').toLowerCase().trim()}`)
+            );
+            const uniqueNew: any[] = [];
+            for (const m of combined) {
+              if (m.deleted_at) continue;
+              const key = `${(m.name || '').toLowerCase().trim()}_${(m.city || '').toLowerCase().trim()}`;
+              if (deletedVenueKeys.has(key)) continue;
+              if (m.id && deletedVenueIds.has(m.id)) continue;
+              if (existingKeys.has(key)) continue;
+              if (m.id && existingIds.has(m.id)) continue;
+              existingKeys.add(key);
+              if (m.id) existingIds.add(m.id);
+              uniqueNew.push(m);
+            }
+            return [...prev, ...uniqueNew];
+          });
+        }
+      } catch (err) {
+        console.warn('[BlackBookView] Paginated initial load error:', err);
+      } finally {
+        if (active) setIsLoadingVenues(false);
+      }
+
+      // Load soft-deleted venues from Supabase Trash
+      try {
+        const cloudDeleted = await queryDeletedVenues(50);
+        if (active && cloudDeleted.length > 0) {
+          setDeletedVenuesArchive((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const merged = [...prev];
+            cloudDeleted.forEach((dv) => {
+              if (!seen.has(dv.id)) {
+                seen.add(dv.id);
+                merged.push(normalizeDbVenueRow(dv));
+              }
+            });
+            return merged;
+          });
+        }
       } catch (_) {}
 
-      const allCombined = [...dbVenues, ...serverVenues, ...cachedVenues].filter(v => !isIrrelevantPlace(v));
-      if (allCombined.length > 0) {
-        const mapped = allCombined.map((v, idx) => {
-          const cls = classifyPlace(v.name, v.place_type || v.type || v.source);
-          const defaultPlaceType = v.place_type || cls.place_type;
-          
-          // Determine capacity: if capacity is 350 (default) but place is a studio/rehearsal, reset to 0
-          let effectiveCapacity = v.capacity;
-          if (effectiveCapacity === 350 && (defaultPlaceType === 'studio' || defaultPlaceType === 'rehearsal')) {
-            effectiveCapacity = 0;
-          } else if (effectiveCapacity === undefined || effectiveCapacity === null) {
-            effectiveCapacity = cls.estimated_capacity;
+      // Hydrate promoters directory via cached explicit-column query
+      const supabase = getSupabase();
+      if (supabase) {
+        try {
+          setLoadingPromoters(true);
+          const rows = await fetchCachedPromotersDirectory(supabase, { limit: 60 });
+          if (active && Array.isArray(rows)) {
+            setPromotersList(rows);
           }
-
-          const nameSlug = (v.name || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
-          const citySlug = (v.city || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
-          const stableId = (v.id && typeof v.id === 'string' && v.id.trim().length > 0 && v.id !== 'undefined' && v.id !== 'null')
-            ? v.id
-            : `v_${nameSlug}_${citySlug}_${idx}`;
-
-          const baseItem = {
-            id: stableId,
-            name: v.name,
-            address: v.address || '',
-            city: v.city,
-            state: v.state_province || '',
-            country: v.country || 'USA',
-            lat: v.lat,
-            lng: v.lng,
-            place_type: defaultPlaceType,
-            capacity: effectiveCapacity,
-            email: v.email || '',
-            genreFit: v.genre_fit || 85,
-            payoutRating: v.payout_rating || 4.5,
-            loadInRating: v.load_in_rating || 4.0,
-            buyers: v.buyers || (defaultPlaceType === 'studio' ? 'Studio Manager' : 'Local Booking Coordinator'),
-            intelEntries: Array.isArray(v.intel_entries) ? v.intel_entries : [
-              v.lat && v.lng ? `GPS: [${v.lat}, ${v.lng}] calibrated for tour routing.` : 'Verified place directory.'
-            ],
-            source: v.source || 'MusicBrainz'
-          };
-
-          // Apply override if present
-          if (customOverrides[baseItem.id]) {
-            return { ...baseItem, ...customOverrides[baseItem.id] };
-          }
-          return baseItem;
-        });
-
-        setLocalVenues(prev => {
-          const existingIds = new Set(prev.map(p => p.id).filter(Boolean));
-          const existingKeys = new Set(prev.map(p => `${(p.name || '').toLowerCase().trim()}_${(p.city || '').toLowerCase().trim()}`));
-          const uniqueNew: any[] = [];
-          for (const m of mapped) {
-            const mName = (m.name || '').toLowerCase().trim();
-            const mCity = (m.city || '').toLowerCase().trim();
-            const key = `${mName}_${mCity}`;
-            if (deletedVenueKeys.has(key)) continue;
-            if (m.id && deletedVenueIds.has(m.id)) continue;
-            if (existingKeys.has(key)) continue;
-            if (m.id && existingIds.has(m.id)) continue;
-            existingKeys.add(key);
-            if (m.id) existingIds.add(m.id);
-            uniqueNew.push(m);
-          }
-          return [...prev, ...uniqueNew];
-        });
+        } catch (_) {
+        } finally {
+          if (active) setLoadingPromoters(false);
+        }
       }
     };
 
-    loadPersistedVenues();
-  }, []);
+    loadInitialDirectory();
+    return () => {
+      active = false;
+    };
+  }, [normalizeDbVenueRow]);
+
+  const handleLoadMoreVenues = useCallback(async () => {
+    if (isLoadingMoreVenues || !hasMoreVenues) return;
+    setIsLoadingMoreVenues(true);
+    let customOverrides: Record<string, any> = {};
+    try {
+      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+      if (overridesStr) customOverrides = JSON.parse(overridesStr);
+    } catch {}
+
+    try {
+      const nextPage = venuesPage + 1;
+      const { venues: nextRows, hasMore } = await queryPaginatedVenues({
+        page: nextPage,
+        pageSize: 30,
+        cityFilter: selectedCityFilter,
+        standbyOnly: standbyFilterOnly,
+      });
+      setVenuesPage(nextPage);
+      setHasMoreVenues(hasMore);
+
+      const mapped = nextRows
+        .filter((v) => !v.deleted_at && !isIrrelevantPlace(v))
+        .map((v, idx) => normalizeDbVenueRow(v, idx, customOverrides));
+
+      setLocalVenues((prev) => {
+        const existingIds = new Set(prev.map((p) => p.id).filter(Boolean));
+        const existingKeys = new Set(
+          prev.map((p) => `${(p.name || '').toLowerCase().trim()}_${(p.city || '').toLowerCase().trim()}`)
+        );
+        const added = mapped.filter((m) => {
+          const key = `${(m.name || '').toLowerCase().trim()}_${(m.city || '').toLowerCase().trim()}`;
+          if (deletedVenueKeys.has(key) || (m.id && deletedVenueIds.has(m.id))) return false;
+          if (existingKeys.has(key) || (m.id && existingIds.has(m.id))) return false;
+          existingKeys.add(key);
+          if (m.id) existingIds.add(m.id);
+          return true;
+        });
+        return [...prev, ...added];
+      });
+    } finally {
+      setIsLoadingMoreVenues(false);
+    }
+  }, [isLoadingMoreVenues, hasMoreVenues, venuesPage, selectedCityFilter, standbyFilterOnly, normalizeDbVenueRow, deletedVenueKeys, deletedVenueIds]);
 
   useEffect(() => {
     // combine mockVenues with any dynamically passed global venues
-    const mappedGlobal = (venues || []).map((v, idx) => {
-      const cls = classifyPlace(v.name, (v as any).place_type);
-      const nameSlug = (v.name || 'venue').toLowerCase().replace(/[^a-z0-9]/g, '_');
-      const citySlug = (v.city || 'city').toLowerCase().replace(/[^a-z0-9]/g, '_');
-      const stableId = (v.id && typeof v.id === 'string' && v.id.trim().length > 0 && v.id !== 'undefined' && v.id !== 'null')
-        ? v.id.trim()
-        : `v_glob_${nameSlug}_${citySlug}_${idx}`;
+    const mappedGlobal = (venues || [])
+      .filter((v: any) => !v?.deleted_at)
+      .map((v, idx) => normalizeDbVenueRow(v, idx));
 
-      return {
-        id: stableId,
-        name: v.name,
-        address: v.address || '',
-        city: v.city,
-        state: v.state_province || '',
-        country: v.country || '',
-        lat: v.lat,
-        lng: v.lng,
-        place_type: (v as any).place_type || cls.place_type,
-        capacity: v.capacity !== undefined ? v.capacity : cls.estimated_capacity,
-        email: v.email || '',
-        genreFit: v.genre_fit || 50,
-        payoutRating: v.payout_rating || 3,
-        loadInRating: v.load_in_rating || 3,
-        buyers: v.buyers || '',
-        intelEntries: v.intel_entries || [],
-        source: v.source
-      };
-    });
-    
     // Merge but don't duplicate (by id or name+city), skipping any deleted items
     setLocalVenues(prev => {
       const existingIds = new Set(prev.map(m => m.id).filter(Boolean));
@@ -635,7 +737,7 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       }
       return [...prev, ...newGlobals];
     });
-  }, [venues]);
+  }, [venues, normalizeDbVenueRow, deletedVenueIds, deletedVenueKeys]);
 
   const syncVenuesBatchToSupabase = async (venuesList: any[]) => {
     if (!venuesList || venuesList.length === 0) return;
@@ -944,22 +1046,34 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       return;
     }
     const supabase = getSupabase();
+    const parsedRadius = parseInt(String(beaconForm.radius).replace(/[^0-9]/g, ''), 10) || 50;
+    const contactLocal = (beaconForm.contactLocal || userProfile?.email || '').trim();
+    const bandIdentifier = ensureUUID(activeBandId || userProfile?.band_id || userProfile?.id || activeBandName || 'band-routing');
     try {
       const payload = {
-        id: `beacon_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        band_name: activeBandName,
-        target_region: beaconForm.targetRegion,
+        id: ensureUUID(`beacon_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`),
+        band_id: bandIdentifier,
+        band_name: activeBandName || userProfile?.band_name || 'Touring Artist',
+        target_region: beaconForm.targetRegion.trim(),
+        availability_start: beaconForm.startDate,
+        availability_end: beaconForm.endDate,
         start_date: beaconForm.startDate,
         end_date: beaconForm.endDate,
-        booking_email: userProfile?.email || '',
+        radius_miles: parsedRadius,
+        contact_local: contactLocal,
+        booking_email: contactLocal || userProfile?.email || '',
         genre_tags: userProfile?.genre_tags || [],
-        created_at: new Date().toISOString()
+        is_active: true,
+        created_at: new Date().toISOString(),
       };
-      
+
       if (supabase) {
-        await supabase.from('routing_beacons_v1').insert([payload]);
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('routing_beacons_v1').insert([clean]),
+          payload
+        );
       }
-      
+
       setBeacons(prev => {
         const next = [payload as any, ...prev];
         try {
@@ -970,7 +1084,7 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
         } catch (err) {}
         return next;
       });
-      triggerNotification(`Beacon broadcasted for ${beaconForm.targetRegion} [${beaconForm.radius} Radius]`);
+      triggerNotification(`Beacon broadcasted for ${beaconForm.targetRegion} [${parsedRadius} MI Radius]`);
       setBeaconForm(p => ({ ...p, targetRegion: '', startDate: '', endDate: '' }));
     } catch (e) {
       triggerNotification("Broadcast submitted to queue (local fallback).");
@@ -1011,7 +1125,8 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     return true;
   };
 
-  const isPlaceInCategory = (v: any, cat: 'venue' | 'studio' | 'rehearsal' | 'saved', isSavedOnly: boolean) => {
+  const isPlaceInCategory = (v: any, cat: 'venue' | 'studio' | 'rehearsal' | 'promoter' | 'saved', isSavedOnly: boolean) => {
+    if (cat === 'promoter') return false;
     if (cat === 'saved' || isSavedOnly) {
       return savedVenueIds.includes(v.id);
     }
@@ -1028,10 +1143,90 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   const venuesCount = useMemo(() => activePlaces.filter(v => isPlaceVenue(v)).length, [activePlaces]);
   const studiosCount = useMemo(() => activePlaces.filter(v => isPlaceStudio(v)).length, [activePlaces]);
   const rehearsalCount = useMemo(() => activePlaces.filter(v => isPlaceRehearsal(v)).length, [activePlaces]);
+  const promotersCount = useMemo(() => promotersList.length, [promotersList]);
   const savedCount = useMemo(() => activePlaces.filter(v => savedVenueIds.includes(v.id)).length, [activePlaces, savedVenueIds]);
+  const standbyCount = useMemo(() => activePlaces.filter(v => Boolean(v.is_standby_open)).length, [activePlaces]);
   const detectedDefunctCount = useMemo(() => {
     return activePlaces.filter(v => detectDefunctReason(v) !== null).length;
   }, [activePlaces]);
+
+  // Debounced server-side query when searchTerm changes so full Postgres directory is searchable
+  useEffect(() => {
+    const cleanQ = searchTerm.trim();
+    if (cleanQ.length < 2 || categoryFilter === 'promoter') return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      let customOverrides: Record<string, any> = {};
+      try {
+        const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+        if (overridesStr) customOverrides = JSON.parse(overridesStr);
+      } catch {}
+
+      try {
+        const { venues: matchedRows } = await queryPaginatedVenues({
+          search: cleanQ,
+          page: 0,
+          pageSize: 30,
+          standbyOnly: standbyFilterOnly,
+        });
+        if (!active || matchedRows.length === 0) return;
+
+        const mapped = matchedRows
+          .filter((v) => !v.deleted_at && !isIrrelevantPlace(v))
+          .map((v, idx) => normalizeDbVenueRow(v, idx, customOverrides));
+
+        setLocalVenues((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id).filter(Boolean));
+          const existingKeys = new Set(
+            prev.map((p) => `${(p.name || '').toLowerCase().trim()}_${(p.city || '').toLowerCase().trim()}`)
+          );
+          const additions = mapped.filter((m) => {
+            const key = `${(m.name || '').toLowerCase().trim()}_${(m.city || '').toLowerCase().trim()}`;
+            if (deletedVenueKeys.has(key) || (m.id && deletedVenueIds.has(m.id))) return false;
+            if (existingKeys.has(key) || (m.id && existingIds.has(m.id))) return false;
+            existingKeys.add(key);
+            if (m.id) existingIds.add(m.id);
+            return true;
+          });
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      } catch (_) {}
+    }, 320);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchTerm, categoryFilter, standbyFilterOnly, normalizeDbVenueRow, deletedVenueKeys, deletedVenueIds]);
+
+  // Debounced Photon OpenStreetMap live venue discovery
+  useEffect(() => {
+    const cleanQ = searchTerm.trim();
+    if (activeTab !== 'directory' || categoryFilter === 'promoter' || categoryFilter === 'saved' || cleanQ.length < 2) {
+      setOsmDiscoveryResults([]);
+      setLoadingOsm(false);
+      return;
+    }
+    let active = true;
+    setLoadingOsm(true);
+    const timer = setTimeout(async () => {
+      try {
+        const results = await searchPhotonVenues(cleanQ);
+        if (active) {
+          setOsmDiscoveryResults(results);
+        }
+      } catch (_) {
+        if (active) setOsmDiscoveryResults([]);
+      } finally {
+        if (active) setLoadingOsm(false);
+      }
+    }, 450);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchTerm, activeTab, categoryFilter]);
 
   // Derive unique seeded cities and places counts separated and filtered by the currently active category
   const seededHubsWithCounts = useMemo(() => {
@@ -1062,33 +1257,125 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   }, [activePlaces, seededHubs, categoryFilter, showBookmarksOnly, savedVenueIds]);
 
   const activeCategoryPlacesCount = useMemo(() => {
+    if (categoryFilter === 'promoter') return promotersCount;
     if (categoryFilter === 'saved' || showBookmarksOnly) return savedCount;
     if (categoryFilter === 'studio') return studiosCount;
     if (categoryFilter === 'rehearsal') return rehearsalCount;
     return venuesCount;
-  }, [categoryFilter, showBookmarksOnly, savedCount, studiosCount, rehearsalCount, venuesCount]);
+  }, [categoryFilter, showBookmarksOnly, promotersCount, savedCount, studiosCount, rehearsalCount, venuesCount]);
 
-  const filteredVenues = activePlaces.filter(v => {
-    // 1. City / Seeded Hub Smart Filter
+  // Radius anchor center resolution (City Filter -> Search Query City -> User Profile City)
+  const radiusAnchor = useMemo(() => {
+    if (!radiusMiles) return null;
     if (selectedCityFilter) {
-      if (v.city.toLowerCase() !== selectedCityFilter.toLowerCase()) {
+      const geo = resolveLocationCoordinates({ city: selectedCityFilter, fallbackKey: selectedCityFilter });
+      if (geo) return { ...geo, label: selectedCityFilter };
+    }
+    if (searchTerm.trim().length >= 2) {
+      const geo = resolveLocationCoordinates({ city: searchTerm.trim(), fallbackKey: searchTerm.trim() });
+      if (geo) return { ...geo, label: geo.label || searchTerm.trim() };
+    }
+    if (userProfile?.city) {
+      const geo = resolveLocationCoordinates({
+        city: userProfile.city,
+        state: userProfile.state_province,
+        fallbackKey: `${userProfile.city}, ${userProfile.state_province || ''}`,
+      });
+      if (geo) return { ...geo, label: `${userProfile.city}${userProfile.state_province ? `, ${userProfile.state_province}` : ''}` };
+    }
+    return null;
+  }, [radiusMiles, selectedCityFilter, searchTerm, userProfile?.city, userProfile?.state_province]);
+
+  const filteredVenues = useMemo(() => {
+    const base = activePlaces.filter(v => {
+      if (selectedCityFilter && v.city.toLowerCase() !== selectedCityFilter.toLowerCase()) {
         return false;
       }
-    }
+      if (!isPlaceInCategory(v, categoryFilter, showBookmarksOnly)) {
+        return false;
+      }
+      if (standbyFilterOnly && !v.is_standby_open) {
+        return false;
+      }
+      if (!searchTerm.trim()) return true;
+      const q = searchTerm.toLowerCase();
+      return (
+        v.city.toLowerCase().includes(q) ||
+        v.name.toLowerCase().includes(q) ||
+        (v.state && v.state.toLowerCase().includes(q)) ||
+        (v.country && v.country.toLowerCase().includes(q)) ||
+        (v.address && v.address.toLowerCase().includes(q))
+      );
+    });
 
-    // 2. Tab category filter
-    if (!isPlaceInCategory(v, categoryFilter, showBookmarksOnly)) {
-      return false;
+    if (radiusMiles && radiusAnchor) {
+      return filterVenuesByRadius(base, radiusAnchor, radiusMiles);
     }
+    return base;
+  }, [activePlaces, selectedCityFilter, categoryFilter, showBookmarksOnly, standbyFilterOnly, searchTerm, radiusMiles, radiusAnchor, savedVenueIds]);
 
-    // 3. Search term filter
-    return (
-      v.city.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      v.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      (v.state && v.state.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (v.country && v.country.toLowerCase().includes(searchTerm.toLowerCase()))
+  const filteredPromoters = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return promotersList.filter((p) => {
+      if (selectedCityFilter && !(p.location || '').toLowerCase().includes(selectedCityFilter.toLowerCase())) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = [
+        p.name,
+        p.entity_name,
+        p.location,
+        p.email,
+        p.bio,
+        Array.isArray(p.genres) ? p.genres.join(' ') : '',
+        Array.isArray(p.active_venues) ? p.active_venues.join(' ') : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [promotersList, selectedCityFilter, searchTerm]);
+
+  const uniqueOsmDiscoveries = useMemo(() => {
+    if (!osmDiscoveryResults.length) return [];
+    const existingKeys = new Set(
+      activePlaces.map((v) => `${(v.name || '').toLowerCase().trim()}_${(v.city || '').toLowerCase().trim()}`)
     );
-  });
+    const deduped = osmDiscoveryResults.filter((osm) => {
+      const key = `${(osm.name || '').toLowerCase().trim()}_${(osm.city || '').toLowerCase().trim()}`;
+      return !existingKeys.has(key);
+    });
+    if (radiusMiles && radiusAnchor) {
+      return filterVenuesByRadius(deduped, radiusAnchor, radiusMiles);
+    }
+    return deduped;
+  }, [osmDiscoveryResults, activePlaces, radiusMiles, radiusAnchor]);
+
+  // Batch-resolve visible page buyer emails/names/promoter_ids once per page (zero N+1 queries)
+  const buyerBatchSignature = useMemo(
+    () => filteredVenues.slice(0, 60).map((v) => `${v.id}:${v.email || ''}:${v.buyers || ''}:${v.promoter_id || ''}`).join('|'),
+    [filteredVenues]
+  );
+
+  useEffect(() => {
+    if (categoryFilter === 'promoter' || filteredVenues.length === 0) return;
+    const supabase = getSupabase();
+    if (!supabase) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const resolved = await batchResolveVenueBuyers(supabase, filteredVenues.slice(0, 60));
+        if (active) {
+          setResolvedBuyersMap(resolved);
+        }
+      } catch (_) {}
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [buyerBatchSignature, categoryFilter]);
 
   const handleOpenEditVenue = (venue: any) => {
     setEditVenueForm({
@@ -1103,12 +1390,14 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       website: venue.website || '',
       lat: venue.lat !== undefined && venue.lat !== null ? String(venue.lat) : '',
       lng: venue.lng !== undefined && venue.lng !== null ? String(venue.lng) : '',
-      buyers: venue.buyers || '',
-      email: venue.email || '',
+      buyers: venue.talent_buyer || venue.buyers || '',
+      email: venue.booking_email || venue.email || '',
       phone: venue.phone || '',
-      genreFit: venue.genreFit || venue.genre_fit || 85,
-      payoutRating: venue.payoutRating || venue.payout_rating || 4.5,
-      loadInRating: venue.loadInRating || venue.load_in_rating || 4.0,
+      genreFit: Number(venue.genreFit ?? venue.genre_fit ?? 85),
+      payoutRating: Number(venue.payoutRating ?? venue.payout_rating ?? 4.5),
+      loadInRating: Number(venue.loadInRating ?? venue.load_in_rating ?? 4.0),
+      is_standby_open: Boolean(venue.is_standby_open),
+      standby_notes: venue.standby_notes || '',
       notes: '',
       intelNote: ''
     });
@@ -1117,34 +1406,59 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
 
   const handleSaveEditVenue = async () => {
     if (!editVenueForm.id || !editVenueForm.name || !editVenueForm.city) {
-      triggerNotification("⚠️ Name and City are required.");
+      triggerNotification("Name and City are required.");
       return;
     }
 
-    const capNum = parseInt(editVenueForm.capacity);
+    const capNum = parseInt(editVenueForm.capacity, 10);
     const effectiveCap = isNaN(capNum) ? 0 : capNum;
 
+    let parsedLat = editVenueForm.lat ? parseFloat(editVenueForm.lat) : null;
+    let parsedLng = editVenueForm.lng ? parseFloat(editVenueForm.lng) : null;
+    if ((parsedLat === null || isNaN(parsedLat)) || (parsedLng === null || isNaN(parsedLng))) {
+      const geoQuery = [editVenueForm.address, editVenueForm.city, editVenueForm.state, editVenueForm.country].filter(Boolean).join(', ');
+      const geocoded = await geocodePlacePhoton(geoQuery);
+      if (geocoded) {
+        parsedLat = geocoded.lat;
+        parsedLng = geocoded.lng;
+      } else {
+        parsedLat = null;
+        parsedLng = null;
+      }
+    }
+
+    const actorName = userProfile?.name || userProfile?.full_name || userProfile?.console_handle || 'MEMBER';
+    const updatedTimestamp = new Date().toISOString();
+    const fullAddress = [editVenueForm.address, editVenueForm.city, editVenueForm.state].filter(Boolean).join(', ');
+
     const updatedData: any = {
-      name: editVenueForm.name,
+      name: editVenueForm.name.trim(),
       place_type: editVenueForm.place_type,
       capacity: effectiveCap,
-      address: editVenueForm.address,
-      city: editVenueForm.city,
-      state: editVenueForm.state,
-      state_province: editVenueForm.state,
-      country: editVenueForm.country,
-      website: editVenueForm.website,
-      lat: editVenueForm.lat ? parseFloat(editVenueForm.lat) : null,
-      lng: editVenueForm.lng ? parseFloat(editVenueForm.lng) : null,
-      buyers: editVenueForm.buyers,
-      email: editVenueForm.email,
-      phone: editVenueForm.phone,
-      genreFit: Number(editVenueForm.genreFit),
-      genre_fit: Number(editVenueForm.genreFit),
+      address: editVenueForm.address.trim(),
+      full_address: fullAddress,
+      city: editVenueForm.city.trim(),
+      state: editVenueForm.state.trim(),
+      state_province: editVenueForm.state.trim(),
+      country: editVenueForm.country.trim() || 'USA',
+      website: editVenueForm.website.trim(),
+      lat: parsedLat,
+      lng: parsedLng,
+      buyers: editVenueForm.buyers.trim(),
+      talent_buyer: editVenueForm.buyers.trim(),
+      email: editVenueForm.email.trim(),
+      booking_email: editVenueForm.email.trim(),
+      phone: editVenueForm.phone.trim(),
+      genreFit: Math.min(100, Math.max(0, Number(editVenueForm.genreFit) || 0)),
+      genre_fit: Math.min(100, Math.max(0, Number(editVenueForm.genreFit) || 0)),
       payoutRating: Number(editVenueForm.payoutRating),
       payout_rating: Number(editVenueForm.payoutRating),
       loadInRating: Number(editVenueForm.loadInRating),
-      load_in_rating: Number(editVenueForm.loadInRating)
+      load_in_rating: Number(editVenueForm.loadInRating),
+      is_standby_open: Boolean(editVenueForm.is_standby_open),
+      standby_notes: editVenueForm.standby_notes.trim(),
+      updated_by: actorName,
+      updated_at: updatedTimestamp,
     };
 
     // Update local state
@@ -1158,7 +1472,8 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
         return {
           ...v,
           ...updatedData,
-          intelEntries: existingEntries
+          intelEntries: existingEntries,
+          intel_entries: existingEntries,
         };
       }
       return v;
@@ -1176,15 +1491,16 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
     } catch {}
 
-    // Persist to Supabase if connected
+    // Persist to Supabase with schema resilience
     const supabase = getSupabase();
     if (supabase) {
       try {
-        await supabase.from('venues').update({
+        const dbPayload = {
           name: updatedData.name,
           place_type: updatedData.place_type,
           capacity: updatedData.capacity,
           address: updatedData.address,
+          full_address: updatedData.full_address,
           city: updatedData.city,
           state_province: updatedData.state_province,
           country: updatedData.country,
@@ -1192,18 +1508,29 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
           lat: updatedData.lat,
           lng: updatedData.lng,
           buyers: updatedData.buyers,
+          talent_buyer: updatedData.talent_buyer,
           email: updatedData.email,
+          booking_email: updatedData.booking_email,
+          phone: updatedData.phone,
           genre_fit: updatedData.genre_fit,
           payout_rating: updatedData.payout_rating,
-          load_in_rating: updatedData.load_in_rating
-        }).eq('id', editVenueForm.id);
+          load_in_rating: updatedData.load_in_rating,
+          is_standby_open: updatedData.is_standby_open,
+          standby_notes: updatedData.standby_notes,
+          updated_by: updatedData.updated_by,
+          updated_at: updatedData.updated_at,
+        };
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('venues').update(clean).eq('id', editVenueForm.id),
+          dbPayload
+        );
       } catch (err) {
         console.warn("Could not sync edit to Supabase:", err);
       }
     }
 
     setIsEditVenueOpen(false);
-    triggerNotification(`✅ Updated details for ${editVenueForm.name}`);
+    triggerNotification(`Updated details for ${editVenueForm.name}`);
   };
 
   const handleOpenDeleteVenue = (id: string, name: string, venueObj?: any) => {
@@ -1218,6 +1545,24 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     setIsDeleteConfirmOpen(true);
   };
 
+  const softDeleteVenuesInSupabase = useCallback(async (ids: string[]) => {
+    const supabase = getSupabase();
+    if (!supabase || ids.length === 0) return;
+    const deletedAt = new Date().toISOString();
+    const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+    try {
+      const { error } = await supabase
+        .from('venues')
+        .update({ deleted_at: deletedAt, updated_by: actor, updated_at: deletedAt })
+        .in('id', ids);
+      if (error && isMissingColumnError(error)) {
+        await supabase.from('venues').delete().in('id', ids);
+      }
+    } catch (err) {
+      console.warn('Could not soft-delete venues in Supabase:', err);
+    }
+  }, [userProfile]);
+
   const handleConfirmDelete = async () => {
     if (!venueToDelete) return;
     const { id, name } = venueToDelete;
@@ -1225,14 +1570,16 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     const city = (venueObj.city || '').trim().toLowerCase();
     const nameLower = (venueObj.name || name || '').trim().toLowerCase();
     const key = `${nameLower}_${city}`;
+    const deletedAt = new Date().toISOString();
+    const archivedVenue = { ...venueObj, deleted_at: deletedAt };
 
-    // Remove from localVenues
+    // Remove from active localVenues
     setLocalVenues(prev => prev.filter(v => v.id !== id && `${(v.name || '').toLowerCase().trim()}_${(v.city || '').toLowerCase().trim()}` !== key));
     if (setVenues) {
       setVenues(prev => prev.filter(v => v.id !== id && `${(v.name || '').toLowerCase().trim()}_${(v.city || '').toLowerCase().trim()}` !== key));
     }
 
-    // Update deleted registry
+    // Update offline deleted registry
     setDeletedVenueIds(prev => {
       const next = new Set(prev);
       if (id) next.add(id);
@@ -1254,7 +1601,7 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     // Save to deleted archive for restore
     setDeletedVenuesArchive(prev => {
       const existingIds = new Set(prev.map(p => p.id).filter(Boolean));
-      const next = existingIds.has(id) ? prev : [venueObj, ...prev];
+      const next = existingIds.has(id) ? prev : [archivedVenue, ...prev];
       try {
         localStorage.setItem('nexus_deleted_venues_archive', JSON.stringify(next));
       } catch {}
@@ -1272,25 +1619,21 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       console.warn("Could not sync delete to server cache:", e);
     }
 
-    // Delete from Supabase if connected
-    const supabase = getSupabase();
-    if (supabase && id) {
-      try {
-        await supabase.from('venues').delete().eq('id', id);
-      } catch (err) {
-        console.warn("Could not delete venue from Supabase:", err);
-      }
+    // Soft delete in Supabase (`deleted_at = now()`)
+    if (id) {
+      await softDeleteVenuesInSupabase([id]);
     }
 
     setIsDeleteConfirmOpen(false);
     setVenueToDelete(null);
-    triggerNotification(`🗑️ Removed "${name}" from Black Book.`);
+    triggerNotification(`Moved "${name}" to Trash.`);
   };
 
-  const handleRestoreVenue = (venue: any) => {
+  const handleRestoreVenue = async (venue: any) => {
     if (!venue) return;
     const vId = venue.id;
     const vKey = `${(venue.name || '').toLowerCase().trim()}_${(venue.city || '').toLowerCase().trim()}`;
+    const restoredVenue = { ...venue, deleted_at: null };
 
     // Remove from deleted trackers
     setDeletedVenueIds(prev => {
@@ -1320,13 +1663,45 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       return next;
     });
 
-    // Add back to localVenues
-    setLocalVenues(prev => [venue, ...prev]);
-    if (setVenues) {
-      setVenues(prev => [venue, ...prev]);
+    // Persist restore in Supabase (`deleted_at = null`)
+    const supabase = getSupabase();
+    if (supabase && vId) {
+      try {
+        const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+        const { error } = await supabase
+          .from('venues')
+          .update({ deleted_at: null, updated_by: actor, updated_at: new Date().toISOString() })
+          .eq('id', vId);
+        if (error && !isMissingColumnError(error)) {
+          await executeWithSchemaResilience(
+            async (clean) => await supabase.from('venues').upsert(clean, { onConflict: 'id' }),
+            {
+              id: vId,
+              name: venue.name,
+              city: venue.city,
+              state_province: venue.state || venue.state_province || null,
+              country: venue.country || 'USA',
+              address: venue.address || null,
+              place_type: venue.place_type || 'venue',
+              capacity: venue.capacity ?? 0,
+              email: venue.email || null,
+              buyers: venue.buyers || null,
+              deleted_at: null,
+            }
+          );
+        }
+      } catch (err) {
+        console.warn('Could not restore venue in Supabase:', err);
+      }
     }
 
-    triggerNotification(`♻️ Restored "${venue.name}" to directory.`);
+    // Add back to localVenues
+    setLocalVenues(prev => [restoredVenue, ...prev]);
+    if (setVenues) {
+      setVenues(prev => [restoredVenue, ...prev]);
+    }
+
+    triggerNotification(`Restored "${venue.name}" to directory.`);
   };
 
   // Long-press and Hub Deletion Handlers
@@ -1453,31 +1828,33 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
         }
       }
 
-      // Delete from Supabase if connected
-      const supabase = getSupabase();
-      if (supabase && placeIdsToDelete.length > 0) {
-        try {
-          await supabase.from('venues').delete().in('id', placeIdsToDelete);
-        } catch (err) {
-          console.warn("Could not delete city venues from Supabase:", err);
-        }
+      // Soft delete in Supabase (`deleted_at = now()`)
+      if (placeIdsToDelete.length > 0) {
+        await softDeleteVenuesInSupabase(placeIdsToDelete);
       }
 
-      triggerNotification(`🗑️ Hub "${targetCity}" deleted. ${cityPlaces.length} places moved to Trash.`);
+      triggerNotification(`Hub "${targetCity}" removed. ${cityPlaces.length} places moved to Trash.`);
     } else {
-      triggerNotification(`🗑️ Hub "${targetCity}" removed from seeded hubs list.`);
+      triggerNotification(`Hub "${targetCity}" removed from seeded hubs list.`);
     }
 
     setIsDeleteHubModalOpen(false);
     setHubToDelete(null);
   };
 
-  const handleClearTrashArchive = () => {
+  const handleClearTrashArchive = async () => {
+    const supabase = getSupabase();
+    const idsToPurge = deletedVenuesArchive.map((v) => v.id).filter(Boolean);
+    if (supabase && idsToPurge.length > 0) {
+      try {
+        await supabase.from('venues').delete().in('id', idsToPurge);
+      } catch (_) {}
+    }
     setDeletedVenuesArchive([]);
     try {
       localStorage.removeItem('nexus_deleted_venues_archive');
     } catch {}
-    triggerNotification("🗑️ Trash archive cleared permanently.");
+    triggerNotification("Trash archive cleared permanently.");
   };
 
   const handleOpenAuditModal = () => {
@@ -1616,33 +1993,410 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       console.warn("Could not sync batch delete to server cache:", e);
     }
 
-    // 5. Delete from Supabase
-    const supabase = getSupabase();
-    if (supabase) {
-      try {
-        await supabase.from('venues').delete().in('id', idsToPurge);
-      } catch (err) {
-        console.warn("Could not batch delete from Supabase:", err);
-      }
-    }
+    // 5. Soft delete in Supabase (`deleted_at = now()`)
+    await softDeleteVenuesInSupabase(idsToPurge);
 
     setIsPurging(false);
     setIsAuditModalOpen(false);
-    triggerNotification(`🗑️ Purged ${idsToPurge.length} defunct places from the Black Book!`);
+    triggerNotification(`Moved ${idsToPurge.length} defunct places to Trash.`);
   };
 
   const handleGeneratePitch = (venue: any) => {
     setSelectedVenue(venue);
     setPitchText(getPitchTemplate(venue));
+    setPitchOfferForm({
+      targetDate: new Date(Date.now() + 21 * 86400_000).toISOString().split('T')[0],
+      guaranteeAmount: '500',
+      showType: 'standard',
+    });
     setIsModalOpen(true);
+  };
+
+  const handleSaveDraftOfferFromPitch = async () => {
+    if (!selectedVenue) return;
+    const offerDate = pitchOfferForm.targetDate || new Date().toISOString().split('T')[0];
+    const guaranteeNum = Number(pitchOfferForm.guaranteeAmount) || 0;
+    const resolvedBuyer = lookupResolvedBuyerForVenue(resolvedBuyersMap, selectedVenue);
+    const draftOffer: Offer = {
+      id: ensureUUID(`offer-bb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+      promoter_id: resolvedBuyer?.promoter_id || selectedVenue.promoter_id || 'promoter-direct',
+      promoter_name:
+        resolvedBuyer?.full_name ||
+        selectedVenue.talent_buyer ||
+        selectedVenue.buyers ||
+        'Talent Buyer',
+      promoter_email:
+        resolvedBuyer?.email ||
+        selectedVenue.booking_email ||
+        selectedVenue.email ||
+        '',
+      promoter_phone: selectedVenue.phone || '',
+      band_id: ensureUUID(activeBandId || userProfile?.band_id || activeBandName || 'band-primary'),
+      band_name: activeBandName || userProfile?.band_name || 'Artist',
+      venue_id: selectedVenue.id,
+      venue_name: selectedVenue.name,
+      venue_address: selectedVenue.address || selectedVenue.fullAddress || '',
+      city: selectedVenue.city || '',
+      state_province: selectedVenue.state || selectedVenue.state_province || '',
+      country: selectedVenue.country || 'USA',
+      date: offerDate,
+      show_date: offerDate,
+      guarantee_amount: guaranteeNum,
+      status: 'draft',
+      show_type: pitchOfferForm.showType,
+      notes: pitchText.slice(0, 1000),
+      last_action_by: 'band',
+      created_at: new Date().toISOString(),
+    };
+
+    try {
+      await navigator.clipboard?.writeText(pitchText);
+    } catch (_) {}
+
+    if (onCreateOffer) {
+      onCreateOffer(draftOffer);
+    } else {
+      const supabase = getSupabase();
+      if (supabase) {
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('booking_offers').upsert(clean, { onConflict: 'id' }),
+          {
+            ...draftOffer,
+            band_id: ensureUUID(draftOffer.band_id),
+            venue_id: ensureUUID(selectedVenue.id),
+          }
+        );
+      }
+      triggerNotification(`Saved draft offer for ${selectedVenue.name} & copied pitch.`);
+    }
+    setIsModalOpen(false);
+  };
+
+  const handleOpenRentRoom = (venue: any) => {
+    setRentRoomVenue(venue);
+    setRentRoomForm({
+      date: new Date(Date.now() + 30 * 86400_000).toISOString().split('T')[0],
+      holdType: 'First Hold',
+      rentalBudget: '',
+      message: `Hi ${venue.talent_buyer || venue.buyers || 'Venue Management'},\n\nInquiring on room availability & rental/hold terms for ${venue.name} (${venue.capacity ? `${venue.capacity} cap` : 'full room'}) in ${venue.city}. Let us know open calendar holds and house production rates.`,
+    });
+  };
+
+  const handleSubmitRentRoomInquiry = async () => {
+    if (!rentRoomVenue || !rentRoomForm.message.trim()) return;
+    setIsSubmittingRentRoom(true);
+    try {
+      const buyer = lookupResolvedBuyerForVenue(resolvedBuyersMap, rentRoomVenue);
+      const targetKey = buyer?.id || rentRoomVenue.promoter_id || rentRoomVenue.booking_email || rentRoomVenue.email || rentRoomVenue.name;
+      const summaryLine = `[ROOM HOLD INQUIRY — ${rentRoomForm.holdType} | ${rentRoomForm.date || 'Flexible'}${rentRoomForm.rentalBudget ? ` | Budget: $${rentRoomForm.rentalBudget}` : ''}]\n${rentRoomForm.message.trim()}`;
+
+      await sendDbMessage(targetKey, summaryLine);
+
+      try {
+        await navigator.clipboard?.writeText(summaryLine);
+      } catch (_) {}
+
+      const promoterKey = buyer?.full_name || rentRoomVenue.talent_buyer || rentRoomVenue.buyers || rentRoomVenue.name;
+      setChatMessages((prev) => {
+        const next = {
+          ...prev,
+          [promoterKey]: [
+            ...(prev[promoterKey] || []),
+            {
+              sender: 'user' as const,
+              text: summaryLine,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            },
+          ],
+        };
+        try {
+          localStorage.setItem('nexus_promoter_chats_v1', JSON.stringify(next));
+        } catch (_) {}
+        return next;
+      });
+
+      triggerNotification(`Room hold inquiry dispatched for ${rentRoomVenue.name}.`);
+      setRentRoomVenue(null);
+    } finally {
+      setIsSubmittingRentRoom(false);
+    }
+  };
+
+  const handleOpenCrewRoster = async (venue: any) => {
+    setCrewRosterVenue(venue);
+    setLoadingCrewRoster(true);
+    setCrewRosterForm({
+      crew_name: userProfile?.name || userProfile?.full_name || '',
+      role: 'FOH Engineer',
+      email: userProfile?.email || '',
+      phone: userProfile?.phone || '',
+      day_rate: '',
+      availability_notes: '',
+    });
+
+    let localRoster: VenueCrewMember[] = [];
+    try {
+      const saved = localStorage.getItem('nexus_venue_crew_roster_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          localRoster = parsed.filter((m) => m.venue_id === venue.id);
+        }
+      }
+    } catch (_) {}
+
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        const { data, error } = await supabase
+          .from('venue_crew_roster')
+          .select('id, venue_id, venue_name, user_id, crew_name, role, email, phone, day_rate, availability_notes, status, created_at')
+          .eq('venue_id', venue.id)
+          .order('created_at', { ascending: false })
+          .limit(30);
+        if (!error && Array.isArray(data)) {
+          const seen = new Set(data.map((r: any) => r.id));
+          const merged = [...data, ...localRoster.filter((l) => !seen.has(l.id))];
+          setCrewRosterMembers(merged);
+          setLoadingCrewRoster(false);
+          return;
+        }
+      } catch (_) {}
+    }
+
+    setCrewRosterMembers(localRoster);
+    setLoadingCrewRoster(false);
+  };
+
+  const handleSubmitCrewMember = async () => {
+    if (!crewRosterVenue || !crewRosterForm.crew_name.trim()) {
+      triggerNotification('Enter a crew member name.');
+      return;
+    }
+    setIsSavingCrewMember(true);
+    try {
+      const newMember: VenueCrewMember = {
+        id: ensureUUID(`crew-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+        venue_id: crewRosterVenue.id,
+        venue_name: crewRosterVenue.name,
+        user_id: userProfile?.id || null,
+        crew_name: crewRosterForm.crew_name.trim(),
+        role: crewRosterForm.role,
+        email: crewRosterForm.email.trim(),
+        phone: crewRosterForm.phone.trim(),
+        day_rate: crewRosterForm.day_rate ? Number(crewRosterForm.day_rate) : null,
+        availability_notes: crewRosterForm.availability_notes.trim(),
+        status: 'available',
+        created_at: new Date().toISOString(),
+      };
+
+      setCrewRosterMembers((prev) => [newMember, ...prev]);
+
+      try {
+        const saved = localStorage.getItem('nexus_venue_crew_roster_v1');
+        const all = saved ? JSON.parse(saved) : [];
+        localStorage.setItem('nexus_venue_crew_roster_v1', JSON.stringify([newMember, ...(Array.isArray(all) ? all : [])]));
+      } catch (_) {}
+
+      const supabase = getSupabase();
+      if (supabase) {
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('venue_crew_roster').insert([clean]),
+          newMember
+        );
+      }
+
+      setCrewRosterForm((p) => ({ ...p, day_rate: '', availability_notes: '' }));
+      triggerNotification(`Logged ${newMember.role} availability for ${crewRosterVenue.name}.`);
+    } finally {
+      setIsSavingCrewMember(false);
+    }
+  };
+
+  const handleToggleStandby = async (venue: any, nextOpen: boolean) => {
+    const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+    const updatedAt = new Date().toISOString();
+
+    setLocalVenues((prev) =>
+      prev.map((v) =>
+        v.id === venue.id ? { ...v, is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt } : v
+      )
+    );
+    if (setVenues) {
+      setVenues((prev) =>
+        prev.map((v: any) =>
+          v.id === venue.id ? { ...v, is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt } : v
+        )
+      );
+    }
+    try {
+      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+      const overrides = overridesStr ? JSON.parse(overridesStr) : {};
+      overrides[venue.id] = { ...(overrides[venue.id] || {}), is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt };
+      localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+    } catch {}
+
+    const supabase = getSupabase();
+    if (supabase) {
+      await executeWithSchemaResilience(
+        async (clean) => await supabase.from('venues').update(clean).eq('id', venue.id),
+        { is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt }
+      );
+    }
+
+    triggerNotification(
+      nextOpen
+        ? `${venue.name} marked OPEN / STAND BY for routing holds.`
+        : `${venue.name} standby status cleared.`
+    );
+  };
+
+  const handleToggleBlacklist = async (venue: any, nextBlacklisted: boolean, reason = '') => {
+    const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+    const updatedAt = new Date().toISOString();
+    const cleanReason = nextBlacklisted ? (reason.trim() || 'Flagged in Black Book') : '';
+
+    setLocalVenues((prev) =>
+      prev.map((v) =>
+        v.id === venue.id
+          ? {
+              ...v,
+              is_blacklisted: nextBlacklisted,
+              blacklist_reason: cleanReason || null,
+              updated_by: actor,
+              updated_at: updatedAt,
+            }
+          : v
+      )
+    );
+    if (setVenues) {
+      setVenues((prev) =>
+        prev.map((v: any) =>
+          v.id === venue.id
+            ? {
+                ...v,
+                is_blacklisted: nextBlacklisted,
+                blacklist_reason: cleanReason || null,
+                updated_by: actor,
+                updated_at: updatedAt,
+              }
+            : v
+        )
+      );
+    }
+    try {
+      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+      const overrides = overridesStr ? JSON.parse(overridesStr) : {};
+      overrides[venue.id] = {
+        ...(overrides[venue.id] || {}),
+        is_blacklisted: nextBlacklisted,
+        blacklist_reason: cleanReason || null,
+        updated_by: actor,
+        updated_at: updatedAt,
+      };
+      localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+    } catch {}
+
+    const supabase = getSupabase();
+    if (supabase) {
+      await executeWithSchemaResilience(
+        async (clean) => await supabase.from('venues').update(clean).eq('id', venue.id),
+        {
+          is_blacklisted: nextBlacklisted,
+          blacklist_reason: nextBlacklisted ? cleanReason : null,
+          updated_by: actor,
+          updated_at: updatedAt,
+        }
+      );
+    }
+
+    triggerNotification(
+      nextBlacklisted
+        ? `${venue.name} flagged on venue blacklist.`
+        : `${venue.name} restored from blacklist.`
+    );
+  };
+
+  const handleSaveOsmPlace = async (osm: VenueResult) => {
+    setSavingOsmId(osm.id);
+    try {
+      const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+      const nowIso = new Date().toISOString();
+      const placeType = osm.place_type || (categoryFilter === 'studio' ? 'studio' : categoryFilter === 'rehearsal' ? 'rehearsal' : 'venue');
+      const venueId = `v_osm_${Date.now()}`;
+      const newPlace: any = {
+        id: venueId,
+        name: osm.name,
+        city: osm.city || osm.state || 'Unknown',
+        state: osm.state || '',
+        state_province: osm.state || '',
+        country: osm.country || 'USA',
+        address: osm.address || osm.streetAddress || osm.fullAddress || '',
+        full_address: osm.fullAddress || osm.address || '',
+        place_type: placeType,
+        lat: osm.lat ?? null,
+        lng: osm.lng ?? null,
+        capacity: placeType === 'venue' ? 250 : 0,
+        genre_fit: 85,
+        genreFit: 85,
+        payout_rating: 0,
+        payoutRating: 0,
+        load_in_rating: 0,
+        loadInRating: 0,
+        buyers: placeType === 'studio' ? 'Studio Manager' : 'Booking Dept.',
+        intel_entries: [`Discovered via OpenStreetMap${osm.lat && osm.lng ? ` (${osm.lat.toFixed(4)}, ${osm.lng.toFixed(4)})` : ''}.`],
+        intelEntries: [`Discovered via OpenStreetMap${osm.lat && osm.lng ? ` (${osm.lat.toFixed(4)}, ${osm.lng.toFixed(4)})` : ''}.`],
+        source: 'OpenStreetMap',
+        created_by: actor,
+        updated_by: actor,
+        updated_at: nowIso,
+      };
+
+      setLocalVenues((prev) => [newPlace, ...prev]);
+      if (setVenues) {
+        setVenues((prev) => [newPlace, ...prev]);
+      }
+
+      const supabase = getSupabase();
+      if (supabase) {
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('venues').upsert(clean, { onConflict: 'id' }),
+          {
+            id: venueId,
+            name: newPlace.name,
+            city: newPlace.city,
+            state_province: newPlace.state_province,
+            country: newPlace.country,
+            address: newPlace.address,
+            full_address: newPlace.full_address,
+            place_type: newPlace.place_type,
+            lat: newPlace.lat,
+            lng: newPlace.lng,
+            capacity: newPlace.capacity,
+            genre_fit: newPlace.genre_fit,
+            payout_rating: newPlace.payout_rating,
+            load_in_rating: newPlace.load_in_rating,
+            buyers: newPlace.buyers,
+            intel_entries: newPlace.intel_entries,
+            source: 'OpenStreetMap',
+            created_by: actor,
+            updated_by: actor,
+            updated_at: nowIso,
+          }
+        );
+      }
+      triggerNotification(`Saved "${osm.name}" to Black Book.`);
+    } finally {
+      setSavingOsmId(null);
+    }
   };
 
   const getPitchTemplate = (venue: any) => {
     return `Subject: Booking Inquiry: ${activeBandName} / ${venue.city}, ${venue.state || ''} Routing
 
-Hi ${venue.buyers || 'Booking Team'},
+Hi ${venue.talent_buyer || venue.buyers || 'Booking Team'},
 
-Hope this email finds you well. I'm reaching out regarding potential dates for ${activeBandName} routing through ${venue.city}. We know ${venue.name} is the premier spot for our genre, and we're looking to lock in a date for our upcoming run.
+Hope this email finds you well. I'm reaching out regarding potential dates for ${activeBandName} routing through ${venue.city}. We know ${venue.name} is a strong fit for our genre, and we're looking to lock in a date for our upcoming run.
 
 We typically draw solid numbers in the region and believe we'd be a great fit for your calendar. We can provide recent draw history and references upon request.
 
@@ -1666,7 +2420,12 @@ Representing ${activeBandName}`;
       return;
     }
     const venueId = `v_${Date.now()}`;
+    const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+    const nowIso = new Date().toISOString();
     const fullAddress = [newVenueForm.address?.trim(), newVenueForm.city?.trim(), newVenueForm.state?.trim()].filter(Boolean).join(', ');
+    const geocodeTarget = [newVenueForm.name.trim(), newVenueForm.address.trim(), newVenueForm.city.trim(), newVenueForm.state.trim(), newVenueForm.country.trim()].filter(Boolean).join(', ');
+    const coords = await geocodePlacePhoton(geocodeTarget);
+
     const venue = {
       id: venueId,
       name: newVenueForm.name.trim(),
@@ -1675,12 +2434,17 @@ Representing ${activeBandName}`;
       state_province: newVenueForm.state.trim() || 'N/A',
       country: newVenueForm.country.trim() || 'USA',
       address: newVenueForm.address.trim() || fullAddress,
+      full_address: fullAddress,
       street_address: newVenueForm.address.trim() || '',
       website: newVenueForm.website.trim() || '',
       place_type: newVenueForm.place_type || 'venue',
-      capacity: parseInt(newVenueForm.capacity) || 0,
+      lat: coords?.lat ?? null,
+      lng: coords?.lng ?? null,
+      capacity: parseInt(newVenueForm.capacity, 10) || 0,
       email: newVenueForm.email.trim() || '',
+      booking_email: newVenueForm.email.trim() || '',
       buyers: newVenueForm.buyers.trim() || (newVenueForm.place_type === 'studio' ? 'Studio Coordinator' : 'Booking Dept.'),
+      talent_buyer: newVenueForm.buyers.trim() || (newVenueForm.place_type === 'studio' ? 'Studio Coordinator' : 'Booking Dept.'),
       genre_fit: 85,
       genreFit: 85,
       payout_rating: 0,
@@ -1689,9 +2453,12 @@ Representing ${activeBandName}`;
       loadInRating: 0,
       intel_entries: ['Community submitted place. Be the first to contribute intel notes!'],
       intelEntries: ['Community submitted place. Be the first to contribute intel notes!'],
-      source: 'UserSubmission'
+      source: 'UserSubmission',
+      created_by: actor,
+      updated_by: actor,
+      updated_at: nowIso,
     };
-    
+
     setLocalVenues(prev => [venue, ...prev]);
 
     if (setVenues) {
@@ -1708,22 +2475,35 @@ Representing ${activeBandName}`;
     const supabase = getSupabase();
     if (supabase) {
       try {
-        await supabase.from('venues').insert([{
-          id: venueId,
-          name: venue.name,
-          address: venue.address,
-          website: venue.website,
-          city: venue.city,
-          state_province: venue.state_province,
-          country: venue.country,
-          capacity: venue.capacity,
-          email: venue.email,
-          genre_fit: venue.genre_fit,
-          payout_rating: venue.payout_rating,
-          load_in_rating: venue.load_in_rating,
-          buyers: venue.buyers,
-          intel_entries: venue.intel_entries
-        }]);
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('venues').insert([clean]),
+          {
+            id: venueId,
+            name: venue.name,
+            address: venue.address,
+            full_address: venue.full_address,
+            website: venue.website,
+            city: venue.city,
+            state_province: venue.state_province,
+            country: venue.country,
+            place_type: venue.place_type,
+            lat: venue.lat,
+            lng: venue.lng,
+            capacity: venue.capacity,
+            email: venue.email,
+            booking_email: venue.booking_email,
+            genre_fit: venue.genre_fit,
+            payout_rating: venue.payout_rating,
+            load_in_rating: venue.load_in_rating,
+            buyers: venue.buyers,
+            talent_buyer: venue.talent_buyer,
+            intel_entries: venue.intel_entries,
+            source: venue.source,
+            created_by: actor,
+            updated_by: actor,
+            updated_at: nowIso,
+          }
+        );
       } catch (err) {
         console.warn("Could not insert venue to Supabase:", err);
       }
@@ -1753,18 +2533,46 @@ Representing ${activeBandName}`;
     }
 
     let updatedVenueRecord: any = null;
+    const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+    const updatedAt = new Date().toISOString();
 
-    setVenues(prev => prev.map((v: any) => {
+    if (setVenues) {
+      setVenues(prev => prev.map((v: any) => {
+        if (v.id === intelVenueId) {
+          const newPayout = (v.payoutRating || v.payout_rating || 0) === 0 ? newIntelForm.payout : ((v.payoutRating || v.payout_rating) + newIntelForm.payout) / 2;
+          const newLoadIn = (v.loadInRating || v.load_in_rating || 0) === 0 ? newIntelForm.loadIn : ((v.loadInRating || v.load_in_rating) + newIntelForm.loadIn) / 2;
+
+          const existingArr = v.intelEntries || v.intel_entries || [];
+          const currentEntries = existingArr.length > 0 && existingArr[0] !== 'No intel yet. Be the first to contribute!'
+            ? existingArr
+            : [];
+
+          const updatedEntries = [newIntelForm.notes, ...currentEntries];
+
+          updatedVenueRecord = {
+            ...v,
+            payoutRating: newPayout,
+            loadInRating: newLoadIn,
+            payout_rating: newPayout,
+            load_in_rating: newLoadIn,
+            intelEntries: updatedEntries,
+            intel_entries: updatedEntries,
+            updated_by: actor,
+            updated_at: updatedAt,
+          };
+          return updatedVenueRecord;
+        }
+        return v;
+      }));
+    }
+
+    setLocalVenues(prev => prev.map((v: any) => {
       if (v.id === intelVenueId) {
-        const newPayout = v.payoutRating === 0 ? newIntelForm.payout : (v.payoutRating + newIntelForm.payout) / 2;
-        const newLoadIn = v.loadInRating === 0 ? newIntelForm.loadIn : (v.loadInRating + newIntelForm.loadIn) / 2;
-        
-        const currentEntries = v.intelEntries && v.intelEntries[0] !== 'No intel yet. Be the first to contribute!'
-          ? v.intelEntries
-          : [];
-
+        if (updatedVenueRecord) return updatedVenueRecord;
+        const newPayout = (v.payoutRating || 0) === 0 ? newIntelForm.payout : (v.payoutRating + newIntelForm.payout) / 2;
+        const newLoadIn = (v.loadInRating || 0) === 0 ? newIntelForm.loadIn : (v.loadInRating + newIntelForm.loadIn) / 2;
+        const currentEntries = v.intelEntries && v.intelEntries[0] !== 'No intel yet. Be the first to contribute!' ? v.intelEntries : [];
         const updatedEntries = [newIntelForm.notes, ...currentEntries];
-
         updatedVenueRecord = {
           ...v,
           payoutRating: newPayout,
@@ -1772,15 +2580,10 @@ Representing ${activeBandName}`;
           payout_rating: newPayout,
           load_in_rating: newLoadIn,
           intelEntries: updatedEntries,
-          intel_entries: updatedEntries
+          intel_entries: updatedEntries,
+          updated_by: actor,
+          updated_at: updatedAt,
         };
-        return updatedVenueRecord;
-      }
-      return v;
-    }));
-
-    setLocalVenues(prev => prev.map((v: any) => {
-      if (v.id === intelVenueId && updatedVenueRecord) {
         return updatedVenueRecord;
       }
       return v;
@@ -1798,16 +2601,21 @@ Representing ${activeBandName}`;
     const supabase = getSupabase();
     if (supabase && updatedVenueRecord) {
       try {
-        await supabase.from('venues').update({
-          payout_rating: updatedVenueRecord.payout_rating,
-          load_in_rating: updatedVenueRecord.load_in_rating,
-          intel_entries: updatedVenueRecord.intel_entries
-        }).eq('id', intelVenueId);
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('venues').update(clean).eq('id', intelVenueId),
+          {
+            payout_rating: updatedVenueRecord.payout_rating,
+            load_in_rating: updatedVenueRecord.load_in_rating,
+            intel_entries: updatedVenueRecord.intel_entries,
+            updated_by: actor,
+            updated_at: updatedAt,
+          }
+        );
       } catch (err) {
         console.warn("Could not sync intel to Supabase:", err);
       }
     }
-    
+
     setActiveIntelIndex(prev => ({ ...prev, [intelVenueId]: 0 }));
     setIntelVenueId(null);
     setNewIntelForm({ payout: 5, loadIn: 5, notes: '' });
@@ -1924,12 +2732,13 @@ Representing ${activeBandName}`;
               </button>
             </div>
 
-            {/* Category Filter Tabs Grid (Live Stages, Studios, Rehearsal, Bookmarks) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full pt-1">
+            {/* Category Filter Tabs Grid (Live Stages, Studios, Rehearsal, Promoters, Bookmarks) */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 w-full pt-1">
               {[
-                { id: 'venue', label: 'Live Stages', count: venuesCount, icon: Music, color: 'text-teal-400', activeBg: 'bg-teal-950/40', activeBorder: 'border-teal-500/70' },
-                { id: 'studio', label: 'Studios', count: studiosCount, icon: Mic2, color: 'text-purple-400', activeBg: 'bg-purple-950/40', activeBorder: 'border-purple-500/70' },
+                { id: 'venue', label: 'Live Stages', count: venuesCount, icon: Music, color: 'text-[#00ffcc]', activeBg: 'bg-[#00ffcc]/15', activeBorder: 'border-[#00ffcc]/60' },
+                { id: 'studio', label: 'Studios', count: studiosCount, icon: Mic2, color: 'text-[#A855F7]', activeBg: 'bg-[#A855F7]/20', activeBorder: 'border-[#A855F7]/70' },
                 { id: 'rehearsal', label: 'Rehearsal', count: rehearsalCount, icon: Building2, color: 'text-sky-400', activeBg: 'bg-sky-950/40', activeBorder: 'border-sky-500/70' },
+                { id: 'promoter', label: 'Promoters', count: promotersCount, icon: Briefcase, color: 'text-[#A855F7]', activeBg: 'bg-[#A855F7]/20', activeBorder: 'border-[#A855F7]/70' },
                 { id: 'saved', label: 'Bookmarks', count: savedCount, icon: Star, color: 'text-amber-400', activeBg: 'bg-amber-950/40', activeBorder: 'border-amber-500/70' }
               ].map(tab => {
                 const isActive = (categoryFilter === tab.id && !showBookmarksOnly) || (tab.id === 'saved' && showBookmarksOnly);
@@ -1949,16 +2758,16 @@ Representing ${activeBandName}`;
                     }}
                     className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all flex items-center justify-between gap-1.5 cursor-pointer border select-none ${
                       isActive
-                        ? `${tab.activeBg} ${tab.activeBorder} text-white shadow-md ring-1 ring-white/10`
-                        : 'bg-zinc-950/80 border-zinc-900 text-zinc-400 hover:text-zinc-200 hover:border-zinc-800 hover:bg-zinc-900/60'
+                        ? `${tab.activeBg} ${tab.activeBorder} text-zinc-100 shadow-md`
+                        : 'bg-[#121216] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 hover:bg-[#18181b]'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? tab.color : 'text-zinc-500'}`} />
                       <span className="truncate text-[11px]">{tab.label}</span>
                     </div>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 font-mono ${
-                      isActive ? 'bg-zinc-700 text-white font-black' : 'bg-zinc-900 text-zinc-500'
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 font-mono tabular-nums ${
+                      isActive ? 'bg-[#09090b] text-zinc-100 font-black border border-zinc-700' : 'bg-[#09090b] text-zinc-500'
                     }`}>
                       {tab.count}
                     </span>
@@ -1967,55 +2776,128 @@ Representing ${activeBandName}`;
               })}
             </div>
 
-            {/* Search Bar & Expand/Collapse Toggle */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                <input
-                  type="text"
-                  placeholder="Search city, state, venue/studio, country..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full bg-[#13161a] border border-zinc-800 text-sm rounded-lg pl-9 pr-8 py-2.5 focus:outline-none focus:border-[#a855f7]/50 focus:ring-1 focus:ring-[#a855f7]/30 transition-all font-sans placeholder:text-zinc-500 text-zinc-200"
-                />
-                {searchTerm && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchTerm('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1 cursor-pointer"
-                    title="Clear Search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+            {/* Search Bar, Standby Filter, Radius Filter & Expand/Collapse Toggle */}
+            <div className="flex flex-col gap-2 w-full">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+                  <input
+                    type="text"
+                    placeholder={
+                      categoryFilter === 'promoter'
+                        ? 'Search promoter name, entity, city, genres, venues...'
+                        : 'Search city, state, venue/studio, or discover via OpenStreetMap...'
+                    }
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full bg-[#121216] border border-zinc-800 text-sm rounded-lg pl-9 pr-8 py-2.5 focus:outline-none focus:border-[#A855F7]/60 focus:ring-1 focus:ring-[#A855F7]/30 transition-all font-sans placeholder:text-zinc-500 text-zinc-200"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1 cursor-pointer"
+                      title="Clear Search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+                  {categoryFilter !== 'promoter' && (
+                    <button
+                      type="button"
+                      onClick={() => setStandbyFilterOnly((prev) => !prev)}
+                      className={`px-3 py-2 rounded-lg text-[11px] font-mono font-bold uppercase transition-colors flex items-center gap-1.5 border cursor-pointer select-none whitespace-nowrap ${
+                        standbyFilterOnly
+                          ? 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
+                          : 'bg-[#121216] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-[#00ffcc]/40'
+                      }`}
+                      title="Filter places open for standby routing holds"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>OPEN / STAND BY</span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#09090b] text-[10px] tabular-nums">
+                        {standbyCount}
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="text-[11px] font-mono text-zinc-400 px-2.5 py-2 bg-[#121216] rounded-lg border border-zinc-800 tabular-nums whitespace-nowrap">
+                    <span className="text-zinc-100 font-bold">
+                      {categoryFilter === 'promoter' ? filteredPromoters.length : filteredVenues.length}
+                    </span>{' '}
+                    {categoryFilter === 'promoter'
+                      ? filteredPromoters.length === 1 ? 'promoter' : 'promoters'
+                      : filteredVenues.length === 1 ? 'place' : 'places'}
+                  </div>
+
+                  {categoryFilter !== 'promoter' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !areAllExpanded;
+                        setAreAllExpanded(next);
+                        setGlobalExpandState(next);
+                      }}
+                      className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all flex items-center gap-1.5 border cursor-pointer select-none whitespace-nowrap ${
+                        areAllExpanded
+                          ? 'bg-[#A855F7]/20 border-[#A855F7]/60 text-purple-200'
+                          : 'bg-[#121216] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      }`}
+                      title={areAllExpanded ? 'Collapse All Cards' : 'Expand All Cards'}
+                    >
+                      <ChevronsUpDown className="w-3.5 h-3.5" />
+                      <span>{areAllExpanded ? 'Collapse All' : 'Expand All'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                <div className="text-[11px] font-mono text-zinc-500 px-2.5 py-2 bg-zinc-950/80 rounded-lg border border-zinc-900">
-                  <span className="text-zinc-300 font-bold">{filteredVenues.length}</span> {filteredVenues.length === 1 ? 'place' : 'places'}
+              {/* Radius Filter Controls (All / 25 mi / 50 mi / 100 mi / 250 mi) */}
+              {categoryFilter !== 'promoter' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#121216] border border-zinc-800/80 rounded-lg px-3 py-2">
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 uppercase tracking-wider">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#A855F7]" />
+                    <span>Radius:</span>
+                    {radiusMiles && (
+                      <span className="text-[#00ffcc] font-bold normal-case">
+                        {radiusAnchor ? `within ${radiusMiles} mi of ${radiusAnchor.label || 'anchor'}` : 'Type a city or select a hub to anchor radius'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: 'All', value: null },
+                      { label: '25 mi', value: 25 },
+                      { label: '50 mi', value: 50 },
+                      { label: '100 mi', value: 100 },
+                      { label: '250 mi', value: 250 },
+                    ].map((opt) => {
+                      const active = radiusMiles === opt.value;
+                      return (
+                        <button
+                          key={`radius-opt-${opt.label}`}
+                          type="button"
+                          onClick={() => setRadiusMiles(opt.value)}
+                          className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors border cursor-pointer tabular-nums whitespace-nowrap ${
+                            active
+                              ? 'bg-[#A855F7]/25 border-[#A855F7] text-purple-200'
+                              : 'bg-[#09090b] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !areAllExpanded;
-                    setAreAllExpanded(next);
-                    setGlobalExpandState(next);
-                  }}
-                  className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all flex items-center gap-1.5 border cursor-pointer select-none ${
-                    areAllExpanded
-                      ? 'bg-[#a855f7]/20 border-[#a855f7]/50 text-[#d8b4fe]'
-                      : 'bg-[#13161a] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
-                  }`}
-                  title={areAllExpanded ? "Collapse All Cards" : "Expand All Cards"}
-                >
-                  <ChevronsUpDown className="w-3.5 h-3.5" />
-                  <span>{areAllExpanded ? 'Collapse All' : 'Expand All'}</span>
-                </button>
-              </div>
+              )}
             </div>
 
             {/* Smart Seeded Hubs City / Region Filter Buttons */}
-            {seededHubsWithCounts.length > 0 && (
+            {seededHubsWithCounts.length > 0 && categoryFilter !== 'promoter' && (
               <div className="flex flex-col gap-1.5 pt-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-mono font-bold uppercase text-teal-400 tracking-wider flex items-center gap-1.5">
@@ -2112,12 +2994,149 @@ Representing ${activeBandName}`;
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-5 space-y-4">
         {activeTab === 'directory' ? (
+          categoryFilter === 'promoter' ? (
+            <div className="space-y-3 max-w-[680px] mx-auto">
+              {loadingPromoters ? (
+                <div className="py-16 text-center font-mono text-xs text-zinc-400">
+                  Loading promoter roster...
+                </div>
+              ) : filteredPromoters.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-zinc-800 rounded-xl bg-[#121216] p-6 space-y-2">
+                  <Briefcase className="w-8 h-8 text-zinc-600" />
+                  <p className="text-zinc-200 font-mono text-sm uppercase font-bold">No Promoters Found</p>
+                  <p className="text-zinc-500 font-mono text-xs max-w-md">
+                    {searchTerm ? `No registered promoters matching "${searchTerm}".` : 'No promoters have registered on the directory yet.'}
+                  </p>
+                </div>
+              ) : (
+                filteredPromoters.map((promoter, idx) => {
+                  const pName = promoter.entity_name || promoter.name || 'Promoter';
+                  const initials = pName
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((s: string) => s[0])
+                    .join('')
+                    .toUpperCase();
+                  const activeVenuesList = Array.isArray(promoter.active_venues) ? promoter.active_venues : [];
+                  const genresList = Array.isArray(promoter.genres) ? promoter.genres : [];
+                  return (
+                    <div
+                      key={`bb-promoter-${promoter.id || idx}`}
+                      className="bg-[#121216] border border-zinc-800 hover:border-[#A855F7]/60 rounded-xl p-4 text-left space-y-3 transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-11 h-11 rounded-lg bg-[#18181b] border border-[#A855F7]/40 flex items-center justify-center font-display font-black text-sm text-[#A855F7] shrink-0 overflow-hidden">
+                            {promoter.promoter_logo ? (
+                              <img src={promoter.promoter_logo} alt={pName} className="w-full h-full object-cover" />
+                            ) : (
+                              initials || 'PR'
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="text-base font-display font-bold text-zinc-100 truncate">
+                                {pName}
+                              </h3>
+                              {promoter.name && promoter.entity_name && promoter.name !== promoter.entity_name && (
+                                <span className="text-[11px] font-mono text-zinc-400">
+                                  ({promoter.name})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-zinc-400 mt-0.5">
+                              {promoter.location && (
+                                <span className="flex items-center gap-1">
+                                  <MapPin className="w-3 h-3 text-zinc-500" />
+                                  {promoter.location}
+                                </span>
+                              )}
+                              {promoter.email && (
+                                <span className="flex items-center gap-1 select-all text-zinc-300">
+                                  <Mail className="w-3 h-3 text-zinc-500" />
+                                  {promoter.email}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {promoter.bio && (
+                        <p className="text-xs font-sans text-zinc-300 leading-relaxed line-clamp-2">
+                          {promoter.bio}
+                        </p>
+                      )}
+
+                      {(activeVenuesList.length > 0 || genresList.length > 0) && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/80 pt-2">
+                          {activeVenuesList.length > 0 && (
+                            <span>
+                              <span className="text-zinc-500 uppercase">Rooms:</span>{' '}
+                              <span className="text-zinc-200">{activeVenuesList.slice(0, 3).join(', ')}</span>
+                            </span>
+                          )}
+                          {genresList.length > 0 && (
+                            <span>
+                              <span className="text-zinc-500 uppercase">Genres:</span>{' '}
+                              <span className="text-[#00ffcc]">{genresList.slice(0, 3).join(' • ')}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPromoter({
+                              id: promoter.user_id || promoter.id,
+                              name: promoter.name || pName,
+                              email: promoter.email || '',
+                              venue: activeVenuesList[0] || promoter.location || pName,
+                              avatar: initials || 'PR',
+                            })
+                          }
+                          className="px-3 py-2 rounded-lg bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-[#00ffcc]" />
+                          <span>Direct Message</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleGeneratePitch({
+                              id: promoter.id,
+                              name: activeVenuesList[0] || `${pName} Booking`,
+                              city: promoter.location?.split(',')[0]?.trim() || 'Tour Route',
+                              state: promoter.location?.split(',')[1]?.trim() || '',
+                              country: 'USA',
+                              buyers: promoter.name || pName,
+                              talent_buyer: promoter.name || pName,
+                              email: promoter.email || '',
+                              booking_email: promoter.email || '',
+                              promoter_id: promoter.id,
+                            })
+                          }
+                          className="px-3 py-2 rounded-lg bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <Send className="w-3.5 h-3.5 text-[#A855F7]" />
+                          <span>Pitch / Send Offer</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
           <>
             {/* Manual Venue Addition Suggestion Banner */}
-            <div className="bg-gradient-to-r from-zinc-950 via-purple-950/25 to-zinc-950 border border-purple-500/30 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
+            <div className="bg-[#121216] border border-[#A855F7]/30 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 max-w-[680px] mx-auto">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-purple-950/80 border border-purple-500/50 flex items-center justify-center shrink-0 shadow-[0_0_10px_rgba(168,85,247,0.3)]">
-                  <Sparkles className="w-4 h-4 text-purple-300" />
+                <div className="w-8 h-8 rounded-lg bg-[#18181b] border border-[#A855F7]/50 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4 text-[#A855F7]" />
                 </div>
                 <div className="text-left">
                   <p className="text-xs font-mono font-bold text-zinc-200">
@@ -2131,27 +3150,31 @@ Representing ${activeBandName}`;
               <button
                 type="button"
                 onClick={() => setIsAddVenueOpen(true)}
-                className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-teal-600 hover:from-purple-500 hover:to-teal-500 text-white rounded-lg text-xs font-mono font-bold uppercase transition-all shadow-[0_0_12px_rgba(168,85,247,0.3)] shrink-0 cursor-pointer flex items-center gap-1.5"
+                className="px-3.5 py-1.5 bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ Add Venue Manually</span>
+                <span>Add Place</span>
               </button>
             </div>
 
-            {filteredVenues.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-zinc-800 rounded-2xl bg-zinc-950/40 p-6 space-y-3">
-                <MapPin className="w-10 h-10 text-zinc-700 mb-1" />
-                <p className="text-zinc-300 font-mono text-sm uppercase tracking-wider font-bold">No places found</p>
+            {isLoadingVenues && filteredVenues.length === 0 ? (
+              <div className="py-16 text-center font-mono text-xs text-zinc-400">
+                Loading Black Book directory...
+              </div>
+            ) : filteredVenues.length === 0 ? (
+              <div className="max-w-[680px] mx-auto flex flex-col items-center justify-center py-14 text-center border border-dashed border-zinc-800 rounded-xl bg-[#121216] p-6 space-y-3">
+                <MapPin className="w-9 h-9 text-zinc-700 mb-1" />
+                <p className="text-zinc-200 font-mono text-sm uppercase tracking-wider font-bold">No saved Black Book matches</p>
                 <p className="text-zinc-500 font-mono text-xs max-w-md">
                   {searchTerm 
-                    ? `No places matching "${searchTerm}". If you're looking for a DIY room, underground spot, or studio in a seeded location, enter any known details manually.`
-                    : "No places found in this category. You can seed additional tour hubs or manually enter known venue details."}
+                    ? `No local places matching "${searchTerm}". Check live OpenStreetMap results below or add the room manually.`
+                    : "No places found in this filter. Seed tour hubs, clear filters, or add a place manually."}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setIsAddVenueOpen(true)}
-                    className="px-4 py-2 bg-gradient-to-r from-purple-600 to-teal-600 hover:from-purple-500 hover:to-teal-500 text-white rounded-lg text-xs font-mono font-bold uppercase shadow-[0_0_15px_rgba(168,85,247,0.3)] transition-all cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Enter Venue Details Manually</span>
@@ -2159,16 +3182,16 @@ Representing ${activeBandName}`;
                   <button
                     type="button"
                     onClick={() => setIsSeederModalOpen(true)}
-                    className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-teal-400" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#00ffcc]" />
                     <span>Seed More Hubs</span>
                   </button>
                 </div>
               </div>
             ) : (
-              filteredVenues.map((venue, idx) => {
-                return (
+              <>
+                {filteredVenues.map((venue, idx) => (
                   <VenueReputationCard
                     key={`bb-venue-${venue.id || 'v'}-${idx}`}
                     venue={venue}
@@ -2186,31 +3209,106 @@ Representing ${activeBandName}`;
                     onTouchEndHandler={onTouchEndHandler}
                     triggerNotification={triggerNotification}
                     onBuyerClick={setSelectedPromoter}
+                    resolvedBuyer={lookupResolvedBuyerForVenue(resolvedBuyersMap, venue)}
                     onEditVenue={handleOpenEditVenue}
                     onDeleteVenue={handleOpenDeleteVenue}
+                    onPlayShow={handleGeneratePitch}
+                    onRentRoom={handleOpenRentRoom}
+                    onCrewRoster={handleOpenCrewRoster}
+                    onToggleStandby={handleToggleStandby}
+                    onToggleBlacklist={handleToggleBlacklist}
                     defaultExpanded={false}
                     isExpandedOverride={globalExpandState}
                   />
-                );
-              })
+                ))}
+
+                {hasMoreVenues && !searchTerm.trim() && (
+                  <div className="max-w-[680px] mx-auto pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadMoreVenues}
+                      disabled={isLoadingMoreVenues}
+                      className="px-5 py-2.5 rounded-lg bg-[#121216] hover:bg-[#18181b] border border-zinc-700 hover:border-[#A855F7]/60 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                    >
+                      {isLoadingMoreVenues ? 'Loading More Places...' : 'Load More Places'}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* OpenStreetMap / Photon Live Discovery Results (Category Monogram Cards) */}
+            {searchTerm.trim().length >= 2 && (loadingOsm || uniqueOsmDiscoveries.length > 0) && (
+              <div className="max-w-[680px] mx-auto pt-3 space-y-2.5 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                  <span className="flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-[#00ffcc]" />
+                    <span>Live OpenStreetMap Discovery</span>
+                  </span>
+                  {loadingOsm && <span className="text-[#00ffcc]">Searching OSM...</span>}
+                </div>
+
+                <div className="space-y-2">
+                  {uniqueOsmDiscoveries.map((osm) => {
+                    const monogramUri = createMonogramPlaceholderSvg(
+                      osm.name,
+                      osm.place_type === 'studio' ? 'user' : 'venue'
+                    );
+                    return (
+                      <div
+                        key={`osm-disc-${osm.id}`}
+                        className="bg-[#121216] border border-zinc-800 hover:border-[#00ffcc]/50 rounded-xl p-3 flex items-center justify-between gap-3 text-left transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={monogramUri}
+                            alt={osm.name}
+                            className="w-10 h-10 rounded-lg border border-zinc-800 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-display font-bold text-sm text-zinc-100 truncate">
+                                {osm.name}
+                              </span>
+                              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#18181b] border border-zinc-700 text-[#00ffcc]">
+                                {osm.place_type || 'venue'} • OSM
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono text-zinc-400 truncate mt-0.5 tabular-nums">
+                              {osm.fullAddress || [osm.city, osm.state, osm.country].filter(Boolean).join(', ')}
+                              {typeof osm.distanceMiles === 'number' && ` • ${osm.distanceMiles.toFixed(0)} mi`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSaveOsmPlace(osm)}
+                          disabled={savingOsmId === osm.id}
+                          className="px-3 py-2 rounded-lg bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/60 text-[#00ffcc] font-mono font-bold text-[10px] uppercase tracking-wider shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          {savingOsmId === osm.id ? 'Saving...' : 'Save to Black Book'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </>
+          )
         ) : (
           <div className="space-y-6">
-            <div className="bg-[#0b0c10] border border-[#00ffcc]/50 rounded-2xl p-5 shadow-[0_0_20px_rgba(0,255,204,0.15)] animate-[pulse_3s_ease-in-out_infinite] relative overflow-hidden group">
-              {/* Radar Sweep Effect */}
-              <div className="absolute top-0 left-0 w-full h-full pointer-events-none bg-gradient-to-b from-transparent via-[#00ffcc]/5 to-[#00ffcc]/10 opacity-0 group-hover:opacity-30 transition-opacity duration-1000" />
-
+            <div className="bg-[#121216] border border-[#00ffcc]/40 rounded-2xl p-5 relative overflow-hidden group">
               <div className="flex items-center gap-2 border-b border-zinc-800 pb-3 mb-4 text-left">
-                <Radio className="w-5 h-5 text-[#00ffcc] animate-pulse" />
+                <Radio className="w-5 h-5 text-[#00ffcc]" />
                 <h3 className="font-display font-bold text-sm text-white uppercase tracking-wider">
                   Broadcast Open Dates
                 </h3>
               </div>
               
-              <div className="mb-4 p-2 bg-black/40 border border-[#00ffcc]/20 rounded font-mono text-[9px] text-zinc-500 text-left">
-                <div className="text-[#00ffcc]/80"> {'>'} INITIALIZING BROADCAST...</div>
-                <div className="text-[#00ffcc]/80"> {'>'} READY FOR TRANSMISSION</div>
+              <div className="mb-4 p-2 bg-[#09090b] border border-[#00ffcc]/20 rounded font-mono text-[10px] text-zinc-400 text-left">
+                <div className="text-[#00ffcc]">ROUTING BEACON DISPATCH: Publish open touring windows directly to regional promoters.</div>
               </div>
               
               <div className="space-y-4 mb-5 text-left font-mono">
@@ -2281,24 +3379,23 @@ Representing ${activeBandName}`;
                 onClick={handleBroadcastBeacon}
                 className="w-full bg-black border border-[#00ffcc] text-[#00ffcc] hover:bg-[#00ffcc]/10 hover:shadow-[0_0_15px_rgba(0,255,204,0.3)] py-3 rounded-lg font-bold tracking-widest uppercase text-xs transition-all font-mono cursor-pointer shadow-[0_0_10px_rgba(0,255,204,0.1)] mb-4"
               >
-                Send Beacon 📡
+                Send Beacon
               </button>
 
               {beacons.length > 0 && (
                 <div className="border-t border-zinc-800/80 pt-3 mt-2 flex items-center gap-3 w-full overflow-hidden select-none">
-                  <div className="text-[9px] text-zinc-500 font-mono tracking-widest uppercase shrink-0 flex items-center gap-1">
+                  <div className="text-[9px] text-zinc-400 font-mono tracking-widest uppercase shrink-0 flex items-center gap-1">
                     <span>BEACONS</span>
-                    <span className="text-[#00ffcc] animate-pulse">●</span>
                   </div>
                   <div className="flex-1 flex overflow-x-auto space-x-2 py-2 scrollbar-none hide-scrollbar">
                     {beacons.map((beacon, i) => (
                       <div 
                         key={`bb-beacon-${beacon.id || beacon.target_region || ''}-${i}`} 
-                        className="bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] px-3 py-1 rounded-full flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        className="bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] px-3 py-1 rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
-                        <Radio className="w-3 h-3 text-[#00ffcc] animate-pulse shrink-0" />
+                        <Radio className="w-3 h-3 text-[#00ffcc] shrink-0" />
                         <span className="font-bold text-white uppercase">{beacon.target_region}</span>
-                        <span className="text-[9px] text-zinc-500 font-mono font-medium">({beacon.start_date} - {beacon.end_date})</span>
+                        <span className="text-[9px] text-zinc-400 font-mono font-medium tabular-nums">({beacon.start_date} - {beacon.end_date})</span>
                       </div>
                     ))}
                   </div>
@@ -2603,8 +3700,8 @@ Representing ${activeBandName}`;
 
                             {/* Counter History Log */}
                             {(offer.status === 'renegotiating' || offer.status === 'accepted' || offer.status === 'declined') && (
-                              <div className="mt-3 text-[9px] text-amber-500/70 border border-amber-500/20 bg-amber-950/20 p-2.5 rounded">
-                                // HISTORY: Original Offer: ${(offer.guarantee_amount && offer.guarantee_amount * 0.85).toFixed(0)} | Countered Target: ${offer.guarantee_amount} | {offer.status === 'renegotiating' ? 'Awaiting Response.' : 'Resolved.'}
+                              <div className="mt-3 text-[9px] text-amber-400/80 border border-amber-500/20 bg-amber-950/20 p-2.5 rounded tabular-nums">
+                                HISTORY: Original Offer: ${(offer.guarantee_amount && offer.guarantee_amount * 0.85).toFixed(0)} | Countered Target: ${offer.guarantee_amount} | {offer.status === 'renegotiating' ? 'Awaiting Response.' : 'Resolved.'}
                               </div>
                             )}
                           </div>
@@ -2619,7 +3716,7 @@ Representing ${activeBandName}`;
         )}
       </div>
 
-      {/* Pitch Modal with suggestions editor */}
+      {/* Pitch & Draft Offer Modal */}
       <AnimatePresence>
         {isModalOpen && selectedVenue && (
           <>
@@ -2634,13 +3731,20 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#13161a] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-2xl mx-auto"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#121216] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-2xl mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#0a0a0c]">
-                <h3 className="font-display font-bold text-white flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-[#a855f7]" /> Route Pitch Composer
-                </h3>
+              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#09090b]">
+                <div>
+                  <h3 className="font-display font-bold text-zinc-100 flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-[#A855F7]" /> Route Pitch Composer
+                  </h3>
+                  <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                    {selectedVenue.name} • {[selectedVenue.city, selectedVenue.state].filter(Boolean).join(', ')}{' '}
+                    {(selectedVenue.booking_email || selectedVenue.email) ? `• ${selectedVenue.booking_email || selectedVenue.email}` : ''}
+                  </p>
+                </div>
                 <button 
+                  type="button"
                   onClick={() => setIsModalOpen(false)}
                   className="text-zinc-500 hover:text-white cursor-pointer"
                 >
@@ -2648,21 +3752,54 @@ Representing ${activeBandName}`;
                 </button>
               </div>
               
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#0d0f12] flex-1 flex flex-col min-h-0">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#121216] flex-1 flex flex-col min-h-0">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Proposed Show Date</label>
+                    <input
+                      type="date"
+                      value={pitchOfferForm.targetDate}
+                      onChange={(e) => setPitchOfferForm((p) => ({ ...p, targetDate: e.target.value }))}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Target Guarantee ($)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={pitchOfferForm.guaranteeAmount}
+                      onChange={(e) => setPitchOfferForm((p) => ({ ...p, guaranteeAmount: e.target.value }))}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 tabular-nums focus:outline-none focus:border-[#A855F7]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Show Format</label>
+                    <select
+                      value={pitchOfferForm.showType}
+                      onChange={(e) => setPitchOfferForm((p) => ({ ...p, showType: e.target.value as 'standard' | 'festival' }))}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]"
+                    >
+                      <option value="standard">Standard Club / Venue</option>
+                      <option value="festival">Festival / Showcase</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div className="flex-1 flex flex-col min-h-0">
-                  <label className="block text-[10px] uppercase font-mono text-zinc-550 mb-1.5 tracking-wider text-left">Custom pitch payload</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1.5 tracking-wider text-left">Custom Pitch Body</label>
                   <textarea
                     value={pitchText}
                     onChange={(e) => setPitchText(e.target.value)}
-                    className="w-full flex-grow bg-black border border-zinc-800 rounded-lg p-3 text-xs sm:text-sm font-mono text-zinc-300 focus:outline-none focus:border-[#a855f7]/50 focus:ring-1 focus:ring-[#a855f7]/20 resize-y min-h-[160px] leading-relaxed"
+                    className="w-full flex-grow bg-[#09090b] border border-zinc-800 rounded-lg p-3 text-xs sm:text-sm font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]/60 resize-y min-h-[150px] leading-relaxed"
                     placeholder="Structure custom touring query details..."
                   />
                 </div>
                 
                 {/* Custom suggestions container */}
-                <div className="bg-zinc-950 p-3.5 rounded-lg border border-zinc-900 border-l-2 border-l-purple-500 text-left">
-                  <p className="text-[10px] uppercase font-mono text-purple-400 font-bold mb-2 tracking-widest flex items-center gap-1">
-                    <span>● Intel Suggestions Checklist:</span>
+                <div className="bg-[#18181b] p-3.5 rounded-lg border border-zinc-800 text-left">
+                  <p className="text-[10px] uppercase font-mono text-[#A855F7] font-bold mb-2 tracking-widest">
+                    Intel Suggestions Checklist:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {[
@@ -2670,13 +3807,13 @@ Representing ${activeBandName}`;
                       { label: "+ Ask Ticket Splits", text: "\n\n- Room Economics: Inquire about average 80/20 splits or standard local guarantees." },
                       { label: "+ Introduce Opener Bands", text: "\n\n- Show Lineup: We are communicating with local support act [Enter Opener] to complete the night." },
                       { label: "+ Link Audio Session", text: "\n\n- Live Performance Reference: Check our live recording reel here: [ENTER_LINK]" },
-                      { label: "+ technical brief", text: "\n\n- Production Specs: We travel with our own front-of-house tech engineer and carry minimal input racks." }
+                      { label: "+ Technical Brief", text: "\n\n- Production Specs: We travel with our own front-of-house tech engineer and carry minimal input racks." }
                     ].map((sug, i) => (
                       <button
                         key={`bb-pitch-sug-${i}-${sug.label}`}
                         type="button"
                         onClick={() => setPitchText(prev => prev + sug.text)}
-                        className="px-2.5 py-1.5 bg-purple-950/25 hover:bg-[#a855f7] hover:text-black border border-purple-800/40 hover:border-[#a855f7] text-[9.5px] uppercase font-bold text-purple-300 rounded transition-all cursor-pointer font-mono"
+                        className="px-2.5 py-1.5 bg-[#09090b] hover:bg-[#A855F7]/20 border border-[#A855F7]/40 text-[10px] uppercase font-bold text-purple-300 rounded transition-colors cursor-pointer font-mono"
                       >
                         {sug.label}
                       </button>
@@ -2685,19 +3822,27 @@ Representing ${activeBandName}`;
                 </div>
               </div>
 
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c] flex gap-3">
+              <div className="p-4 border-t border-zinc-800 bg-[#09090b] flex flex-col sm:flex-row gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-zinc-800 py-3 rounded-lg font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
+                  className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-400 border border-zinc-800 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleCopyPitch}
-                  className="flex-1 bg-white text-black hover:bg-zinc-200 py-3 rounded-lg font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer shadow-lg"
+                  className="flex-1 bg-[#18181b] hover:bg-zinc-800 text-zinc-100 border border-zinc-700 py-2.5 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
                 >
-                  Copy pitch & close
+                  Copy Pitch Only
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveDraftOfferFromPitch}
+                  className="flex-1 bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 text-[#00ffcc] border border-[#00ffcc]/60 py-2.5 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
+                >
+                  Save Draft Offer & Copy
                 </button>
               </div>
             </motion.div>
@@ -2917,8 +4062,8 @@ Representing ${activeBandName}`;
                 <button onClick={() => setSuggestionModalVenue(null)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
               </div>
               <div className="p-5 overflow-y-auto space-y-4 bg-[#0d0f12] text-left">
-                <div className="text-[10px] text-zinc-400 font-mono bg-zinc-900 border border-zinc-800 p-3 rounded-lg leading-relaxed">
-                  <span className="text-[#00ffcc] font-bold uppercase tracking-widest">// NETWORK PROTOCOL:</span> Submitted contact updates are routed through a verification queue to prevent dead links. Live sync occurs upon network confirmation.
+                <div className="text-[10px] text-zinc-400 font-mono bg-[#18181b] border border-zinc-800 p-3 rounded-lg leading-relaxed">
+                  <span className="text-[#00ffcc] font-bold uppercase tracking-widest">NETWORK PROTOCOL:</span> Submitted contact updates are routed through a verification queue to prevent dead links. Live sync occurs upon network confirmation.
                 </div>
                 <div>
                   <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">New Talent Buyer Name</label>
@@ -2959,7 +4104,7 @@ Representing ${activeBandName}`;
                 <div className="flex items-center space-x-3.5">
                   <div className="w-11 h-11 rounded-full bg-purple-900/60 text-purple-200 border-2 border-purple-500/30 flex items-center justify-center font-bold font-display tracking-wider text-sm select-none shadow-[0_0_15px_rgba(168,85,247,0.25)] relative">
                     {selectedPromoter.avatar}
-                    <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-zinc-950 animate-pulse" />
+                    <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-zinc-950" />
                   </div>
                   <div>
                     <h4 className="text-sm font-black text-white tracking-wide uppercase select-all flex items-center space-x-1.5">
@@ -2983,12 +4128,11 @@ Representing ${activeBandName}`;
               <div className="p-4 bg-zinc-900/20 border-b border-zinc-900/60 text-left">
                 <div className="bg-[#a855f7]/5 border border-[#a855f7]/20 rounded-xl p-3 shadow-inner">
                   <span className="text-[9px] font-mono font-black text-purple-400 uppercase tracking-widest block mb-1">
-                    ⚡ CURRENT ACTIVE UNBOOKED ROUTING GAPS:
+                    CURRENT ACTIVE UNBOOKED ROUTING GAPS:
                   </span>
                   <div className="space-y-1.5 mt-2">
                     {routingGaps.map((gap, gIdx) => (
-                      <div key={`bb-genre-${gIdx}`} className="inline-flex bg-purple-950/40 text-purple-300 border border-purple-500/20 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold leading-normal w-full items-center space-x-1.5 shadow-[0_0_10px_rgba(168,85,247,0.05)] select-all">
-                        <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
+                      <div key={`bb-genre-${gIdx}`} className="inline-flex bg-purple-950/40 text-purple-300 border border-purple-500/20 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold leading-normal w-full items-center space-x-1.5 select-all">
                         <span className="truncate">{gap}</span>
                       </div>
                     ))}
@@ -2999,7 +4143,7 @@ Representing ${activeBandName}`;
               {/* Secure Chat Area */}
               <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-zinc-950/40 flex flex-col text-left">
                 <div className="text-[10px] text-zinc-500 font-mono text-center select-none uppercase tracking-widest border-b border-zinc-900/60 pb-2.5">
-                  🔐 END-TO-END NATIVE MESSAGE ROUTER
+                  DIRECT NATIVE MESSAGE ROUTER
                 </div>
 
                 <div className="flex-1 space-y-4">
@@ -3018,7 +4162,7 @@ Representing ${activeBandName}`;
                         <div
                           className={`p-3 rounded-xl text-xs leading-relaxed font-sans shadow-md ${
                             msg.sender === 'user'
-                              ? 'bg-purple-650 text-white rounded-tr-none font-medium'
+                              ? 'bg-[#A855F7]/25 border border-[#A855F7]/50 text-zinc-100 rounded-tr-none font-medium'
                               : 'bg-zinc-900 text-zinc-200 rounded-tl-none border border-zinc-800'
                           }`}
                         >
@@ -3108,7 +4252,7 @@ Representing ${activeBandName}`;
                 {/* Info Protocol Note */}
                 <div className="text-xs text-zinc-300 font-mono bg-teal-950/20 border border-teal-500/30 p-3.5 rounded-xl leading-relaxed">
                   <span className="text-teal-400 font-bold uppercase tracking-wider block mb-1">
-                    ⚡ // APP-WIDE VENUE SEEDING PROTOCOL:
+                    APP-WIDE VENUE SEEDING PROTOCOL:
                   </span>
                   Harvests verified music venues and recording/rehearsal spaces for selected hubs and persists them directly into the Supabase <code className="text-teal-300">venues</code> table for all users app-wide. Automatically filters out irrelevant noise such as <strong>churches</strong>, <strong>arenas</strong>, and <strong>convention centers</strong>.
                 </div>
@@ -3341,12 +4485,12 @@ Representing ${activeBandName}`;
                   </div>
                 )}
 
-                {/* Live Seeding Terminal Logs */}
+                {/* Live Seeding Progress Logs */}
                 {seedingLogs.length > 0 && (
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-[10px] uppercase font-mono text-teal-400/80 font-bold tracking-wider">
-                        Live Execution Logs & Telemetry
+                        Live Seeding Progress Logs
                       </label>
                       {isSeedingActive && (
                         <span className="text-[10px] font-mono text-teal-400 animate-pulse flex items-center gap-1">
@@ -3554,7 +4698,7 @@ Representing ${activeBandName}`;
                       type="number"
                       value={editVenueForm.capacity}
                       onChange={e => setEditVenueForm(p => ({ ...p, capacity: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono"
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
                       placeholder="350"
                     />
                   </div>
@@ -3570,15 +4714,98 @@ Representing ${activeBandName}`;
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Talent Buyer / Manager Name <span className="text-zinc-500 lowercase">(optional)</span></label>
-                  <input
-                    type="text"
-                    value={editVenueForm.buyers}
-                    onChange={e => setEditVenueForm(p => ({ ...p, buyers: e.target.value }))}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
-                    placeholder="Talent Coordinator"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Talent Buyer / Manager Name</label>
+                    <input
+                      type="text"
+                      value={editVenueForm.buyers}
+                      onChange={e => setEditVenueForm(p => ({ ...p, buyers: e.target.value }))}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
+                      placeholder="Talent Coordinator"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Phone Number</label>
+                    <input
+                      type="tel"
+                      value={editVenueForm.phone}
+                      onChange={e => setEditVenueForm(p => ({ ...p, phone: e.target.value }))}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      placeholder="+1 (555) 010-2000"
+                    />
+                  </div>
+                </div>
+
+                {/* Genre Fit %, Coordinates, and Standby Window */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">
+                      Genre Fit (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={editVenueForm.genreFit}
+                      onChange={e => setEditVenueForm(p => ({ ...p, genreFit: Number(e.target.value) }))}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">
+                      Latitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editVenueForm.lat}
+                      onChange={e => setEditVenueForm(p => ({ ...p, lat: e.target.value }))}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      placeholder="41.8781"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">
+                      Longitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editVenueForm.lng}
+                      onChange={e => setEditVenueForm(p => ({ ...p, lng: e.target.value }))}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      placeholder="-87.6298"
+                    />
+                  </div>
+                </div>
+
+                <div className="bg-[#09090b] p-3 rounded-lg border border-zinc-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase font-mono text-[#00ffcc] font-bold">
+                      OPEN / STAND BY Availability
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditVenueForm(p => ({ ...p, is_standby_open: !p.is_standby_open }))}
+                      className={`px-3 py-1 rounded text-[10px] font-mono font-bold uppercase border cursor-pointer ${
+                        editVenueForm.is_standby_open
+                          ? 'bg-[#00ffcc]/20 border-[#00ffcc] text-[#00ffcc]'
+                          : 'bg-[#18181b] border-zinc-700 text-zinc-400'
+                      }`}
+                    >
+                      {editVenueForm.is_standby_open ? 'OPEN / STAND BY ON' : 'OFF'}
+                    </button>
+                  </div>
+                  {editVenueForm.is_standby_open && (
+                    <input
+                      type="text"
+                      value={editVenueForm.standby_notes}
+                      onChange={e => setEditVenueForm(p => ({ ...p, standby_notes: e.target.value }))}
+                      placeholder="Standby hold dates or fill-in slot notes..."
+                      className="w-full bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-[#00ffcc]/60"
+                    />
+                  )}
                 </div>
 
                 {/* Rating Sliders */}
@@ -4151,6 +5378,255 @@ Representing ${activeBandName}`;
                 >
                   Close
                 </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+
+        {/* Rent Room / Hold Inquiry Modal */}
+        {rentRoomVenue && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setRentRoomVenue(null)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.95 }}
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#121216] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-lg mx-auto"
+            >
+              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#09090b]">
+                <div>
+                  <h3 className="font-display font-bold text-zinc-100 flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-[#00ffcc]" /> Room Hold & Rental Inquiry
+                  </h3>
+                  <p className="text-[10px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                    {rentRoomVenue.name} • {rentRoomVenue.capacity ? `${rentRoomVenue.capacity} CAP` : 'Full Room'} •{' '}
+                    {rentRoomVenue.talent_buyer || rentRoomVenue.buyers || 'Venue Mgmt'}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setRentRoomVenue(null)} className="text-zinc-500 hover:text-white cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-3.5 text-left">
+                <div className="bg-[#18181b] border border-zinc-800 rounded-lg p-2.5 text-[11px] font-mono text-zinc-300 flex flex-wrap items-center justify-between gap-2">
+                  <span>Contact: {rentRoomVenue.talent_buyer || rentRoomVenue.buyers || 'Booking Dept.'}</span>
+                  <span className="text-[#00ffcc] select-all">{rentRoomVenue.booking_email || rentRoomVenue.email || 'Direct pipeline'}</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Target Date</label>
+                    <input
+                      type="date"
+                      value={rentRoomForm.date}
+                      onChange={(e) => setRentRoomForm((p) => ({ ...p, date: e.target.value }))}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#00ffcc]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Hold Type</label>
+                    <select
+                      value={rentRoomForm.holdType}
+                      onChange={(e) => setRentRoomForm((p) => ({ ...p, holdType: e.target.value }))}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#00ffcc]"
+                    >
+                      <option value="First Hold">First Hold</option>
+                      <option value="Full Room Rental">Full Room Rental</option>
+                      <option value="Door Split Co-Pro">Door Split Co-Pro</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Budget ($)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="1200"
+                      value={rentRoomForm.rentalBudget}
+                      onChange={(e) => setRentRoomForm((p) => ({ ...p, rentalBudget: e.target.value }))}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 tabular-nums focus:outline-none focus:border-[#00ffcc]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Inquiry Message</label>
+                  <textarea
+                    rows={5}
+                    value={rentRoomForm.message}
+                    onChange={(e) => setRentRoomForm((p) => ({ ...p, message: e.target.value }))}
+                    className="w-full bg-[#09090b] border border-zinc-800 rounded p-2.5 text-xs font-mono text-zinc-200 resize-none focus:outline-none focus:border-[#00ffcc]"
+                  />
+                </div>
+              </div>
+
+              <div className="p-4 border-t border-zinc-800 bg-[#09090b] flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setRentRoomVenue(null)}
+                  className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-400 border border-zinc-800 rounded-lg text-xs font-mono font-bold uppercase cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingRentRoom}
+                  onClick={handleSubmitRentRoomInquiry}
+                  className="flex-1 py-2.5 bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/60 text-[#00ffcc] rounded-lg text-xs font-mono font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmittingRentRoom ? 'Sending...' : 'Send Room Hold Inquiry'}
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+
+        {/* Crew Roster (Tech / Stagehand) Modal */}
+        {crewRosterVenue && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setCrewRosterVenue(null)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.95 }}
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#121216] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-xl mx-auto"
+            >
+              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#09090b]">
+                <div>
+                  <h3 className="font-display font-bold text-zinc-100 flex items-center gap-2">
+                    <Wrench className="w-4 h-4 text-amber-400" /> House & Local Crew Roster
+                  </h3>
+                  <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                    {crewRosterVenue.name} • {crewRosterVenue.city}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setCrewRosterVenue(null)} className="text-zinc-500 hover:text-white cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4 text-left flex-1">
+                {/* Roster list */}
+                <div className="space-y-2">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                    Registered Techs & Stagehands ({crewRosterMembers.length})
+                  </div>
+                  {loadingCrewRoster ? (
+                    <div className="py-6 text-center text-xs font-mono text-zinc-500">Loading house crew...</div>
+                  ) : crewRosterMembers.length === 0 ? (
+                    <div className="p-4 rounded-lg bg-[#18181b] border border-zinc-800 text-xs font-mono text-zinc-400">
+                      No house crew logged for this room yet. Log your sound, lighting, or stagehand availability below.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {crewRosterMembers.map((member) => (
+                        <div
+                          key={member.id}
+                          className="p-3 rounded-lg bg-[#18181b] border border-zinc-800 flex items-start justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-xs text-zinc-100">{member.crew_name}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-[#A855F7]/20 border border-[#A855F7]/40 text-purple-200 text-[9px] font-mono uppercase">
+                                {member.role}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono text-zinc-400 mt-1 flex flex-wrap gap-x-3">
+                              {member.email && <span className="select-all">{member.email}</span>}
+                              {member.phone && <span className="select-all tabular-nums">{member.phone}</span>}
+                            </div>
+                            {member.availability_notes && (
+                              <p className="text-[11px] font-mono text-zinc-300 mt-1">{member.availability_notes}</p>
+                            )}
+                          </div>
+                          {member.day_rate != null && (
+                            <span className="text-xs font-mono font-bold text-[#00ffcc] tabular-nums shrink-0">
+                              ${member.day_rate}/day
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Add availability form */}
+                <div className="p-3.5 rounded-xl bg-[#09090b] border border-zinc-800 space-y-2.5">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 font-bold">
+                    Log Crew / Tech Availability
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="Tech / Stagehand Name *"
+                      value={crewRosterForm.crew_name}
+                      onChange={(e) => setCrewRosterForm((p) => ({ ...p, crew_name: e.target.value }))}
+                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                    />
+                    <select
+                      value={crewRosterForm.role}
+                      onChange={(e) => setCrewRosterForm((p) => ({ ...p, role: e.target.value }))}
+                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]"
+                    >
+                      <option value="FOH Engineer">FOH Engineer</option>
+                      <option value="Monitor Engineer">Monitor Engineer</option>
+                      <option value="Lighting Tech">Lighting Tech</option>
+                      <option value="Stagehand">Stagehand</option>
+                      <option value="Backline Tech">Backline Tech</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="email"
+                      placeholder="Email"
+                      value={crewRosterForm.email}
+                      onChange={(e) => setCrewRosterForm((p) => ({ ...p, email: e.target.value }))}
+                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                    />
+                    <input
+                      type="tel"
+                      placeholder="Phone"
+                      value={crewRosterForm.phone}
+                      onChange={(e) => setCrewRosterForm((p) => ({ ...p, phone: e.target.value }))}
+                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Day Rate ($)"
+                      value={crewRosterForm.day_rate}
+                      onChange={(e) => setCrewRosterForm((p) => ({ ...p, day_rate: e.target.value }))}
+                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-100 tabular-nums focus:outline-none focus:border-[#A855F7]"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Board experience, local availability windows, or gear..."
+                    value={crewRosterForm.availability_notes}
+                    onChange={(e) => setCrewRosterForm((p) => ({ ...p, availability_notes: e.target.value }))}
+                    className="w-full bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSavingCrewMember}
+                    onClick={handleSubmitCrewMember}
+                    className="w-full py-2.5 rounded-lg bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingCrewMember ? 'Saving...' : 'Submit Availability to Roster'}
+                  </button>
+                </div>
               </div>
             </motion.div>
           </>

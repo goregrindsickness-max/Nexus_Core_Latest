@@ -5,25 +5,34 @@ import {
   mockSupabaseClient,
   seedSupabaseTable,
   getSupabaseTableRows,
+  resetSupabaseMockStore,
   mockStripeClient,
+  resetStripeMock,
   createMockStripeSignature,
   TEST_STRIPE_WEBHOOK_SECRET,
 } from '@/src/__tests__/mocks';
 
 vi.mock('@/server/lib/supabaseAdmin', () => ({
+  ADMIN_EMAILS: new Set(['admin@nexus.com', 'admin@nexuscore.fm']),
+  getAuthClient: vi.fn(() => mockSupabaseClient),
   getSupabaseService: vi.fn(() => mockSupabaseClient),
   getVaultSecret: vi.fn(async (name: string) => {
     if (name === 'stripe_webhook_secret') return TEST_STRIPE_WEBHOOK_SECRET;
     return null;
   }),
-  getUserOwnedEntityIds: vi.fn(async () => new Set<string>()),
+  getUserOwnedEntityIds: vi.fn(async () => new Set<string>(['band_split_1', 'band_split_2'])),
   assertBandOrEntityOwner: vi.fn(async () => true),
   hasAnyOwnershipMatch: vi.fn(() => true),
+  stripEntityPrefix: vi.fn((val: string) =>
+    typeof val === 'string' ? val.replace(/^(band_|label_|promoter_|creative_|user_)/, '') : val
+  ),
 }));
 
 vi.mock('@/server/lib/clients', () => ({
   getStripeAsync: vi.fn(async () => mockStripeClient),
   uploadsDir: '/tmp/nexus-test-uploads',
+  dataDir: '/tmp/nexus-test-data',
+  decodeValidatedBase64Image: vi.fn(() => ({ ok: true, ext: 'png', mime: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) })),
 }));
 
 import {
@@ -41,6 +50,8 @@ describe('Invariant 5: Checkout Webhooks Signature Verification, Idempotency & O
 
   beforeEach(() => {
     resetProcessedWebhookEvents();
+    resetStripeMock();
+    resetSupabaseMockStore();
   });
 
   it('rejects missing or invalid Stripe webhook signatures with 400 and makes zero database mutations', async () => {
@@ -291,5 +302,277 @@ describe('Invariant 5: Checkout Webhooks Signature Verification, Idempotency & O
     const profile = getSupabaseTableRows('profiles')[0];
     expect(profile.subscription_status).toBe('canceled');
     expect(profile.subscription_tier).toBe('free');
+  });
+
+  it('handles account.updated, transfer.created, payout.paid, charge.dispute.created, and charge.refunded webhook events', async () => {
+    seedSupabaseTable('bands', [
+      {
+        id: 'band_connect_sync',
+        stripe_account_id: 'acct_connect_sync_1',
+        stripe_charges_enabled: false,
+        stripe_payouts_enabled: false,
+        stripe_details_submitted: false,
+      },
+    ]);
+    seedSupabaseTable('orders', [
+      { id: 'order_disp_1', payment_intent_id: 'pi_disp_1', status: 'paid' },
+      { id: 'order_ref_1', payment_intent_id: 'pi_ref_1', status: 'paid' },
+    ]);
+    seedSupabaseTable('payout_ledger_entries', [
+      {
+        id: 'ledger_xfer_1',
+        order_id: 'order_xfer_1',
+        stripe_account_id: 'acct_connect_sync_1',
+        payout_status: 'ready_for_payout',
+        net_cents: 4611,
+      },
+      {
+        id: 'ledger_disp_1',
+        order_id: 'order_disp_1',
+        stripe_payment_intent_id: 'pi_disp_1',
+        payout_status: 'clearing',
+        net_cents: 2500,
+      },
+      {
+        id: 'ledger_ref_1',
+        order_id: 'order_ref_1',
+        stripe_payment_intent_id: 'pi_ref_1',
+        payout_status: 'clearing',
+        net_cents: 1800,
+      },
+    ]);
+
+    const sendSignedWebhook = async (evt: Record<string, any>) => {
+      const payload = JSON.stringify(evt);
+      return request(app)
+        .post('/api/webhooks/stripe')
+        .set('Content-Type', 'application/json')
+        .set('stripe-signature', createMockStripeSignature(payload, TEST_STRIPE_WEBHOOK_SECRET))
+        .send(payload)
+        .expect(200);
+    };
+
+    await sendSignedWebhook({
+      id: 'evt_acct_upd_1',
+      type: 'account.updated',
+      data: {
+        object: {
+          id: 'acct_connect_sync_1',
+          charges_enabled: true,
+          payouts_enabled: true,
+          details_submitted: true,
+        },
+      },
+    });
+
+    await sendSignedWebhook({
+      id: 'evt_xfer_cr_1',
+      type: 'transfer.created',
+      data: {
+        object: {
+          id: 'tr_sync_1',
+          destination: 'acct_connect_sync_1',
+          metadata: { ledgerEntryId: 'ledger_xfer_1', orderId: 'order_xfer_1' },
+        },
+      },
+    });
+
+    await sendSignedWebhook({
+      id: 'evt_dispute_1',
+      type: 'charge.dispute.created',
+      data: {
+        object: {
+          id: 'dp_1',
+          payment_intent: 'pi_disp_1',
+        },
+      },
+    });
+
+    await sendSignedWebhook({
+      id: 'evt_refund_1',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_1',
+          payment_intent: 'pi_ref_1',
+        },
+      },
+    });
+
+    // Also test payout.paid clearing ready_for_payout entries for an account
+    seedSupabaseTable('payout_ledger_entries', [
+      ...getSupabaseTableRows('payout_ledger_entries'),
+      {
+        id: 'ledger_payout_paid_1',
+        order_id: 'order_pp_1',
+        stripe_account_id: 'acct_payout_paid_1',
+        payout_status: 'ready_for_payout',
+        net_cents: 9223,
+      },
+    ]);
+    await sendSignedWebhook({
+      id: 'evt_payout_paid_1',
+      type: 'payout.paid',
+      account: 'acct_payout_paid_1',
+      data: { object: { id: 'po_1', amount: 9223 } },
+    });
+
+    const band = getSupabaseTableRows('bands').find((b) => b.id === 'band_connect_sync');
+    expect(band).toMatchObject({
+      stripe_charges_enabled: true,
+      stripe_payouts_enabled: true,
+      stripe_details_submitted: true,
+    });
+
+    const orders = getSupabaseTableRows('orders');
+    expect(orders.find((o) => o.id === 'order_disp_1')?.status).toBe('disputed');
+    expect(orders.find((o) => o.id === 'order_ref_1')?.status).toBe('refunded');
+
+    const ledger = getSupabaseTableRows('payout_ledger_entries');
+    expect(ledger.find((l) => l.id === 'ledger_xfer_1')).toMatchObject({
+      stripe_transfer_id: 'tr_sync_1',
+      payout_status: 'paid',
+    });
+    expect(ledger.find((l) => l.id === 'ledger_disp_1')?.payout_status).toBe('disputed');
+    expect(ledger.find((l) => l.id === 'ledger_ref_1')?.payout_status).toBe('refunded');
+    expect(ledger.find((l) => l.id === 'ledger_payout_paid_1')?.payout_status).toBe('paid');
+  });
+
+  it('enforces server-side billing catalog prices in create-billing-checkout and rejects unknown tiers', async () => {
+    const authApp = express();
+    authApp.use(express.json());
+    authApp.use(paymentsRouter);
+
+    const checkTierPrice = async (tierId: string, expectedCents: number) => {
+      vi.mocked(mockStripeClient.checkout.sessions.create).mockClear();
+      const res = await request(authApp)
+        .post('/api/payments/create-billing-checkout')
+        .set('Authorization', 'Bearer mock-access-token')
+        .send({ tierId, billingCycle: 'monthly', amount: 1 }); // tampered client amount ignored
+      expect(res.status).toBe(200);
+      const createArg = vi.mocked(mockStripeClient.checkout.sessions.create).mock.calls[0][0];
+      expect(createArg.line_items[0].price_data.unit_amount).toBe(expectedCents);
+    };
+
+    await checkTierPrice('touring_pro', 1899);
+    await checkTierPrice('promoter_power', 8900);
+    await checkTierPrice('promoter_enterprise', 24900);
+
+    const badRes = await request(authApp)
+      .post('/api/payments/create-billing-checkout')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({ tierId: 'nonexistent_free_hack' });
+    expect(badRes.status).toBe(400);
+  });
+
+  it('creates multi-seller cart checkout with transfer_group and 7.77% platform fee ledger splits, then executes Stripe transfers on release & disbursement', async () => {
+    const authApp = express();
+    authApp.use(express.json());
+    authApp.use(paymentsRouter);
+
+    seedSupabaseTable('bands', [
+      { id: 'split_1', name: 'Virulent Excision', stripe_account_id: 'acct_seller_one_real' },
+      { id: 'split_2', name: 'PeelingFlesh', stripe_account_id: 'acct_seller_two_real' },
+    ]);
+
+    const cartRes = await request(authApp)
+      .post('/api/payments/create-cart-checkout')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({
+        orderType: 'cart',
+        cartItems: [
+          { id: 'm1', name: 'Tee 1', bandId: 'band_split_1', bandName: 'Virulent Excision', price: 25, quantity: 2 },
+          { id: 'm2', name: 'Hoodie', bandId: 'band_split_2', bandName: 'PeelingFlesh', price: 100, quantity: 1 },
+        ],
+      });
+
+    expect(cartRes.status).toBe(200);
+    expect(cartRes.body.transferGroup).toMatch(/^order_ORD-/);
+    expect(cartRes.body.splits).toHaveLength(2);
+    // $50 gross -> 7.77% fee = 389 cents -> net = 4611 cents
+    expect(cartRes.body.splits[0]).toMatchObject({
+      grossCents: 5000,
+      platformFeeCents: 389,
+      netCents: 4611,
+      stripeAccountId: 'acct_seller_one_real',
+    });
+    // $100 gross -> 7.77% fee = 777 cents -> net = 9223 cents
+    expect(cartRes.body.splits[1]).toMatchObject({
+      grossCents: 10000,
+      platformFeeCents: 777,
+      netCents: 9223,
+      stripeAccountId: 'acct_seller_two_real',
+    });
+
+    const createdOrders = getSupabaseTableRows('orders');
+    expect(createdOrders).toHaveLength(1);
+    expect(createdOrders[0].transfer_group).toBe(cartRes.body.transferGroup);
+
+    // Seed a ready_for_payout ledger row and test disburse-ledger + release-payout
+    seedSupabaseTable('payout_ledger_entries', [
+      {
+        id: 'ledger_ready_1',
+        order_id: cartRes.body.orderId,
+        transfer_group: cartRes.body.transferGroup,
+        recipient_entity_type: 'band',
+        recipient_entity_id: 'split_1',
+        payer_user_id: '00000000-0000-4000-8000-000000000001',
+        stripe_account_id: 'acct_seller_one_real',
+        payout_status: 'ready_for_payout',
+        net_cents: 4611,
+        currency: 'usd',
+      },
+    ]);
+
+    const disburseRes = await request(authApp)
+      .post('/api/payments/disburse-ledger')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({ ledgerIds: ['ledger_ready_1'] });
+
+    expect(disburseRes.status).toBe(200);
+    expect(disburseRes.body.disbursedCount).toBe(1);
+    expect(disburseRes.body.totalNetCents).toBe(4611);
+    expect(mockStripeClient.transfers.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 4611,
+        destination: 'acct_seller_one_real',
+      })
+    );
+
+    vi.mocked(mockStripeClient.transfers.create).mockClear();
+    seedSupabaseTable('creatives', [
+      {
+        id: '99',
+        stripe_account_id: 'acct_creative_real_99',
+      },
+    ]);
+    seedSupabaseTable('creative_contracts_v1', [
+      {
+        id: 'contract_payout_99',
+        client_id: '00000000-0000-4000-8000-000000000001',
+        creative_id: 'creative_99',
+        agreed_price: 200,
+        status: 'escrow_funded',
+      },
+    ]);
+
+    const releaseRes = await request(authApp)
+      .post('/api/payments/release-payout')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({
+        contractId: 'contract_payout_99',
+      });
+
+    expect(releaseRes.status).toBe(200);
+    expect(releaseRes.body.success).toBe(true);
+    expect(releaseRes.body.platformFeeCents).toBe(1554); // 20000 * 0.0777
+    expect(releaseRes.body.netPayoutCents).toBe(18446);
+    expect(mockStripeClient.transfers.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 18446,
+        destination: 'acct_creative_real_99',
+      })
+    );
+    expect(getSupabaseTableRows('creative_contracts_v1')[0].status).toBe('released');
   });
 });

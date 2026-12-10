@@ -18,6 +18,7 @@ import {
 import MarqueeText from '../MarqueeText';
 import { syncGlobalUnreadBadge } from '../../utils/appBadgeService';
 import { CommunityBandManager } from '../../lib/communityBands';
+import { getSupabase } from '../../lib/supabaseClient';
 import { handleImageErrorWithCache } from '../../services/profileImageCacheService';
 import {
   NetworkEntity,
@@ -577,7 +578,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
 
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     const updated = {
                                       ...userProfile,
                                       active_workspace: 'industry_pro',
@@ -594,6 +595,13 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                                     triggerNotification?.(
                                       '⚡ Upgraded to Industry Pro! Select a workspace below to register.'
                                     );
+                                    const supabase = getSupabase?.();
+                                    if (supabase && userProfile?.id) {
+                                      await supabase
+                                        .from('profiles')
+                                        .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })
+                                        .eq('id', userProfile.id);
+                                    }
                                   }}
                                   className="w-full mt-1.5 p-3 rounded-xl bg-gradient-to-br from-[#291244] via-[#1a0b2e] to-[#0d282a] hover:from-[#36185a] hover:via-[#230f3d] hover:to-[#113638] border border-[#9d4edf]/60 hover:border-teal-400/80 shadow-[0_0_20px_rgba(157,78,223,0.28)] transition-all duration-200 cursor-pointer text-left group"
                                 >
@@ -713,6 +721,14 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                                     } else if (portal.key === 'label') {
                                       setActiveTab('label');
                                     }
+                                    const supabase = getSupabase?.();
+                                    if (supabase && userProfile?.id) {
+                                      supabase
+                                        .from('profiles')
+                                        .update({ active_workspace: portal.key, account_type: portal.key })
+                                        .eq('id', userProfile.id)
+                                        .then(() => {});
+                                    }
                                   }}
                                 />
                               );
@@ -757,6 +773,14 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                                       setActiveTab('creative');
                                     } else if (portal.key === 'label') {
                                       setActiveTab('label');
+                                    }
+                                    const supabase = getSupabase?.();
+                                    if (supabase && userProfile?.id) {
+                                      supabase
+                                        .from('profiles')
+                                        .update({ active_workspace: portal.key, account_type: targetAcc })
+                                        .eq('id', userProfile.id)
+                                        .then(() => {});
                                     }
                                   }}
                                   className="w-full flex items-center justify-between p-2 rounded-xl bg-zinc-900/50 hover:bg-zinc-800 border border-transparent hover:border-zinc-700 text-zinc-400 hover:text-white transition-all cursor-pointer group"
@@ -897,7 +921,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                         className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-rose-500 hover:text-rose-400 hover:bg-rose-950/20 rounded-xl transition-colors text-left cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5 text-rose-500" />
-                        <span>Log Out from Terminal</span>
+                        <span>Log Out</span>
                       </button>
                     </div>
                   </div>

@@ -3,6 +3,7 @@ export interface Venue {
   created_at?: string;
   name: string;
   address?: string;
+  full_address?: string;
   city: string;
   state_province?: string;
   country?: string;
@@ -10,17 +11,45 @@ export interface Venue {
   lng?: number;
   capacity?: number;
   email?: string;
+  booking_email?: string;
   phone?: string;
   website?: string;
   genre_fit?: number;
   payout_rating?: number;
   load_in_rating?: number;
   buyers?: string;
+  talent_buyer?: string;
+  sound_specs?: string;
+  load_in_notes?: string;
   intel_entries?: string[];
   promoter_id?: string;
   source?: string;
   place_type?: 'venue' | 'studio' | 'rehearsal' | 'other' | string;
+  is_standby_open?: boolean;
+  standby_notes?: string;
+  is_blacklisted?: boolean;
+  blacklist_reason?: string;
+  created_by?: string;
+  updated_by?: string;
+  updated_at?: string;
+  deleted_at?: string | null;
 }
+
+export interface VenueCrewMember {
+  id: string;
+  venue_id: string;
+  venue_name: string;
+  user_id?: string | null;
+  crew_name: string;
+  role: string;
+  email?: string;
+  phone?: string;
+  day_rate?: number | null;
+  availability_notes?: string;
+  status?: string;
+  created_at?: string;
+}
+
 
 export interface Sale {
   id: string;
@@ -70,6 +99,10 @@ export interface Show {
   revenue?: number;
   show_type?: 'headliner' | 'support' | 'festival' | 'tour date' | 'one-off';
   band_id?: string;
+  show_date?: string;
+  source_offer_id?: string;
+  is_settled?: boolean;
+  settled_at?: string;
   is_published?: boolean;
   publication_status?: 'draft' | 'embargoed_private' | 'confirmed_routing' | 'public_announced' | string;
 
@@ -133,6 +166,12 @@ export interface Show {
   client_id?: string;
   is_synced?: boolean;
   is_community_submitted?: boolean;
+  is_community_flyer?: boolean;
+  promoter_id?: string;
+  promoter_email?: string;
+  created_by?: string;
+  venue_id?: string;
+  breakeven_expenses?: number;
   headliner?: string;
   show_name?: string;
   is_managed_client_booking?: boolean;
@@ -152,6 +191,18 @@ export interface Show {
   tm_flat_fee?: number; // optional flat day rate
   client_artist_payout?: number; // net payout to client band
   tm_executive_notes?: string;
+
+  // Promoter Workflow Enhancements: Date Holds, Day Sheets, Promo Embargo & Settlements
+  hold_tier?: '1st Hold' | '2nd Hold' | 'Challenge Hold' | string;
+  hold_expires_at?: string;
+  hold_agent_band?: string;
+  visibility?: 'private' | 'scheduled' | 'announced';
+  announce_at?: string | null;
+  announced_post_id?: string;
+  day_sheet?: any;
+  day_sheet_pushed_at?: string;
+  settlement_data?: any;
+  lineup?: any[];
 }
 
 export interface SupportBand {
@@ -275,21 +326,50 @@ export function hasRegisteredWorkspace(
       return acc === 'industry pro' || acc === 'industry_pro' || acc === 'crew' || acc === 'band' || acc === 'promoter' || acc === 'creative' || acc === 'label' || acc === 'admin';
     }
 
+    const hasConcreteLabelEntity = (): boolean => {
+      const validLabelId =
+        typeof target.label_id === 'string' &&
+        target.label_id.trim() !== '' &&
+        target.label_id !== 'null' &&
+        target.label_id !== 'undefined' &&
+        target.label_id !== target.id;
+      const rawName = String(
+        target.label_company_name ||
+          target.label_name ||
+          target.label_metadata?.label_company_name ||
+          target.label_metadata?.label_name ||
+          ''
+      ).trim();
+      const validLabelName =
+        rawName.length > 0 &&
+        rawName.toUpperCase() !== 'NEXUS LABEL HQ' &&
+        rawName.toUpperCase() !== 'NEXUS CORE RECORDS' &&
+        rawName.toUpperCase() !== 'RECORD LABEL';
+      const metaRegistered = target.label_metadata?.is_registered === true;
+      const creativeMetaRegistered = target.creative_metadata?.label_profile?.is_registered === true;
+      return Boolean(validLabelId || validLabelName || metaRegistered || creativeMetaRegistered);
+    };
+
     const accType = (target.account_type || '').toLowerCase();
     if (accType === targetType || (accType === 'artist' && targetType === 'band')) {
       // If account_type is 'band', also verify they have a registered band or band_id
       if (targetType === 'band') {
         if (target.band_id || checkList(target.registered_workspaces)) return true;
+      } else if (targetType === 'label') {
+        if (hasConcreteLabelEntity()) return true;
       } else {
         return true;
       }
+    }
+
+    if (targetType === 'label') {
+      return hasConcreteLabelEntity();
     }
 
     if (checkList(target.registered_workspaces)) return true;
 
     if (targetType === 'band' && target.band_id && typeof target.band_id === 'string' && target.band_id.trim() !== '' && target.band_id !== 'null' && target.band_id !== 'undefined') return true;
     if (targetType === 'creative' && target.creative_id && typeof target.creative_id === 'string' && target.creative_id.trim() !== '' && target.creative_id !== 'null' && target.creative_id !== 'undefined') return true;
-    if (targetType === 'label' && target.label_id && typeof target.label_id === 'string' && target.label_id.trim() !== '' && target.label_id !== 'null' && target.label_id !== 'undefined') return true;
     if (targetType === 'promoter' && target.promoter_id && typeof target.promoter_id === 'string' && target.promoter_id.trim() !== '' && target.promoter_id !== 'null' && target.promoter_id !== 'undefined') return true;
   }
 
@@ -432,6 +512,11 @@ export interface UserProfile {
   account_type?: string; // 'fan' | 'industry pro'
   active_workspace?: string; // 'fan' | 'band' | 'promoter' | 'creative' | 'label' etc.
   band_role_mode?: 'musician' | 'tour_manager' | string; // Active identity mode within band workspace
+  band_view_mode?: 'simple' | 'full'; // Progressive disclosure mode inside Band Workspace
+  promoter_view_mode?: 'simple' | 'full'; // Progressive disclosure mode inside Promoter Workspace
+  creative_view_mode?: 'simple' | 'full'; // Progressive disclosure mode inside Creative Workspace
+  label_view_mode?: 'simple' | 'full'; // Progressive disclosure mode inside Label Workspace
+  label_metadata?: Record<string, any>;
   previous_band_role?: string; // Saved previous musician role for toggling
   target_region?: string; // region matching promoter's profile target_region
   console_handle?: string; // Unique console handle
@@ -655,6 +740,7 @@ export interface Band {
   tour_vehicle?: string;
   apparel_sizes?: string[];
   tech_rider_url?: string;
+  tech_rider_json?: TechRiderSpecs | null;
   lineup?: string;
   payment_routing?: string;
   creator_id?: string;
@@ -682,6 +768,56 @@ export interface Band {
   executive_contact_email?: string;
   executive_contact_phone?: string;
   client_roster_notes?: string;
+}
+
+export interface TechRiderInputChannel {
+  channel: string;
+  instrument: string;
+  micOrDi: string;
+  standOrNotes?: string;
+}
+
+export interface TechRiderSpecs {
+  stagePlotNotes: string;
+  inputList: TechRiderInputChannel[];
+  backlineRequirements: string;
+  merchTableNeeds: string;
+  hospitalityLodgingSpecs: string;
+  updatedAt?: string;
+}
+
+export type TourShape = 'circle' | 'one_way';
+export type OffDayPolicy = 'max_1_per_week' | 'no_off_days';
+
+export interface MustVisitCityPin {
+  id: string;
+  city: string;
+  state?: string;
+  date: string;
+  venueName?: string;
+}
+
+export interface TourRouteConfig {
+  tourShape: TourShape;
+  startCity: string;
+  flyOutCity: string;
+  startDate: string;
+  endDate: string;
+  idealMinMiles: number;
+  idealMaxMiles: number;
+  ceilingMiles: number;
+  offDayPolicy: OffDayPolicy;
+  mustVisitCities: MustVisitCityPin[];
+}
+
+export type TourLegValidationTier = 'optimal' | 'under_min' | 'caution' | 'warning' | 'violation';
+
+export interface TourLegValidation {
+  distanceMiles: number;
+  estimatedHours: number;
+  tier: TourLegValidationTier;
+  badgeLabel: string;
+  recommendation?: string;
 }
 
 export interface Label {
@@ -759,6 +895,8 @@ export interface StorefrontTicketItem {
   chargeTax?: boolean; // Toggle for taxable status (+8.25%)
   taxRate?: number; // Custom tax rate (defaults 8.25)
   lowStockThreshold?: number; // low stock trigger limit
+  comped?: number;
+  printed?: number;
 }
 
 export interface EventLineup {
@@ -766,11 +904,39 @@ export interface EventLineup {
   name: string;
   date: string;
   venue_name: string;
+  venue_id?: string;
+  promoter_id?: string;
+  status?: string;
+  doors_time?: string;
+  show_start?: string;
+  capacity?: number;
+  ticket_price?: number;
+  proposed_budget?: number;
+  notes?: string;
+  show_type?: 'standard' | 'festival';
+  lineup?: any[];
+  cost_ledger?: any[];
   ticket_tiers?: TicketTier[];
   stage_name?: string;
   time_slot?: 'early' | 'late' | 'afternoon' | 'all-day' | string;
   dates?: string[];
   duration_days?: number;
+  curfew_time?: string;
+  hold_tier?: '1st Hold' | '2nd Hold' | 'Challenge Hold' | string;
+  hold_expires_at?: string;
+  hold_agent_band?: string;
+  visibility?: 'private' | 'scheduled' | 'announced';
+  announce_at?: string | null;
+  announced_post_id?: string;
+  is_published?: boolean;
+  publication_status?: string;
+  day_sheet?: any;
+  day_sheet_pushed_at?: string;
+  settlement_data?: any;
+  flyer_url?: string;
+  city?: string;
+  state_province?: string;
+  venue_address?: string;
 }
 
 export interface BankItem {
@@ -896,6 +1062,22 @@ export interface Offer {
   travel_arrangements?: string;
   is_cancelled?: boolean;
   cancellation_acknowledged?: boolean;
+  show_date?: string;
+  venue_id?: string;
+  show_id?: string;
+  tour_package_id?: string;
+  tables_provided?: boolean;
+  shore_power?: boolean;
+  wifi_network?: string;
+  deal_type?: 'flat_guarantee' | 'door_split' | 'guarantee_vs_split';
+  door_split_percentage?: number;
+  counter_history?: Array<{
+    id: string;
+    actor: 'promoter' | 'band';
+    guarantee_amount: number;
+    notes: string;
+    created_at: string;
+  }>;
 }
 
 export type SubscriptionTier = 'free_for_life' | 'power_user_pro' | 'enterprise_circuit' | 'touring_pro' | 'touring_pro_plus' | 'per_show' | 'per_tour' | 'local_booking_agent' | 'regional_talent_buyer' | 'enterprise_network' | 'single_festival_pass';

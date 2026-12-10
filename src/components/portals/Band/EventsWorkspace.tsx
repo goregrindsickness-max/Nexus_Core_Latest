@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Minus, Coffee, Square, User, RefreshCw, Edit2, Trash2, MapPin, Clock, Calendar, ChevronDown, ChevronUp, Check, X, FileText, Plane, CheckSquare, Settings, Flame, Compass, Truck, Table, ChevronRight, ChevronLeft, Map, ExternalLink, Shield, AlertTriangle, Play, CloudSun, Cloud, CloudSnow, CloudRain, CloudLightning, Wind, Sun, AlertCircle, Info, Navigation, Fuel, Gauge, DollarSign, Wifi, WifiOff } from 'lucide-react';
+import { Plus, Minus, Coffee, Square, User, RefreshCw, Edit2, Trash2, MapPin, Clock, Calendar, ChevronDown, ChevronUp, Check, X, FileText, Plane, CheckSquare, Settings, Flame, Compass, Truck, Table, ChevronRight, ChevronLeft, Map, ExternalLink, Shield, AlertTriangle, Play, CloudSun, Cloud, CloudSnow, CloudRain, CloudLightning, Wind, Sun, AlertCircle, Info, Navigation, Fuel, Gauge, DollarSign, Wifi, WifiOff, ShoppingCart, Tag, CheckCircle2, Circle, ArrowRight } from 'lucide-react';
 import { AnimatedText, AnimatedCount } from '../../AnimatedElements';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import InteractiveRoutePreview from './InteractiveRoutePreview';
@@ -119,92 +119,239 @@ export default function EventsWorkspace(props: any) {
     waypoints,
     weatherError,
     weatherLoading,
+    bandViewMode = 'simple',
+    onSwitchToFullCommand,
+    setEditingItem,
+    filteredInventory,
+    setSettingsExpandedSection,
   } = props;
 
   const isTourManager = props.userProfile?.band_role_mode === 'tour_manager' || props.userProfile?.role?.toLowerCase() === 'tour manager';
   const [showSingleBandCountdownInTM, setShowSingleBandCountdownInTM] = useState(false);
+  const [isLaunchChecklistExpanded, setIsLaunchChecklistExpanded] = useState(true);
+
+  const checklistSteps = [
+    {
+      id: 'profile',
+      title: '1. Complete Band Profile & Links',
+      subtitle: 'Add bio, homebase, logo, or streaming links',
+      completed: Boolean(
+        (activeBand?.bio || '').trim() ||
+        (activeBand?.homebase || activeBand?.city || '').trim() ||
+        (activeBand?.streaming_url || activeBand?.spotify || activeBand?.spotify_url || activeBand?.bandcamp || activeBand?.bandcamp_url || '').trim()
+      ),
+      onClick: () => {
+        setDashboardV2ActiveNav?.('SETTINGS');
+        triggerNotification?.('Opening Band Profile & Links...');
+      },
+    },
+    {
+      id: 'show',
+      title: '2. Add First Show / Flyer',
+      subtitle: 'Schedule a show or scan a flyer to populate dates',
+      completed: (filteredShows || shows || []).length > 0,
+      onClick: () => {
+        setModalType('show');
+        setIsModalOpen(true);
+      },
+    },
+    {
+      id: 'merch',
+      title: '3. Stock Merch Table',
+      subtitle: 'Add shirts, vinyl, or stickers for POS & storefront',
+      completed: (filteredInventory || []).length > 0,
+      onClick: () => {
+        setDashboardV2ActiveNav?.('MERCH');
+        setEditingItem?.(null);
+        setActiveTab?.('add-item');
+      },
+    },
+    {
+      id: 'stripe',
+      title: '4. Connect Stripe Payouts',
+      subtitle: 'Enable direct card & storefront payouts',
+      completed: Boolean(activeBand?.stripe_account_id || userProfile?.stripe_account_id),
+      onClick: () => {
+        setSettingsExpandedSection?.('processors');
+        setActiveTab?.('settings');
+      },
+    },
+  ];
+  const completedStepsCount = checklistSteps.filter((s) => s.completed).length;
+
+  const renderUpcomingCalendarBody = () => (
+    <div className="bg-[#0e1014] border-t border-zinc-900 p-4 space-y-3">
+      <div className="flex justify-between items-center pb-2 border-b border-zinc-900 relative z-10">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[#00ffcc] animate-pulse shadow-[0_0_8px_#00ffcc]" />
+          <span className="text-[10px] font-mono uppercase text-[#00ffcc] font-black tracking-widest flex items-center gap-1">
+            ACTIVE CALENDAR STOPS
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setModalType('show');
+              setIsModalOpen(true);
+            }}
+            className="p-1 hover:bg-[#00ffcc]/10 text-[#00ffcc] rounded-md transition-colors cursor-pointer"
+            title="Add Show Leg"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setDashboardV2ActiveNav('EVENTS')}
+            className="text-[10.5px] font-mono text-zinc-500 hover:text-white transition-colors cursor-pointer"
+          >
+            Total Shows: {filteredShows.length}
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-3 text-left relative z-10">
+        {(() => {
+          const todayStr = new Date().toISOString().split('T')[0];
+          const upcomingStops = (sortedShows || []).filter((s: any) => {
+            if (!s) return false;
+            const sDate = s.date || s.show_date;
+            if (sDate && String(sDate).split('T')[0] < todayStr) return false;
+            if (s.additional_notes && String(s.additional_notes).includes('"archived":true')) return false;
+            return true;
+          });
+          return Array.from({ length: 3 }).map((_, index) => {
+            const show = upcomingStops[index];
+            if (show) {
+              const { month, day, weekday } = (() => {
+                try {
+                  const d = new Date(show.date + 'T00:00:00');
+                  if (isNaN(d.getTime())) {
+                    return { month: 'TBD', day: '??', weekday: '' };
+                  }
+                  return {
+                    month: d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
+                    day: d.toLocaleDateString('en-US', { day: 'numeric' }),
+                    weekday: d.toLocaleDateString('en-US', { weekday: 'short' })
+                  };
+                } catch (e) {
+                  return { month: 'TBD', day: '??', weekday: '' };
+                }
+              })();
+              const isActive = currentOrNextShow?.id === show.id;
+              const stId = (show.show_type || '').toLowerCase();
+              const isFestival = !!show.festival_name || stId.includes('festival') || stId.includes('fest');
+              const isSupport = stId.includes('support');
+              const colorTheme = (() => {
+                if (isFestival) {
+                  return {
+                    borderClass: isActive ? 'border-emerald-500/40' : 'border-emerald-500/20 hover:border-emerald-500/40',
+                    badgeClass: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20',
+                    dateBadgeClass: isActive ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-emerald-950/40 border-emerald-900/60 text-emerald-400',
+                    label: 'Festival Set',
+                  };
+                } else if (isSupport) {
+                  return {
+                    borderClass: isActive ? 'border-amber-500/40' : 'border-amber-500/20 hover:border-amber-500/40',
+                    badgeClass: 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
+                    dateBadgeClass: isActive ? 'bg-amber-500/15 border-amber-500/30 text-amber-300' : 'bg-amber-950/40 border-emerald-900/60 text-amber-400',
+                    label: 'Support Set',
+                  };
+                } else {
+                  return {
+                    borderClass: isActive ? 'border-purple-500/40' : 'border-purple-500/20 hover:border-purple-500/40',
+                    badgeClass: 'bg-purple-500/10 text-purple-400 border border-purple-500/20',
+                    dateBadgeClass: isActive ? 'bg-purple-500/15 border-purple-500/30 text-purple-300' : 'bg-purple-950/40 border-purple-900/60 text-purple-400',
+                    label: 'Headline Set',
+                  };
+                }
+              })();
+              return (
+                <div
+                  key={show.id ? `cal-show-${show.id}-${index}` : `cal-show-${index}`}
+                  onClick={() => {
+                    setSelectedGuestlistShowId(show.id);
+                    setAutoExpandShowId(show.id);
+                    setActiveTab('shows');
+                    triggerNotification(`Focus stop: ${show.festival_name || show.name}`);
+                  }}
+                  className={`p-3 rounded-xl flex items-center justify-between transition-all duration-200 cursor-pointer select-none border group hover:translate-x-0.5 hover:shadow-md ${isActive ? 'border-[#00ffd0]/40 shadow-sm shadow-[#00ffd0]/5 ring-1 ring-[#00ffd0]/20' : `${colorTheme.borderClass}`}`}
+                  style={{ backgroundColor: '#111111' }}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-11 h-12 rounded-lg flex flex-col items-center justify-center shrink-0 leading-none transition-all border font-mono ${colorTheme.dateBadgeClass}`}>
+                      <span className="text-[7.5px] font-black tracking-widest uppercase">{month}</span>
+                      <span className="text-sm font-display font-black mt-1 leading-none">{day}</span>
+                    </div>
+
+                    <div className="min-w-0 space-y-0.5">
+                      <h4 className="text-[11.5px] font-bold text-white tracking-wide truncate group-hover:text-[#00ffcc] transition-colors">
+                        {show.festival_name || show.name}
+                      </h4>
+                      <div className="flex items-center gap-1.5 text-[8.5px] font-mono text-zinc-400 leading-none">
+                        <span className="text-[#00ffd0] font-semibold">{weekday}</span>
+                        <span className="text-zinc-600">•</span>
+                        {show.city ? (
+                          <span className="truncate max-w-[125px] flex items-center gap-0.5 hover:text-zinc-300 transition-colors">
+                            <MapPin className="w-2.5 h-2.5 shrink-0 text-zinc-500" /> {show.city}{show.state_province ? `, ${show.state_province}` : ''}{show.country ? ` (${show.country})` : ''}
+                          </span>
+                        ) : (
+                          <span className="truncate max-w-[125px]">{show.festival_name ? show.name : 'Headline Set'}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
+                    {isActive ? (
+                      <span className="text-[7px] font-mono font-black tracking-widest bg-emerald-500/15 text-[#00ffd0] border border-emerald-500/35 px-1.5 py-0.5 rounded uppercase leading-none animate-pulse">
+                        ACTIVE
+                      </span>
+                    ) : (
+                      <span className={`text-[7px] font-mono font-bold tracking-wider px-1.5 py-0.5 rounded border ${colorTheme.badgeClass}`}>
+                        {colorTheme.label}
+                      </span>
+                    )}
+
+                    {show.revenue ? (
+                      <span className="text-[10px] text-[#00ffcc] font-mono font-bold mt-0.5">${show.revenue.toLocaleString()}</span>
+                    ) : (
+                      <span className="text-[8.5px] font-mono text-zinc-500 tracking-wider">PLANNING</span>
+                    )}
+                  </div>
+                </div>
+              );
+            } else {
+              return (
+                <div
+                  key={`empty-tour-stop-${index}`}
+                  onClick={() => {
+                    setModalType('show');
+                    setIsModalOpen(true);
+                  }}
+                  className="p-3 bg-zinc-950/20 hover:bg-zinc-950/45 border border-dashed border-zinc-800 hover:border-teal-500/30 rounded-xl flex items-center justify-between opacity-50 hover:opacity-100 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-12 rounded-lg border border-dashed border-zinc-805 flex items-center justify-center shrink-0 text-zinc-650 group-hover:text-[#00ffcc] group-hover:border-[#00ffcc]/30 bg-[#0e1015] font-mono text-xs">
+                      +
+                    </div>
+                    <div className="text-left">
+                      <h4 className="text-[10.5px] font-bold text-zinc-500 group-hover:text-zinc-350 font-display">OPEN TOUR STOP</h4>
+                      <span className="text-[8.5px] font-mono text-zinc-600 block mt-0.5">Click to register show slot</span>
+                    </div>
+                  </div>
+                  <Plus className="w-3.5 h-3.5 text-zinc-700 group-hover:text-[#00ffcc] group-hover:translate-x-0.5 transition-all" />
+                </div>
+              );
+            }
+          });
+        })()}
+      </div>
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-0">
-                    
-                    {/* Band Name & Connection State Bar under main nav bar */}
-                    <div className="w-full px-6 py-[6px] bg-[#090b0e] border-b border-zinc-900 flex flex-row items-center justify-between gap-4 select-none shrink-0">
-                      {/* Left side: Band Name or Tour Manager Identity */}
-                      {(() => {
-                        const displayTitle = isTourManager 
-                          ? (props.userProfile?.full_name || props.userProfile?.legal_name || props.userProfile?.name || 'MIGUEL GOREGRINDER MEDINA')
-                          : (activeBand?.name || 'Artist');
-                        
-                        return (
-                          <div className="flex-1 overflow-hidden flex items-center gap-3">
-                            <div className="relative max-w-xl group overflow-hidden">
-                              <div className="overflow-hidden whitespace-nowrap">
-                                <span 
-                                  className={`inline-block text-[18px] sm:text-[20px] font-black tracking-tight uppercase select-text ${isTourManager ? 'text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.35)]' : 'text-[#39ff14]'}`} 
-                                  style={{
-                                    display: 'inline-block',
-                                    animation: displayTitle.length > 22 ? 'marquee 12s linear infinite' : 'none',
-                                    paddingRight: displayTitle.length > 22 ? '2rem' : '0'
-                                  }}
-                                >
-                                  {isTourManager ? `TM: ${displayTitle}` : displayTitle}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Context & Active Identity Badge */}
-                            {isTourManager ? (
-                              <div className="hidden sm:flex items-center gap-2 shrink-0">
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-bold tracking-wider uppercase shadow-[0_0_12px_rgba(245,158,11,0.15)]">
-                                  <Compass className="w-3 h-3 text-amber-400" />
-                                  Executive Suite
-                                </span>
-                                {activeBand?.name && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900/90 border border-zinc-800 text-zinc-400 text-[9.5px] font-mono uppercase">
-                                    <span className="text-zinc-500">Client / Roster:</span> <strong className="text-amber-300/90">{activeBand.name}</strong>
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-bold tracking-wider uppercase shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                {props.userProfile?.role || 'Band Member'}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {/* Right side: Text based Live Cloud Sync / Simulate Offline button */}
-                      <div className="flex items-center shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsOfflineSimActive(prev => {
-                              const next = !prev;
-                              if (next) {
-                                triggerNotification?.('⚠️ Local Buffer Mode Active. Simulated network disconnect.');
-                                addLog?.('Switched to simulated local offline cache buffer.');
-                              } else {
-                                triggerNotification?.('🟢 Back Online. Cloud databases fully synchronized!');
-                                addLog?.('Switched to simulated cloud synced mode.');
-                              }
-                              return next;
-                            });
-                          }}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[8.5px] font-bold uppercase tracking-wider font-mono cursor-pointer transition-all ${
-                            (isOfflineSimActive || !isOnline)
-                              ? 'bg-amber-950/40 border-amber-900 text-amber-500 hover:bg-amber-950/60 animate-pulse'
-                              : 'bg-[#0a3a2e]/40 border-emerald-900 text-emerald-400 hover:bg-[#0a3a2e]/60'
-                          }`}
-                          title="Click to toggle offline mode simulation"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full animate-pulse bg-current" />
-                          <span>{(isOfflineSimActive || !isOnline) ? "SIMULATE OFFLINE" : "LIVE CLOUD SYNC"}</span>
-                        </button>
-                      </div>
-                    </div>
-
                     {/* TOUR MANAGER MODE MODULE OR SINGLE BAND COUNTDOWN */}
                     {isTourManager && !showSingleBandCountdownInTM ? (
                       <div className="p-4" id="tm-tour-package-planning-module">
@@ -261,87 +408,125 @@ export default function EventsWorkspace(props: any) {
                             </span>
                           </div>
 
-                          {/* Countdown Pill Box */}
-                          <div className="bg-[#141111] border border-[#2e3444]/40 rounded-xl p-3 flex flex-col items-center justify-center text-center shadow-inner">
-                            <span className="text-[8px] font-mono text-zinc-455 uppercase tracking-widest block mb-0.5 font-bold">EST. SHOWTIME COUNTDOWN</span>
-                            <span className="text-xs font-mono font-black text-[#00ffcc] tracking-wider animate-pulse flex items-center gap-1.5 justify-center">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#00ffcc] animate-ping inline-block" />
-                              {countdownString}
-                            </span>
-                          </div>
+                          {currentOrNextShow ? (
+                            <>
+                              {/* Countdown Pill Box */}
+                              <div className="bg-[#141111] border border-[#2e3444]/40 rounded-xl p-3 flex flex-col items-center justify-center text-center shadow-inner">
+                                <span className="text-[8px] font-mono text-zinc-455 uppercase tracking-widest block mb-0.5 font-bold">EST. SHOWTIME COUNTDOWN</span>
+                                <span className="text-xs font-mono font-black text-[#00ffcc] tracking-wider animate-pulse flex items-center gap-1.5 justify-center">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#00ffcc] animate-ping inline-block" />
+                                  {countdownString}
+                                </span>
+                              </div>
 
-                          {/* Bus Call Times Section */}
-                          <div className="bg-[#141111] border border-zinc-800 rounded-xl p-3 px-4.5 text-left shadow-lg">
-                            {isEditingBusCall ? <div className="space-y-3 py-1">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-[7.5px] font-mono text-purple-300 uppercase block font-black">EDIT TIMINGS</span>
-                                  <button type="button" onClick={() => {
-                const next = !isTime24Hour;
-                setIsTime24Hour(next);
-                localStorage.setItem('tour_time_is_24h', String(next));
-              }} className="text-[8px] font-mono font-bold text-purple-400 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 hover:bg-zinc-800">
-                                    Use {isTime24Hour ? "12h" : "24h"} format
-                                  </button>
-                                </div>
-                                <div className="grid grid-cols-2 gap-3">
-                                  <div className="space-y-1">
-                                    <label className="text-[8px] font-mono text-zinc-400 block uppercase font-bold">Bus Call:</label>
-                                    <input type="time" value={tempBusCallTime} onChange={e => setTempBusCallTime(e.target.value)} className="w-full bg-[#1c1829] border border-zinc-850 rounded px-2 py-1 text-[11px] text-zinc-100 font-mono focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                                  </div>
-                                  <div className="space-y-1">
-                                    <label className="text-[8px] font-mono text-zinc-400 block uppercase font-bold">Lockup / Load-out:</label>
-                                    <input type="time" value={tempLockupTime} onChange={e => setTempLockupTime(e.target.value)} className="w-full bg-[#1c1829] border border-zinc-850 rounded px-2 py-1 text-[11px] text-zinc-100 font-mono focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                                  </div>
-                                </div>
-                                <div className="flex justify-end gap-2 pt-1.5 border-t border-zinc-900">
-                                  <button type="button" onClick={() => setIsEditingBusCall(false)} className="text-[8.5px] font-mono text-zinc-400 hover:text-zinc-200 bg-zinc-900 px-2.5 py-1 rounded border border-zinc-850 transition-all flex items-center gap-1 cursor-pointer">
-                                    <X className="w-3 h-3" /> Cancel
-                                  </button>
-                                  <button type="button" onClick={() => {
-                setBusCallTime(tempBusCallTime);
-                setLockupTime(tempLockupTime);
-                localStorage.setItem('tour_bus_call_time', tempBusCallTime);
-                localStorage.setItem('tour_lockup_time', tempLockupTime);
-                setIsEditingBusCall(false);
-              }} className="text-[8.5px] font-mono text-[#00ffcc] hover:text-[#00ffcc]/80 bg-purple-950/80 px-2.5 py-1 rounded border border-purple-800 transition-all flex items-center gap-1 cursor-pointer">
-                                    <Check className="w-3 h-3" /> Save
-                                  </button>
-                                </div>
-                              </div> : <div className="flex justify-between items-center w-full">
-                                <div className="flex items-center gap-2">
-                                  <Coffee className="w-4 h-4 text-purple-400 animate-pulse" />
-                                  <div className="text-left leading-tight">
-                                    <span className="text-[7.5px] font-mono text-purple-300 uppercase block font-black">BUS CALL LOAD-OUT</span>
-                                    <span className="text-[10px] text-zinc-200 font-sans font-semibold">
-                                      {renderTime(busCallTime)} Sharp Tonight
-                                    </span>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[8.5px] font-mono font-bold text-purple-400 bg-purple-950/45 px-2 py-0.5 rounded border border-purple-900/30">
-                                    Lockup call at {renderTime(lockupTime)}
-                                  </span>
-                                  
-                                  <div className="flex items-center gap-1 pl-1">
-                                    <button type="button" onClick={() => {
-                  const nextVal = !isTime24Hour;
-                  setIsTime24Hour(nextVal);
-                  localStorage.setItem('tour_time_is_24h', String(nextVal));
-                }} title={`Switch to ${isTime24Hour ? "12" : "24"} hour format`} className="text-[8px] font-mono font-bold text-zinc-400 hover:text-[#00ffcc] bg-zinc-900/30 hover:bg-zinc-800/55 px-1.5 py-0.5 rounded transition-all border border-zinc-800/40">
-                                      {isTime24Hour ? "24H" : "12H"}
-                                    </button>
-                                    
-                                    <button type="button" onClick={() => {
-                  setTempBusCallTime(busCallTime);
-                  setTempLockupTime(lockupTime);
-                  setIsEditingBusCall(true);
-                }} title="Edit Bus Call & Lockup Times" className="text-zinc-500 hover:text-[#00ffcc] hover:bg-zinc-800/40 transition-all p-1 rounded font-mono">
-                                      <Edit2 className="w-3 h-3" />
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>}
-                          </div>
+                              {/* Bus Call Times Section */}
+                              <div className="bg-[#141111] border border-zinc-800 rounded-xl p-3 px-4.5 text-left shadow-lg">
+                                {isEditingBusCall ? <div className="space-y-3 py-1">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[7.5px] font-mono text-purple-300 uppercase block font-black">EDIT TIMINGS</span>
+                                      <button type="button" onClick={() => {
+                    const next = !isTime24Hour;
+                    setIsTime24Hour(next);
+                    localStorage.setItem('tour_time_is_24h', String(next));
+                  }} className="text-[8px] font-mono font-bold text-purple-400 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 hover:bg-zinc-800">
+                                        Use {isTime24Hour ? "12h" : "24h"} format
+                                      </button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                      <div className="space-y-1">
+                                        <label className="text-[8px] font-mono text-zinc-400 block uppercase font-bold">Bus Call:</label>
+                                        <input type="time" value={tempBusCallTime} onChange={e => setTempBusCallTime(e.target.value)} className="w-full bg-[#1c1829] border border-zinc-850 rounded px-2 py-1 text-[11px] text-zinc-100 font-mono focus:outline-none focus:ring-1 focus:ring-purple-500" />
+                                      </div>
+                                      <div className="space-y-1">
+                                        <label className="text-[8px] font-mono text-zinc-400 block uppercase font-bold">Lockup / Load-out:</label>
+                                        <input type="time" value={tempLockupTime} onChange={e => setTempLockupTime(e.target.value)} className="w-full bg-[#1c1829] border border-zinc-850 rounded px-2 py-1 text-[11px] text-zinc-100 font-mono focus:outline-none focus:ring-1 focus:ring-purple-500" />
+                                      </div>
+                                    </div>
+                                    <div className="flex justify-end gap-2 pt-1.5 border-t border-zinc-900">
+                                      <button type="button" onClick={() => setIsEditingBusCall(false)} className="text-[8.5px] font-mono text-zinc-400 hover:text-zinc-200 bg-zinc-900 px-2.5 py-1 rounded border border-zinc-850 transition-all flex items-center gap-1 cursor-pointer">
+                                        <X className="w-3 h-3" /> Cancel
+                                      </button>
+                                      <button type="button" onClick={() => {
+                    setBusCallTime(tempBusCallTime);
+                    setLockupTime(tempLockupTime);
+                    localStorage.setItem('tour_bus_call_time', tempBusCallTime);
+                    localStorage.setItem('tour_lockup_time', tempLockupTime);
+                    setIsEditingBusCall(false);
+                  }} className="text-[8.5px] font-mono text-[#00ffcc] hover:text-[#00ffcc]/80 bg-purple-950/80 px-2.5 py-1 rounded border border-purple-800 transition-all flex items-center gap-1 cursor-pointer">
+                                        <Check className="w-3 h-3" /> Save
+                                      </button>
+                                    </div>
+                                  </div> : <div className="flex justify-between items-center w-full">
+                                    <div className="flex items-center gap-2">
+                                      <Coffee className="w-4 h-4 text-purple-400 animate-pulse" />
+                                      <div className="text-left leading-tight">
+                                        <span className="text-[7.5px] font-mono text-purple-300 uppercase block font-black">BUS CALL LOAD-OUT</span>
+                                        <span className="text-[10px] text-zinc-200 font-sans font-semibold">
+                                          {renderTime(busCallTime)} Sharp Tonight
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[8.5px] font-mono font-bold text-purple-400 bg-purple-950/45 px-2 py-0.5 rounded border border-purple-900/30">
+                                        Lockup call at {renderTime(lockupTime)}
+                                      </span>
+                                      
+                                      <div className="flex items-center gap-1 pl-1">
+                                        <button type="button" onClick={() => {
+                      const nextVal = !isTime24Hour;
+                      setIsTime24Hour(nextVal);
+                      localStorage.setItem('tour_time_is_24h', String(nextVal));
+                    }} title={`Switch to ${isTime24Hour ? "12" : "24"} hour format`} className="text-[8px] font-mono font-bold text-zinc-400 hover:text-[#00ffcc] bg-zinc-900/30 hover:bg-zinc-800/55 px-1.5 py-0.5 rounded transition-all border border-zinc-800/40">
+                                          {isTime24Hour ? "24H" : "12H"}
+                                        </button>
+                                        
+                                        <button type="button" onClick={() => {
+                      setTempBusCallTime(busCallTime);
+                      setTempLockupTime(lockupTime);
+                      setIsEditingBusCall(true);
+                    }} title="Edit Bus Call & Lockup Times" className="text-zinc-500 hover:text-[#00ffcc] hover:bg-zinc-800/40 transition-all p-1 rounded font-mono">
+                                          <Edit2 className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalType('show');
+                                  setIsModalOpen(true);
+                                }}
+                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#39ff14]/15 hover:bg-[#39ff14]/25 border border-[#39ff14]/40 text-[#39ff14] font-mono font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5 shrink-0" />
+                                <span>Add Show / Flyer</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDashboardV2ActiveNav?.('MERCH');
+                                  setEditingItem?.(null);
+                                  setActiveTab?.('add-item');
+                                }}
+                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 border border-[#00ffcc]/35 text-[#00ffcc] font-mono font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer"
+                              >
+                                <Tag className="w-3.5 h-3.5 shrink-0" />
+                                <span>+ Add Merch Item</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDashboardV2ActiveNav?.('SALES')}
+                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-mono font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer"
+                              >
+                                <ShoppingCart className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                                <span>Open Quick POS</span>
+                              </button>
+                            </div>
+                          )}
 
                           {/* Table Merchandise Stock Progress */}
                           <div className="bg-[#1c2230]/75 border border-[#00ffcc]/30 rounded-xl p-3.5 mt-2 flex flex-col gap-2 cursor-pointer hover:border-[#00ffcc]/65 transition-all shadow-lg" onClick={() => {
@@ -387,6 +572,157 @@ export default function EventsWorkspace(props: any) {
                     </div>
                     )}
 
+                    {bandViewMode === 'simple' ? (
+                      <div className="px-4 pb-6 space-y-5">
+                        {/* Collapsible 4-Step Band Launch Checklist (auto-hides when all 4 complete) */}
+                        {completedStepsCount < 4 && (
+                          <div className="rounded-2xl border border-emerald-500/30 bg-[#0c0e12] overflow-hidden shadow-lg">
+                            <button
+                              type="button"
+                              onClick={() => setIsLaunchChecklistExpanded((prev) => !prev)}
+                              className="w-full px-4 py-3 flex items-center justify-between bg-emerald-950/20 hover:bg-emerald-950/30 border-b border-zinc-900/80 transition-colors cursor-pointer text-left"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <span className="w-2 h-2 rounded-full bg-[#39ff14] shadow-[0_0_8px_#39ff14]" />
+                                <div>
+                                  <span className="text-[11px] font-mono font-black uppercase tracking-widest text-[#39ff14] block">
+                                    Band Launch Checklist
+                                  </span>
+                                  <span className="text-[9.5px] font-mono text-zinc-400">
+                                    {completedStepsCount} of 4 essentials complete
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 text-[9px] font-mono font-bold text-zinc-400">
+                                <span>{Math.round((completedStepsCount / 4) * 100)}%</span>
+                                {isLaunchChecklistExpanded ? (
+                                  <ChevronUp className="w-4 h-4 text-[#39ff14]" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 text-[#39ff14]" />
+                                )}
+                              </div>
+                            </button>
+
+                            {isLaunchChecklistExpanded && (
+                              <div className="p-3 space-y-2">
+                                {checklistSteps.map((step) => (
+                                  <button
+                                    key={step.id}
+                                    type="button"
+                                    onClick={step.onClick}
+                                    className={`w-full p-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-all cursor-pointer ${
+                                      step.completed
+                                        ? 'bg-emerald-950/15 border-emerald-500/30 opacity-75 hover:opacity-100'
+                                        : 'bg-[#111319] border-zinc-800 hover:border-[#39ff14]/40'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      {step.completed ? (
+                                        <CheckCircle2 className="w-4 h-4 text-[#39ff14] shrink-0" />
+                                      ) : (
+                                        <Circle className="w-4 h-4 text-zinc-500 shrink-0" />
+                                      )}
+                                      <div className="min-w-0">
+                                        <span className={`text-xs font-bold block truncate ${step.completed ? 'text-emerald-300 line-through' : 'text-white'}`}>
+                                          {step.title}
+                                        </span>
+                                        <span className="text-[10px] font-mono text-zinc-500 block truncate">
+                                          {step.subtitle}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Upcoming Show Calendar (Directly Expanded in Simple View) */}
+                        <div className="rounded-2xl border border-emerald-500/25 bg-[#0e1014] overflow-hidden shadow-lg">
+                          <div className="px-4 py-3 bg-gradient-to-r from-emerald-950/40 via-[#0e1014] to-[#0e1014] border-b border-zinc-900 flex items-center justify-between">
+                            <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">
+                              Upcoming Show Calendar
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalType('show');
+                                setIsModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 border border-[#00ffcc]/30 text-[#00ffcc] text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Add Show
+                            </button>
+                          </div>
+                          {renderUpcomingCalendarBody()}
+                        </div>
+
+                        {/* Day-of-Show Essentials: Setlist Manager & Guest List Manager directly */}
+                        <div className="space-y-4">
+                          <div className="px-4 py-2.5 bg-gradient-to-r from-zinc-800/50 via-[#0d0d0d] to-black border-l-4 border-zinc-500 rounded-r-md">
+                            <h3 className="text-xs font-display font-black text-zinc-300 uppercase tracking-widest">
+                              Day-of-Show Essentials
+                            </h3>
+                          </div>
+
+                          <div className="rounded-2xl border border-zinc-800 bg-[#0b0d12] overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-zinc-900 bg-[#0f1218]">
+                              <span className="text-[10.5px] font-mono font-black uppercase tracking-widest text-white">
+                                Setlist Manager
+                              </span>
+                            </div>
+                            <SetlistsView
+                              shows={filteredShows || shows}
+                              onBack={() => {}}
+                              triggerNotification={triggerNotification}
+                              addLog={addLog}
+                              bandName={activeBand?.name || 'Artist'}
+                              activeBandId={activeBand?.id || props.activeBandId}
+                            />
+                          </div>
+
+                          <div className="rounded-2xl border border-zinc-800 bg-[#0b0d12] overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-zinc-900 bg-[#0f1218]">
+                              <span className="text-[10.5px] font-mono font-black uppercase tracking-widest text-white">
+                                Guest List Manager
+                              </span>
+                            </div>
+                            <GuestlistsView
+                              shows={filteredShows || shows}
+                              setShows={setShows}
+                              onBack={() => {}}
+                              triggerNotification={triggerNotification}
+                              addLog={addLog}
+                              initialShowId={selectedGuestlistShowId}
+                              bandName={activeBand?.name || 'Artist'}
+                              activeBandId={activeBand?.id || props.activeBandId}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Switch to Full Command Banner */}
+                        {onSwitchToFullCommand && (
+                          <button
+                            type="button"
+                            onClick={onSwitchToFullCommand}
+                            className="w-full p-4 rounded-2xl border border-[#00ffcc]/30 bg-[#0c1016] hover:bg-[#101720] hover:border-[#00ffcc]/60 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                          >
+                            <div>
+                              <span className="text-[11px] font-sans font-bold text-zinc-200 block">
+                                Need Tour Routing Mapbox, Multi-Band Tours, Flight Tracker &amp; Black Book?
+                              </span>
+                              <span className="text-[10px] font-mono font-black text-[#00ffcc] uppercase tracking-wider mt-1 inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                                Switch to Full Command <ArrowRight className="w-3 h-3" />
+                              </span>
+                            </div>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                    <>
                     {/* V2 Tour Notes Card */}
                     <div className="bg-black pb-2">
                       {props.renderTourNotesCard ? props.renderTourNotesCard() : <TourNotesCard {...props} />}
@@ -435,166 +771,7 @@ export default function EventsWorkspace(props: any) {
                       </div>
                     </V2ExpandableCard>
                     <V2ExpandableCard theme="green" title="Upcoming Show Calendar" isExpanded={activeEventsSection === 'CALENDAR'} onToggle={() => setActiveEventsSection(activeEventsSection === 'CALENDAR' ? null : 'CALENDAR')}>
-                      <div className="bg-[#0e1014] border-t border-zinc-900 p-4 space-y-3">
-                        <div className="flex justify-between items-center pb-2 border-b border-zinc-900 relative z-10">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-[#00ffcc] animate-pulse shadow-[0_0_8px_#00ffcc]" />
-                            <span className="text-[10px] font-mono uppercase text-[#00ffcc] font-black tracking-widest flex items-center gap-1">
-                              ACTIVE CALENDAR STOPS
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2.5">
-                            <button type="button" onClick={() => {
-            setModalType('show');
-            setIsModalOpen(true);
-          }} className="p-1 hover:bg-[#00ffcc]/10 text-[#00ffcc] rounded-md transition-colors cursor-pointer" title="Add Show Leg">
-                              <Plus className="w-4 h-4" />
-                            </button>
-                            <button type="button" onClick={() => setDashboardV2ActiveNav('EVENTS')} className="text-[10.5px] font-mono text-zinc-500 hover:text-white transition-colors cursor-pointer">
-                              Total Shows: {filteredShows.length}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="space-y-3 text-left relative z-10">
-                          {(() => {
-                            const todayStr = new Date().toISOString().split('T')[0];
-                            const upcomingStops = (sortedShows || []).filter((s: any) => {
-                              if (!s) return false;
-                              const sDate = s.date || s.show_date;
-                              if (sDate && String(sDate).split('T')[0] < todayStr) return false;
-                              if (s.additional_notes && String(s.additional_notes).includes('"archived":true')) return false;
-                              return true;
-                            });
-                            return Array.from({
-                              length: 3
-                            }).map((_, index) => {
-                              const show = upcomingStops[index];
-          if (show) {
-            const {
-              month,
-              day,
-              weekday
-            } = (() => {
-              try {
-                const d = new Date(show.date + 'T00:00:00');
-                if (isNaN(d.getTime())) {
-                  return {
-                    month: 'TBD',
-                    day: '??',
-                    weekday: ''
-                  };
-                }
-                return {
-                  month: d.toLocaleDateString('en-US', {
-                    month: 'short'
-                  }).toUpperCase(),
-                  day: d.toLocaleDateString('en-US', {
-                    day: 'numeric'
-                  }),
-                  weekday: d.toLocaleDateString('en-US', {
-                    weekday: 'short'
-                  })
-                };
-              } catch (e) {
-                return {
-                  month: 'TBD',
-                  day: '??',
-                  weekday: ''
-                };
-              }
-            })();
-            const isActive = currentOrNextShow?.id === show.id;
-            const stId = (show.show_type || '').toLowerCase();
-            const isFestival = !!show.festival_name || stId.includes('festival') || stId.includes('fest');
-            const isHeadline = stId.includes('headliner') || !isFestival && !stId.includes('support');
-            const isSupport = stId.includes('support');
-            const colorTheme = (() => {
-              if (isFestival) {
-                return {
-                  borderClass: isActive ? 'border-emerald-500/40' : 'border-emerald-500/20 hover:border-emerald-500/40',
-                  badgeClass: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20',
-                  dateBadgeClass: isActive ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-emerald-950/40 border-emerald-900/60 text-emerald-400',
-                  label: 'Festival Set',
-                  dotColor: 'bg-emerald-400'
-                };
-              } else if (isSupport) {
-                return {
-                  borderClass: isActive ? 'border-amber-500/40' : 'border-amber-500/20 hover:border-amber-500/40',
-                  badgeClass: 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
-                  dateBadgeClass: isActive ? 'bg-amber-500/15 border-amber-500/30 text-amber-300' : 'bg-amber-950/40 border-emerald-900/60 text-amber-400',
-                  label: 'Support Set',
-                  dotColor: 'bg-amber-400'
-                };
-              } else {
-                return {
-                  borderClass: isActive ? 'border-purple-500/40' : 'border-purple-500/20 hover:border-purple-500/40',
-                  badgeClass: 'bg-purple-500/10 text-purple-400 border border-purple-500/20',
-                  dateBadgeClass: isActive ? 'bg-purple-500/15 border-purple-500/30 text-purple-300' : 'bg-purple-950/40 border-purple-900/60 text-purple-400',
-                  label: 'Headline Set',
-                  dotColor: 'bg-purple-400'
-                };
-              }
-            })();
-            return <div key={show.id ? `cal-show-${show.id}-${index}` : `cal-show-${index}`} onClick={() => {
-              setSelectedGuestlistShowId(show.id);
-              setAutoExpandShowId(show.id);
-              setActiveTab('shows');
-              triggerNotification(`Focus stop: ${show.festival_name || show.name}`);
-            }} className={`p-3 rounded-xl flex items-center justify-between transition-all duration-200 cursor-pointer select-none border group hover:translate-x-0.5 hover:shadow-md ${isActive ? 'border-[#00ffd0]/40 shadow-sm shadow-[#00ffd0]/5 ring-1 ring-[#00ffd0]/20' : `${colorTheme.borderClass}`}`} style={{
-              backgroundColor: '#111111'
-            }}>
-                                  <div className="flex items-center gap-3 min-w-0">
-                                    <div className={`w-11 h-12 rounded-lg flex flex-col items-center justify-center shrink-0 leading-none transition-all border font-mono ${colorTheme.dateBadgeClass}`}>
-                                      <span className="text-[7.5px] font-black tracking-widest uppercase">{month}</span>
-                                      <span className="text-sm font-display font-black mt-1 leading-none">{day}</span>
-                                    </div>
-
-                                    <div className="min-w-0 space-y-0.5">
-                                      <h4 className="text-[11.5px] font-bold text-white tracking-wide truncate group-hover:text-[#00ffcc] transition-colors">
-                                        {show.festival_name || show.name}
-                                      </h4>
-                                      <div className="flex items-center gap-1.5 text-[8.5px] font-mono text-zinc-400 leading-none">
-                                        <span className="text-[#00ffd0] font-semibold">{weekday}</span>
-                                        <span className="text-zinc-600">•</span>
-                                        {show.city ? <span className="truncate max-w-[125px] flex items-center gap-0.5 hover:text-zinc-300 transition-colors">
-                                            <MapPin className="w-2.5 h-2.5 shrink-0 text-zinc-500" /> {show.city}{show.state_province ? `, ${show.state_province}` : ''}{show.country ? ` (${show.country})` : ''}
-                                          </span> : <span className="truncate max-w-[125px]">{show.festival_name ? show.name : 'Headline Set'}</span>}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-                                    {isActive ? <span className="text-[7px] font-mono font-black tracking-widest bg-emerald-500/15 text-[#00ffd0] border border-emerald-500/35 px-1.5 py-0.5 rounded uppercase leading-none animate-pulse">
-                                        ACTIVE
-                                      </span> : <span className={`text-[7px] font-mono font-bold tracking-wider px-1.5 py-0.5 rounded border ${colorTheme.badgeClass}`}>
-                                        {colorTheme.label}
-                                      </span>}
-                                    
-                                    {show.revenue ? <span className="text-[10px] text-[#00ffcc] font-mono font-bold mt-0.5">${show.revenue.toLocaleString()}</span> : <span className="text-[8.5px] font-mono text-zinc-500 tracking-wider">PLANNING</span>}
-                                  </div>
-                                </div>;
-          } else {
-            return <div key={`empty-tour-stop-${index}`} onClick={() => {
-              setModalType('show');
-              setIsModalOpen(true);
-            }} className="p-3 bg-zinc-950/20 hover:bg-zinc-950/45 border border-dashed border-zinc-800 hover:border-teal-500/30 rounded-xl flex items-center justify-between opacity-50 hover:opacity-100 transition-all cursor-pointer group">
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-11 h-12 rounded-lg border border-dashed border-zinc-805 flex items-center justify-center shrink-0 text-zinc-650 group-hover:text-[#00ffcc] group-hover:border-[#00ffcc]/30 bg-[#0e1015] font-mono text-xs">
-                                      +
-                                    </div>
-                                    <div className="text-left">
-                                      <h4 className="text-[10.5px] font-bold text-zinc-500 group-hover:text-zinc-350 font-display">OPEN TOUR STOP</h4>
-                                      <span className="text-[8.5px] font-mono text-zinc-600 block mt-0.5">Click to register show slot</span>
-                                    </div>
-                                  </div>
-                                  <Plus className="w-3.5 h-3.5 text-zinc-700 group-hover:text-[#00ffcc] group-hover:translate-x-0.5 transition-all" />
-                                </div>;
-          }
-        });
-      })()}
-                        </div>
-                      </div>
+                      {renderUpcomingCalendarBody()}
                     </V2ExpandableCard>
 
                     {/* CLUSTER: TRANSIT & DAY-OF-SHOW */}
@@ -703,7 +880,7 @@ export default function EventsWorkspace(props: any) {
                                       <MapPin className="w-4 h-4 text-emerald-400" />
                                       <span className="text-xs font-mono font-bold text-zinc-200 uppercase tracking-wide">📍 Rest Stops & Waypoints</span>
                                       <span className="text-[9px] font-mono px-1.5 py-0.5 bg-emerald-500/10 text-emerald-400 rounded-md font-bold">
-                                        {waypoints.length} stops
+                                        {waypoints.length} {waypoints.length === 1 ? 'stop' : 'stops'}
                                       </span>
                                     </div>
                                     <span className="text-[10px] font-mono font-bold text-zinc-500 hover:text-zinc-300">
@@ -1318,6 +1495,8 @@ export default function EventsWorkspace(props: any) {
                     </V2ExpandableCard>
 
                     <div className="h-[15px] w-full shrink-0" />
+                    </>
+                    )}
                  </div>
   );
 }

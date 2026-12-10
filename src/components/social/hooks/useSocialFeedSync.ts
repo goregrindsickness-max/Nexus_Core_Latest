@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { subscribeToTable } from '../../../supabase';
+import { subscribeToUserNexusChats } from '../../../lib/nexusChatsRealtime';
 import { syncPostToSupabase } from '../utils/postSyncUtils';
 import {
   loadFeedCache,
@@ -14,6 +15,10 @@ import {
 } from '../utils/notificationUtils';
 import { profileStore, socialFeedStore } from '../../../utils/indexedDB';
 import { hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
+import { extractUUID } from '../../../utils/socialFeedUtils';
+
+const NOTIFICATION_COLUMNS =
+  'id, user_id, actor_id, title, message, content, type, category, is_read, data, created_at';
 
 export interface UseSocialFeedSyncParams {
   userProfile?: any;
@@ -58,13 +63,15 @@ export function useSocialFeedSync({
 
       let remoteNotifs: any[] = [];
       const supabase = (await import('../../../supabase')).getSupabase();
-      if (supabase && (await hasAuthenticatedSupabaseSession(supabase))) {
+      const currentUserId = extractUUID(userProfile?.id) || null;
+      if (supabase && currentUserId && (await hasAuthenticatedSupabaseSession(supabase))) {
         try {
           const { data, error } = await supabase
             .from('nexus_notifications')
-            .select('*')
+            .select(NOTIFICATION_COLUMNS)
+            .eq('user_id', currentUserId)
             .order('created_at', { ascending: false })
-            .limit(100);
+            .limit(40);
 
           if (!error && data && Array.isArray(data)) {
             remoteNotifs = filterAndDeduplicateNotifications(data, userProfile, feed);
@@ -112,15 +119,24 @@ export function useSocialFeedSync({
     if (!userProfile?.email && !setChats && !setNotifications) return;
     let active = true;
 
-    const unsubChats = subscribeToTable('nexus_chats', () => {
+    let chatReloadTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleChatsLoad = () => {
+      if (chatReloadTimer) clearTimeout(chatReloadTimer);
+      chatReloadTimer = setTimeout(() => {
+        chatReloadTimer = null;
+        if (active) loadChatsFromSupabase?.();
+      }, 250);
+    };
+
+    const currentUserId = extractUUID(userProfile?.id) || null;
+    const unsubChats = subscribeToUserNexusChats(currentUserId, () => {
       if (!active) return;
-      loadChatsFromSupabase?.();
+      scheduleChatsLoad();
     });
 
     const handleCustomSync = () => {
       if (!active) return;
-      loadChatsFromSupabase?.();
-      refetchChats?.();
+      scheduleChatsLoad();
     };
 
     const handleChatReadSync = (e: any) => {
@@ -136,60 +152,65 @@ export function useSocialFeedSync({
           return isMatch ? { ...c, unread: 0 } : c;
         }));
       }
-      refetchChats?.();
     };
 
     const handleAllReadSync = () => {
       if (!active) return;
       if (setChats) setChats(prev => prev.map(c => ({ ...c, unread: 0 })));
       if (setNotifications) setNotifications(prev => prev.map(n => ({ ...n, read: true, is_read: true })));
-      refetchChats?.();
     };
 
     window.addEventListener('nexus_chats_updated', handleCustomSync);
     window.addEventListener('nexus_chat_read', handleChatReadSync);
     window.addEventListener('nexus_all_read', handleAllReadSync);
 
-    const unsubNotifs = subscribeToTable('nexus_notifications', (payload) => {
-      if (!active) return;
-      if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-        const raw = payload.new as any;
-        if (!raw) return;
-        if (!isNotificationForCurrentUser(raw, userProfile, feed)) return;
+    const unsubNotifs = currentUserId
+      ? subscribeToTable(
+          'nexus_notifications',
+          (payload) => {
+            if (!active) return;
+            if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+              const raw = payload.new as any;
+              if (!raw) return;
+              if (!isNotificationForCurrentUser(raw, userProfile, feed)) return;
 
-        try {
-          isIncomingNotifSync.current = true;
-          const notifRow = normalizeNotificationItem(raw);
-          if (!notifRow) return;
-          if (setNotifications) {
-            setNotifications((prev) => {
-              const existingIdx = (prev || []).findIndex((n) => n.id === notifRow.id);
-              if (existingIdx !== -1) {
-                const updated = [...prev];
-                updated[existingIdx] = { ...updated[existingIdx], ...notifRow };
-                return updated;
-              }
-              if (!notifRow.is_read) {
-                queueMicrotask(() => {
-                  triggerNotification?.(`🔔 ${notifRow.title || 'Notification'}: ${notifRow.message}`);
-                });
-              }
-              return [notifRow, ...(prev || [])];
-            });
-          }
-        } catch (e) {}
-      }
-    });
+              try {
+                isIncomingNotifSync.current = true;
+                const notifRow = normalizeNotificationItem(raw);
+                if (!notifRow) return;
+                if (setNotifications) {
+                  setNotifications((prev) => {
+                    const existingIdx = (prev || []).findIndex((n) => n.id === notifRow.id);
+                    if (existingIdx !== -1) {
+                      const updated = [...prev];
+                      updated[existingIdx] = { ...updated[existingIdx], ...notifRow };
+                      return updated;
+                    }
+                    if (!notifRow.is_read) {
+                      queueMicrotask(() => {
+                        triggerNotification?.(`🔔 ${notifRow.title || 'Notification'}: ${notifRow.message}`);
+                      });
+                    }
+                    return [notifRow, ...(prev || [])];
+                  });
+                }
+              } catch (e) {}
+            }
+          },
+          { filter: `user_id=eq.${currentUserId}`, events: ['INSERT', 'UPDATE'] }
+        )
+      : null;
 
     return () => {
       active = false;
+      if (chatReloadTimer) clearTimeout(chatReloadTimer);
       if (unsubChats) unsubChats();
       if (unsubNotifs) unsubNotifs();
       window.removeEventListener('nexus_chats_updated', handleCustomSync);
       window.removeEventListener('nexus_chat_read', handleChatReadSync);
       window.removeEventListener('nexus_all_read', handleAllReadSync);
     };
-  }, [userProfile?.email, setChats, setNotifications, loadChatsFromSupabase, refetchChats, triggerNotification]);
+  }, [userProfile?.id, userProfile?.email, setChats, setNotifications, loadChatsFromSupabase, refetchChats, triggerNotification]);
 
   // Feed IndexedDB cache sync
   const syncFeedToCache = useCallback(async (currentFeed: any[], role?: string, userId?: string) => {

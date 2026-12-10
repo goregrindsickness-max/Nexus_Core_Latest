@@ -12,23 +12,21 @@ import {
   Fingerprint,
   Settings2,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  AlertTriangle
 } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, ExpressCheckoutElement, useStripe, useElements } from '@stripe/react-stripe-js';
-import { getStoredWallets, processWalletPayment, selectWalletCard, UserWalletsState, WalletCard } from '../../../services/digitalWalletService';
+import { getStoredWallets, selectWalletCard, UserWalletsState } from '../../../services/digitalWalletService';
 import { WalletOAuthModal } from './WalletOAuthModal';
 import { supabase } from '../../../lib/supabaseClient';
 import { authFetch } from '../../../utils/apiConfig';
 import {
   calculateCartShippingBreakdown,
-  decrementPurchasedInventory,
-  commitShopPurchaseToCollections,
   type CartFulfillmentMap,
 } from '../../../services/shopCommerceService';
 import {
   resolvePayoutRouteForItem,
-  recordOrderPayoutSettlements,
 } from '../../../services/payoutRoutingService';
 
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
@@ -61,6 +59,7 @@ export function StripeCartCheckoutModal({
   const [isLoading, setIsLoading] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingMethod, setProcessingMethod] = useState<'GOOGLE_WALLET' | 'APPLE_PAY' | 'PAYPAL' | 'STRIPE' | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string>('');
   const [confirmedOrderId, setConfirmedOrderId] = useState<string>('');
   const [walletsState, setWalletsState] = useState<UserWalletsState>(() => getStoredWallets(userProfile));
   const [activeOAuthProvider, setActiveOAuthProvider] = useState<'google' | 'apple' | 'paypal' | null>(null);
@@ -165,115 +164,107 @@ export function StripeCartCheckoutModal({
       return;
     }
 
+    setCheckoutError('');
     setIsProcessing(true);
     setProcessingMethod(method);
 
     try {
-      // If paying via Stripe / Direct Card, attempt real hosted Stripe Checkout Session first
-      if (method === 'STRIPE') {
-        try {
-          const response = await authFetch('/api/payments/create-cart-checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              cartItems,
-              payoutRoute: primaryPayoutRoute,
-              stripeAccountId: primaryPayoutRoute.stripeAccountId,
-              shippingAddress: {
+      const enrichedCartItems = cartItems.map((item: any) => {
+        const isCloset =
+          item.sourceTable === 'user_marketplace_items' ||
+          Boolean(item.marketplaceItemId);
+        const itemRoute = resolvePayoutRouteForItem(item, { bands, userProfile });
+        return {
+          ...item,
+          sourceTable: isCloset ? 'user_marketplace_items' : item.sourceTable,
+          marketplaceItemId: isCloset ? (item.marketplaceItemId || item.id) : undefined,
+          shippingPrice: isCloset ? Number(item.shippingPrice ?? item.shipping_price ?? 0) : item.shippingPrice,
+          shippingScope: item.shippingScope || item.shipping_scope,
+          bandId: isCloset
+            ? undefined
+            : (item.bandId || item.band_id || (itemRoute.entityType === 'band' ? itemRoute.entityId : undefined)),
+          bandName: isCloset
+            ? undefined
+            : (item.bandName || item.band || (itemRoute.entityType === 'band' ? itemRoute.entityName : undefined)),
+          sellerId: item.sellerId || item.seller_id || (itemRoute.entityType === 'profile' ? itemRoute.entityId : undefined),
+          sellerName: item.sellerName || item.seller_name || item.seller || itemRoute.entityName,
+          labelId: isCloset
+            ? undefined
+            : (item.labelId || item.label_id || (itemRoute.entityType === 'label' ? itemRoute.entityId : undefined)),
+          stripeAccountId: item.stripeAccountId || item.stripe_account_id || itemRoute.stripeAccountId,
+        };
+      });
+
+      const isAllCloset =
+        enrichedCartItems.length > 0 &&
+        enrichedCartItems.every((i) => i.sourceTable === 'user_marketplace_items');
+
+      const response = await authFetch('/api/payments/create-cart-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cartItems: enrichedCartItems,
+          shippingCost: shippingTotal,
+          payoutRoute: primaryPayoutRoute,
+          stripeAccountId: primaryPayoutRoute.stripeAccountId,
+          paymentMethodPreference: method,
+          shippingAddress: requiresShipping
+            ? {
+                name: shippingName || userProfile?.full_name || userProfile?.username || 'Customer',
+                street: shippingStreet,
+                city: shippingCity,
+                state: shippingState,
+                zip: shippingZip,
+                phone: shippingPhone,
+              }
+            : undefined,
+          customerEmail: userProfile?.email,
+          orderType: isAllCloset ? 'closet' : 'cart',
+          metadata: {
+            customerName: shippingName || userProfile?.name || userProfile?.full_name || 'Customer',
+            customerEmail: userProfile?.email || '',
+            paymentMethodPreference: method,
+            shippingCost: String(shippingTotal),
+            totalAmount: String(totalAmount),
+            recipientName: primaryPayoutRoute.entityName,
+            payoutMethod: primaryPayoutRoute.preferredMethod,
+            payoutDestination: primaryPayoutRoute.destinationLabel,
+          },
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.url || data?.simulated) {
+        setCheckoutError(
+          data?.error ||
+            data?.message ||
+            'Unable to initialize Stripe Checkout session. Please verify sign-in and try again.'
+        );
+        return;
+      }
+
+      localStorage.setItem(
+        'nexus_pending_cart_order',
+        JSON.stringify({
+          cartItems: enrichedCartItems,
+          shippingTotal,
+          totalAmount,
+          shippingAddress: requiresShipping
+            ? {
                 name: shippingName,
                 street: shippingStreet,
                 city: shippingCity,
                 state: shippingState,
                 zip: shippingZip,
-                phone: shippingPhone
-              },
-              customerEmail: userProfile?.email,
-              orderType: 'cart',
-              metadata: {
-                customerName: shippingName || userProfile?.name || 'Customer',
-                customerEmail: userProfile?.email || '',
-                totalAmount: String(totalAmount),
-                recipientName: primaryPayoutRoute.entityName,
-                payoutMethod: primaryPayoutRoute.preferredMethod,
-                payoutDestination: primaryPayoutRoute.destinationLabel,
+                phone: shippingPhone,
               }
-            })
-          });
-
-          if (response.ok) {
-            const data = await response.json();
-            if (data.url && !data.simulated) {
-              // Store pending cart order in localStorage so it can be restored & fulfilled upon return
-              localStorage.setItem('nexus_pending_cart_order', JSON.stringify({
-                cartItems,
-                totalAmount,
-                shippingAddress: {
-                  name: shippingName,
-                  street: shippingStreet,
-                  city: shippingCity,
-                  state: shippingState,
-                  zip: shippingZip,
-                  phone: shippingPhone
-                }
-              }));
-              window.location.href = data.url;
-              return;
-            }
-          }
-        } catch (stripeErr) {
-          console.warn('[STRIPE CART NOTICE] Real checkout session unavailable, continuing with local handler:', stripeErr);
-        }
-      }
-
-      const paymentResult = await processWalletPayment(method, totalAmount, userProfile);
-      const generatedOrderId = paymentResult.orderId;
-      setConfirmedOrderId(generatedOrderId);
-
-      // Decrement live stock counts & variant inventory
-      await decrementPurchasedInventory(cartItems);
-
-      // Record itemized per-band/seller payout settlements (95% artist share + 100% shipping pass-through)
-      recordOrderPayoutSettlements({
-        items: cartItems,
-        orderId: generatedOrderId,
-        transactionId: paymentResult.transactionId,
-        buyerPaymentMethod: paymentResult.paymentMethod,
-        shippingTotal,
-        bands,
-        userProfile,
-      });
-
-      // Save itemized receipts (with Booth Pickup passes & Digital Release unlocks) to collections
-      const updatedCollections = commitShopPurchaseToCollections({
-        items: cartItems,
-        orderId: generatedOrderId,
-        transactionId: paymentResult.transactionId,
-        paymentMethod: paymentResult.paymentMethod,
-        fulfillmentMap,
-        shippingCost: shippingTotal,
-        inAppSongsList,
-        bands,
-        shippingAddress: requiresShipping
-          ? {
-              type: useWalletAddress ? 'Wallet Saved Address' : 'Custom Shipping Address',
-              name: useWalletAddress ? (userProfile?.full_name || 'Wallet User') : shippingName,
-              street: useWalletAddress ? 'Wallet Default Address on File' : shippingStreet,
-              city: useWalletAddress ? 'Wallet City' : shippingCity,
-              state: useWalletAddress ? 'CA' : shippingState,
-              zip: useWalletAddress ? '90026' : shippingZip,
-              phone: shippingPhone || 'N/A',
-            }
-          : undefined,
-      });
-
-      if (setMyCollections) {
-        setMyCollections(updatedCollections);
-      }
-
-      if (onClearCart) onClearCart();
-      setCheckoutStep('success');
+            : undefined,
+        })
+      );
+      window.location.href = data.url;
     } catch (err: any) {
       console.error('Checkout error', err);
+      setCheckoutError(err?.message || 'Could not initialize payment session.');
     } finally {
       setIsProcessing(false);
       setProcessingMethod(null);
@@ -293,7 +284,7 @@ export function StripeCartCheckoutModal({
               <h3 className="text-white font-mono font-black text-xs uppercase tracking-wide">
                 EXPRESS CART CHECKOUT
               </h3>
-              <p className="text-[10px] text-zinc-400 font-mono">1-Click Fast Checkout • Instant Escrow</p>
+              <p className="text-[10px] text-zinc-400 font-mono">1-Click Fast Checkout • Protected Payout</p>
             </div>
           </div>
 
@@ -349,7 +340,7 @@ export function StripeCartCheckoutModal({
               </div>
               <div className="pt-1.5 border-t border-zinc-800/70 flex items-center justify-between gap-2 text-[10px]">
                 <span className="text-zinc-400">
-                  Direct Artist Payout (95%):{' '}
+                  Direct Artist Payout (92.23%):{' '}
                   <strong className="text-emerald-400">{primaryPayoutRoute.entityName}</strong>
                 </span>
                 <span className="text-zinc-300 truncate max-w-[180px]" title={primaryPayoutRoute.destinationLabel}>
@@ -514,6 +505,13 @@ export function StripeCartCheckoutModal({
             </div>
             )}
 
+            {checkoutError && (
+              <div className="p-3 rounded-xl bg-[#E11D48]/15 border border-[#E11D48]/50 text-xs text-rose-200 font-mono flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
+
             {/* Payment Provider Buttons Hierarchy */}
             <div className="space-y-3 pt-1">
               {/* GOOGLE WALLET */}
@@ -532,14 +530,14 @@ export function StripeCartCheckoutModal({
                   ) : (
                     <>
                       <div className="flex items-center gap-2.5 truncate">
-                        <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg text-black font-sans font-black text-[11px] shadow shrink-0">
+                        <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-700 px-2 py-0.5 rounded-lg text-zinc-100 font-sans font-black text-[11px] shadow shrink-0">
                           <span className="text-[#4285F4]">G</span>
                           <span className="text-[#EA4335]">o</span>
                           <span className="text-[#FBBC05]">o</span>
                           <span className="text-[#4285F4]">g</span>
                           <span className="text-[#34A853]">l</span>
                           <span className="text-[#EA4335]">e</span>
-                          <span className="text-zinc-900 font-black ml-0.5">Pay</span>
+                          <span className="text-zinc-200 font-black ml-0.5">Pay</span>
                         </div>
                         <div className="text-left truncate">
                           <div className="font-bold text-xs truncate">
@@ -852,7 +850,7 @@ export function StripeCartCheckoutModal({
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> 256-Bit SSL Encrypted
               </span>
               <span className="flex items-center gap-1">
-                <Lock className="w-3.5 h-3.5 text-amber-400" /> Escrow Protected
+                <Lock className="w-3.5 h-3.5 text-amber-400" /> Protected Payout
               </span>
             </div>
           </div>

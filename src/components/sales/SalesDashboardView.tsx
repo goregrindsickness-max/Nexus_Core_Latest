@@ -30,7 +30,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { InventoryItem, Show, Sale, LoyaltyMember } from '../../types';
 import { getSupabase } from '../../supabase';
 
-const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID || "AeEkSF6a4F4Pj6y1KOMNbAupbepEsQTkjvdJY5tZpEw9qne0uo6neiAd1T6LP52e0xbQAuZVpECXUtLI";
+const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID || '';
+const roundCents = (val: number) => Math.round(val * 100) / 100;
 
 interface SalesDashboardViewProps {
   inventory: InventoryItem[];
@@ -44,12 +45,15 @@ interface SalesDashboardViewProps {
   addLog: (msg: string) => void;
   activeBandId: string;
   activeBandName: string;
+  activeBandStripeAccountId?: string;
   onOpenTransferModal?: (itemId?: string) => void;
   onOpenCashDrawer?: () => void;
   onSettleShow?: (showId: string) => void;
   loyaltyMembers?: LoyaltyMember[];
   setLoyaltyMembers?: React.Dispatch<React.SetStateAction<LoyaltyMember[]>>;
   commitInventoryMutation?: (itemsData: InventoryItem | InventoryItem[]) => void;
+  bandViewMode?: 'simple' | 'full';
+  onAddFirstMerchItem?: () => void;
 }
 
 // In-memory variant stocks mapped to items. This allows live tracking of specific sizes/colors!
@@ -71,12 +75,15 @@ export default function SalesDashboardView({
   addLog,
   activeBandId,
   activeBandName,
+  activeBandStripeAccountId,
   onOpenTransferModal,
   onOpenCashDrawer,
   onSettleShow,
   loyaltyMembers = [],
   setLoyaltyMembers,
-  commitInventoryMutation
+  commitInventoryMutation,
+  bandViewMode = 'full',
+  onAddFirstMerchItem
 }: SalesDashboardViewProps) {
   // Filter out community shows unless the band created them or was explicitly added to them
   const eligibleShows = useMemo(() => {
@@ -334,37 +341,12 @@ export default function SalesDashboardView({
           setInventory(prev => prev.map(item => item.id === updated.id ? { ...item, ...updated } : item));
         }
       })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'staged_tickets' }, payload => {
-        console.log("Realtime INSERT staged_tickets received", payload);
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'staged_tickets' }, payload => {
-        console.log("Realtime UPDATE staged_tickets received", payload);
-      })
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel).then();
     };
   }, [setInventory]);
-
-  // Background Throttling Loop (Resume Outward Streaming on Idle)
-  React.useEffect(() => {
-    let backgroundInterval: NodeJS.Timeout;
-    
-    if (!isPosTerminalEngaged) {
-      // Resume outward streaming / normal background fetching when IDLE
-      backgroundInterval = setInterval(() => {
-        // Mock external polling for hardware demo
-        // console.log("[SYSTEM] Executing standard background polling (historical Sales Trends, Net Proximity Yield, VIP Loyalty Ledgers)");
-      }, 5000);
-    } else {
-      // console.log("[ECO-MODE] POS Terminal engaged. Strict CPU & background throttling activated. Deferring metrics recalculations.");
-    }
-
-    return () => {
-      if (backgroundInterval) clearInterval(backgroundInterval);
-    };
-  }, [isPosTerminalEngaged]);
 
   // Cutoff calculation: Past 4:00 AM local time on the morning after the active show date
   const isPastShowCutoff = useMemo(() => {
@@ -419,15 +401,12 @@ export default function SalesDashboardView({
   const [cashGivenOption, setCashGivenOption] = useState<'exact' | '20' | '50' | '100' | 'custom' | null>(null);
   const [customCashValue, setCustomCashValue] = useState<string>('');
 
-  // Card payment integrated interactive states
+  // Card payment integrated Stripe Checkout states
   const [cardCheckoutTab, setCardCheckoutTab] = useState<'NFC' | 'READER'>('NFC');
-  const [nfcScanStatus, setNfcScanStatus] = useState<'IDLE' | 'SCANNING' | 'SUCCESS'>('IDLE');
-  const [readerStatus, setReaderStatus] = useState<'IDLE' | 'WAITING_FOR_CARD' | 'SUCCESS'>('IDLE');
-  const [hardwareReaderBattery, setHardwareReaderBattery] = useState<number>(87);
-  const [hardwareReaderSignal, setHardwareReaderSignal] = useState<'EXCELLENT' | 'GOOD' | 'CONNECTED'>('EXCELLENT');
   const [isCardProcessing, setIsCardProcessing] = useState<boolean>(false);
-  const [cardScannedName, setCardScannedName] = useState<string>('');
-  const [cardScannedDetails, setCardScannedDetails] = useState<string>('');
+  const [stripePosCheckoutUrl, setStripePosCheckoutUrl] = useState<string>('');
+  const [stripePosOrderId, setStripePosOrderId] = useState<string>('');
+  const [stripePosError, setStripePosError] = useState<string>('');
 
   // Bundle Modal State
   const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
@@ -445,51 +424,51 @@ export default function SalesDashboardView({
   }, [cart]);
 
   const cartSubtotal = useMemo(() => {
-    return cart.reduce((sum, c) => sum + (c.price * c.quantity), 0);
+    return roundCents(cart.reduce((sum, c) => sum + (c.price * c.quantity), 0));
   }, [cart]);
 
   const taxAmount = useMemo(() => {
-    return addSalesTax ? Math.round(cartSubtotal * 0.085) : 0;
+    return addSalesTax ? roundCents(cartSubtotal * 0.085) : 0;
   }, [cartSubtotal, addSalesTax]);
 
   const manualDiscountAmount = useMemo(() => {
     if (!discountValue || isNaN(Number(discountValue))) return 0;
     const val = Number(discountValue);
     if (discountType === '$') {
-      return Math.round(Math.min(val, cartSubtotal)); // Cannot discount more than subtotal
+      return roundCents(Math.min(val, cartSubtotal)); // Cannot discount more than subtotal
     } else {
-      return Math.round(cartSubtotal * (val / 100));
+      return roundCents(cartSubtotal * (val / 100));
     }
   }, [cartSubtotal, discountValue, discountType]);
 
   const loyaltyDiscountAmount = useMemo(() => {
     if (appliedLoyaltyDiscountType === 'signup') {
-      return Math.round(cartSubtotal * 0.20);
+      return roundCents(cartSubtotal * 0.20);
     }
     if (appliedLoyaltyDiscountType === 'lifetime') {
-      return Math.round(cartSubtotal * 0.10);
+      return roundCents(cartSubtotal * 0.10);
     }
     return 0;
   }, [cartSubtotal, appliedLoyaltyDiscountType]);
 
   const discountAmount = useMemo(() => {
-    return Math.min(cartSubtotal, manualDiscountAmount + loyaltyDiscountAmount);
+    return roundCents(Math.min(cartSubtotal, manualDiscountAmount + loyaltyDiscountAmount));
   }, [manualDiscountAmount, loyaltyDiscountAmount, cartSubtotal]);
 
   const calculatedTipAmount = useMemo(() => {
     if (tipType === 'none') return 0;
-    if (tipType === '10%') return Math.round(cartSubtotal * 0.1);
-    if (tipType === '15%') return Math.round(cartSubtotal * 0.15);
-    if (tipType === '20%') return Math.round(cartSubtotal * 0.2);
+    if (tipType === '10%') return roundCents(cartSubtotal * 0.1);
+    if (tipType === '15%') return roundCents(cartSubtotal * 0.15);
+    if (tipType === '20%') return roundCents(cartSubtotal * 0.2);
     if (tipType === 'custom' && customTipValue && !isNaN(Number(customTipValue))) {
-      return Number(customTipValue);
+      return roundCents(Math.max(0, Number(customTipValue)));
     }
     return 0;
   }, [tipType, customTipValue, cartSubtotal]);
 
   const cartTotalValue = useMemo(() => {
     if (isGiveaway) return 0;
-    return Math.max(0, Math.round(cartSubtotal + taxAmount - discountAmount + calculatedTipAmount));
+    return roundCents(Math.max(0, cartSubtotal + taxAmount - discountAmount + calculatedTipAmount));
   }, [cartSubtotal, taxAmount, discountAmount, isGiveaway, calculatedTipAmount]);
 
 
@@ -727,11 +706,132 @@ export default function SalesDashboardView({
     }
   }, [isCheckoutDrawerOpen, paymentMethod]);
 
-  // Complete Transaction locally after contactless customer payment confirmation
-  const handleCustomerPaidSelfCheckout = React.useCallback(async (forcedId?: string) => {
+  const getAuthTokenHeader = React.useCallback(async (): Promise<Record<string, string>> => {
+    const supabase = getSupabase();
+    if (!supabase) return { 'Content-Type': 'application/json' };
     try {
-      const activeId = forcedId || currentPaypalOrderId;
-      addLog(`Customer self-checkout contactless payment confirmed for ID [${activeId}]. Syncing local inventory...`);
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (token) {
+        return {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        };
+      }
+    } catch (_) {}
+    return { 'Content-Type': 'application/json' };
+  }, []);
+
+  const syncPosSaleToLedger = React.useCallback(
+    async (opts: {
+      orderId?: string;
+      itemName: string;
+      itemType: string;
+      quantity: number;
+      amount: number;
+      paymentMethod: string;
+      cartItems: typeof cart;
+      teamMemberId?: string | null;
+    }) => {
+      try {
+        const headers = await getAuthTokenHeader();
+        await fetch('/api/pos/record-sale', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            orderId: opts.orderId,
+            bandId: activeBandId,
+            bandName: activeBandName,
+            showId: selectedShowId || null,
+            itemName: opts.itemName,
+            itemType: opts.itemType,
+            quantity: opts.quantity,
+            amount: opts.amount,
+            paymentMethod: opts.paymentMethod,
+            cartItems: opts.cartItems,
+            teamMemberId: opts.teamMemberId || null,
+          }),
+        });
+      } catch (err) {
+        console.warn('[POS LEDGER SYNC WARNING]:', err);
+      }
+    },
+    [activeBandId, activeBandName, selectedShowId, getAuthTokenHeader]
+  );
+
+  const handleLaunchStripePosCheckout = React.useCallback(async () => {
+    if (cart.length === 0 || cartTotalValue <= 0) {
+      triggerNotification('Add priced items to the basket before launching Stripe checkout.');
+      return;
+    }
+    setIsCardProcessing(true);
+    setStripePosError('');
+    try {
+      const headers = await getAuthTokenHeader();
+      const res = await fetch('/api/pos/create-checkout', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          items: cart.map((c) => ({
+            itemId: c.itemId,
+            name: c.name,
+            variantName: c.variantName,
+            quantity: c.quantity,
+            price: c.price,
+          })),
+          bandId: activeBandId,
+          bandName: activeBandName,
+          showId: selectedShowId || null,
+          taxAmount,
+          tipAmount: calculatedTipAmount,
+          discountAmount,
+          stripeAccountId: activeBandStripeAccountId || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.url) {
+        throw new Error(data?.error || 'Could not initialize Stripe POS checkout session.');
+      }
+      setStripePosCheckoutUrl(data.url);
+      setStripePosOrderId(data.orderId || '');
+      addLog(`Stripe POS checkout session created (${data.orderId}). Ready for customer card or QR scan.`);
+      triggerNotification('Stripe POS checkout link ready — scan QR or open secure Stripe page.');
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to initialize Stripe checkout.';
+      setStripePosError(msg);
+      triggerNotification(msg);
+    } finally {
+      setIsCardProcessing(false);
+    }
+  }, [
+    cart,
+    cartTotalValue,
+    activeBandId,
+    activeBandName,
+    selectedShowId,
+    taxAmount,
+    calculatedTipAmount,
+    discountAmount,
+    activeBandStripeAccountId,
+    getAuthTokenHeader,
+    addLog,
+    triggerNotification,
+  ]);
+
+  // Reset Stripe POS link when drawer closes or cart changes
+  React.useEffect(() => {
+    if (!isCheckoutDrawerOpen) {
+      setStripePosCheckoutUrl('');
+      setStripePosOrderId('');
+      setStripePosError('');
+    }
+  }, [isCheckoutDrawerOpen, cartSubtotal]);
+
+  // Complete Transaction locally after contactless customer payment confirmation
+  const handleCustomerPaidSelfCheckout = React.useCallback(async (forcedId?: string, methodLabel: 'PAYPAL' | 'CARD' = 'PAYPAL') => {
+    try {
+      const activeId = forcedId || stripePosOrderId || currentPaypalOrderId;
+      addLog(`Customer contactless payment confirmed for ID [${activeId}]. Syncing inventory...`);
       
       // Update live variant stocks in this panel's memory
       for (const cartItem of cart) {
@@ -749,32 +849,61 @@ export default function SalesDashboardView({
         });
       }
 
-      // Decrement parent inventory quantities state
-      setInventory(prev => {
-        return prev.map(invItem => {
+      const mutatedItems = inventory
+        .filter(invItem => (cart || []).some(c => c.itemId === invItem.id))
+        .map(invItem => {
           const soldForThisItem = cart.filter(c => c.itemId === invItem.id);
-          if (soldForThisItem.length > 0) {
-            const totalSold = soldForThisItem.reduce((sum, c) => sum + c.quantity, 0);
-            const nextTableStock = Math.max(0, invItem.table_stock - totalSold);
-            const nextStatus = nextTableStock <= 18 ? 'Critical' : nextTableStock <= 25 ? 'Warning' : 'Healthy';
-            
-            const nextVariants = invItem.variants?.map(v => {
-              const matchingSale = soldForThisItem.find(c => c.variantName === (v.size || 'Base'));
-              if (matchingSale) {
-                return { ...v, stock: String(Math.max(0, parseInt(v.stock) - matchingSale.quantity)) };
-              }
-              return v;
-            });
+          const totalSold = soldForThisItem.reduce((sum, c) => sum + c.quantity, 0);
+          const nextTableStock = Math.max(0, invItem.table_stock - totalSold);
+          const lowThreshold = Math.max(1, Number(invItem.low_threshold ?? 10));
+          const nextStatus =
+            nextTableStock <= lowThreshold
+              ? 'Critical'
+              : nextTableStock <= lowThreshold * 2
+              ? 'Warning'
+              : 'Healthy';
 
-            return {
-              ...invItem,
-              table_stock: nextTableStock,
-              status: nextStatus,
-              variants: nextVariants || invItem.variants
-            };
-          }
-          return invItem;
+          const nextVariants = invItem.variants?.map(v => {
+            const matchingSale = soldForThisItem.find(c => c.variantName === (v.size || 'Base'));
+            if (matchingSale) {
+              const curStock = Math.max(0, parseInt(String(v.stock || '0'), 10) || 0);
+              return { ...v, stock: String(Math.max(0, curStock - matchingSale.quantity)) };
+            }
+            return v;
+          });
+
+          return {
+            ...invItem,
+            table_stock: nextTableStock,
+            status: nextStatus as 'Critical' | 'Warning' | 'Healthy',
+            variants: nextVariants || invItem.variants,
+          };
         });
+
+      if (commitInventoryMutation && mutatedItems.length > 0) {
+        commitInventoryMutation(mutatedItems);
+      } else if (mutatedItems.length > 0) {
+        const mutatedMap = new Map(mutatedItems.map(m => [m.id, m]));
+        setInventory(prev => prev.map(invItem => mutatedMap.get(invItem.id) || invItem));
+      }
+
+      const saleItemName =
+        cart.length === 1
+          ? cart[0].name
+          : cart.length > 1
+          ? `${cart[0].name} + ${cartTotalItemCount - cart[0].quantity} item(s)`
+          : 'POS Contactless Sale';
+      const saleItemType = cart.length === 1 ? cart[0].variantName : 'Multiple Items';
+
+      await syncPosSaleToLedger({
+        orderId: activeId || undefined,
+        itemName: saleItemName,
+        itemType: saleItemType,
+        quantity: Math.max(1, cartTotalItemCount),
+        amount: cartTotalValue,
+        paymentMethod: methodLabel,
+        cartItems: cart,
+        teamMemberId: selectedTeamMemberId,
       });
 
       const finalAmount = cartTotalValue;
@@ -794,10 +923,12 @@ export default function SalesDashboardView({
       setLoyaltySearchPhone('');
       setLoyaltySearchPin('');
       setLoyaltyPromoInput('');
+      setStripePosCheckoutUrl('');
+      setStripePosOrderId('');
       setIsCheckoutDrawerOpen(false);
 
       // Trigger Celebration Overlay
-      setLastSaleDetails({ amount: finalAmount, paymentMethod: 'PAYPAL', itemCount: finalCount });
+      setLastSaleDetails({ amount: finalAmount, paymentMethod: methodLabel, itemCount: finalCount });
       setShowSuccessModal(true);
 
       setTimeout(() => {
@@ -805,34 +936,70 @@ export default function SalesDashboardView({
         setLastSaleDetails(null);
       }, 3000);
 
-      triggerNotification(`💰 Contactless Checkout Success: $${finalAmount.toFixed(0)} payment received.`);
+      triggerNotification(`Contactless Checkout Success: $${finalAmount.toFixed(2)} payment received.`);
       addLog(`Checkout completed via customer device. Stocks synchronized.`);
     } catch (err: any) {
       console.error("Error confirming contactless payment completion:", err);
       triggerNotification("Error synchronizing contactless checkout.");
     }
-  }, [cart, cartTotalValue, cartTotalItemCount, currentPaypalOrderId, setInventory, setItemVariants, triggerNotification, addLog]);
+  }, [
+    cart,
+    inventory,
+    cartTotalValue,
+    cartTotalItemCount,
+    currentPaypalOrderId,
+    stripePosOrderId,
+    selectedTeamMemberId,
+    commitInventoryMutation,
+    setInventory,
+    setItemVariants,
+    syncPosSaleToLedger,
+    triggerNotification,
+    addLog,
+  ]);
 
-  // Poll Supabase backend for active order payment matches
+  // Poll Supabase backend for active PayPal or Stripe POS order payment matches
   React.useEffect(() => {
-    if (paymentMethod !== 'PAYPAL' || !isCheckoutDrawerOpen || !currentPaypalOrderId || paypalCheckoutMode !== 'SELF') return;
+    const watchingPaypal =
+      paymentMethod === 'PAYPAL' && isCheckoutDrawerOpen && Boolean(currentPaypalOrderId) && paypalCheckoutMode === 'SELF';
+    const watchingStripe =
+      paymentMethod === 'CARD' && isCheckoutDrawerOpen && Boolean(stripePosOrderId);
+    if (!watchingPaypal && !watchingStripe) return;
 
     let isSubscribed = true;
+    let settled = false;
     const interval = setInterval(async () => {
-      if (!isSubscribed) return;
+      if (!isSubscribed || settled) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
 
       const supabase = getSupabase();
       if (supabase && navigator.onLine) {
         try {
-          const { data, error } = await supabase
-            .from('sales')
-            .select('id')
-            .eq('id', currentPaypalOrderId)
-            .maybeSingle();
+          if (watchingPaypal) {
+            const { data, error } = await supabase
+              .from('sales')
+              .select('id')
+              .eq('id', currentPaypalOrderId)
+              .maybeSingle();
 
-          if (data && !error && isSubscribed) {
-            clearInterval(interval);
-            handleCustomerPaidSelfCheckout();
+            if (data && !error && isSubscribed && !settled) {
+              settled = true;
+              clearInterval(interval);
+              handleCustomerPaidSelfCheckout(currentPaypalOrderId, 'PAYPAL');
+            }
+          } else if (watchingStripe) {
+            const { data, error } = await supabase
+              .from('payout_ledger_entries')
+              .select('order_id, payout_status')
+              .eq('order_id', stripePosOrderId)
+              .in('payout_status', ['released', 'paid', 'pending_payout', 'in_payout'])
+              .maybeSingle();
+
+            if (data && !error && isSubscribed && !settled) {
+              settled = true;
+              clearInterval(interval);
+              handleCustomerPaidSelfCheckout(stripePosOrderId, 'CARD');
+            }
           }
         } catch (e) {
           console.error("Supabase polling error:", e);
@@ -844,7 +1011,14 @@ export default function SalesDashboardView({
       isSubscribed = false;
       clearInterval(interval);
     };
-  }, [paymentMethod, isCheckoutDrawerOpen, currentPaypalOrderId, paypalCheckoutMode, handleCustomerPaidSelfCheckout]);
+  }, [
+    paymentMethod,
+    isCheckoutDrawerOpen,
+    currentPaypalOrderId,
+    paypalCheckoutMode,
+    stripePosOrderId,
+    handleCustomerPaidSelfCheckout,
+  ]);
 
   // Complete Transaction & update real states
   const handleCheckoutSubmit = async (methodOverride?: 'CASH' | 'CARD' | 'QR' | 'PAYPAL') => {
@@ -856,7 +1030,7 @@ export default function SalesDashboardView({
     const finalMethod = methodOverride || paymentMethod;
 
     try {
-      addLog(`Initiating checkout process for ${cartTotalItemCount} items ($${cartTotalValue.toFixed(0)} total)...`);
+      addLog(`Initiating checkout process for ${cartTotalItemCount} items ($${cartTotalValue.toFixed(2)} total)...`);
 
       // 1. Submit combined sale
       let saleItemName = "Mixed Basket";
@@ -886,6 +1060,17 @@ export default function SalesDashboardView({
         team_member_id: selectedTeamMemberId
       });
 
+      // Record unified POS payout ledger entry (7.77% platform fee / 92.23% net on non-cash tenders)
+      await syncPosSaleToLedger({
+        itemName: saleItemName,
+        itemType: saleItemType,
+        quantity: cartTotalItemCount,
+        amount: cartTotalValue,
+        paymentMethod: finalMethod,
+        cartItems: cart,
+        teamMemberId: selectedTeamMemberId,
+      });
+
       // Update live variant stocks in this panel's memory
       for (const cartItem of cart) {
         setItemVariants(prev => {
@@ -902,18 +1087,26 @@ export default function SalesDashboardView({
         });
       }
 
-      // 2. Decrement real parent inventory quantities state
-      if (commitInventoryMutation) {
-        const mutatedItems = inventory.filter(invItem => (cart || []).some(c => c.itemId === invItem.id)).map(invItem => {
+      // 2. Decrement real parent inventory quantities state (honoring per-item low_threshold)
+      const mutatedItems = inventory
+        .filter(invItem => (cart || []).some(c => c.itemId === invItem.id))
+        .map(invItem => {
           const soldForThisItem = cart.filter(c => c.itemId === invItem.id);
           const totalSold = soldForThisItem.reduce((sum, c) => sum + c.quantity, 0);
           const nextTableStock = Math.max(0, invItem.table_stock - totalSold);
-          const nextStatus = nextTableStock <= 18 ? 'Critical' : nextTableStock <= 25 ? 'Warning' : 'Healthy';
-          
+          const lowThreshold = Math.max(1, Number(invItem.low_threshold ?? 10));
+          const nextStatus =
+            nextTableStock <= lowThreshold
+              ? 'Critical'
+              : nextTableStock <= lowThreshold * 2
+              ? 'Warning'
+              : 'Healthy';
+
           const nextVariants = invItem.variants?.map(v => {
             const matchingSale = soldForThisItem.find(c => c.variantName === (v.size || 'Base'));
             if (matchingSale) {
-              return { ...v, stock: String(Math.max(0, parseInt(v.stock) - matchingSale.quantity)) };
+              const curStock = Math.max(0, parseInt(String(v.stock || '0'), 10) || 0);
+              return { ...v, stock: String(Math.max(0, curStock - matchingSale.quantity)) };
             }
             return v;
           });
@@ -925,39 +1118,12 @@ export default function SalesDashboardView({
             variants: nextVariants || invItem.variants
           };
         });
-        
-        if (mutatedItems.length > 0) {
-          commitInventoryMutation(mutatedItems);
-        }
-      } else {
-        setInventory(prev => {
-          return prev.map(invItem => {
-            // Find sum of all item's variants sold
-            const soldForThisItem = cart.filter(c => c.itemId === invItem.id);
-            if (soldForThisItem.length > 0) {
-              const totalSold = soldForThisItem.reduce((sum, c) => sum + c.quantity, 0);
-              const nextTableStock = Math.max(0, invItem.table_stock - totalSold);
-              const nextStatus = nextTableStock <= 18 ? 'Critical' : nextTableStock <= 25 ? 'Warning' : 'Healthy';
-              
-              // Also deduct from explicit variants if they exist
-              const nextVariants = invItem.variants?.map(v => {
-                const matchingSale = soldForThisItem.find(c => c.variantName === (v.size || 'Base'));
-                if (matchingSale) {
-                  return { ...v, stock: String(Math.max(0, parseInt(v.stock) - matchingSale.quantity)) };
-                }
-                return v;
-              });
 
-              return {
-                ...invItem,
-                table_stock: nextTableStock,
-                status: nextStatus,
-                variants: nextVariants || invItem.variants
-              };
-            }
-            return invItem;
-          });
-        });
+      if (commitInventoryMutation && mutatedItems.length > 0) {
+        commitInventoryMutation(mutatedItems);
+      } else if (mutatedItems.length > 0) {
+        const mutatedMap = new Map(mutatedItems.map(m => [m.id, m]));
+        setInventory(prev => prev.map(invItem => mutatedMap.get(invItem.id) || invItem));
       }
 
       // Increment Loyalty Member Count if applied
@@ -1057,52 +1223,54 @@ export default function SalesDashboardView({
         </div>
       )}
 
-      {/* HEADER SECTION (New Style) */}
-      <div className="relative border-b border-[#1b1e25] pb-4 pt-4 flex flex-col items-center justify-center text-center bg-[#0c0e12]/92 backdrop-blur-md sticky top-0 z-30 gap-3 overflow-hidden">
-        {/* Sales representation background graphic texture */}
-        <div className="absolute inset-x-0 inset-y-0 w-full h-full opacity-40 pointer-events-none z-0 mix-blend-overlay">
-          <img 
-            src="https://images.unsplash.com/photo-1614680376593-902f74fa0d41?auto=format&fit=crop&w=1200&q=80" 
-            alt="Sales POS background matrix" 
-            className="w-full h-full object-cover filter blur-[2px]"
-            referrerPolicy="no-referrer"
-          />
-        </div>
-        <div className="absolute inset-0 bg-gradient-to-b from-transparent to-[#0c0e12]/60 z-0 pointer-events-none" />
+      {/* HEADER SECTION */}
+      {bandViewMode === 'full' && (
+        <div className="relative border-b border-[#1b1e25] pb-4 pt-4 flex flex-col items-center justify-center text-center bg-[#0c0e12]/92 backdrop-blur-md sticky top-0 z-30 gap-3 overflow-hidden">
+          {/* Sales representation background graphic texture */}
+          <div className="absolute inset-x-0 inset-y-0 w-full h-full opacity-40 pointer-events-none z-0 mix-blend-overlay">
+            <img 
+              src="https://images.unsplash.com/photo-1614680376593-902f74fa0d41?auto=format&fit=crop&w=1200&q=80" 
+              alt="Sales POS background matrix" 
+              className="w-full h-full object-cover filter blur-[2px]"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent to-[#0c0e12]/60 z-0 pointer-events-none" />
 
-        {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2 relative z-10">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col items-center"
-          >
-            <h1 
-              className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
-              style={{
-                textShadow: '0 0 12px rgba(139, 92, 246, 0.4), 0 0 25px rgba(109, 40, 217, 0.35), 0 0 50px rgba(167, 139, 250, 0.2)',
-                letterSpacing: '0.1em',
-                fontWeight: 950,
-                fontSize: '28px',
-                lineHeight: '1.1',
-                marginLeft: '0px',
-                marginTop: '0px'
-              }}
+          {/* Centered Title Lockup */}
+          <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2 relative z-10">
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="flex flex-col items-center"
             >
-              POS Checkout
-            </h1>
-          </motion.div>
-          <p 
-            className="text-[10px] text-zinc-400 font-mono tracking-wide max-w-[320px] mx-auto leading-relaxed text-center"
-            style={{ marginTop: '-4px', fontSize: '10px' }}
-          >
-            Unified point-of-sale console. Instantly calculate item totals, process cash or digital payment methods, and push live sales metrics straight to the cloud database.
-          </p>
-          <div className="text-[10px] text-[#00ffcc] font-mono tracking-widest uppercase mt-0.5">
-            [ PROFILE AUTH: {activeBandName ? activeBandName.toUpperCase() : "VIRULENT EXCISION"} ]
+              <h1 
+                className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
+                style={{
+                  textShadow: '0 0 12px rgba(139, 92, 246, 0.4), 0 0 25px rgba(109, 40, 217, 0.35), 0 0 50px rgba(167, 139, 250, 0.2)',
+                  letterSpacing: '0.1em',
+                  fontWeight: 950,
+                  fontSize: '28px',
+                  lineHeight: '1.1',
+                  marginLeft: '0px',
+                  marginTop: '0px'
+                }}
+              >
+                POS Checkout
+              </h1>
+            </motion.div>
+            <p 
+              className="text-[10px] text-zinc-400 font-mono tracking-wide max-w-[320px] mx-auto leading-relaxed text-center"
+              style={{ marginTop: '-4px', fontSize: '10px' }}
+            >
+              Unified point-of-sale console. Instantly calculate item totals, process cash or digital payment methods, and push live sales metrics straight to the cloud database.
+            </p>
+            <div className="text-[10px] text-[#00ffcc] font-mono tracking-widest uppercase mt-0.5">
+              [ PROFILE AUTH: {activeBandName ? activeBandName.toUpperCase() : "ARTIST"} ]
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* High-Priority Critical Stock Alert Banner */}
       {inventory && inventory.filter(item => item.status === 'Critical').length > 0 && (
@@ -1151,7 +1319,7 @@ export default function SalesDashboardView({
             Active Campaign Show
           </label>
           <span className="text-[9px] font-mono text-zinc-550 font-medium tracking-wide">
-            Pick the show you are sellling at
+            Pick the show you are selling at
           </span>
         </div>
         <div className="relative w-full">
@@ -1290,37 +1458,39 @@ export default function SalesDashboardView({
           </div>
         </motion.button>
 
-        <motion.button 
-          onClick={() => setIsBundleModalOpen(true)}
-          className="w-full bg-gradient-to-r from-purple-950/20 to-blue-950/20 border border-purple-500/40 hover:border-purple-400 text-zinc-100 p-3 rounded-xl flex items-center justify-start gap-3.5 transition-all duration-300 cursor-pointer group relative overflow-hidden"
-          animate={{
-            boxShadow: [
-              "0 0 6px rgba(168, 85, 247, 0.12)",
-              "0 0 16px rgba(168, 85, 247, 0.28)",
-              "0 0 6px rgba(168, 85, 247, 0.12)"
-            ]
-          }}
-          transition={{
-            duration: 3,
-            repeat: Infinity,
-            ease: "easeInOut",
-            delay: 1.5
-          }}
-          whileHover={{ scale: 1.01 }}
-          whileTap={{ scale: 0.99 }}
-        >
-          <div className="w-8.5 h-8.5 rounded-lg bg-purple-500/10 flex items-center justify-center shrink-0 border border-purple-500/20 group-hover:bg-purple-500/20 transition-colors">
-            <PackagePlus className="w-4 h-4 text-purple-400" />
-          </div>
-          <div className="text-left flex flex-col justify-center">
-            <span className="text-[11px] font-mono uppercase font-black tracking-wider text-purple-300 transition-colors">
-              Create a Bundle
-            </span>
-            <span className="text-[9.5px] text-zinc-400 font-sans mt-0.5 leading-normal">
-              Sell two or more items together for one price
-            </span>
-          </div>
-        </motion.button>
+        {bandViewMode === 'full' && (
+          <motion.button 
+            onClick={() => setIsBundleModalOpen(true)}
+            className="w-full bg-gradient-to-r from-purple-950/20 to-blue-950/20 border border-purple-500/40 hover:border-purple-400 text-zinc-100 p-3 rounded-xl flex items-center justify-start gap-3.5 transition-all duration-300 cursor-pointer group relative overflow-hidden"
+            animate={{
+              boxShadow: [
+                "0 0 6px rgba(168, 85, 247, 0.12)",
+                "0 0 16px rgba(168, 85, 247, 0.28)",
+                "0 0 6px rgba(168, 85, 247, 0.12)"
+              ]
+            }}
+            transition={{
+              duration: 3,
+              repeat: Infinity,
+              ease: "easeInOut",
+              delay: 1.5
+            }}
+            whileHover={{ scale: 1.01 }}
+            whileTap={{ scale: 0.99 }}
+          >
+            <div className="w-8.5 h-8.5 rounded-lg bg-purple-500/10 flex items-center justify-center shrink-0 border border-purple-500/20 group-hover:bg-purple-500/20 transition-colors">
+              <PackagePlus className="w-4 h-4 text-purple-400" />
+            </div>
+            <div className="text-left flex flex-col justify-center">
+              <span className="text-[11px] font-mono uppercase font-black tracking-wider text-purple-300 transition-colors">
+                Create a Bundle
+              </span>
+              <span className="text-[9.5px] text-zinc-400 font-sans mt-0.5 leading-normal">
+                Sell two or more items together for one price
+              </span>
+            </div>
+          </motion.button>
+        )}
       </div>
 
       {/* FILTER CATEGORY HORIZONTAL BAR (Matching screenshot visual styling) */}
@@ -1373,9 +1543,19 @@ export default function SalesDashboardView({
       {/* RENDER PRODUCTS GRID BLOCK */}
       <div className="px-5 space-y-4 pt-1">
         {filteredInventory.length === 0 ? (
-          <div className="py-12 border-2 border-dashed border-zinc-850 rounded-2xl flex flex-col items-center justify-center text-center p-5">
-            <AlertTriangle className="w-8 h-8 text-amber-500 mb-2 animate-pulse" />
+          <div className="py-12 border-2 border-dashed border-zinc-850 rounded-2xl flex flex-col items-center justify-center text-center p-5 gap-3">
+            <AlertTriangle className="w-8 h-8 text-amber-500 animate-pulse" />
             <p className="text-xs text-zinc-400 font-mono">No inventory records matching active filter</p>
+            {onAddFirstMerchItem && (
+              <button
+                type="button"
+                onClick={onAddFirstMerchItem}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/40 text-[#00ffcc] font-mono font-black text-[10.5px] uppercase tracking-wider transition-all cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add First Merch Item
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -2482,7 +2662,7 @@ export default function SalesDashboardView({
                             : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
                         }`}
                       >
-                        <span>Merchant Terminal</span>
+                        <span>POS Register</span>
                         <span className="text-[7.5px] opacity-60">Backup Screen</span>
                       </button>
                     </div>
@@ -2494,9 +2674,10 @@ export default function SalesDashboardView({
                           Point camera at this code to finalize payment securely on <span className="text-amber-400 font-semibold">your phone</span>.
                         </div>
 
-                        {/* Beautiful generated QR Code block */}
+                        {/* Dark-framed generated QR Code block */}
                         {currentPaypalOrderId && (() => {
                           const compactCart = cart.map(c => ({
+                            itemId: c.itemId,
                             name: c.name,
                             variantName: c.variantName,
                             quantity: c.quantity,
@@ -2506,14 +2687,14 @@ export default function SalesDashboardView({
                             ? cart[0].image_url 
                             : '';
                           
-                          const payLink = `${window.location.origin}/pay?id=${currentPaypalOrderId}&amount=${cartTotalValue}&item_name=${encodeURIComponent(cart[0]?.name || 'Basket')}${cart.length > 1 ? ` + ${cartTotalItemCount - cart[0].quantity} item(s)` : ''}&item_type=${encodeURIComponent(cart[0]?.variantName || 'Multiple')}&quantity=${cartTotalItemCount}&show_id=${selectedShowId || 'unlinked'}&band_id=${activeBandId || 'unlinked'}&band_name=${encodeURIComponent(activeBandName || 'Band')}&image_url=${encodeURIComponent(safeImageUrl)}&cart_items=${encodeURIComponent(JSON.stringify(compactCart))}`;
+                          const payLink = `${window.location.origin}/pay?id=${currentPaypalOrderId}&amount=${cartTotalValue.toFixed(2)}&item_name=${encodeURIComponent(cart[0]?.name || 'Basket')}${cart.length > 1 ? ` + ${cartTotalItemCount - cart[0].quantity} item(s)` : ''}&item_type=${encodeURIComponent(cart[0]?.variantName || 'Multiple')}&quantity=${cartTotalItemCount}&show_id=${selectedShowId || 'unlinked'}&band_id=${activeBandId || 'unlinked'}&band_name=${encodeURIComponent(activeBandName || 'Band')}&image_url=${encodeURIComponent(safeImageUrl)}&cart_items=${encodeURIComponent(JSON.stringify(compactCart))}`;
                           
                           return (
-                            <div className="relative p-4 bg-white rounded-2xl shadow-xl flex flex-col items-center">
+                            <div className="relative p-4 bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-2xl shadow-xl flex flex-col items-center">
                               <img
-                                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=000000&bgcolor=ffffff&qzone=1&data=${encodeURIComponent(payLink)}`}
+                                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=00ffcc&bgcolor=18181b&qzone=2&data=${encodeURIComponent(payLink)}`}
                                 alt="PayPal Secure Pay QR Link"
-                                className="w-[180px] h-[180px] object-contain rounded-md"
+                                className="w-[180px] h-[180px] object-contain rounded-md border border-zinc-800"
                                 referrerPolicy="no-referrer"
                               />
                               <div className="absolute top-2 right-2 w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
@@ -2525,31 +2706,31 @@ export default function SalesDashboardView({
                         <div className="flex items-center gap-1.5 py-0.5 px-3 bg-amber-500/5 rounded-full border border-amber-500/10">
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                           <span className="text-[9px] font-mono text-amber-300 uppercase tracking-wider">
-                            ⌛ Listening for customer checkout...
+                            Listening for confirmed customer checkout...
                           </span>
                         </div>
 
-                        <div className="w-full grid grid-cols-2 gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleCustomerPaidSelfCheckout();
-                            }}
-                            className="w-full py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-550 text-amber-400 font-mono text-[9px] uppercase font-bold tracking-wider rounded-xl transition cursor-pointer"
-                          >
-                            Simulate Success
-                          </button>
+                        <div className="w-full pt-1">
                           <button
                             type="button"
                             onClick={() => {
                               setPaymentMethod('CASH');
                               triggerNotification("Switched back to Cash payment.");
                             }}
-                            className="w-full py-2 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-500 hover:text-zinc-350 font-mono text-[9px] uppercase font-bold tracking-wider rounded-xl transition cursor-pointer"
+                            className="w-full py-2 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white font-mono text-[9px] uppercase font-bold tracking-wider rounded-xl transition cursor-pointer"
                           >
                             Cancel Transaction
                           </button>
                         </div>
+                      </div>
+                    ) : !PAYPAL_CLIENT_ID ? (
+                      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 text-center space-y-2">
+                        <p className="text-[10px] font-mono text-zinc-300 uppercase font-bold">
+                          PayPal Client ID Not Configured
+                        </p>
+                        <p className="text-[10px] font-sans text-zinc-500">
+                          Set `VITE_PAYPAL_CLIENT_ID` in environment settings, or switch to Stripe Card checkout.
+                        </p>
                       </div>
                     ) : (
                       /* Path B: Merchant Backup Traditional popup checkout buttons */
@@ -2586,7 +2767,7 @@ export default function SalesDashboardView({
                                     const payerName = details.payer?.name?.given_name || 'Customer';
                                     const paymentId = details.id || 'N/A';
                                     addLog(`PayPal Payment Captured. ID: ${paymentId}. Buyer: ${payerName}`);
-                                    triggerNotification(`💰 PayPal payment authorization success! Thank you ${payerName}.`);
+                                    triggerNotification(`PayPal payment authorization success! Thank you ${payerName}.`);
                                     await handleCheckoutSubmit('PAYPAL');
                                   } catch (err) {
                                     console.error("Error capturing PayPal order:", err);
@@ -2624,16 +2805,16 @@ export default function SalesDashboardView({
                   </div>
                 )}
 
-                {/* Integrated Multi-tab Card Payment Terminal */}
+                {/* Integrated Stripe Card POS Register */}
                 {paymentMethod === 'CARD' && (
-                  <div className="space-y-4 bg-[#0e1015] border border-blue-500/25 rounded-2xl p-4 shadow-xl">
+                  <div className="space-y-4 bg-[#0e1015] border border-purple-500/25 rounded-2xl p-4 shadow-xl">
                     <div className="flex items-center justify-between border-b border-zinc-800/85 pb-2 mb-1">
                       <div className="flex flex-col">
-                        <span className="text-[10px] font-bold text-blue-400 uppercase tracking-widest flex items-center gap-1.5 animate-pulse">
-                          🔵 INTEGRATED CARD TERMINAL
+                        <span className="text-[10px] font-bold text-[#A855F7] uppercase tracking-widest flex items-center gap-1.5">
+                          STRIPE CARD POS REGISTER
                         </span>
                         <span className="text-[9px] font-mono text-zinc-500">
-                          Built-in NFC & External Reader Support
+                          92.23% Artist Payout • 7.77% Platform Fee
                         </span>
                       </div>
                       <button
@@ -2642,268 +2823,125 @@ export default function SalesDashboardView({
                           setPaymentMethod('CASH');
                           triggerNotification("Switched back to Cash payment.");
                         }}
-                        className="bg-zinc-900 border border-zinc-850 text-[9px] text-zinc-400 font-mono py-1 px-2 rounded-md hover:text-white hover:border-zinc-500 transition-all cursor-pointer"
+                        className="bg-zinc-900 border border-zinc-800 text-[9px] text-zinc-400 font-mono py-1 px-2 rounded-md hover:text-white hover:border-zinc-500 transition-all cursor-pointer"
                       >
                         CLOSE
                       </button>
                     </div>
 
-                    {/* 2 Tabs selectors */}
+                    {/* 2 Mode selectors: Customer QR Checkout vs Direct Stripe Page */}
                     <div className="grid grid-cols-2 gap-2 bg-black/40 p-1 rounded-xl border border-zinc-900">
                       <button
                         type="button"
-                        onClick={() => {
-                          setCardCheckoutTab('NFC');
-                          triggerNotification("Selected Device Tap to Pay (NFC)");
-                        }}
+                        onClick={() => setCardCheckoutTab('NFC')}
                         className={`py-2 px-3 rounded-lg flex items-center justify-center gap-2 text-[10px] font-sans font-bold uppercase tracking-wider transition-all cursor-pointer ${
                           cardCheckoutTab === 'NFC'
-                            ? 'bg-blue-500/10 border border-blue-500/30 text-blue-400 font-black'
+                            ? 'bg-purple-500/15 border border-purple-500/40 text-purple-300 font-black'
                             : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
                         }`}
                       >
-                        <Wifi className="w-3.5 h-3.5 rotate-90 text-blue-400" />
+                        <QrCode className="w-3.5 h-3.5 text-[#A855F7]" />
                         <div className="flex flex-col text-left">
-                          <span>Tap to Pay</span>
-                          <span className="text-[7.5px] opacity-60 font-mono">Built-In NFC</span>
+                          <span>Stripe QR</span>
+                          <span className="text-[7.5px] opacity-60 font-mono">Apple / Google Pay</span>
                         </div>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => {
-                          setCardCheckoutTab('READER');
-                          triggerNotification("Selected External Physical Reader");
-                        }}
+                        onClick={() => setCardCheckoutTab('READER')}
                         className={`py-2 px-3 rounded-lg flex items-center justify-center gap-2 text-[10px] font-sans font-bold uppercase tracking-wider transition-all cursor-pointer ${
                           cardCheckoutTab === 'READER'
-                            ? 'bg-blue-500/10 border border-blue-500/30 text-blue-400 font-black'
+                            ? 'bg-purple-500/15 border border-purple-500/40 text-purple-300 font-black'
                             : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
                         }`}
                       >
-                        <Bluetooth className="w-3.5 h-3.5 text-blue-400" />
+                        <CreditCard className="w-3.5 h-3.5 text-[#A855F7]" />
                         <div className="flex flex-col text-left">
-                          <span>Physical Reader</span>
-                          <span className="text-[7.5px] opacity-60 font-mono">Bluetooth Terminal</span>
+                          <span>Card Reader</span>
+                          <span className="text-[7.5px] opacity-60 font-mono">POS Register</span>
                         </div>
                       </button>
                     </div>
 
-                    {/* Tab A Content: NFC Tap-to-Pay */}
-                    {cardCheckoutTab === 'NFC' && (
-                      <div className="space-y-4 pt-1 flex flex-col items-center">
-                        {nfcScanStatus === 'IDLE' && (
-                          <div className="w-full text-center py-6 px-4 bg-zinc-950/40 border border-zinc-900 rounded-2xl flex flex-col items-center justify-center gap-3">
-                            <div className="relative flex items-center justify-center">
-                              <div className="w-12 h-12 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-                                <Wifi className="w-6 h-6 rotate-90" />
-                              </div>
-                              <div className="absolute inset-0 rounded-full border border-blue-500/30 animate-ping opacity-25" />
-                            </div>
-                            <div className="space-y-1">
-                              <p className="text-zinc-300 font-sans font-bold text-xs">NFC Reader Active & Standing By</p>
-                              <p className="text-[10px] text-zinc-500 leading-normal max-w-[220px] mx-auto">
-                                Tap any contactless card or digital wallet (Apple Pay, Google Pay) directly to the top edge of this device.
-                              </p>
-                            </div>
+                    {stripePosError && (
+                      <div className="bg-rose-950/40 border border-rose-500/40 rounded-xl p-2.5 text-[10px] font-mono text-rose-300">
+                        {stripePosError}
+                      </div>
+                    )}
+
+                    {/* Real Stripe Checkout generation & QR display */}
+                    <div className="space-y-3 pt-1 flex flex-col items-center text-center">
+                      {!stripePosCheckoutUrl ? (
+                        <div className="w-full py-5 px-4 bg-zinc-950/60 border border-zinc-800 rounded-2xl flex flex-col items-center gap-3">
+                          <div className="w-11 h-11 rounded-full bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-[#A855F7]">
+                            {cardCheckoutTab === 'NFC' ? <QrCode className="w-5 h-5" /> : <CreditCard className="w-5 h-5" />}
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-zinc-200 font-sans font-bold text-xs">
+                              {cardCheckoutTab === 'NFC'
+                                ? 'Generate Stripe Contactless QR'
+                                : 'Start Live Stripe Card Checkout'}
+                            </p>
+                            <p className="text-[10px] text-zinc-500 leading-normal max-w-[240px] mx-auto">
+                              Creates a live Stripe Connect checkout for <span className="text-[#00ffcc] font-mono font-bold">${cartTotalValue.toFixed(2)}</span> routed to your connected payout account.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isCardProcessing || cartTotalValue <= 0}
+                            onClick={handleLaunchStripePosCheckout}
+                            className="w-full py-2.5 px-4 bg-[#A855F7] hover:bg-purple-500 disabled:opacity-50 text-white font-mono text-[10px] font-black uppercase tracking-wider rounded-xl cursor-pointer transition-all"
+                          >
+                            {isCardProcessing ? 'CREATING STRIPE SESSION...' : `CREATE STRIPE CHECKOUT ($${cartTotalValue.toFixed(2)})`}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="w-full py-4 px-4 bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-2xl flex flex-col items-center gap-3">
+                          <div className="text-[10px] font-mono text-zinc-300">
+                            Scan with customer phone for Apple Pay, Google Pay, or Card
+                          </div>
+                          <div className="relative p-3 bg-zinc-950 border border-zinc-800 rounded-xl">
+                            <img
+                              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=00ffcc&bgcolor=09090b&qzone=2&data=${encodeURIComponent(stripePosCheckoutUrl)}`}
+                              alt="Stripe POS Checkout QR Code"
+                              className="w-[180px] h-[180px] object-contain rounded"
+                              referrerPolicy="no-referrer"
+                            />
+                            <div className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#00ffcc] animate-ping" />
+                          </div>
+                          <div className="text-[9px] font-mono text-[#00ffcc] uppercase tracking-wider">
+                            Order {stripePosOrderId} • Listening for Stripe payment...
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 w-full">
+                            <a
+                              href={stripePosCheckoutUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="py-2 px-3 bg-[#A855F7] hover:bg-purple-500 text-white font-mono text-[9.5px] font-black uppercase tracking-wider rounded-xl text-center transition"
+                            >
+                              Open Stripe Link
+                            </a>
                             <button
                               type="button"
                               onClick={() => {
-                                setNfcScanStatus('SCANNING');
-                                triggerNotification("Scanning for NFC tap...");
-                                addLog("NFC sensor active: listening for proximity credentials...");
-                                setTimeout(() => {
-                                  setNfcScanStatus('SUCCESS');
-                                  const cardNames = ["Sarah Connor", "Trent Reznor", "Kim Deal", "Dave Grohl"];
-                                  const randName = cardNames[Math.floor(Math.random() * cardNames.length)];
-                                  const last4 = Math.floor(Math.random() * 9000) + 1000;
-                                  setCardScannedName(randName);
-                                  setCardScannedDetails(`Visa Credit •••• ${last4}`);
-                                  triggerNotification("⚡ Proximity tap detected & validated!");
-                                  addLog(`NFC Tap card accepted: ${randName} (Visa ending in ${last4})`);
-                                }, 1500);
+                                setStripePosCheckoutUrl('');
+                                setStripePosOrderId('');
                               }}
-                              className="py-1.5 px-4 bg-blue-950/40 hover:bg-blue-900/40 border border-blue-800 text-blue-300 font-mono text-[9px] uppercase tracking-wider rounded-lg cursor-pointer transition-all"
+                              className="py-2 px-3 bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white font-mono text-[9.5px] uppercase font-bold rounded-xl cursor-pointer transition"
                             >
-                              Simulate Customer Tap-to-Pay Card
+                              Reset Session
                             </button>
                           </div>
-                        )}
-
-                        {nfcScanStatus === 'SCANNING' && (
-                          <div className="w-full text-center py-8 px-4 bg-zinc-950/40 border border-blue-500/30 rounded-2xl flex flex-col items-center justify-center gap-4">
-                            <div className="relative flex items-center justify-center">
-                              <div className="absolute w-20 h-20 rounded-full border border-dashed border-blue-500/40 animate-spin" />
-                              <div className="absolute w-16 h-16 rounded-full border border-blue-500/20 bg-blue-500/5 animate-pulse" />
-                              <div className="w-12 h-12 rounded-full bg-blue-500/20 border border-blue-400 flex items-center justify-center text-blue-300 relative z-10">
-                                <Wifi className="w-6 h-6 rotate-90" />
-                              </div>
-                            </div>
-                            <div className="space-y-1">
-                              <p className="text-blue-400 font-mono font-bold text-xs tracking-wider uppercase animate-pulse">📡 Listening for Proximity Tap...</p>
-                              <p className="text-[9px] text-zinc-550 font-mono">
-                                Awaiting induction field contact...
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        {nfcScanStatus === 'SUCCESS' && (
-                          <div className="w-full text-center py-5 px-4 bg-blue-950/15 border border-blue-500/40 rounded-2xl flex flex-col items-center justify-center gap-3">
-                            <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-400 flex items-center justify-center text-emerald-400">
-                              <Check className="w-5 h-5" />
-                            </div>
-                            <div className="space-y-1 font-mono text-center">
-                              <p className="text-zinc-500 text-[8px] uppercase tracking-wider">TAP CREDENTIALS MATCHED</p>
-                              <p className="text-white font-bold text-xs">{cardScannedName}</p>
-                              <p className="text-[#00ffcc] text-[10px]">{cardScannedDetails}</p>
-                            </div>
-                            <div className="flex gap-2 w-full pt-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setNfcScanStatus('IDLE');
-                                  setCardScannedName('');
-                                  setCardScannedDetails('');
-                                  addLog("Reset NFC reader state.");
-                                }}
-                                className="flex-1 py-1 px-2 text-[9px] bg-zinc-900 border border-zinc-800 text-zinc-400 rounded hover:text-white transition cursor-pointer font-mono uppercase"
-                              >
-                                Try Again
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  setIsCardProcessing(true);
-                                  addLog("Initiating multi-channel remote processor authentication for NFC card...");
-                                  setTimeout(() => {
-                                    setIsCardProcessing(false);
-                                    handleCheckoutSubmit('CARD');
-                                  }, 1000);
-                                }}
-                                disabled={isCardProcessing}
-                                className="flex-[2] py-1.5 px-3 bg-[#00ffd2] hover:bg-[#12b295] text-black font-sans font-bold text-[10px] uppercase tracking-wider rounded transition cursor-pointer flex items-center justify-center gap-1"
-                              >
-                                {isCardProcessing ? "CHARGING..." : "💰 Charge & Complete"}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Tab B Content: Physical Bluetooth Card Reader */}
-                    {cardCheckoutTab === 'READER' && (
-                      <div className="space-y-4 pt-1 flex flex-col items-center">
-                        <div className="w-full py-4 px-3 bg-zinc-950/40 border border-zinc-900 rounded-2xl space-y-3 font-mono text-[10px]">
-                          <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
-                            <div className="flex items-center gap-2">
-                              <Bluetooth className="w-3.5 h-3.5 text-blue-400 animate-pulse" />
-                              <span className="text-zinc-300 font-bold">Square/Zettle Hardware</span>
-                            </div>
-                            <div className="flex items-center gap-3">
-                              <span className="text-zinc-500">Bat: <strong className="text-emerald-400">{hardwareReaderBattery}%</strong></span>
-                              <span className="text-zinc-500">Sig: <strong className="text-blue-400">{hardwareReaderSignal}</strong></span>
-                            </div>
-                          </div>
-
-                          {readerStatus === 'IDLE' && (
-                            <div className="space-y-3 text-center py-2 flex flex-col items-center">
-                              <p className="text-zinc-400 leading-normal text-[9.5px]">
-                                Bluetooth Reader Connected and Confirmed. Standing by for Swipe, Chip Insert, or Tap.
-                              </p>
-                              
-                              <div className="w-20 h-1 rounded-full bg-blue-500/20 relative overflow-hidden">
-                                <div className="absolute top-0 bottom-0 left-0 bg-blue-400 w-1/3 rounded-full animate-[pulse_1.5s_infinite]" />
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReaderStatus('WAITING_FOR_CARD');
-                                  triggerNotification("Physical Reader waiting for card swipe/insert...");
-                                  addLog("Hardware Terminal command sent: waiting for card insertion...");
-                                  setTimeout(() => {
-                                    setReaderStatus('SUCCESS');
-                                    const cardNames = ["Kurt Cobain", "Kim Deal", "Beck Hansen"];
-                                    const randName = cardNames[Math.floor(Math.random() * cardNames.length)];
-                                    const last4 = Math.floor(Math.random() * 9000) + 1000;
-                                    setCardScannedName(randName);
-                                    setCardScannedDetails(`Mastercard Chip •••• ${last4}`);
-                                    triggerNotification("⚡ External reader successfully processed chip!");
-                                    addLog(`External reader payment credential captured: ${randName} (ending in ${last4})`);
-                                  }, 1500);
-                                }}
-                                className="py-1.5 px-4 bg-zinc-905 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-300 font-sans text-[9px] uppercase tracking-wider rounded-lg cursor-pointer transition-all"
-                              >
-                                Simulate Swipe, Insert or Terminal Action
-                              </button>
-                            </div>
-                          )}
-
-                          {readerStatus === 'WAITING_FOR_CARD' && (
-                            <div className="space-y-3 text-center py-4 flex flex-col items-center">
-                              <p className="text-blue-400 font-bold uppercase tracking-wider animate-pulse text-[10px]">
-                                ⌛ WAITING ON MERCHANT HARDWARE...
-                              </p>
-                              <p className="text-zinc-500 text-[8.5px] leading-snug">
-                                Swiping magnetic strip, inserting smart chip, or tapping physical card on Zettle/Square hardware now...
-                              </p>
-                              <div className="w-10 h-10 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
-                            </div>
-                          )}
-
-                          {readerStatus === 'SUCCESS' && (
-                            <div className="space-y-3 text-center py-2 flex flex-col items-center">
-                              <div className="w-9 h-9 rounded-full bg-emerald-500/20 border border-emerald-400 flex items-center justify-center text-emerald-400 animate-bounce">
-                                <Check className="w-4 h-4" />
-                              </div>
-                              <div className="space-y-1">
-                                <span className="text-zinc-500 text-[8px] uppercase tracking-widest block">Hardware Reader Auth</span>
-                                <span className="text-white font-bold">{cardScannedName}</span>
-                                <span className="text-emerald-400 font-mono text-[9px]">{cardScannedDetails}</span>
-                              </div>
-                              
-                              <div className="grid grid-cols-2 gap-2 w-full pt-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReaderStatus('IDLE');
-                                    setCardScannedName('');
-                                    setCardScannedDetails('');
-                                    addLog("Cleared external reader status.");
-                                  }}
-                                  className="py-1 px-3 bg-zinc-900 border border-zinc-800 text-zinc-400 rounded text-[9px] font-mono hover:text-white transition cursor-pointer"
-                                >
-                                  Try Again
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    setIsCardProcessing(true);
-                                    addLog("Authenticating chip tokens via cellular merchant network...");
-                                    setTimeout(() => {
-                                      setIsCardProcessing(false);
-                                      handleCheckoutSubmit('CARD');
-                                    }, 1000);
-                                  }}
-                                  disabled={isCardProcessing}
-                                  className="py-1.5 px-3 bg-[#00ffd2] hover:bg-[#12b295] text-black font-sans font-bold text-[9px] uppercase tracking-wider rounded transition cursor-pointer flex items-center justify-center gap-1"
-                                >
-                                  {isCardProcessing ? "AUTHORIZING..." : "💰 Confirm payment"}
-                                </button>
-                              </div>
-                            </div>
-                          )}
                         </div>
-                      </div>
-                    )}
+                      )}
+                    </div>
 
-                    {/* Help tip footer */}
-                    <div className="bg-blue-950/20 border border-blue-500/10 p-2.5 rounded-xl font-mono text-[8px] text-zinc-400 flex items-start gap-2">
-                      <AlertTriangle className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
-                      <p className="leading-relaxed text-zinc-500">
-                        NFC proximity receiver is located at the top rear of the device. Make sure physical card readers are connected via bluetooth in settings.
+                    {/* Payout routing notice */}
+                    <div className="bg-zinc-950/70 border border-zinc-800 p-2.5 rounded-xl font-mono text-[8.5px] text-zinc-400 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#A855F7] shrink-0 mt-0.5" />
+                      <p className="leading-relaxed text-zinc-400">
+                        Verified Stripe Connect charges automatically sync to your sales log and payout ledger when payment settles.
                       </p>
                     </div>
                   </div>
@@ -2915,7 +2953,7 @@ export default function SalesDashboardView({
                     <div className="flex items-center justify-between border-b border-zinc-800/85 pb-2 mb-1">
                       <div className="flex flex-col">
                         <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1.5 animate-pulse">
-                          🟢 CASH APP TERMINAL
+                          🟢 CASH APP QR REGISTER
                         </span>
                         <span className="text-[9px] font-mono text-zinc-500">
                           Scan & Pay Instantly
@@ -2964,17 +3002,17 @@ export default function SalesDashboardView({
                         Point customer phone's camera at this code to pay <span className="text-emerald-400 font-semibold">${cartTotalValue.toFixed(2)}</span> instantly.
                       </div>
 
-                      {/* Cash App dynamic QR code */}
+                      {/* Cash App dynamic QR code on dark surface */}
                       {(() => {
                         const cleanCashtag = cashAppCashtag.trim().replace(/^\$/, '');
                         const payLink = `https://cash.app/$${cleanCashtag}/${cartTotalValue.toFixed(2)}`;
                         
                         return (
-                          <div className="relative p-4 bg-white rounded-2xl shadow-xl flex flex-col items-center">
+                          <div className="relative p-4 bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-2xl shadow-xl flex flex-col items-center">
                             <img
-                              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=000000&bgcolor=ffffff&qzone=1&data=${encodeURIComponent(payLink)}`}
+                              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=00ffcc&bgcolor=18181b&qzone=2&data=${encodeURIComponent(payLink)}`}
                               alt={`Cash App pay link to $${cleanCashtag}`}
-                              className="w-[180px] h-[180px] object-contain rounded-md"
+                              className="w-[180px] h-[180px] object-contain rounded-md border border-zinc-800"
                               referrerPolicy="no-referrer"
                             />
                             <div className="absolute top-2 right-2 w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
@@ -2982,7 +3020,7 @@ export default function SalesDashboardView({
                         );
                       })()}
 
-                      {/* Simulation/Completing transaction */}
+                      {/* Completing verified Cash App transaction */}
                       <div className="w-full flex flex-col gap-1.5">
                         <button
                           type="button"

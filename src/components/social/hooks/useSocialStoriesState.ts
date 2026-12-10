@@ -36,13 +36,9 @@ export function useSocialStoriesState() {
     }
   }, [stories]);
 
-  // Comprehensive cloud sync and loading
+  // Single authoritative cloud fetch (no duplicate mount fan-out)
   const refreshStories = useCallback(async (force = false) => {
     try {
-      // 1. First sync any phone-saved local stories up to the cloud
-      await syncLocalStoriesToCloud();
-
-      // 2. Fetch all genuine, non-expired (24h) authoritative cloud stories
       const cloudStories = await fetchAuthoritativeStories(force);
 
       setStories((prev) => {
@@ -62,7 +58,7 @@ export function useSocialStoriesState() {
   }, []);
 
   useEffect(() => {
-    refreshStories(true);
+    refreshStories(false);
 
     // Listen for local story publishing events
     const handleStoryPublished = (event: any) => {
@@ -75,9 +71,19 @@ export function useSocialStoriesState() {
 
     window.addEventListener('nexus_story_published', handleStoryPublished);
 
-    // Setup Supabase Realtime channel for nexus_stories
+    // Setup Supabase Realtime channel for nexus_stories (INSERT/DELETE only, 3s debounced)
     const supabaseClient = getSupabase();
     let channel: any = null;
+    let storyRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleStoryRefresh = () => {
+      if (storyRefreshTimer) clearTimeout(storyRefreshTimer);
+      storyRefreshTimer = setTimeout(() => {
+        storyRefreshTimer = null;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        refreshStories(false);
+      }, 3000);
+    };
 
     if (supabaseClient) {
       try {
@@ -85,11 +91,13 @@ export function useSocialStoriesState() {
           .channel('public:nexus_stories')
           .on(
             'postgres_changes',
-            { event: '*', schema: 'public', table: 'nexus_stories' },
-            () => {
-              console.log('[useSocialStoriesState] Realtime story change detected. Refreshing...');
-              refreshStories(true);
-            }
+            { event: 'INSERT', schema: 'public', table: 'nexus_stories' },
+            scheduleStoryRefresh
+          )
+          .on(
+            'postgres_changes',
+            { event: 'DELETE', schema: 'public', table: 'nexus_stories' },
+            scheduleStoryRefresh
           )
           .subscribe();
       } catch (subErr) {
@@ -99,6 +107,10 @@ export function useSocialStoriesState() {
 
     return () => {
       window.removeEventListener('nexus_story_published', handleStoryPublished);
+      if (storyRefreshTimer) {
+        clearTimeout(storyRefreshTimer);
+        storyRefreshTimer = null;
+      }
       if (channel && supabaseClient) {
         supabaseClient.removeChannel(channel);
       }

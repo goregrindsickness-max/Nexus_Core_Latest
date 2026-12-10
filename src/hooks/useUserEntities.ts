@@ -437,7 +437,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
                       creative_id:
                         synced.id ||
                         prev.creative_id ||
-                        (isOwnerMiguel ? 'c-vortex' : generateUUID()),
+                        generateUUID(),
                       creative_name: cName,
                       creative_business_name: cName,
                       creative_handle: cHandle,

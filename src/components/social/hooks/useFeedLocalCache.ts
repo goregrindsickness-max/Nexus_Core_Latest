@@ -7,7 +7,14 @@ import { mergePostWithReactions } from '../utils/reactionStore';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
 import { fetchGlobalInteractions } from '../../../services/postInteractionsService';
 import { MIGUEL_DEFAULT_AVATAR, DEFAULT_PERSONAL_AVATAR } from '../../../utils/bandProfileUtils';
-import { hasAuthenticatedSupabaseSession, PROFILE_CARD_COLUMNS } from '../../../lib/supabaseQueryCache';
+import {
+  hasAuthenticatedSupabaseSession,
+  NEXUS_POST_LIST_COLUMNS,
+  POST_AUTHOR_PROFILE_COLUMNS,
+  PROFILE_CARD_COLUMNS,
+} from '../../../lib/supabaseQueryCache';
+
+const FEED_PAGE_SIZE = 30;
 
 interface UseFeedLocalCacheOptions {
   portalRole: string;
@@ -27,6 +34,9 @@ export function useFeedLocalCache({
   workspaceEntityId
 }: UseFeedLocalCacheOptions) {
   const [feed, _setFeed] = useState<FeedItem[]>([]);
+  const [hasMoreFeed, setHasMoreFeed] = useState<boolean>(true);
+  const [isLoadingMoreFeed, setIsLoadingMoreFeed] = useState<boolean>(false);
+  const feedPageOffsetRef = React.useRef<number>(FEED_PAGE_SIZE);
 
   const resolvedEntityId = useMemo(() => {
     return workspaceEntityId || resolveWorkspaceEntityId(portalRole, activeBand, activeBandId, userProfile);
@@ -80,23 +90,28 @@ export function useFeedLocalCache({
         const supabaseClient = getSupabase();
         if (supabaseClient) {
           try {
-            let { data, error } = await supabaseClient
+            const initialRes = await supabaseClient
               .from('nexus_posts')
-              .select(`*, profiles:profile_id(${PROFILE_CARD_COLUMNS})`)
+              .select(`${NEXUS_POST_LIST_COLUMNS}, profiles:profile_id(${POST_AUTHOR_PROFILE_COLUMNS})`)
               .order('created_at', { ascending: false })
-              .limit(100);
+              .limit(FEED_PAGE_SIZE);
+
+            let data: any[] | null = initialRes.data;
+            let error = initialRes.error;
 
             if (error) {
               const fallbackRes = await supabaseClient
                 .from('nexus_posts')
-                .select('*')
+                .select(NEXUS_POST_LIST_COLUMNS)
                 .order('created_at', { ascending: false })
-                .limit(100);
+                .limit(FEED_PAGE_SIZE);
               data = fallbackRes.data;
               error = fallbackRes.error;
             }
 
             if (!error && data) {
+              feedPageOffsetRef.current = data.length;
+              setHasMoreFeed(data.length >= FEED_PAGE_SIZE);
               const deletedPosts = getDeletedPostIdsLocal();
               const filteredData = data.filter((item: any) => {
                 if (deletedPosts.includes(item.id)) return false;
@@ -104,6 +119,13 @@ export function useFeedLocalCache({
                 try {
                   const postObj = typeof item.data === 'string' ? JSON.parse(item.data) : (item.data || {});
                   if (isBrokenOrDeletedPost(postObj)) return false;
+                  if (postObj.visibility === 'private') return false;
+                  if (postObj.announce_at) {
+                    const releaseMs = Date.parse(postObj.announce_at);
+                    if (Number.isFinite(releaseMs) && releaseMs > Date.now()) {
+                      return false;
+                    }
+                  }
                 } catch (e) {}
                 return true;
               });
@@ -111,7 +133,13 @@ export function useFeedLocalCache({
               if (filteredData.length > 0) {
                 const remoteFeed = filteredData.map((item: any) => {
                   try {
-                    const postObj = typeof item.data === 'string' ? JSON.parse(item.data) : (item.data || {});
+                    const cachedFallback =
+                      (storedFeed && storedFeed.find((s: any) => s && s.id === item.id)) ||
+                      (defaultFeed && defaultFeed.find((d: any) => d && d.id === item.id)) ||
+                      {};
+                    const postObj = item.data
+                      ? (typeof item.data === 'string' ? JSON.parse(item.data) : item.data)
+                      : cachedFallback;
 
                     const authorNameVal = (postObj.authorName || postObj.author?.name || item.profiles?.full_name || item.profiles?.name || '').toLowerCase();
                     const authorHandleVal = (postObj.authorHandle || postObj.author?.console_handle || item.profiles?.console_handle || '').toLowerCase();
@@ -200,20 +228,7 @@ export function useFeedLocalCache({
                           ? (liveSelfAvatar || item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar || item.profiles?.profile_image || dedicatedAvatar || undefined)
                           : (item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar || item.profiles?.profile_image || dedicatedAvatar || undefined)));
 
-                    // Auto-heal Supabase post record ONLY if a purely personal post avatar was corrupted
-                    if (isSelf && !isNonPersonalEntityPost && liveSelfAvatar && supabaseClient && item.id) {
-                      if (postObj.author?.avatar && postObj.author.avatar !== liveSelfAvatar && !postObj.author.avatar.includes('ui-avatars.com')) {
-                        const healedData = {
-                          ...postObj,
-                          author: {
-                            ...(postObj.author || {}),
-                            avatar: liveSelfAvatar
-                          },
-                          authorAvatar: liveSelfAvatar
-                        };
-                        supabaseClient.from('nexus_posts').update({ data: healedData }).eq('id', item.id).then();
-                      }
-                    }
+                    // Keep render strictly read-only (never issue write-on-read updates inside .map)
 
                     const author = {
                       id: postObj.author?.id || item.profiles?.id || item.profile_id,
@@ -382,22 +397,35 @@ export function useFeedLocalCache({
                   console.warn("Notice querying global interactions in feed cache:", gErr);
                 }
 
-                // Best-effort query Supabase comments
+                // Best-effort query Supabase comments scoped strictly to visible feed post IDs
                 try {
-                  const { data: commentsRows } = await supabaseClient
-                    .from('nexus_post_comments')
-                    .select('*')
-                    .order('created_at', { ascending: true });
+                  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+                  const visiblePostIds = Array.from(
+                    new Set(
+                      finalFeed
+                        .map((p) => String(p.id || '').replace(/^nexus_post_/, ''))
+                        .filter((id) => uuidRegex.test(id))
+                    )
+                  ).slice(0, 50);
+
+                  const { data: commentsRows } = visiblePostIds.length > 0
+                    ? await supabaseClient
+                        .from('nexus_post_comments')
+                        .select('id, post_id, user_id, author_name, content, parent_comment_id, created_at')
+                        .in('post_id', visiblePostIds)
+                        .order('created_at', { ascending: false })
+                        .limit(100)
+                    : { data: [] };
 
                   if (commentsRows && commentsRows.length > 0) {
                     const commentsByPost: Record<string, any[]> = {};
                     commentsRows.forEach((c: any) => {
                       if (!c.post_id) return;
                       if (!commentsByPost[c.post_id]) commentsByPost[c.post_id] = [];
-                      const isMiguel = c.user_id === '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
                       const isCurrentViewer = Boolean(userProfile?.id && c.user_id === userProfile.id);
-                      const commAuthor = isMiguel ? 'Miguel Goregrinder Medina' : (isCurrentViewer ? (userProfile?.full_name || userProfile?.name || 'You') : 'Scene Member');
-                      const commAvatar = isMiguel ? MIGUEL_DEFAULT_AVATAR : (isCurrentViewer ? (userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR) : DEFAULT_PERSONAL_AVATAR);
+                      const storedAuthor = typeof c.author_name === 'string' && c.author_name.trim() ? c.author_name.trim() : '';
+                      const commAuthor = storedAuthor || (isCurrentViewer ? (userProfile?.full_name || userProfile?.name || 'You') : 'Member');
+                      const commAvatar = isCurrentViewer ? (userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR) : DEFAULT_PERSONAL_AVATAR;
                       commentsByPost[c.post_id].push({
                         id: c.id,
                         post_id: c.post_id,
@@ -530,237 +558,281 @@ export function useFeedLocalCache({
   // Real-time syncing for posts and comments
   useEffect(() => {
     let active = true;
-    const unsub1 = subscribeToTable('nexus_posts', async (payload) => {
-      if (!active) return;
-      if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-        try {
-          const newItem = payload.new;
-          let parsedPost = typeof newItem.data === 'string' ? JSON.parse(newItem.data) : (newItem.data || {});
+    let pendingPostPayloads: any[] = [];
+    let pendingCommentPayloads: any[] = [];
+    let postDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let commentDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-          let profile = newItem.profiles;
-          if (!profile && newItem.profile_id) {
-            const supabaseClient = getSupabase();
-            if (supabaseClient && (await hasAuthenticatedSupabaseSession(supabaseClient))) {
-              const { data: profData } = await supabaseClient
-                .from('profiles')
-                .select(PROFILE_CARD_COLUMNS)
-                .eq('id', newItem.profile_id)
-                .single();
-              profile = profData;
+    const flushPostBatch = async () => {
+      postDebounceTimer = null;
+      if (!active || pendingPostPayloads.length === 0) return;
+      const batch = pendingPostPayloads;
+      pendingPostPayloads = [];
+
+      const deletedPosts = getDeletedPostIdsLocal();
+      const upserts: any[] = [];
+      const deletes = new Set<string>();
+
+      for (const payload of batch) {
+        if (!active) return;
+        if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+          try {
+            const newItem = payload.new;
+            if (!newItem) continue;
+            let parsedPost = typeof newItem.data === 'string' ? JSON.parse(newItem.data) : (newItem.data || {});
+
+            let profile = newItem.profiles;
+            if (!profile && newItem.profile_id) {
+              const supabaseClient = getSupabase();
+              if (supabaseClient && (await hasAuthenticatedSupabaseSession(supabaseClient))) {
+                const { data: profData } = await supabaseClient
+                  .from('profiles')
+                  .select(PROFILE_CARD_COLUMNS)
+                  .eq('id', newItem.profile_id)
+                  .single();
+                profile = profData;
+              }
             }
+
+            const authorNameVal = (parsedPost.authorName || parsedPost.author?.name || profile?.full_name || profile?.name || '').toLowerCase();
+            const authorHandleVal = (parsedPost.authorHandle || parsedPost.author?.console_handle || profile?.console_handle || '').toLowerCase();
+
+            const isViewerMiguel = isMiguelNameOrProfile(userProfile);
+            const isSelf = Boolean(
+              (userProfile?.id && (userProfile.id === profile?.id || userProfile.id === newItem.profile_id || userProfile.id === parsedPost.author?.id || userProfile.id === parsedPost.authorId)) ||
+              (userProfile?.email && (userProfile.email.toLowerCase() === (profile?.email || '').toLowerCase() || userProfile.email.toLowerCase() === (parsedPost.author?.email || '').toLowerCase())) ||
+              (userProfile?.console_handle && (
+                userProfile.console_handle.toLowerCase() === authorHandleVal ||
+                userProfile.console_handle.replace(/^@/, '').toLowerCase() === authorHandleVal.replace(/^@/, '') ||
+                userProfile.console_handle.toLowerCase() === authorNameVal
+              )) ||
+              (userProfile?.name && authorNameVal === userProfile.name.toLowerCase()) ||
+              (userProfile?.full_name && authorNameVal === userProfile.full_name.toLowerCase()) ||
+              (isViewerMiguel && (
+                authorNameVal.includes('goregrinder') ||
+                authorNameVal.includes('bdmceo') ||
+                authorNameVal === 'miguel medina'
+              ))
+            );
+
+            const localStoredAvatar = typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null;
+            const liveSelfAvatar = isSelf ? (userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || localStoredAvatar) : null;
+
+            const isCreativePost = parsedPost.workspace_type === 'creative' ||
+              parsedPost.workspaceType === 'creative' ||
+              parsedPost.authorRole === 'Creative Pro' ||
+              parsedPost.author?.role === 'Creative Pro' ||
+              parsedPost.persona_id?.includes('creative') ||
+              (profile?.account_type === 'creative');
+
+            const isBandPost = !isCreativePost && (
+              parsedPost.workspace_type === 'band' ||
+              parsedPost.workspaceType === 'band' ||
+              parsedPost.authorRole === 'Band / Artist' ||
+              parsedPost.author?.isBand ||
+              parsedPost.persona_id?.includes('band') ||
+              (profile?.account_type === 'band')
+            );
+
+            const isLabelPost = !isCreativePost && !isBandPost && (
+              parsedPost.workspace_type === 'label' ||
+              parsedPost.workspaceType === 'label' ||
+              parsedPost.authorRole === 'Record Label' ||
+              parsedPost.persona_id?.includes('label') ||
+              (profile?.account_type === 'label')
+            );
+
+            const isPromoterPost = !isCreativePost && !isBandPost && !isLabelPost && (
+              parsedPost.workspace_type === 'promoter' ||
+              parsedPost.workspaceType === 'promoter' ||
+              parsedPost.authorRole === 'Promoter / Venue' ||
+              parsedPost.authorRole === 'Promoter' ||
+              parsedPost.persona_id?.includes('promoter') ||
+              (profile?.account_type === 'promoter')
+            );
+
+            const resolvedWorkspaceType = isCreativePost ? 'creative' :
+              isBandPost ? 'band' :
+              isLabelPost ? 'label' :
+              isPromoterPost ? 'promoter' :
+              (parsedPost.workspace_type || (profile?.account_type === 'fan' ? 'fan_only' : 'industry_pro'));
+
+            const resolvedRole = isCreativePost ? 'Creative Pro' :
+              isBandPost ? 'Band / Artist' :
+              isLabelPost ? 'Record Label' :
+              isPromoterPost ? 'Promoter / Venue' :
+              (parsedPost.authorRole || parsedPost.author?.role || (profile?.account_type === 'fan' ? 'FAN' : 'Industry Pro'));
+
+            const resolvedName = (isBandPost && (parsedPost.author?.name || parsedPost.authorName))
+              ? (parsedPost.author?.name || parsedPost.authorName)
+              : (isLabelPost && (parsedPost.author?.name || parsedPost.authorName))
+              ? (parsedPost.author?.name || parsedPost.authorName)
+              : (isCreativePost && (parsedPost.author?.name || parsedPost.authorName))
+              ? (parsedPost.author?.name || parsedPost.authorName)
+              : (parsedPost.authorName || parsedPost.author?.name || profile?.console_handle || profile?.full_name || 'Anonymous');
+
+            const dedicatedAvatar = parsedPost.authorAvatar || parsedPost.author?.avatar;
+            const resolvedAvatar = (dedicatedAvatar && !dedicatedAvatar.includes('ui-avatars.com'))
+              ? dedicatedAvatar
+              : (isSelf
+                ? (liveSelfAvatar || profile?.avatar_url || profile?.avatar || profile?.profile_avatar || profile?.profile_image || dedicatedAvatar || undefined)
+                : (profile?.avatar_url || profile?.avatar || profile?.profile_avatar || profile?.profile_image || dedicatedAvatar || undefined));
+
+            const author = {
+              id: parsedPost.author?.id || profile?.id || newItem.profile_id,
+              name: resolvedName,
+              avatar: resolvedAvatar,
+              role: resolvedRole,
+              workspace_type: resolvedWorkspaceType,
+              workspaceType: resolvedWorkspaceType,
+              isYou: isSelf
+            };
+
+            const contentText = newItem.content || parsedPost.content || parsedPost.text || '';
+            const rawMediaUrl = (newItem.media_url !== undefined && newItem.media_url !== null)
+              ? newItem.media_url
+              : (parsedPost.media_url || parsedPost.mediaUrl || parsedPost.image || (parsedPost.images && parsedPost.images[0]) || null);
+
+            const ytId = parsedPost.youtubeId || parsedPost.youtube_id || extractYouTubeId(parsedPost.youtubeUrl || parsedPost.youtube_url || rawMediaUrl || contentText);
+            const ytUrl = parsedPost.youtubeUrl || parsedPost.youtube_url || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : null);
+
+            const resolvedMediaUrl = rawMediaUrl || ytUrl || parsedPost.tapeData?.audioUrl || parsedPost.songData?.audioUrl || null;
+
+            let imagesArr: string[] = [];
+            if (Array.isArray(parsedPost.images)) {
+              imagesArr = parsedPost.images;
+            } else if (resolvedMediaUrl) {
+              imagesArr = [resolvedMediaUrl];
+            }
+
+            if (rawMediaUrl && !imagesArr.includes(rawMediaUrl)) {
+              imagesArr = [rawMediaUrl, ...imagesArr];
+            }
+
+            parsedPost = {
+              ...parsedPost,
+              id: newItem.id || parsedPost.id,
+              timestamp: newItem.created_at || parsedPost.timestamp || parsedPost.created_at || new Date().toISOString(),
+              created_at: newItem.created_at || parsedPost.created_at || parsedPost.timestamp || new Date().toISOString(),
+              content: contentText,
+              message: contentText,
+              text: contentText,
+              image: resolvedMediaUrl,
+              image_url: resolvedMediaUrl || undefined,
+              mediaUrl: resolvedMediaUrl || undefined,
+              media_url: resolvedMediaUrl || undefined,
+              images: imagesArr,
+              youtubeId: ytId || parsedPost.youtubeId,
+              youtube_id: ytId || parsedPost.youtube_id,
+              youtubeUrl: ytUrl || parsedPost.youtubeUrl,
+              youtube_url: ytUrl || parsedPost.youtube_url,
+              tapeData: parsedPost.tapeData,
+              songData: parsedPost.songData,
+              pollData: parsedPost.pollData,
+              merchData: parsedPost.merchData,
+              author: author,
+              type: parsedPost.type || (parsedPost.tapeData ? 'tape_share' : parsedPost.songData ? 'song' : parsedPost.pollData ? 'poll' : parsedPost.merchData ? 'merch_drop' : 'post')
+            };
+
+            if (!deletedPosts.includes(parsedPost.id) && !isBrokenOrDeletedPost(parsedPost)) {
+              upserts.push({ parsedPost, contentText, resolvedMediaUrl, imagesArr });
+            }
+          } catch (e) {}
+        } else if (payload.eventType === 'DELETE') {
+          const id = payload.old?.id;
+          if (id) {
+            const postId = String(id).startsWith('nexus_post_') ? String(id).replace('nexus_post_', '') : String(id);
+            deletes.add(String(id));
+            deletes.add(postId);
           }
-
-          const authorNameVal = (parsedPost.authorName || parsedPost.author?.name || profile?.full_name || profile?.name || '').toLowerCase();
-          const authorHandleVal = (parsedPost.authorHandle || parsedPost.author?.console_handle || profile?.console_handle || '').toLowerCase();
-
-          const isViewerMiguel = isMiguelNameOrProfile(userProfile);
-          const isSelf = Boolean(
-            (userProfile?.id && (userProfile.id === profile?.id || userProfile.id === newItem.profile_id || userProfile.id === parsedPost.author?.id || userProfile.id === parsedPost.authorId)) ||
-            (userProfile?.email && (userProfile.email.toLowerCase() === (profile?.email || '').toLowerCase() || userProfile.email.toLowerCase() === (parsedPost.author?.email || '').toLowerCase())) ||
-            (userProfile?.console_handle && (
-              userProfile.console_handle.toLowerCase() === authorHandleVal ||
-              userProfile.console_handle.replace(/^@/, '').toLowerCase() === authorHandleVal.replace(/^@/, '') ||
-              userProfile.console_handle.toLowerCase() === authorNameVal
-            )) ||
-            (userProfile?.name && authorNameVal === userProfile.name.toLowerCase()) ||
-            (userProfile?.full_name && authorNameVal === userProfile.full_name.toLowerCase()) ||
-            (isViewerMiguel && (
-              authorNameVal.includes('goregrinder') ||
-              authorNameVal.includes('bdmceo') ||
-              authorNameVal === 'miguel medina'
-            ))
-          );
-
-          const localStoredAvatar = typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null;
-          const liveSelfAvatar = isSelf ? (userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || localStoredAvatar) : null;
-
-          const isCreativePost = parsedPost.workspace_type === 'creative' ||
-            parsedPost.workspaceType === 'creative' ||
-            parsedPost.authorRole === 'Creative Pro' ||
-            parsedPost.author?.role === 'Creative Pro' ||
-            parsedPost.persona_id?.includes('creative') ||
-            (profile?.account_type === 'creative');
-
-          const isBandPost = !isCreativePost && (
-            parsedPost.workspace_type === 'band' ||
-            parsedPost.workspaceType === 'band' ||
-            parsedPost.authorRole === 'Band / Artist' ||
-            parsedPost.author?.isBand ||
-            parsedPost.persona_id?.includes('band') ||
-            (profile?.account_type === 'band')
-          );
-
-          const isLabelPost = !isCreativePost && !isBandPost && (
-            parsedPost.workspace_type === 'label' ||
-            parsedPost.workspaceType === 'label' ||
-            parsedPost.authorRole === 'Record Label' ||
-            parsedPost.persona_id?.includes('label') ||
-            (profile?.account_type === 'label')
-          );
-
-          const isPromoterPost = !isCreativePost && !isBandPost && !isLabelPost && (
-            parsedPost.workspace_type === 'promoter' ||
-            parsedPost.workspaceType === 'promoter' ||
-            parsedPost.authorRole === 'Promoter / Venue' ||
-            parsedPost.authorRole === 'Promoter' ||
-            parsedPost.persona_id?.includes('promoter') ||
-            (profile?.account_type === 'promoter')
-          );
-
-          const resolvedWorkspaceType = isCreativePost ? 'creative' :
-            isBandPost ? 'band' :
-            isLabelPost ? 'label' :
-            isPromoterPost ? 'promoter' :
-            (parsedPost.workspace_type || (profile?.account_type === 'fan' ? 'fan_only' : 'industry_pro'));
-
-          const resolvedRole = isCreativePost ? 'Creative Pro' :
-            isBandPost ? 'Band / Artist' :
-            isLabelPost ? 'Record Label' :
-            isPromoterPost ? 'Promoter / Venue' :
-            (parsedPost.authorRole || parsedPost.author?.role || (profile?.account_type === 'fan' ? 'FAN' : 'Industry Pro'));
-
-          const resolvedName = (isBandPost && (parsedPost.author?.name || parsedPost.authorName))
-            ? (parsedPost.author?.name || parsedPost.authorName)
-            : (isLabelPost && (parsedPost.author?.name || parsedPost.authorName))
-            ? (parsedPost.author?.name || parsedPost.authorName)
-            : (isCreativePost && (parsedPost.author?.name || parsedPost.authorName))
-            ? (parsedPost.author?.name || parsedPost.authorName)
-            : (parsedPost.authorName || parsedPost.author?.name || profile?.console_handle || profile?.full_name || 'Anonymous');
-
-          const dedicatedAvatar = parsedPost.authorAvatar || parsedPost.author?.avatar;
-          const resolvedAvatar = (dedicatedAvatar && !dedicatedAvatar.includes('ui-avatars.com'))
-            ? dedicatedAvatar
-            : (isSelf
-              ? (liveSelfAvatar || profile?.avatar_url || profile?.avatar || profile?.profile_avatar || profile?.profile_image || dedicatedAvatar || undefined)
-              : (profile?.avatar_url || profile?.avatar || profile?.profile_avatar || profile?.profile_image || dedicatedAvatar || undefined));
-
-          const author = {
-            id: parsedPost.author?.id || profile?.id || newItem.profile_id,
-            name: resolvedName,
-            avatar: resolvedAvatar,
-            role: resolvedRole,
-            workspace_type: resolvedWorkspaceType,
-            workspaceType: resolvedWorkspaceType,
-            isYou: isSelf
-          };
-
-          const contentText = newItem.content || parsedPost.content || parsedPost.text || '';
-          const rawMediaUrl = (newItem.media_url !== undefined && newItem.media_url !== null)
-            ? newItem.media_url
-            : (parsedPost.media_url || parsedPost.mediaUrl || parsedPost.image || (parsedPost.images && parsedPost.images[0]) || null);
-
-          const ytId = parsedPost.youtubeId || parsedPost.youtube_id || extractYouTubeId(parsedPost.youtubeUrl || parsedPost.youtube_url || rawMediaUrl || contentText);
-          const ytUrl = parsedPost.youtubeUrl || parsedPost.youtube_url || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : null);
-
-          const resolvedMediaUrl = rawMediaUrl || ytUrl || parsedPost.tapeData?.audioUrl || parsedPost.songData?.audioUrl || null;
-          
-          let imagesArr: string[] = [];
-          if (Array.isArray(parsedPost.images)) {
-            imagesArr = parsedPost.images;
-          } else if (resolvedMediaUrl) {
-            imagesArr = [resolvedMediaUrl];
-          }
-
-          // If rawMediaUrl is present but not in imagesArr, ensure it is included
-          if (rawMediaUrl && !imagesArr.includes(rawMediaUrl)) {
-            imagesArr = [rawMediaUrl, ...imagesArr];
-          }
-
-          parsedPost = {
-            ...parsedPost,
-            id: newItem.id || parsedPost.id,
-            timestamp: newItem.created_at || parsedPost.timestamp || parsedPost.created_at || new Date().toISOString(),
-            created_at: newItem.created_at || parsedPost.created_at || parsedPost.timestamp || new Date().toISOString(),
-            content: contentText,
-            message: contentText,
-            text: contentText,
-            image: resolvedMediaUrl,
-            image_url: resolvedMediaUrl || undefined,
-            mediaUrl: resolvedMediaUrl || undefined,
-            media_url: resolvedMediaUrl || undefined,
-            images: imagesArr,
-            youtubeId: ytId || parsedPost.youtubeId,
-            youtube_id: ytId || parsedPost.youtube_id,
-            youtubeUrl: ytUrl || parsedPost.youtubeUrl,
-            youtube_url: ytUrl || parsedPost.youtube_url,
-            tapeData: parsedPost.tapeData,
-            songData: parsedPost.songData,
-            pollData: parsedPost.pollData,
-            merchData: parsedPost.merchData,
-            author: author,
-            type: parsedPost.type || (parsedPost.tapeData ? 'tape_share' : parsedPost.songData ? 'song' : parsedPost.pollData ? 'poll' : parsedPost.merchData ? 'merch_drop' : 'post')
-          };
-
-          const deletedPosts = getDeletedPostIdsLocal();
-          if (deletedPosts.includes(parsedPost.id) || isBrokenOrDeletedPost(parsedPost)) return;
-
-          _setFeed(prev => {
-            let nextPrev = prev;
-            if (nextPrev.some(p => p.id.startsWith('mock_'))) {
-              nextPrev = nextPrev.filter(p => !p.id.startsWith('mock_'));
-            }
-
-            // Check exact ID match
-            let matchIdx = nextPrev.findIndex(p => p.id === parsedPost.id || p.id === `nexus_post_${parsedPost.id}`);
-
-            // If no exact ID match, check for optimistic duplicate created recently
-            if (matchIdx === -1) {
-              matchIdx = nextPrev.findIndex(p => {
-                const sameAuthor = p.author?.name === parsedPost.author?.name || p.author?.isYou;
-                const sameContent = (p.content || '').trim() === (parsedPost.content || '').trim();
-                const pImg = p.image || p.images?.[0];
-                const newImg = parsedPost.image || parsedPost.images?.[0];
-                const sameImage = pImg === newImg || !pImg || !newImg;
-                const isRecent = p.timestamp === 'Just now' || Math.abs(new Date(p.timestamp || 0).getTime() - new Date(parsedPost.timestamp || 0).getTime()) < 30000;
-                return sameAuthor && sameContent && sameImage && isRecent;
-              });
-            }
-
-            if (matchIdx !== -1) {
-              const updated = [...nextPrev];
-              const mergedPost = mergePostWithReactions({
-                ...updated[matchIdx],
-                ...parsedPost,
-                id: parsedPost.id,
-                content: contentText,
-                message: contentText,
-                text: contentText,
-                image: resolvedMediaUrl,
-                image_url: resolvedMediaUrl || undefined,
-                mediaUrl: resolvedMediaUrl || undefined,
-                media_url: resolvedMediaUrl || undefined,
-                images: imagesArr,
-                user_reactions: updated[matchIdx].user_reactions || parsedPost.user_reactions,
-                user_liked: updated[matchIdx].user_liked ?? parsedPost.user_liked,
-              }, userProfile?.id);
-              updated[matchIdx] = mergedPost;
-              return updated;
-            } else {
-              const freshPost = mergePostWithReactions(parsedPost, userProfile?.id);
-              return [freshPost, ...nextPrev].sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
-            }
-          });
-        } catch (e) { }
-      } else if (payload.eventType === 'DELETE') {
-        const { id } = payload.old;
-        if (id) {
-          const postId = id.startsWith('nexus_post_') ? id.replace('nexus_post_', '') : id;
-          _setFeed(prev => prev.filter(p => p.id !== postId && p.id !== id));
         }
       }
-    });
 
-    const unsubComments = subscribeToTable('nexus_post_comments', (payload) => {
-      if (!active) return;
-      if (payload.eventType === 'INSERT') {
-        const c = payload.new;
-        if (!c.post_id) return;
-        setFeed(prev => prev.map(post => {
+      if (!active || (upserts.length === 0 && deletes.size === 0)) return;
+
+      _setFeed(prev => {
+        let nextPrev = prev;
+        if (nextPrev.some(p => p.id.startsWith('mock_'))) {
+          nextPrev = nextPrev.filter(p => !p.id.startsWith('mock_'));
+        }
+        if (deletes.size > 0) {
+          nextPrev = nextPrev.filter(p => !deletes.has(p.id));
+        }
+
+        let updated = [...nextPrev];
+        for (const { parsedPost, contentText, resolvedMediaUrl, imagesArr } of upserts) {
+          let matchIdx = updated.findIndex(p => p.id === parsedPost.id || p.id === `nexus_post_${parsedPost.id}`);
+
+          if (matchIdx === -1) {
+            matchIdx = updated.findIndex(p => {
+              const sameAuthor = p.author?.name === parsedPost.author?.name || p.author?.isYou;
+              const sameContent = (p.content || '').trim() === (parsedPost.content || '').trim();
+              const pImg = p.image || p.images?.[0];
+              const newImg = parsedPost.image || parsedPost.images?.[0];
+              const sameImage = pImg === newImg || !pImg || !newImg;
+              const isRecent = p.timestamp === 'Just now' || Math.abs(new Date(p.timestamp || 0).getTime() - new Date(parsedPost.timestamp || 0).getTime()) < 30000;
+              return sameAuthor && sameContent && sameImage && isRecent;
+            });
+          }
+
+          if (matchIdx !== -1) {
+            const mergedPost = mergePostWithReactions({
+              ...updated[matchIdx],
+              ...parsedPost,
+              id: parsedPost.id,
+              content: contentText,
+              message: contentText,
+              text: contentText,
+              image: resolvedMediaUrl,
+              image_url: resolvedMediaUrl || undefined,
+              mediaUrl: resolvedMediaUrl || undefined,
+              media_url: resolvedMediaUrl || undefined,
+              images: imagesArr,
+              user_reactions: updated[matchIdx].user_reactions || parsedPost.user_reactions,
+              user_liked: updated[matchIdx].user_liked ?? parsedPost.user_liked,
+            }, userProfile?.id);
+            updated[matchIdx] = mergedPost;
+          } else {
+            const freshPost = mergePostWithReactions(parsedPost, userProfile?.id);
+            updated = [freshPost, ...updated];
+          }
+        }
+
+        return updated.sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+      });
+    };
+
+    const flushCommentBatch = () => {
+      commentDebounceTimer = null;
+      if (!active || pendingCommentPayloads.length === 0) return;
+      const batch = pendingCommentPayloads;
+      pendingCommentPayloads = [];
+
+      const inserts = batch.filter(p => p.eventType === 'INSERT' && p.new?.post_id).map(p => p.new);
+      const deletedCommentIds = new Set(
+        batch.filter(p => p.eventType === 'DELETE' && p.old?.id).map(p => p.old.id)
+      );
+      if (inserts.length === 0 && deletedCommentIds.size === 0) return;
+
+      setFeed(prev => prev.map(post => {
+        let nextComments = post.comments || [];
+        let changed = false;
+
+        if (deletedCommentIds.size > 0 && nextComments.length > 0) {
+          const filtered = nextComments.filter((x: any) => !deletedCommentIds.has(x.id));
+          if (filtered.length !== nextComments.length) {
+            nextComments = filtered;
+            changed = true;
+          }
+        }
+
+        for (const c of inserts) {
           if (post.id === c.post_id || post.id === `nexus_post_${c.post_id}`) {
-            const isMiguel = c.user_id === '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
+            if (nextComments.some((x: any) => x.id === c.id)) continue;
             const isCurrentViewer = Boolean(userProfile?.id && c.user_id === userProfile.id);
-            const commAuthor = isMiguel ? 'Miguel Goregrinder Medina' : (isCurrentViewer ? (userProfile?.full_name || userProfile?.name || 'You') : 'Scene Member');
-            const commAvatar = isMiguel ? MIGUEL_DEFAULT_AVATAR : (isCurrentViewer ? (userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR) : DEFAULT_PERSONAL_AVATAR);
+            const storedAuthor = typeof c.author_name === 'string' && c.author_name.trim() ? c.author_name.trim() : '';
+            const commAuthor = storedAuthor || (isCurrentViewer ? (userProfile?.full_name || userProfile?.name || 'You') : 'Member');
+            const commAvatar = isCurrentViewer ? (userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR) : DEFAULT_PERSONAL_AVATAR;
             const newComm = {
               id: c.id,
               post_id: c.post_id,
@@ -776,17 +848,36 @@ export function useFeedLocalCache({
               timeAgo: c.created_at ? new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
               created_at: c.created_at
             };
-            const existing = post.comments || [];
-            if (existing.some((x: any) => x.id === c.id)) return post;
-            return {
-              ...post,
-              comments: [...existing, newComm]
-            };
+            nextComments = [...nextComments, newComm];
+            changed = true;
           }
-          return post;
-        }));
-      }
-    });
+        }
+
+        return changed ? { ...post, comments: nextComments } : post;
+      }));
+    };
+
+    const unsub1 = subscribeToTable(
+      'nexus_posts',
+      (payload) => {
+        if (!active) return;
+        pendingPostPayloads.push(payload);
+        if (postDebounceTimer) clearTimeout(postDebounceTimer);
+        postDebounceTimer = setTimeout(flushPostBatch, 3000);
+      },
+      { events: ['INSERT', 'DELETE'] }
+    );
+
+    const unsubComments = subscribeToTable(
+      'nexus_post_comments',
+      (payload) => {
+        if (!active) return;
+        pendingCommentPayloads.push(payload);
+        if (commentDebounceTimer) clearTimeout(commentDebounceTimer);
+        commentDebounceTimer = setTimeout(flushCommentBatch, 3000);
+      },
+      { events: ['INSERT', 'DELETE'] }
+    );
 
     const handlePostDeletedSync = (e: any) => {
       if (!active) return;
@@ -870,6 +961,14 @@ export function useFeedLocalCache({
 
     return () => {
       active = false;
+      if (postDebounceTimer) {
+        clearTimeout(postDebounceTimer);
+        postDebounceTimer = null;
+      }
+      if (commentDebounceTimer) {
+        clearTimeout(commentDebounceTimer);
+        commentDebounceTimer = null;
+      }
       if (unsub1) unsub1();
       if (unsubComments) unsubComments();
       window.removeEventListener('nexus_post_deleted', handlePostDeletedSync as EventListener);
@@ -885,9 +984,107 @@ export function useFeedLocalCache({
     }
   }, [feed, portalRole, resolvedEntityId, userProfile?.id]);
 
+  const loadMoreFeedPosts = useCallback(async () => {
+    if (isLoadingMoreFeed || !hasMoreFeed) return;
+    const supabaseClient = getSupabase();
+    if (!supabaseClient) return;
+
+    setIsLoadingMoreFeed(true);
+    try {
+      const start = feedPageOffsetRef.current;
+      const end = start + FEED_PAGE_SIZE - 1;
+      const pageRes = await supabaseClient
+        .from('nexus_posts')
+        .select(`${NEXUS_POST_LIST_COLUMNS}, profiles:profile_id(${POST_AUTHOR_PROFILE_COLUMNS})`)
+        .order('created_at', { ascending: false })
+        .range(start, end);
+
+      let data: any[] | null = pageRes.data;
+      let error = pageRes.error;
+
+      if (error) {
+        const fallbackRes = await supabaseClient
+          .from('nexus_posts')
+          .select(NEXUS_POST_LIST_COLUMNS)
+          .order('created_at', { ascending: false })
+          .range(start, end);
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
+
+      if (!error && Array.isArray(data)) {
+        feedPageOffsetRef.current = start + data.length;
+        setHasMoreFeed(data.length >= FEED_PAGE_SIZE);
+        const deletedPosts = getDeletedPostIdsLocal();
+
+        const nextItems = data
+          .filter((item: any) => item && !deletedPosts.includes(item.id) && !isBrokenOrDeletedPost(item))
+          .map((item: any) => {
+            const contentText = item.content || '';
+            const rawMediaUrl = item.media_url || null;
+            const ytId = extractYouTubeId(rawMediaUrl || contentText);
+            const ytUrl = ytId ? `https://www.youtube.com/watch?v=${ytId}` : null;
+            const resolvedMediaUrl = rawMediaUrl || ytUrl || null;
+            const rxObj =
+              typeof item.reactions === 'object' && item.reactions !== null && !Array.isArray(item.reactions)
+                ? item.reactions
+                : { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 };
+            const normalizedReactions = {
+              likes: Number(rxObj.likes || rxObj.thumbs || rxObj.heart || 0),
+              horns: Number(rxObj.horns || 0),
+              hype: Number(rxObj.hype || rxObj.flame || 0),
+              brutal: Number(rxObj.brutal || rxObj.heavy || 0),
+              respect: Number(rxObj.respect || 0),
+              crushed: Number(rxObj.crushed || 0),
+            };
+            const parsedPostItem: any = {
+              id: item.id,
+              timestamp: item.created_at || new Date().toISOString(),
+              created_at: item.created_at || new Date().toISOString(),
+              content: contentText,
+              image: resolvedMediaUrl,
+              mediaUrl: resolvedMediaUrl,
+              media_url: resolvedMediaUrl,
+              images: resolvedMediaUrl ? [resolvedMediaUrl] : [],
+              youtubeId: ytId || undefined,
+              youtube_id: ytId || undefined,
+              youtubeUrl: ytUrl || undefined,
+              youtube_url: ytUrl || undefined,
+              reactions: normalizedReactions,
+              likes_count: normalizedReactions.likes,
+              author: {
+                id: item.profiles?.id || item.profile_id,
+                name: item.profiles?.console_handle || item.profiles?.full_name || 'Scene Member',
+                avatar: item.profiles?.avatar_url || undefined,
+                role: item.profiles?.account_type === 'fan' ? 'FAN' : 'Industry Pro',
+                workspace_type: item.profiles?.account_type || 'fan_only',
+              },
+              type: 'post',
+            };
+            return mergePostWithReactions(parsedPostItem, userProfile?.id);
+          });
+
+        if (nextItems.length > 0) {
+          _setFeed((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const appended = nextItems.filter((item) => !seen.has(item.id));
+            return [...prev, ...appended];
+          });
+        }
+      }
+    } catch (e) {
+      console.warn('Error loading next page of feed posts:', e);
+    } finally {
+      setIsLoadingMoreFeed(false);
+    }
+  }, [hasMoreFeed, isLoadingMoreFeed, userProfile?.id]);
+
   return {
     feed,
     setFeed,
-    _setFeed
+    _setFeed,
+    loadMoreFeedPosts,
+    hasMoreFeed,
+    isLoadingMoreFeed,
   };
 }

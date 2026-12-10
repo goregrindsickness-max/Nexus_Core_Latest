@@ -10,11 +10,13 @@ import { PTTRadioModal } from '../portals/Band/PTTRadioModal';
 import VanToTableTransferModal from '../portals/Band/VanToTableTransferModal';
 import LiveTeamActivityWorkspace from '../portals/Band/LiveTeamActivityWorkspace';
 import WorkspaceRegistrationWizard from '../WorkspaceRegistrationWizard';
+import { LabelRegistrationModal } from './LabelRegistrationModal';
 import WillCallIsolationModal from '../portals/Promoter/WillCallIsolationModal';
 import { MetalArchivesImportModal } from '../social/modals/MetalArchivesImportModal';
 import { SettingsDrawer } from './SettingsDrawer';
 import { useModalStore } from '../../store/useModalStore';
-import { Show, Sale, Band, UserProfile, InventoryItem } from '../../types';
+import { getSupabase } from '../../lib/supabaseClient';
+import { Show, Sale, Band, UserProfile, InventoryItem, normalizeRegisteredWorkspaces, hasRegisteredWorkspace } from '../../types';
 
 export interface GlobalModalsContainerProps {
   // Will Call & Global Context
@@ -214,6 +216,16 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
   } = props;
 
   // Resolve modal states from props or modalStore fallback
+  const [showLabelRegistrationModal, setShowLabelRegistrationModal] = useState(false);
+
+  useEffect(() => {
+    const handleOpenLabelReg = () => {
+      setShowLabelRegistrationModal(true);
+    };
+    window.addEventListener('nexus_open_label_registration', handleOpenLabelReg);
+    return () => window.removeEventListener('nexus_open_label_registration', handleOpenLabelReg);
+  }, []);
+
   const isModalOpen = props.isModalOpen !== undefined ? props.isModalOpen : modalStore.isModalOpen;
   const setIsModalOpen = props.setIsModalOpen || modalStore.setIsModalOpen;
   const modalType = props.modalType !== undefined ? props.modalType : modalStore.modalType;
@@ -463,15 +475,110 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
           onProceed={(selectedRoles) => {
             if (typeof window !== 'undefined') {
               localStorage.setItem('nexus_wizard_roles', JSON.stringify(selectedRoles));
+              localStorage.removeItem('nexus_target_register_workspace');
             }
             setShowWorkspaceRegistration(false);
+
             if (userProfile && userProfile.id) {
-              setIsUpgradeMode(true);
-            } else {
-              setIsUpgradeMode(false);
+              const normalizedSelected = selectedRoles
+                .map((r) => String(r).toLowerCase().trim())
+                .filter(Boolean);
+
+              // If registering a Record Label without an existing label entity, route to Label Registration Modal
+              if (normalizedSelected.includes('label') && !hasRegisteredWorkspace(userProfile, 'label')) {
+                setShowLabelRegistrationModal(true);
+                return;
+              }
+
+              const existingRegistered = (userProfile.registered_workspaces || []).filter((w: any) => {
+                const str = typeof w === 'string' ? w.toLowerCase().trim() : String(w?.type || '').toLowerCase().trim();
+                return str !== 'fan' && str !== 'fan_only';
+              });
+              const nextRegistered = normalizeRegisteredWorkspaces(existingRegistered, [
+                'industry_pro',
+                ...normalizedSelected,
+              ]);
+              const nextAllowed = Array.from(
+                new Set([
+                  ...(userProfile.allowed_workspaces || []).filter(
+                    (w: string) => w !== 'fan' && w !== 'fan_only'
+                  ),
+                  'industry_pro',
+                  ...normalizedSelected,
+                ])
+              );
+              const targetWorkspace = normalizedSelected[0] || 'industry_pro';
+
+              const updatedProfile: UserProfile = {
+                ...userProfile,
+                account_type: 'industry_pro',
+                active_workspace: targetWorkspace as any,
+                role:
+                  !userProfile.role || userProfile.role === 'Fan Listener'
+                    ? 'Industry Pro'
+                    : userProfile.role,
+                registered_workspaces: nextRegistered,
+                allowed_workspaces: nextAllowed,
+              };
+
+              setUserProfile?.(updatedProfile);
+              try {
+                localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
+                window.dispatchEvent(
+                  new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
+                );
+              } catch {}
+
+              const supabase = getSupabase?.();
+              if (supabase) {
+                supabase
+                  .from('profiles')
+                  .update({
+                    account_type: 'industry_pro',
+                    active_workspace: targetWorkspace,
+                    registered_workspaces: nextRegistered,
+                    allowed_workspaces: nextAllowed,
+                  })
+                  .eq('id', userProfile.id)
+                  .then(() => {});
+              }
+
+              if (targetWorkspace === 'band') {
+                setActiveTab('home-v2');
+              } else if (targetWorkspace === 'promoter') {
+                setActiveTab('promoter');
+              } else if (targetWorkspace === 'creative') {
+                setActiveTab('creative');
+              } else if (targetWorkspace === 'label') {
+                setActiveTab('label');
+              } else {
+                setActiveTab('social');
+              }
+
+              triggerNotification?.(
+                `⚡ Unlocked ${normalizedSelected.map((r) => r.toUpperCase()).join(', ') || 'Industry Pro'} workspace!`
+              );
+              return;
             }
+
+            setIsUpgradeMode(false);
             setLoginInitialTab('signup');
             setIsLoggedOut(true);
+          }}
+        />
+      )}
+
+      {/* Dedicated Record Label Registration / Claim Modal */}
+      {userProfile && (
+        <LabelRegistrationModal
+          isOpen={showLabelRegistrationModal}
+          onClose={() => setShowLabelRegistrationModal(false)}
+          userProfile={userProfile}
+          triggerNotification={triggerNotification}
+          onRegistered={(updatedProfile) => {
+            setShowLabelRegistrationModal(false);
+            setUserProfile?.(updatedProfile);
+            setActiveTab('label');
           }}
         />
       )}

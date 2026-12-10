@@ -2,7 +2,7 @@ import { normalizeRegisteredWorkspaces } from '../types';
 import { executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
 import { isCommunityBandRecord } from '../lib/communityBands';
-import { isPromoterAvatarUrl, isPromoterCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER } from '../utils/bandProfileUtils';
+import { isPromoterAvatarUrl, isPromoterCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER, resolvePromoterLogo, MIGUEL_DEFAULT_AVATAR } from '../utils/bandProfileUtils';
 import { cacheProfileImage, cacheProfileMetadata, hydrateProfileWithCache } from './profileImageCacheService';
 import {
   normalizeBirthdayMonth,
@@ -179,31 +179,25 @@ export function normalizeLoadedProfile(data: any): any {
     }
   }
 
-  // Ensure promoter_metadata is synthesized and fully populated ONLY for verified promoter profiles or Miguel
-  const isOwnerMiguel = isMiguelNameOrProfile(normalized);
+  // Synthesize promoter_metadata strictly from verified database fields (no hardcoded owner overrides)
   const rawPromoterMeta = normalized.promoter_metadata && typeof normalized.promoter_metadata === 'object' ? normalized.promoter_metadata : null;
-  const cleanNonNexusLive = (val: any): string => {
-    if (!val || typeof val !== 'string') return '';
-    const trimmed = val.trim();
-    if (!trimmed) return '';
-    if (!isOwnerMiguel && trimmed.toLowerCase().includes('nexus live')) return '';
-    return trimmed;
+  const cleanStr = (val: any): string => (typeof val === 'string' ? val.trim() : '');
+  const isOwnerProfile = isMiguelNameOrProfile(normalized);
+  const stripDemoPromoterBrand = (val: any): string => {
+    const str = cleanStr(val);
+    if (!isOwnerProfile && /nexus live/i.test(str)) return '';
+    return str;
   };
-  const pmBrand = cleanNonNexusLive(rawPromoterMeta?.brand_name || rawPromoterMeta?.agency_name || rawPromoterMeta?.entity_name || rawPromoterMeta?.business_name);
-  const topPromoterName = cleanNonNexusLive(normalized.promoter_agency || normalized.promoter_brand || normalized.promoter_name);
+  const pmBrand = stripDemoPromoterBrand(rawPromoterMeta?.brand_name || rawPromoterMeta?.agency_name || rawPromoterMeta?.entity_name || rawPromoterMeta?.business_name);
+  const topPromoterName = stripDemoPromoterBrand(normalized.promoter_agency || normalized.promoter_brand || normalized.promoter_name);
   const isFanAccountType = normalized.account_type === 'fan' || normalized.account_type === 'fan_only';
-  const hasIndependentPromoterId = Boolean(
-    normalized.promoter_id &&
-    normalized.promoter_id !== normalized.id &&
-    (isOwnerMiguel || !String(normalized.promoter_name || normalized.promoter_agency || rawPromoterMeta?.brand_name || '').toLowerCase().includes('nexus live'))
-  );
+  const hasIndependentPromoterId = Boolean(normalized.promoter_id && normalized.promoter_id !== normalized.id);
   const hasPromoterWsEntry = Array.isArray(normalized.registered_workspaces) && normalized.registered_workspaces.some((w: any) => {
     const type = typeof w === 'string' ? w : (w?.type || w?.key || '');
     return String(type).toLowerCase() === 'promoter';
   });
 
   const isPromoterUser = Boolean(
-    isOwnerMiguel ||
     normalized.account_type === 'promoter' ||
     normalized.active_workspace === 'promoter' ||
     hasIndependentPromoterId ||
@@ -218,16 +212,29 @@ export function normalizeLoadedProfile(data: any): any {
       normalized.promoter_metadata = {};
     }
     const pm = normalized.promoter_metadata;
-    pm.brand_name = cleanNonNexusLive(pm.brand_name) || cleanNonNexusLive(pm.agency_name) || cleanNonNexusLive(pm.entity_name) || topPromoterName || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations');
-    pm.agency_name = cleanNonNexusLive(pm.agency_name) || pm.brand_name;
-    pm.business_name = cleanNonNexusLive(pm.business_name) || pm.brand_name || pm.agency_name;
+    pm.brand_name = cleanStr(pm.brand_name) || cleanStr(pm.agency_name) || cleanStr(pm.entity_name) || topPromoterName || 'Promoter Operations';
+    pm.agency_name = cleanStr(pm.agency_name) || pm.brand_name;
+    pm.business_name = cleanStr(pm.business_name) || pm.brand_name || pm.agency_name;
     pm.city = pm.city || normalized.promoter_city || normalized.city;
     pm.state = pm.state || normalized.promoter_state || normalized.state_province || normalized.state;
-    pm.logo_url = pm.logo_url || pm.avatar_url || normalized.promoter_logo || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : '');
-    pm.banner_url = pm.banner_url || pm.cover_url || normalized.promoter_cover_image || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : '');
-    pm.bio = pm.bio || normalized.promoter_bio || (isOwnerMiguel ? 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.' : 'Independent concert promoter and live events coordinator.');
+    const rawPersonalAvatars = new Set(
+      [normalized.avatar_url, normalized.avatar, MIGUEL_DEFAULT_AVATAR, DEFAULT_PERSONAL_AVATAR]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.trim())
+    );
+    const candidatePromoterLogo = pm.logo_url || pm.promoter_logo || pm.avatar_url || normalized.promoter_logo || '';
+    const isPollutedPersonal =
+      Boolean(candidatePromoterLogo) &&
+      !isPromoterAvatarUrl(candidatePromoterLogo) &&
+      rawPersonalAvatars.has(String(candidatePromoterLogo).trim());
+    const resolvedPromoterLogo = isPollutedPersonal
+      ? resolvePromoterLogo({ ...normalized, promoter_logo: '', promoter_metadata: { ...pm, logo_url: '', promoter_logo: '', avatar_url: '' } })
+      : (candidatePromoterLogo || resolvePromoterLogo(normalized));
 
-    // Backfill namespaced promoter properties ONLY for verified promoter users
+    pm.logo_url = resolvedPromoterLogo || '';
+    pm.banner_url = pm.banner_url || pm.cover_url || normalized.promoter_cover_image || '';
+    pm.bio = pm.bio || normalized.promoter_bio || '';
+
     normalized.promoter_id = normalized.promoter_id || pm.id || (normalized.id && normalized.id !== 'guest' ? normalized.id : undefined);
     normalized.promoter_name = pm.brand_name;
     normalized.promoter_agency = pm.agency_name;
@@ -239,7 +246,6 @@ export function normalizeLoadedProfile(data: any): any {
     normalized.promoter_state = pm.state || normalized.promoter_state;
     normalized.promoter_booking_email = pm.booking_email || normalized.promoter_booking_email || normalized.email;
   } else {
-    // Non-promoter / unconfirmed / polluted fan row: do not retain or synthesize promoter identity
     delete normalized.promoter_agency;
     delete normalized.promoter_brand;
     delete normalized.promoter_name;
@@ -247,7 +253,7 @@ export function normalizeLoadedProfile(data: any): any {
     delete normalized.promoter_cover_image;
     delete normalized.promoter_bio;
     delete normalized.promoter_metadata;
-    if (!normalized.promoter_id || normalized.promoter_id === normalized.id || !isOwnerMiguel) {
+    if (!normalized.promoter_id || normalized.promoter_id === normalized.id) {
       delete normalized.promoter_id;
     }
     if (Array.isArray(normalized.registered_workspaces)) {
@@ -359,20 +365,13 @@ export function normalizeLoadedProfile(data: any): any {
     }
   }
 
-  // Ensure band identity integrity: preserve Miguel's band Virulent Excision, and allow all valid user/community bands
-  if (isMiguelNameOrProfile(normalized)) {
-    normalized.band_id = 'cbddb810-259b-4230-9968-3d402dfdb872';
-    normalized.band_name = 'Virulent Excision';
-    normalized.bandName = 'Virulent Excision';
-  } else {
-    // Only strip demo band necroticgorebeast if accidentally assigned
-    if (normalized.band_name && String(normalized.band_name).toLowerCase().includes('necroticgorebeast')) {
-      normalized.band_name = undefined;
-      normalized.bandName = undefined;
-    }
-    if (normalized.bandName && String(normalized.bandName).toLowerCase().includes('necroticgorebeast')) {
-      normalized.bandName = undefined;
-    }
+  // Preserve persisted band fields cleanly from database (no hardcoded user overrides)
+  if (normalized.band_name && String(normalized.band_name).toLowerCase().includes('necroticgorebeast')) {
+    normalized.band_name = undefined;
+    normalized.bandName = undefined;
+  }
+  if (normalized.bandName && String(normalized.bandName).toLowerCase().includes('necroticgorebeast')) {
+    normalized.bandName = undefined;
   }
 
   return normalized;
@@ -532,6 +531,7 @@ export function sanitizeProfilePayload(rawPayload: any): any {
 
   if (hasAvatarField) {
     let chosenAvatarUrl: string | null = null;
+    let sawDataUri = false;
     const avatarCandidates = [
       rawPayload.avatar_url,
       rawPayload.avatarUrl,
@@ -542,8 +542,13 @@ export function sanitizeProfilePayload(rawPayload: any): any {
 
     for (const cand of avatarCandidates) {
       if (typeof cand === 'string' && cand.trim().length > 0) {
-        if (!cand.includes('Nexus%20Icon%20Circuits.png')) {
-          chosenAvatarUrl = cand.trim();
+        const trimmed = cand.trim();
+        if (trimmed.toLowerCase().startsWith('data:')) {
+          sawDataUri = true;
+          continue;
+        }
+        if (!trimmed.includes('Nexus%20Icon%20Circuits.png')) {
+          chosenAvatarUrl = trimmed;
           break;
         }
       }
@@ -553,6 +558,8 @@ export function sanitizeProfilePayload(rawPayload: any): any {
       cleanProfilePayload.avatar_url = chosenAvatarUrl;
     } else if (rawPayload.avatar_url === null || rawPayload.avatar === null) {
       cleanProfilePayload.avatar_url = null;
+    } else if (sawDataUri) {
+      delete cleanProfilePayload.avatar_url;
     }
   }
 
@@ -566,6 +573,7 @@ export function sanitizeProfilePayload(rawPayload: any): any {
 
   if (hasBannerField) {
     let chosenBannerUrl: string | null = null;
+    let sawDataUri = false;
     const bannerCandidates = [
       rawPayload.banner_url,
       rawPayload.bannerUrl,
@@ -576,7 +584,12 @@ export function sanitizeProfilePayload(rawPayload: any): any {
 
     for (const cand of bannerCandidates) {
       if (typeof cand === 'string' && cand.trim().length > 0) {
-        chosenBannerUrl = cand.trim();
+        const trimmed = cand.trim();
+        if (trimmed.toLowerCase().startsWith('data:')) {
+          sawDataUri = true;
+          continue;
+        }
+        chosenBannerUrl = trimmed;
         break;
       }
     }
@@ -585,6 +598,8 @@ export function sanitizeProfilePayload(rawPayload: any): any {
       cleanProfilePayload.banner_url = chosenBannerUrl;
     } else if (rawPayload.banner_url === null || rawPayload.cover_url === null) {
       cleanProfilePayload.banner_url = null;
+    } else if (sawDataUri) {
+      delete cleanProfilePayload.banner_url;
     }
   }
 
@@ -680,12 +695,17 @@ export function extractGlobalProfilePayload(rawPayload: any, userId?: string): R
     rawPayload.profileAvatarUrl !== undefined ||
     rawPayload.avatar !== undefined
   ) {
-    const avatarUrl =
+    const candidateAvatar =
       rawPayload.avatar_url ||
       rawPayload.avatarUrl ||
       rawPayload.profileAvatarUrl ||
-      (typeof rawPayload.avatar === 'string' && !rawPayload.avatar.startsWith('data:') ? rawPayload.avatar : null);
-    payload.avatar_url = avatarUrl;
+      rawPayload.avatar ||
+      null;
+    if (typeof candidateAvatar === 'string' && !candidateAvatar.startsWith('data:')) {
+      payload.avatar_url = candidateAvatar;
+    } else if (candidateAvatar === null || candidateAvatar === '') {
+      payload.avatar_url = null;
+    }
   }
 
   if (
@@ -695,14 +715,18 @@ export function extractGlobalProfilePayload(rawPayload: any, userId?: string): R
     rawPayload.banner !== undefined ||
     rawPayload.cover_url !== undefined
   ) {
-    const bannerUrl =
+    const candidateBanner =
       rawPayload.banner_url ||
       rawPayload.bannerUrl ||
       rawPayload.profileCoverUrl ||
-      (typeof rawPayload.banner === 'string' && !rawPayload.banner.startsWith('data:') ? rawPayload.banner : null) ||
+      rawPayload.banner ||
       rawPayload.cover_url ||
       null;
-    payload.banner_url = bannerUrl;
+    if (typeof candidateBanner === 'string' && !candidateBanner.startsWith('data:')) {
+      payload.banner_url = candidateBanner;
+    } else if (candidateBanner === null || candidateBanner === '') {
+      payload.banner_url = null;
+    }
   }
 
   if (
@@ -746,10 +770,11 @@ export function extractGlobalProfilePayload(rawPayload: any, userId?: string): R
   if (rawPayload.label_id !== undefined) payload.label_id = rawPayload.label_id;
 
   if (rawPayload.band_id !== undefined) {
-    payload.band_id = isMiguelNameOrProfile(rawPayload) ? 'cbddb810-259b-4230-9968-3d402dfdb872' : rawPayload.band_id;
+    payload.band_id = rawPayload.band_id;
   }
   if (rawPayload.band_name !== undefined || rawPayload.bandName !== undefined) {
-    payload.band_name = isMiguelNameOrProfile(rawPayload) ? 'Virulent Excision' : ((rawPayload.band_name && String(rawPayload.band_name).toLowerCase().includes('necroticgorebeast')) ? null : (rawPayload.band_name || rawPayload.bandName));
+    const rawBandName = rawPayload.band_name || rawPayload.bandName;
+    payload.band_name = rawBandName && String(rawBandName).toLowerCase().includes('necroticgorebeast') ? null : rawBandName;
   }
 
   if (rawPayload.genre_tags !== undefined || rawPayload.genres !== undefined) {

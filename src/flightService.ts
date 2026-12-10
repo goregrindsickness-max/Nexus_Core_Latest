@@ -1,88 +1,51 @@
+import { authFetch } from './utils/apiConfig';
+
 export async function fetchLiveFlightData(flightNumber: string, dateStr: string) {
-  // Check for developer specified API keys in Vite environment
-  const envKey = import.meta.env.VITE_AERODATABOX_API_KEY || import.meta.env.VITE_RAPIDAPI_KEY;
-  const API_KEY = envKey || "";
-  
-  const keySource = envKey ? (import.meta.env.VITE_AERODATABOX_API_KEY ? "VITE_AERODATABOX_API_KEY" : "VITE_RAPIDAPI_KEY") : "unconfigured";
-  const maskedKey = API_KEY.length > 8 ? `${API_KEY.substring(0, 4)}...${API_KEY.substring(API_KEY.length - 4)}` : "None";
-  
   // Clean the flight number
   const cleanFlight = flightNumber.replace(/\s+/g, '').toUpperCase();
-  
-  console.log(`[FlightSync] Syncing flight ${cleanFlight} on ${dateStr}.`);
-  
-  const options = {
-    method: 'GET',
-    headers: {
-      'x-rapidapi-key': API_KEY,
-      'x-rapidapi-host': 'aerodatabox.p.rapidapi.com'
-    }
-  };
 
   try {
-    // If the key is not configured, fall back to simulated / cached data
-    if (!API_KEY || API_KEY.trim() === "") {
-      throw new Error("No active personal API subscription configured. Seamlessly auto-falling back.");
-    }
+    const query = new URLSearchParams({
+      flightNumber: cleanFlight,
+      date: dateStr,
+    });
+    const response = await authFetch(`/api/flights/search?${query.toString()}`, {
+      method: 'GET',
+    });
 
-    const response = await fetch(`https://aerodatabox.p.rapidapi.com/flights/number/${cleanFlight}/${dateStr}`, options);
-    
     if (!response.ok) {
-      throw new Error(`RapidAPI subscription status: ${response.status}`);
+      throw new Error(`Flight lookup proxy status: ${response.status}`);
     }
 
-    const contentType = response.headers.get("content-type") || "";
-    if (!contentType.includes("application/json")) {
-      throw new Error(`Aerodatabox responded with non-JSON format: ${contentType}`);
+    const payload = await response.json();
+    const flight = payload?.flight;
+    if (!flight) {
+      throw new Error('No flight data returned from server proxy.');
     }
 
-    const data = await response.json();
-
-    if (!data || data.length === 0) {
-      throw new Error('No flight data found on commercial schedule - launching realistic generation');
-    }
-
-    // AeroDataBox returns an array of flights for that number. Use the first one
-    const flight = data[0];
-    
-    // Extract required fields
-    const depTerminal = flight?.departure?.terminal || '';
-    const depGate = flight?.departure?.gate || '';
-    const arrTerminal = flight?.arrival?.terminal || '';
-    const arrGate = flight?.arrival?.gate || '';
-    const airline = flight?.airline?.name || '';
-    const depAirport = flight?.departure?.airport?.iata || '';
-    const arrAirport = flight?.arrival?.airport?.iata || '';
-    
-    const depTime = flight?.departure?.scheduledTime?.local || flight?.departure?.actualTime?.local || '';
-    const arrTime = flight?.arrival?.scheduledTime?.local || flight?.arrival?.actualTime?.local || '';
-    
-    let status = 'Scheduled';
-    const apiStatus = flight?.status?.toLowerCase() || '';
-    if (apiStatus.includes('arrived')) status = 'Landed';
-    else if (apiStatus.includes('active') || apiStatus.includes('en route')) status = 'In Air';
-    else if (apiStatus.includes('delay')) status = 'Delayed';
-    else if (apiStatus.includes('cancel')) status = 'Canceled';
-
-    console.log(`[FlightSync] Sync succeeded using live AeroDataBox API for ${cleanFlight}`);
+    const depTime = flight.depTime || '';
+    const arrTime = flight.arrTime || '';
 
     return {
-      airline,
-      departureAirport: depAirport,
-      arrivalAirport: arrAirport,
-      departureTime: depTime ? new Date(depTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '',
-      arrivalTime: arrTime ? new Date(arrTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '',
-      departureTerminal: depTerminal,
-      departureGate: depGate,
-      arrivalTerminal: arrTerminal,
-      arrivalGate: arrGate,
-      status,
+      airline: flight.airline || '',
+      departureAirport: flight.departureAirport || '',
+      arrivalAirport: flight.arrivalAirport || '',
+      departureTime: depTime
+        ? new Date(depTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '',
+      arrivalTime: arrTime
+        ? new Date(arrTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '',
+      departureTerminal: flight.departureTerminal || '',
+      departureGate: flight.departureGate || '',
+      arrivalTerminal: flight.arrivalTerminal || '',
+      arrivalGate: flight.arrivalGate || '',
+      status: flight.status || 'Scheduled',
       rawArrTime: arrTime,
-      isSimulated: false
+      isSimulated: false,
     };
-
   } catch (error: any) {
-    console.warn(`[FlightSync] AeroDataBox query unavailable (${error.message || error}). Launching keyless high-fidelity commercial simulator fallback...`);
+    console.warn(`[FlightSync] Live flight lookup unavailable (${error.message || error}). Using deterministic schedule fallback.`);
     
     // DETERMINISTIC SIMULATOR ENGINE (Allows keyless flight syncing that feels incredibly real)
     // Carrier Prefix code map

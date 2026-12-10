@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { getSupabase } from '../supabase';
 import { getValidUserId, getAllValidUserIds, handleSendMessage } from '../store/useChatStore';
+import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
 import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
 import { pushManager } from '../lib/pushNotifications';
 import { isViewingDmThread } from '../lib/pushClient';
@@ -64,53 +65,77 @@ export const useChats = () => {
     };
   }, []);
 
+  const inFlightMessagesFetchRef = useRef<Promise<void> | null>(null);
+  const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Fetch all messages for current user to compute totalUnreadCount
   const fetchAllMessages = useCallback(async () => {
+    if (inFlightMessagesFetchRef.current) {
+      return inFlightMessagesFetchRef.current;
+    }
     const supabase = getSupabase();
     if (!supabase) return;
-    try {
-      const allIds = await getAllValidUserIds(supabase);
-      const validUuids = Array.from(
-        new Set([currentUserId, ...allIds].filter((id): id is string => Boolean(id) && isValidUuid(id)))
-      );
-      if (validUuids.length === 0) return;
 
-      const orConditions: string[] = [];
-      validUuids.forEach((uid) => {
-        orConditions.push(`sender_id.eq.${uid}`);
-        orConditions.push(`receiver_id.eq.${uid}`);
-        orConditions.push(`recipient_id.eq.${uid}`);
-      });
+    const promise = (async () => {
+      try {
+        const allIds = await getAllValidUserIds(supabase);
+        const validUuids = Array.from(
+          new Set([currentUserIdRef.current, ...allIds].filter((id): id is string => Boolean(id) && isValidUuid(id)))
+        );
+        if (validUuids.length === 0) return;
 
-      const { data, error } = await supabase
-        .from('nexus_chats')
-        .select('*')
-        .or(orConditions.join(','))
-        .order('created_at', { ascending: true });
-
-      if (!error && data) {
-        setMessages(data);
-        const myIdLowerSet = new Set(validUuids.map((id) => id.toLowerCase()));
-        const unreadSet = new Set<string>();
-        data.forEach((msg: ChatMessage) => {
-          if (
-            !myIdLowerSet.has(String(msg.sender_id || '').toLowerCase()) &&
-            (msg.is_read === false || msg.is_read === null)
-          ) {
-            unreadSet.add(msg.id);
-          }
+        const orConditions: string[] = [];
+        validUuids.forEach((uid) => {
+          orConditions.push(`sender_id.eq.${uid}`);
+          orConditions.push(`receiver_id.eq.${uid}`);
+          orConditions.push(`recipient_id.eq.${uid}`);
         });
-        setUnreadMessageIds(unreadSet);
+
+        const { data, error } = await supabase
+          .from('nexus_chats')
+          .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
+          .or(orConditions.join(','))
+          .order('created_at', { ascending: false })
+          .limit(50);
+
+        if (!error && data) {
+          const ordered = data.slice().reverse();
+          setMessages(ordered);
+          const myIdLowerSet = new Set(validUuids.map((id) => id.toLowerCase()));
+          const unreadSet = new Set<string>();
+          ordered.forEach((msg: ChatMessage) => {
+            if (
+              !myIdLowerSet.has(String(msg.sender_id || '').toLowerCase()) &&
+              (msg.is_read === false || msg.is_read === null)
+            ) {
+              unreadSet.add(msg.id);
+            }
+          });
+          setUnreadMessageIds(unreadSet);
+        }
+      } catch (e) {
+        console.warn('[useChats] Exception fetching messages:', e);
+      } finally {
+        inFlightMessagesFetchRef.current = null;
       }
-    } catch (e) {
-      console.warn('[useChats] Exception fetching messages:', e);
-    }
-  }, [currentUserId]);
+    })();
+
+    inFlightMessagesFetchRef.current = promise;
+    return promise;
+  }, []);
 
   useEffect(() => {
     fetchAllMessages();
 
-    const handleSync = () => fetchAllMessages();
+    const scheduleSyncFetch = () => {
+      if (syncDebounceTimerRef.current) clearTimeout(syncDebounceTimerRef.current);
+      syncDebounceTimerRef.current = setTimeout(() => {
+        syncDebounceTimerRef.current = null;
+        fetchAllMessages();
+      }, 250);
+    };
+
+    const handleSync = () => scheduleSyncFetch();
     const handleRead = (e: any) => {
       const readChatId = e.detail?.chatId;
       if (readChatId) {
@@ -131,7 +156,7 @@ export const useChats = () => {
           return next;
         });
       }
-      fetchAllMessages();
+      scheduleSyncFetch();
     };
     const handleAllRead = () => {
       setMessages((prev) => prev.map((msg) => ({ ...msg, is_read: true })));
@@ -144,87 +169,77 @@ export const useChats = () => {
       window.addEventListener('nexus_all_read', handleAllRead);
     }
 
-    const supabase = getSupabase();
-    let channel: any = null;
-    if (supabase) {
-      const channelName = `global_usechats_listener_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      channel = supabase
-        .channel(channelName)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'nexus_chats' },
-          (payload: any) => {
-            const incomingMessage = payload.new;
-            if (incomingMessage) {
-              const activePartnerId = activeRecipientIdRef.current;
-              const activeUid = currentUserIdRef.current;
-              const allMyLower = new Set(
-                [activeUid, ...myUserIdsRef.current].filter(Boolean).map((id) => String(id).toLowerCase())
-              );
-              const isFromMe = allMyLower.has(String(incomingMessage.sender_id || '').toLowerCase());
-              const isForMe =
-                allMyLower.has(String(incomingMessage.receiver_id || '').toLowerCase()) ||
-                allMyLower.has(String(incomingMessage.recipient_id || '').toLowerCase());
+    const unsubChats = subscribeToUserNexusChats(currentUserId, (payload: any) => {
+      const incomingMessage = payload?.new;
+      if (!incomingMessage) return;
 
-              if (!isFromMe && !isForMe) return;
+      const activePartnerId = activeRecipientIdRef.current;
+      const activeUid = currentUserIdRef.current;
+      const allMyLower = new Set(
+        [activeUid, ...myUserIdsRef.current].filter(Boolean).map((id) => String(id).toLowerCase())
+      );
+      const isFromMe = allMyLower.has(String(incomingMessage.sender_id || '').toLowerCase());
+      const isForMe =
+        allMyLower.has(String(incomingMessage.receiver_id || '').toLowerCase()) ||
+        allMyLower.has(String(incomingMessage.recipient_id || '').toLowerCase());
 
-              if (activePartnerId && activePartnerId === incomingMessage.sender_id) {
-                incomingMessage.is_read = true;
-                markChatAsRead(incomingMessage.sender_id, activeUid || undefined);
-              } else if (!incomingMessage.is_read && !isFromMe) {
-                setUnreadMessageIds((prev) => new Set(prev).add(incomingMessage.id));
-              }
+      if (!isFromMe && !isForMe) return;
 
-              setMessages((prev) => {
-                if (prev.some((m) => m.id === incomingMessage.id)) return prev;
-                return [...prev, incomingMessage];
-              });
+      if (activePartnerId && activePartnerId === incomingMessage.sender_id) {
+        incomingMessage.is_read = true;
+        markChatAsRead(incomingMessage.sender_id, activeUid || undefined);
+      } else if (!incomingMessage.is_read && !isFromMe) {
+        setUnreadMessageIds((prev) => new Set(prev).add(incomingMessage.id));
+      }
 
-              const display = getDisplayPreviewForMessage(incomingMessage);
-              const isActivelyViewingSender = Boolean(
-                (activePartnerId && activePartnerId === incomingMessage.sender_id) ||
-                isViewingDmThread(incomingMessage.sender_id) ||
-                (display.group?.groupId && isViewingDmThread(display.group.groupId))
-              );
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === incomingMessage.id)) return prev;
+        return [...prev, incomingMessage];
+      });
 
-              if (!isFromMe && isForMe && !isActivelyViewingSender) {
-                const pushTitle = display.group
-                  ? `💬 ${display.group.groupName || 'Group Chat'}`
-                  : '💬 New Direct Message';
-                const pushBody = display.group
-                  ? `${display.group.senderName}: ${display.preview}`
-                  : display.preview;
-                pushManager.sendPushNotification({
-                  title: pushTitle,
-                  body: pushBody.length > 80 ? `${pushBody.substring(0, 77)}...` : pushBody,
-                  category: 'direct_messages',
-                  priority: 'P1',
-                  targetTab: 'messages',
-                  data: {
-                    messageId: incomingMessage.id,
-                    senderId: incomingMessage.sender_id,
-                    groupId: display.group?.groupId,
-                    groupName: display.group?.groupName,
-                  }
-                });
-              }
-            }
+      const display = getDisplayPreviewForMessage(incomingMessage);
+      const isActivelyViewingSender = Boolean(
+        (activePartnerId && activePartnerId === incomingMessage.sender_id) ||
+        isViewingDmThread(incomingMessage.sender_id) ||
+        (display.group?.groupId && isViewingDmThread(display.group.groupId))
+      );
+
+      if (!isFromMe && isForMe && !isActivelyViewingSender) {
+        const pushTitle = display.group
+          ? `💬 ${display.group.groupName || 'Group Chat'}`
+          : '💬 New Direct Message';
+        const pushBody = display.group
+          ? `${display.group.senderName}: ${display.preview}`
+          : display.preview;
+        pushManager.sendPushNotification({
+          title: pushTitle,
+          body: pushBody.length > 80 ? `${pushBody.substring(0, 77)}...` : pushBody,
+          category: 'direct_messages',
+          priority: 'P1',
+          targetTab: 'messages',
+          data: {
+            messageId: incomingMessage.id,
+            senderId: incomingMessage.sender_id,
+            groupId: display.group?.groupId,
+            groupName: display.group?.groupName,
           }
-        )
-        .subscribe();
-    }
+        });
+      }
+    });
 
     return () => {
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+        syncDebounceTimerRef.current = null;
+      }
       if (typeof window !== 'undefined') {
         window.removeEventListener('nexus_chats_updated', handleSync);
         window.removeEventListener('nexus_chat_read', handleRead);
         window.removeEventListener('nexus_all_read', handleAllRead);
       }
-      if (channel && supabase) {
-        supabase.removeChannel(channel);
-      }
+      unsubChats();
     };
-  }, [fetchAllMessages]);
+  }, [fetchAllMessages, currentUserId]);
 
  // Sum ALL individual unread incoming messages dynamically
   const totalUnreadCount = useMemo(() => {
@@ -259,29 +274,29 @@ export const useChats = () => {
         )
       );
 
-      // 2. Clear ALL unread IDs associated with this sender (even if not in active messages array)
+      // 2. Clear ONLY unread IDs belonging to this sender thread (never wipe other senders' unread badges)
       setUnreadMessageIds((prev) => {
         const next = new Set(prev);
-        // Wipe all IDs or clear the set if this is the active thread
-        next.clear(); 
+        messagesRef.current
+          .filter((m) => m.sender_id === partnerId)
+          .forEach((m) => next.delete(m.id));
         return next;
       });
 
-      // 3. Persist Read Status to BOTH Chats and Notifications
+      // 3. Persist Read Status scoped strictly to this partner's thread and notifications
       const supabase = getSupabase();
       if (partnerId && currentUserId && supabase) {
         try {
-          // Mark chats as read
           await supabase.rpc('mark_thread_as_read', {
             p_chat_id: partnerId,
             p_profile_id: currentUserId,
           });
 
-          // ALSO mark related chat notifications as read for this sender
           await supabase
             .from('nexus_notifications')
             .update({ is_read: true })
             .eq('user_id', currentUserId)
+            .eq('actor_id', partnerId)
             .eq('is_read', false);
         } catch (e) {
           console.warn('Error marking thread/notifications as read:', e);

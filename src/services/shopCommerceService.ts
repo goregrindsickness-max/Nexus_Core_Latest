@@ -37,7 +37,7 @@ export interface ListingOfferRecord {
   buyerName: string;
   amount: number;
   tradeNote?: string;
-  fulfillmentPreference?: 'local_meetup' | 'escrow_shipping';
+  fulfillmentPreference?: 'local_meetup' | 'protected_shipping';
   status: 'submitted' | 'counter' | 'accepted' | 'declined';
   counterAmount?: number;
   createdAt: string;
@@ -584,19 +584,37 @@ export function calculateCartShippingBreakdown(
       0
     );
     const choice: FulfillmentChoice = fulfillmentMap[bandKey] || { mode: 'ship' };
-    const qualifiesFreeShipping = bandSubtotal >= FREE_SHIPPING_THRESHOLD_PER_BAND;
+    const isAllClosetP2P =
+      group.items.length > 0 &&
+      group.items.every((item) => item?.sourceTable === 'user_marketplace_items');
+    const closetShippingTotal = group.items.reduce((acc, item) => {
+      if (item?.sourceTable !== 'user_marketplace_items') return acc;
+      if (String(item?.shippingScope || item?.shipping_scope || '') === 'Local Pick-up Only') {
+        return acc;
+      }
+      const explicitShip = Number(item?.shippingPrice ?? item?.shipping_price ?? 0);
+      return acc + (Number.isFinite(explicitShip) && explicitShip > 0 ? explicitShip : 0);
+    }, 0);
+
+    const qualifiesFreeShipping = isAllClosetP2P
+      ? closetShippingTotal === 0
+      : bandSubtotal >= FREE_SHIPPING_THRESHOLD_PER_BAND;
     const shippingFee =
       choice.mode === 'booth_pickup'
         ? 0
+        : isAllClosetP2P
+        ? closetShippingTotal
         : qualifiesFreeShipping
         ? 0
         : bandSubtotal > 0
         ? FLAT_SHIPPING_PER_BAND
         : 0;
     const amountToFreeShipping =
-      choice.mode === 'booth_pickup' ? 0 : Math.max(0, FREE_SHIPPING_THRESHOLD_PER_BAND - bandSubtotal);
+      choice.mode === 'booth_pickup' || isAllClosetP2P
+        ? 0
+        : Math.max(0, FREE_SHIPPING_THRESHOLD_PER_BAND - bandSubtotal);
     const freeShippingProgress =
-      choice.mode === 'booth_pickup'
+      choice.mode === 'booth_pickup' || isAllClosetP2P
         ? 100
         : Math.min(100, Math.round((bandSubtotal / FREE_SHIPPING_THRESHOLD_PER_BAND) * 100));
 
@@ -751,7 +769,7 @@ export function submitListingOffer(params: {
   buyerName: string;
   amount: number;
   tradeNote?: string;
-  fulfillmentPreference?: 'local_meetup' | 'escrow_shipping';
+  fulfillmentPreference?: 'local_meetup' | 'protected_shipping';
 }): ListingOfferRecord {
   const record: ListingOfferRecord = {
     id: `offer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -761,7 +779,7 @@ export function submitListingOffer(params: {
     buyerName: params.buyerName,
     amount: Number(params.amount) || 0,
     tradeNote: params.tradeNote?.trim() || undefined,
-    fulfillmentPreference: params.fulfillmentPreference || 'escrow_shipping',
+    fulfillmentPreference: params.fulfillmentPreference || 'protected_shipping',
     status: 'submitted',
     createdAt: new Date().toISOString(),
   };

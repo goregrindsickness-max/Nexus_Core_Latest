@@ -538,7 +538,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ? 'fan_only'
             : 'industry_pro';
           if (normalizedProfile.account_type !== 'fan' && normalizedProfile.account_type !== 'fan_only') {
-            normalizedProfile.account_type = 'industry pro';
+            normalizedProfile.account_type = 'industry_pro';
           }
 
           // Backfill NULL band_id or band_name in profiles table in Supabase
@@ -622,7 +622,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           );
 
           if (normalizedProfile.account_type !== 'fan' && normalizedProfile.account_type !== 'fan_only') {
-            normalizedProfile.account_type = 'industry pro';
+            normalizedProfile.account_type = 'industry_pro';
           }
 
           // Backfill NULL creative_id or creative_name in profiles table in Supabase
@@ -734,7 +734,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           };
 
           if (normalizedProfile.account_type !== 'fan' && normalizedProfile.account_type !== 'fan_only') {
-            normalizedProfile.account_type = 'industry pro';
+            normalizedProfile.account_type = 'industry_pro';
           }
 
           // Backfill NULL promoter_id or promoter_agency in profiles table in Supabase
@@ -1041,7 +1041,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       band_logo: hasBand ? resolvedBandLogo : (existingBaseProfile?.band_logo || (existingBaseProfile?.band_metadata as any)?.logo_url || undefined),
       band_banner: hasBand ? resolvedBandBanner : (existingBaseProfile?.band_banner || (existingBaseProfile?.band_metadata as any)?.banner_url || undefined),
       account_type: isWorkspaceRegistration 
-        ? 'industry pro'
+        ? 'industry_pro'
         : (accountTypeToggle === 'Industry Pro' ? 'pro' : 'fan'),
       active_workspace: (accountTypeToggle === 'Industry Pro' || isWorkspaceRegistration) ? 'industry_pro' : 'fan_only',
       sub_tier: existingBaseProfile ? (existingBaseProfile.sub_tier || 'free_for_life') : 'free_for_life',
@@ -1053,7 +1053,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       ),
       role: isWorkspaceRegistration ? 'Industry Pro' : (accountTypeToggle === 'Industry Pro' ? 'Industry Pro' : 'Fan Listener'),
       allowed_workspaces: (isWorkspaceRegistration || accountTypeToggle === 'Industry Pro')
-        ? ['industry pro', 'band', 'promoter', 'creative', 'label']
+        ? ['industry_pro', 'band', 'promoter', 'creative', 'label']
         : ['fan'],
       registered_workspaces: normalizeRegisteredWorkspaces(
         (isWorkspaceRegistration || accountTypeToggle === 'Industry Pro')
@@ -1064,7 +1064,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           : (existingBaseProfile?.registered_workspaces || []),
         (isWorkspaceRegistration || accountTypeToggle === 'Industry Pro')
           ? [
-              'industry pro',
+              'industry_pro',
               ...(hasBand || existingBaseProfile?.band_id ? ['band'] : []),
               ...(hasCreative || existingBaseProfile?.creative_id ? ['creative'] : []),
               ...(hasPromoter || existingBaseProfile?.promoter_id ? ['promoter'] : []),
@@ -1087,6 +1087,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       creative_metadata: creativeMetadata,
       label_id: hasLabel ? (registeredLabelId || existingBaseProfile?.label_id) : (existingBaseProfile?.label_id || undefined),
       promoter_id: hasPromoter ? (registeredPromoterId || existingBaseProfile?.promoter_id) : (existingBaseProfile?.promoter_id || undefined),
+      promoter_view_mode: hasPromoter ? (existingBaseProfile?.promoter_view_mode || 'simple') : (existingBaseProfile?.promoter_view_mode || undefined),
       promoter_agency: hasPromoter ? promoterAgencyName : (existingBaseProfile?.promoter_agency || undefined),
       promoter_brand: hasPromoter ? promoterAgencyName : (existingBaseProfile?.promoter_brand || undefined),
       promoter_name: hasPromoter ? promoterAgencyName : (existingBaseProfile?.promoter_name || undefined),
@@ -1463,7 +1464,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         setStatusMessage('Creating platform security credentials...');
         const authPass = signUpPassword.trim().length >= 6 ? signUpPassword.trim() : (signUpUnlockPin.trim() + "000000").slice(0, 6);
         const userConsoleHandle = consoleHandle.trim() || handle.trim() || rootFullName.replace(/\s+/g, '') || 'user';
-        const userAccountType = isWorkspaceRegistration ? 'industry pro' : (accountTypeToggle === 'Industry Pro' ? 'pro' : 'fan');
+        const userAccountType = isWorkspaceRegistration ? 'industry_pro' : (accountTypeToggle === 'Industry Pro' ? 'pro' : 'fan');
         const userRole = isWorkspaceRegistration ? 'Industry Pro' : (accountTypeToggle === 'Industry Pro' ? 'Industry Pro' : 'Fan Listener');
 
         const { data: authData, error: authError } = await supabase.auth.signUp({
@@ -1585,6 +1586,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
       if (hasPromoter) {
+        newProfile.promoter_view_mode = newProfile.promoter_view_mode || 'simple';
+        try { localStorage.setItem('nexus_promoter_view_mode', 'simple'); } catch (_) {}
         setStagedSignupData({ newProfile, newBand, newBandId });
         setShowPromoterCheckoutModal(true);
         setIsLoading(false);
@@ -1810,7 +1813,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const profileToUse: any = {
         ...(updatedProfile || {}),
         ...freshProfileObj,
-        account_type: isWorkspaceRegistration ? 'industry pro' : (accountTypeToggle === 'Industry Pro' ? 'industry pro' : 'fan')
+        account_type: isWorkspaceRegistration ? 'industry_pro' : (accountTypeToggle === 'Industry Pro' ? 'industry_pro' : 'fan')
       };
 
       // Personal avatar must NEVER be overwritten by promoter logo
@@ -1880,6 +1883,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (hasPromoter) {
         const activePromoterId = registeredPromoterId || profileToUse.promoter_id || newUserId;
         profileToUse.promoter_id = activePromoterId;
+        profileToUse.promoter_view_mode = profileToUse.promoter_view_mode || 'simple';
+        try { localStorage.setItem('nexus_promoter_view_mode', profileToUse.promoter_view_mode); } catch (_) {}
         const isOwnerMiguel = isMiguelNameOrProfile({ id: profileToUse.id || userProfile?.id, email: profileToUse.email || userProfile?.email, name: profileToUse.name || userProfile?.name, full_name: profileToUse.full_name || userProfile?.full_name });
         const pName = promoterAgency.trim() || profileToUse.promoter_agency || profileToUse.promoter_brand || profileToUse.promoter_name || (isOwnerMiguel ? 'Nexus Live Productions' : (profileToUse.name ? `${profileToUse.name} Productions` : 'Promoter Operations'));
         profileToUse.promoter_agency = pName;
@@ -1938,7 +1943,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       profileToUse.band_logo = (hasBand && processedBandLogo) ? processedBandLogo : (userProfile?.band_logo || updatedProfile?.band_logo || (userProfile?.band_metadata as any)?.logo_url);
       profileToUse.band_banner = (hasBand && processedBandBanner) ? processedBandBanner : (userProfile?.band_banner || updatedProfile?.band_banner || (userProfile?.band_metadata as any)?.banner_url);
 
-      const isProAccount = profileToUse.account_type === 'industry pro' || profileToUse.account_type === 'pro' || isWorkspaceRegistration || accountTypeToggle === 'Industry Pro';
+      const isProAccount = profileToUse.account_type === 'industry_pro' || profileToUse.account_type === 'industry pro' || profileToUse.account_type === 'pro' || isWorkspaceRegistration || accountTypeToggle === 'Industry Pro';
 
       profileToUse.registered_workspaces = normalizeRegisteredWorkspaces(
         isProAccount
@@ -1949,7 +1954,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           : (updatedProfile?.registered_workspaces || userProfile?.registered_workspaces || []),
         isProAccount
           ? [
-              'industry pro',
+              'industry_pro',
               ...(hasBand || profileToUse.band_id ? ['band'] : []),
               ...(hasCreative || profileToUse.creative_id ? ['creative'] : []),
               ...(hasPromoter || profileToUse.promoter_id ? ['promoter'] : []),
@@ -1959,7 +1964,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       );
 
       profileToUse.allowed_workspaces = isProAccount
-        ? ['industry pro', 'band', 'promoter', 'creative', 'label']
+        ? ['industry_pro', 'band', 'promoter', 'creative', 'label']
         : ['fan'];
 
       console.log('Final Payload Sent to DB:', JSON.stringify(profileToUse, null, 2));
@@ -2231,6 +2236,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           setBandIsVerified={setBandIsVerified}
                           bandVerificationPlatform={bandVerificationPlatform}
                           setBandVerificationPlatform={setBandVerificationPlatform}
+                          triggerNotification={triggerNotification}
                         />
                       )}
                     </div>

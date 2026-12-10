@@ -1,16 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, Band, Offer, Show, hasRegisteredWorkspace } from '../../../types';
-import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Briefcase, Star, Mail, ExternalLink, ChevronUp, Camera, Zap, Edit3, ChevronLeft, ChevronRight, Music, Maximize } from 'lucide-react';
+import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, CheckCircle2, Circle, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Briefcase, Star, Mail, ExternalLink, ChevronUp, Camera, Zap, Edit3, ChevronLeft, ChevronRight, Music, Maximize } from 'lucide-react';
 import MarqueeText from '../../MarqueeText';
+import CloudSyncBadge from '../../CloudSyncBadge';
 import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from '../../../supabase';
 import { MASTER_GENRES } from '../../../constants/genres';
-import { formatCleanLocation } from '../../../utils/bandProfileUtils';
+import { formatCleanLocation, resolvePromoterLogo } from '../../../utils/bandProfileUtils';
 
 import PromoterSettingsTab from './PromoterSettingsTab';
 import PromoterPortalView from "./PromoterPortalView";
 import PromoterAlliancesView from './PromoterAlliancesView';
 import PromoterWorkspaceProtocols from './PromoterWorkspaceProtocols';
+import PromoterInboxModal from './PromoterInboxModal';
+import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
 
 interface PromoterDashboardViewV2Props {
   userProfile: UserProfile;
@@ -203,12 +206,107 @@ export default function PromoterDashboardViewV2({
   isOnline,
   setActiveTab: setPortalActiveTab
 }: PromoterDashboardViewV2Props) {
-  const [activeTab, setActiveTab] = useState<'ROUTING'|'WORKSPACE'|'OFFERS'|'SALES'|'SOCIAL'|'SETTINGS'>('ROUTING');
+  const VALID_PROMOTER_TABS = ['ROUTING', 'WORKSPACE', 'OFFERS', 'STREET_TEAM', 'SALES', 'SOCIAL', 'SETTINGS'] as const;
+  type PromoterTabId = (typeof VALID_PROMOTER_TABS)[number];
+
+  const [activeTab, setActiveTab] = useState<PromoterTabId>(() => {
+    try {
+      const stored = localStorage.getItem('promoter_active_tab');
+      if (stored && (VALID_PROMOTER_TABS as readonly string[]).includes(stored)) {
+        localStorage.removeItem('promoter_active_tab');
+        return stored as PromoterTabId;
+      }
+    } catch (_) {}
+    return 'ROUTING';
+  });
   const [subTab, setSubTab] = useState<string>('');
   const [v2RoleMenuOpen, setV2RoleMenuOpen] = useState(false);
   const [isSpecsDrawerOpen, setIsSpecsDrawerOpen] = useState(false);
   const [isInboxOpen, setIsInboxOpen] = useState(false);
   const [inboxSubTab, setInboxSubTab] = useState('');
+  const [settingsFocusSection, setSettingsFocusSection] = useState<string | null>(null);
+  const [openCrewTerminalOnSales, setOpenCrewTerminalOnSales] = useState(false);
+  const [isLaunchChecklistExpanded, setIsLaunchChecklistExpanded] = useState(true);
+  const [pendingOfferPrefill, setPendingOfferPrefill] = useState<any | null>(null);
+  const [pendingWorkspaceEvent, setPendingWorkspaceEvent] = useState<any | null>(null);
+  const [pendingStreetTeamPrefill, setPendingStreetTeamPrefill] = useState<any | null>(null);
+  const [showArchiveSyncVersion, setShowArchiveSyncVersion] = useState(0);
+
+  useEffect(() => {
+    const handlePromoterNavEvent = (event: Event) => {
+      const detail = (event as CustomEvent<string>)?.detail;
+      if (typeof detail === 'string' && (VALID_PROMOTER_TABS as readonly string[]).includes(detail)) {
+        setActiveTab(detail as PromoterTabId);
+        setSubTab('');
+        try {
+          localStorage.removeItem('promoter_active_tab');
+        } catch (_) {}
+      }
+    };
+    const handleShowsSync = () => setShowArchiveSyncVersion((v) => v + 1);
+    window.addEventListener('nexus_promoter_nav', handlePromoterNavEvent);
+    window.addEventListener('nexus_promoter_shows_changed', handleShowsSync);
+    return () => {
+      window.removeEventListener('nexus_promoter_nav', handlePromoterNavEvent);
+      window.removeEventListener('nexus_promoter_shows_changed', handleShowsSync);
+    };
+  }, []);
+
+  const [promoterViewMode, setPromoterViewMode] = useState<'simple' | 'full'>(() => {
+    if (userProfile?.promoter_view_mode === 'full' || userProfile?.promoter_view_mode === 'simple') {
+      return userProfile.promoter_view_mode;
+    }
+    try {
+      const saved = localStorage.getItem('nexus_promoter_view_mode');
+      if (saved === 'full' || saved === 'simple') return saved;
+    } catch (_) {}
+    return 'simple';
+  });
+
+  useEffect(() => {
+    if (userProfile?.promoter_view_mode === 'full' || userProfile?.promoter_view_mode === 'simple') {
+      setPromoterViewMode(userProfile.promoter_view_mode);
+      try {
+        localStorage.setItem('nexus_promoter_view_mode', userProfile.promoter_view_mode);
+      } catch (_) {}
+    }
+  }, [userProfile?.promoter_view_mode]);
+
+  const handleTogglePromoterViewMode = async (nextMode: 'simple' | 'full') => {
+    setPromoterViewMode(nextMode);
+    try {
+      localStorage.setItem('nexus_promoter_view_mode', nextMode);
+    } catch (_) {}
+
+    if (userProfile && setUserProfile) {
+      const updatedProfile: UserProfile = {
+        ...userProfile,
+        active_workspace: 'promoter',
+        promoter_view_mode: nextMode,
+      };
+      setUserProfile(updatedProfile);
+      try {
+        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
+        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
+      } catch (_) {}
+
+      if (userProfile.id && navigator.onLine) {
+        try {
+          const supabase = getSupabase();
+          if (supabase) {
+            await executeWithSchemaResilience(
+              async (clean) =>
+                await supabase
+                  .from('profiles')
+                  .update(clean)
+                  .eq('id', userProfile.id),
+              { promoter_view_mode: nextMode, active_workspace: 'promoter' }
+            );
+          }
+        } catch (_) {}
+      }
+    }
+  };
 
   // 72-Hour Promoter Trial Hook / States
   const isTrialActive = !!userProfile.promoter_setup_payment_later;
@@ -331,21 +429,173 @@ export default function PromoterDashboardViewV2({
 
   const todayStr = new Date().toISOString().split('T')[0];
   const oneYearFromNowStr = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const activePromoterIds = new Set([userProfile?.id, userProfile?.promoter_id].filter(Boolean).map(String));
+  const activeVenueIds = new Set(
+    [
+      ...(userProfile?.promoter_metadata?.saved_venues || userProfile?.creative_metadata?.saved_venues || []).map((v: any) => v?.id),
+      userProfile?.promoter_metadata?.home_venue?.id,
+      (userProfile as any)?.venue_id
+    ]
+      .filter((id) => id && id !== 'home' && id !== 'saved' && id !== 'no-stages-placeholder')
+      .map(String)
+  );
+  const userEmailLower = (userProfile?.email || '').toLowerCase();
+
+  const archivedShowIdSet = React.useMemo(() => {
+    try {
+      const saved = localStorage.getItem('nexus_promoter_archived_shows');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return new Set<string>(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch (_) {
+      return new Set<string>();
+    }
+  }, [showArchiveSyncVersion, shows]);
+
+  const deletedShowIdSet = React.useMemo(() => {
+    try {
+      const saved = localStorage.getItem('nexus_promoter_deleted_shows');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return new Set<string>(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch (_) {
+      return new Set<string>();
+    }
+  }, [showArchiveSyncVersion, shows]);
+
   const sortedShows = shows ? [...shows].filter((s: any) => {
     if (!s) return false;
-    if (s.is_community_submitted === true || s.is_community === true || s.source === 'community' || s.source === 'events_directory') return false;
+    if (
+      s.is_community_flyer === true ||
+      s.is_community_submitted === true ||
+      s.is_community === true ||
+      s.source === 'community' ||
+      s.source === 'events_directory'
+    ) return false;
     if (typeof s.id === 'string' && (s.id.startsWith('sh_comm_') || s.id.startsWith('evt_'))) return false;
-    if (s.band_id && (s.band_id === 'community_hub' || s.band_id.startsWith('community'))) return false;
-    const nameUpper = String(s.festival_name || s.name || s.headliner || '').toUpperCase();
-    if (nameUpper.includes('DYING FETUS') || nameUpper.includes('NEKROGOBLIKON') || nameUpper.includes('20 YEARS OF NEKROGOBLIKON')) {
-      const isExplicitlyMyPromoterShow = (userProfile?.email && s.promoter_email === userProfile.email) || 
-                                         (userProfile?.id && s.promoter_id === userProfile.id) || 
-                                         (userProfile?.id && s.created_by === userProfile.id);
-      if (!isExplicitlyMyPromoterShow) return false;
+    if (s.band_id && (s.band_id === 'community_hub' || String(s.band_id).startsWith('community'))) return false;
+    if (String(s.status || '').toLowerCase() === 'archived' || String(s.status || '').toLowerCase() === 'deleted') return false;
+    if (s.id && (archivedShowIdSet.has(String(s.id)) || deletedShowIdSet.has(String(s.id)))) return false;
+
+    const matchesPromoter = Boolean(s.promoter_id && activePromoterIds.has(String(s.promoter_id)));
+    const matchesVenue = Boolean(s.venue_id && activeVenueIds.has(String(s.venue_id)));
+    const matchesCreator = Boolean(
+      userProfile?.id && (
+        String(s.created_by || '') === String(userProfile.id) ||
+        String(s.user_id || '') === String(userProfile.id) ||
+        String(s.owner_id || '') === String(userProfile.id)
+      )
+    );
+    const matchesEmail = Boolean(
+      userEmailLower && (
+        (s.promoter_email && String(s.promoter_email).toLowerCase() === userEmailLower) ||
+        (s.created_by_email && String(s.created_by_email).toLowerCase() === userEmailLower)
+      )
+    );
+    return matchesPromoter || matchesVenue || matchesCreator || matchesEmail;
+  }).sort((a, b) => String(a?.date || '').localeCompare(String(b?.date || ''))) : [];
+  const currentOrNextShow = sortedShows.find(s => String(s?.date || '') >= todayStr && String(s?.date || '') <= oneYearFromNowStr) || null;
+
+  // 4-Step Promoter Launch Checklist State (auto-hides when all 4 steps are completed)
+  const hasPromoterIdentity = Boolean(
+    String(
+      userProfile?.promoter_agency ||
+      userProfile?.promoter_brand ||
+      userProfile?.promoter_name ||
+      userProfile?.promoter_metadata?.agency_name ||
+      userProfile?.promoter_metadata?.brand_name ||
+      userProfile?.promoter_metadata?.business_name ||
+      ''
+    ).trim()
+  );
+  const hasPromoterLocation = Boolean(
+    String(
+      userProfile?.promoter_metadata?.home_venue?.name ||
+      userProfile?.promoter_metadata?.home_venue?.city ||
+      userProfile?.promoter_metadata?.city ||
+      (userProfile as any)?.promoter_city ||
+      userProfile?.city ||
+      userProfile?.target_region ||
+      ''
+    ).trim()
+  );
+  const step1ProfileComplete = hasPromoterIdentity && hasPromoterLocation;
+
+  const hasConfirmedShow =
+    sortedShows.length > 0 ||
+    (offers || []).some(
+      (o: any) =>
+        ((userProfile?.id && String(o.promoter_id || '') === String(userProfile.id)) ||
+          (userEmailLower && String(o.promoter_email || '').toLowerCase() === userEmailLower)) &&
+        (o.status === 'accepted' || o.status === 'Active')
+    );
+
+  const hasRealTicketTier = (() => {
+    try {
+      const saved = localStorage.getItem('nexus_storefront_tickets_list');
+      if (!saved) return false;
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return false;
+      return parsed.some((t: any) => t && !(typeof t.id === 'string' && t.id.startsWith('seed-')));
+    } catch (_) {
+      return false;
     }
-    return true;
-  }).sort((a, b) => a.date.localeCompare(b.date)) : [];
-  const currentOrNextShow = sortedShows.find(s => s.date >= todayStr && s.date <= oneYearFromNowStr) || null;
+  })();
+
+  const hasStripeConnected = String(
+    userProfile?.promoter_metadata?.stripe_account_id ||
+    userProfile?.stripe_account_id ||
+    ''
+  ).startsWith('acct_');
+
+  const promoterLaunchSteps = [
+    {
+      id: 'profile',
+      title: 'Complete Promoter / Venue Profile',
+      description: 'Add your promoter/agency name and home venue or city.',
+      done: step1ProfileComplete,
+      ctaLabel: 'Open Settings',
+      onAction: () => {
+        setSettingsFocusSection('profile_ab');
+        setActiveTab('SETTINGS');
+        setSubTab('');
+      },
+    },
+    {
+      id: 'show',
+      title: 'Create First Confirmed Show',
+      description: 'Draft your first event, lineup, and capacity in Workspace.',
+      done: hasConfirmedShow,
+      ctaLabel: 'Create Show',
+      onAction: () => {
+        setActiveTab('WORKSPACE');
+        setSubTab('');
+      },
+    },
+    {
+      id: 'tickets',
+      title: 'Set Up Ticket Tiers & Door Terminal',
+      description: 'Publish your first ticket tier for online and door sales.',
+      done: hasRealTicketTier,
+      ctaLabel: 'Set Up Tickets',
+      onAction: () => {
+        setOpenCrewTerminalOnSales(false);
+        setActiveTab('SALES');
+        setSubTab('');
+      },
+    },
+    {
+      id: 'stripe',
+      title: 'Connect Stripe Payouts',
+      description: 'Link your Stripe Express account for automated ticket payouts.',
+      done: hasStripeConnected,
+      ctaLabel: 'Connect Payouts',
+      onAction: () => {
+        setSettingsFocusSection('profile_f');
+        setActiveTab('SETTINGS');
+        setSubTab('');
+      },
+    },
+  ];
+  const completedStepsCount = promoterLaunchSteps.filter((s) => s.done).length;
 
   const allowedWorkspaces = userProfile.allowed_workspaces || [];
 
@@ -397,8 +647,9 @@ export default function PromoterDashboardViewV2({
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   // Profile fields state
+  const resolvedPromoterLogo = resolvePromoterLogo(userProfile);
   const [displayName, setDisplayName] = useState(userProfile.name || 'Miguel Goregrinder Medina');
-  const [avatarUrl, setAvatarUrl] = useState(userProfile.promoter_logo || userProfile.promoter_metadata?.logo_url || 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601');
+  const [avatarUrl, setAvatarUrl] = useState(resolvedPromoterLogo);
   const [businessName, setBusinessName] = useState(userProfile.promoter_metadata?.brand_name || userProfile.promoter_metadata?.agency_name || userProfile.promoter_metadata?.business_name || userProfile.promoter_agency || 'Nexus Live Productions');
   const [bookingEmail, setBookingEmail] = useState(userProfile.promoter_metadata?.booking_email || userProfile.promoter_booking_email || userProfile.email || 'goregrindsickness@gmail.com');
   const [baseLocation, setBaseLocation] = useState(() => {
@@ -864,10 +1115,21 @@ export default function PromoterDashboardViewV2({
       }
     };
 
-    // Run every 3.5 seconds to query updates
+    // Sync on mount, cross-tab storage updates, and visibility-gated 15s fallback
     syncSharedContracts();
-    const interval = setInterval(syncSharedContracts, 3500);
-    return () => clearInterval(interval);
+    const handleStorageSync = (e: StorageEvent) => {
+      if (!e.key || e.key.includes('contract')) {
+        syncSharedContracts();
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    const interval = setInterval(() => {
+      if (!document.hidden) syncSharedContracts();
+    }, 15000);
+    return () => {
+      window.removeEventListener('storage', handleStorageSync);
+      clearInterval(interval);
+    };
   }, [userProfile?.id, displayName, JSON.stringify(releasedEscrowProjIds)]);
 
   // Sync state changes with localStorage
@@ -911,7 +1173,7 @@ export default function PromoterDashboardViewV2({
   useEffect(() => {
     if (userProfile) {
       setDisplayName(userProfile.name || userProfile.full_name || 'Miguel Goregrinder Medina');
-      setAvatarUrl(userProfile.promoter_logo || userProfile.promoter_metadata?.logo_url || 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601');
+      setAvatarUrl(resolvePromoterLogo(userProfile));
       setBusinessName(userProfile.promoter_metadata?.brand_name || userProfile.promoter_metadata?.agency_name || userProfile.promoter_metadata?.business_name || userProfile.promoter_agency || 'Nexus Live Productions');
       setBookingEmail(userProfile.promoter_metadata?.booking_email || userProfile.promoter_booking_email || userProfile.email || 'goregrindsickness@gmail.com');
       const pm = userProfile.promoter_metadata;
@@ -943,9 +1205,17 @@ export default function PromoterDashboardViewV2({
             const compressed = await compressImage(event.target.result as string, 800, 800, 0.92);
             const publicUrl = await uploadBase64ToStorage(compressed, 'community-bands', userProfile.id, 'promoter-avatar');
             setAvatarUrl(publicUrl);
+            try {
+              localStorage.setItem('nexus_promoter_logo', publicUrl);
+            } catch (_) {}
             setUserProfile((prev: any) => ({
               ...prev,
-              promoter_logo: publicUrl
+              promoter_logo: publicUrl,
+              promoter_metadata: {
+                ...(prev?.promoter_metadata || {}),
+                promoter_logo: publicUrl,
+                logo_url: publicUrl,
+              },
             }));
             const supabase = getSupabase();
             if (supabase && userProfile?.id) {
@@ -1531,7 +1801,7 @@ export default function PromoterDashboardViewV2({
   }
 
   return (
-    <div className="min-h-screen bg-[#050505] font-sans text-zinc-100 flex flex-col items-center selection:bg-lime-500/30 selection:text-lime-400">
+    <div className="min-h-screen bg-black font-sans text-zinc-100 flex flex-col items-center selection:bg-lime-500/30 selection:text-lime-400">
       {isTrialActive && !isTrialExpired && (
         <div className="w-full bg-gradient-to-r from-yellow-500/10 via-amber-500/15 to-yellow-600/10 border-b border-yellow-500/20 px-4 py-1.5 flex flex-wrap items-center justify-between text-left gap-2 z-[41]">
           <div className="flex items-center gap-2">
@@ -1621,9 +1891,11 @@ export default function PromoterDashboardViewV2({
           </div>
 
           <div className="flex items-center gap-2"><button
+              type="button"
               onClick={() => {
+                setSettingsFocusSection('billing');
                 setActiveTab('SETTINGS');
-                setSubTab('team_subscription');
+                setSubTab('');
               }}
               className="hidden md:flex rounded-full px-2 py-0.5 items-center gap-1.5 transition text-[7.5px] sm:text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer shadow-sm active:scale-95 bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 border border-lime-500/30"
             >
@@ -1655,8 +1927,8 @@ export default function PromoterDashboardViewV2({
                 onClick={() => setV2RoleMenuOpen(!v2RoleMenuOpen)}
                 className="w-8 h-8 rounded-full bg-lime-950/40 border border-lime-500/50 flex items-center justify-center font-black text-lime-500 focus:outline-none focus:ring-2 focus:ring-lime-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-lime-400"
               >
-                {userProfile.promoter_logo ? (
-                  <img src={userProfile.promoter_logo} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                {resolvedPromoterLogo ? (
+                  <img src={resolvedPromoterLogo} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                 ) : (
                   <Globe className="w-4 h-4 text-lime-500" />
                 )}
@@ -1672,8 +1944,8 @@ export default function PromoterDashboardViewV2({
                       <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
                         <label className="relative shrink-0 cursor-pointer group">
                           <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-lime-500 text-sm font-mono uppercase relative">
-                            {userProfile.promoter_logo ? (
-                              <img src={userProfile.promoter_logo} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                            {resolvedPromoterLogo ? (
+                              <img src={resolvedPromoterLogo} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                             ) : (
                               <Globe className="w-4 h-4 text-lime-500" />
                             )}
@@ -1713,7 +1985,7 @@ export default function PromoterDashboardViewV2({
                         <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase">SWITCH ACTIVE PORTAL</span>
                         <div className="grid grid-cols-1 gap-1">
                           {[
-                            { key: 'industry_pro', icon: '🎟️', name: 'Industry Pro', desc: 'Active social environment', bgClass: 'bg-rose-950/40 text-rose-400 border-rose-500/30', hoverBorderClass: 'hover:border-rose-500/50', textClass: 'text-rose-400', activeIndicator: 'bg-rose-500 shadow-[0_0_8px_#f43f5e]' },
+                            { key: 'industry_pro', icon: '🎟️', name: 'Industry Pro', desc: 'Active social environment', bgClass: 'bg-purple-950/40 text-[#a855f7] border-purple-500/30', hoverBorderClass: 'hover:border-purple-500/50', textClass: 'text-[#a855f7]', activeIndicator: 'bg-[#a855f7] shadow-[0_0_8px_#a855f7]' },
                             { key: 'fan_only', icon: '💙', name: 'Fan-Only Profile', desc: 'Royal Blue fan community', bgClass: 'bg-blue-950/40 text-blue-400 border-blue-500/30', hoverBorderClass: 'hover:border-blue-500/50', textClass: 'text-blue-400', activeIndicator: 'bg-cyan-500 shadow-[0_0_8px_#06b6d4]' },
                             { key: 'band', icon: '🎸', name: 'Band / Artist Workspace', desc: 'Lineup, repertoire & presets', bgClass: 'bg-[#39ff14]/10 text-[#39ff14] border-[#39ff14]/30', hoverBorderClass: 'hover:border-[#39ff14]/50', textClass: 'text-[#39ff14]', activeIndicator: 'bg-[#39ff14] shadow-[0_0_8px_#39ff14]' },
                             { key: 'promoter', icon: '🏟️', name: 'Venue Promoter Gateway', desc: 'Calendars, lineups & finance', bgClass: 'bg-yellow-950/40 text-yellow-400 border-yellow-500/30', hoverBorderClass: 'hover:border-yellow-500/50', textClass: 'text-yellow-400', activeIndicator: 'bg-yellow-500 shadow-[0_0_8px_#eab308]' },
@@ -1813,7 +2085,18 @@ export default function PromoterDashboardViewV2({
                         </div>
                       </div>
 
-                      <div className="pt-3">
+                      <div className="pt-3 space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setV2RoleMenuOpen(false);
+                            window.dispatchEvent(new CustomEvent('nexus_open_my_tickets'));
+                          }}
+                          className="w-full py-2.5 px-3 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 font-mono text-[10px] font-black uppercase tracking-wider text-center transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-2"
+                        >
+                          <span>🎟️</span>
+                          <span>MY TICKETS & QR PASSES</span>
+                        </button>
                         <button
                           onClick={onLogout}
                           className="w-full py-2.5 rounded-xl border border-rose-500/20 bg-rose-950/10 hover:bg-rose-950/20 text-rose-400 font-bold hover:text-white text-center transition-all cursor-pointer active:scale-98"
@@ -1835,9 +2118,9 @@ export default function PromoterDashboardViewV2({
             { id: 'ROUTING', label: 'Routing', icon: MapPin },
             { id: 'WORKSPACE', label: 'Workspace', icon: CheckSquare },
             { id: 'OFFERS', label: 'Offers', icon: Banknote },
+            { id: 'STREET_TEAM', label: 'Street Team', icon: Flame },
             { id: 'SALES', label: 'Sales', icon: ShoppingCart },
             { id: 'SOCIAL', label: 'Social', icon: MessageSquare },
-            { id: 'SETTINGS', label: 'Settings', icon: Settings },
           ].map((item, idx) => {
             const IconComponent = item.icon;
             const isActive = activeTab === item.id;
@@ -1851,6 +2134,9 @@ export default function PromoterDashboardViewV2({
                       setPortalActiveTab('social');
                       return;
                     }
+                  }
+                  if (item.id === 'SALES') {
+                    setOpenCrewTerminalOnSales(false);
                   }
                   setActiveTab(item.id as any);
                   setSubTab('');
@@ -1879,35 +2165,61 @@ export default function PromoterDashboardViewV2({
         </div>
       </div>
 
-      {/* Row 4: ACTIVE LABEL CONSOLE BLOCK */}
+      {/* Row 4: ACTIVE PROMOTER CONSOLE BLOCK */}
       <div 
         className="w-full max-w-[1480px] mx-auto px-4 sm:px-6 py-2"
       >
-        <div className="flex items-center gap-3 w-full min-w-0 border-b border-zinc-900/60 pb-2">
-          <div className="min-w-0 max-w-[calc(100%-140px)] flex-grow">
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 w-full min-w-0 border-b border-zinc-900/60 pb-2">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <MarqueeText 
               text={(userProfile.promoter_metadata?.business_name) || 'PROMOTER HQ'}
               className="font-display font-black tracking-wider text-yellow-400 drop-shadow-[0_0_10px_rgba(234,179,8,0.65)] uppercase font-sans text-[18px]"
             />
           </div>
           
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-yellow-500/20 bg-yellow-950/15 text-yellow-400 text-[8.5px] font-bold uppercase tracking-wider font-mono shadow-[0_0_12px_rgba(234,179,8,0.15)] select-none">
-              <span className="w-1.5 h-1.5 rounded-full animate-pulse bg-yellow-400 shadow-[0_0_8px_#facc15]" />
-              <span>LIVE CLOUD SYNC</span>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            <div
+              role="group"
+              aria-label="Promoter workspace view mode"
+              className="inline-flex items-center bg-zinc-950 border border-yellow-500/25 rounded-lg p-0.5 font-mono text-[8px] sm:text-[8.5px] font-black uppercase tracking-wider"
+            >
+              <button
+                type="button"
+                onClick={() => handleTogglePromoterViewMode('simple')}
+                className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
+                  promoterViewMode === 'simple'
+                    ? 'bg-yellow-400 text-black shadow-[0_0_10px_rgba(234,179,8,0.45)]'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                SIMPLE
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTogglePromoterViewMode('full')}
+                className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
+                  promoterViewMode === 'full'
+                    ? 'bg-amber-500 text-black shadow-[0_0_10px_rgba(245,158,11,0.45)]'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                FULL COMMAND
+              </button>
             </div>
+
+            <CloudSyncBadge accent="yellow" />
           </div>
         </div>
       </div>
 
       <main className={`w-full mx-auto flex-1 flex flex-col gap-6 ${
         activeTab === 'SETTINGS'
-          ? 'max-w-full p-0 sm:p-0 pb-2'
+          ? 'max-w-full p-0 sm:p-0 pb-6'
           : (activeTab === 'SOCIAL') 
-            ? 'max-w-full p-0 sm:p-0 pb-16' 
+            ? 'max-w-full p-0 sm:p-0 pb-6' 
             : (activeTab === 'SALES')
-              ? 'max-w-full p-0 sm:p-0 pb-16'
-              : 'max-w-[1480px] p-4 sm:p-6 pb-16'
+              ? 'max-w-full p-0 sm:p-0 pb-6'
+              : 'max-w-[1480px] p-4 sm:p-6 pb-6'
       }`}>
         {/* Content Viewport */}
         
@@ -1924,7 +2236,7 @@ export default function PromoterDashboardViewV2({
                     <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
                       <img 
                         src={userProfile.promoter_cover_image} 
-                        alt="Label Banner" 
+                        alt="Promoter Banner" 
                         className="w-full h-full object-cover opacity-35" 
                         referrerPolicy="no-referrer"
                       />
@@ -1942,9 +2254,13 @@ export default function PromoterDashboardViewV2({
                     </label>
                     <button
                       type="button"
-                      onClick={() => setIsSpecsDrawerOpen(!isSpecsDrawerOpen)}
+                      onClick={() => {
+                        setSettingsFocusSection(null);
+                        setActiveTab('SETTINGS');
+                        setSubTab('');
+                      }}
                       className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#ccff00] text-zinc-450 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black group"
-                      title="REDEFINE LABEL SPECS"
+                      title="PROMOTER WORKSPACE SETTINGS"
                     >
                       <Settings className="w-4 h-4 text-zinc-400 group-hover:rotate-90 transition-transform duration-300" />
                     </button>
@@ -1956,9 +2272,9 @@ export default function PromoterDashboardViewV2({
                     <label className="relative group shrink-0 cursor-pointer mx-auto sm:mx-0">
                       <div className="absolute -inset-0.5 bg-gradient-to-r from-[#ccff00] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 lime-pulse-glow" />
                       <div className="relative w-32 h-32 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/80 flex items-center justify-center shadow-lg group-hover:border-[#ccff00] transition-colors lime-pulse-glow">
-                        {userProfile.promoter_logo ? (
+                        {resolvedPromoterLogo ? (
                           <img 
-                            src={userProfile.promoter_logo} 
+                            src={resolvedPromoterLogo} 
                             alt="Logo" 
                             className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300" 
                             referrerPolicy="no-referrer" 
@@ -2028,8 +2344,8 @@ export default function PromoterDashboardViewV2({
                     <div className="flex items-center gap-2.5">
                       <MessageSquare className="w-4 h-4 text-[#ccff00] group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250 animate-pulse" />
                       <div>
-                        <span className="block font-bold text-white text-[10px] tracking-wider uppercase">Label Message Center</span>
-                        <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 View and reply to direct band discussions</span>
+                        <span className="block font-bold text-white text-[10px] tracking-wider uppercase">BOOKING MESSAGE CENTER</span>
+                        <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 View and reply to direct booking discussions</span>
                       </div>
                     </div>
                     <span className="px-2.5 py-1 rounded text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-lime-950/80 text-lime-400 border border-lime-500/40 animate-pulse">
@@ -2047,7 +2363,7 @@ export default function PromoterDashboardViewV2({
                     <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
                       <img 
                         src={userProfile.promoter_cover_image} 
-                        alt="Label Banner" 
+                        alt="Promoter Banner" 
                         className="w-full h-full object-cover opacity-35" 
                         referrerPolicy="no-referrer"
                       />
@@ -2067,9 +2383,13 @@ export default function PromoterDashboardViewV2({
 
                     <button 
                       type="button"
-                      onClick={() => setIsSpecsDrawerOpen(!isSpecsDrawerOpen)}
+                      onClick={() => {
+                        setSettingsFocusSection(null);
+                        setActiveTab('SETTINGS');
+                        setSubTab('');
+                      }}
                       className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#ccff00] text-[#ccff00]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black group"
-                      title="REDEFINE LABEL SPECS"
+                      title="PROMOTER WORKSPACE SETTINGS"
                     >
                       <Settings className="w-5 h-5 transition-transform duration-300 group-hover:rotate-90" />
                     </button>
@@ -2077,12 +2397,12 @@ export default function PromoterDashboardViewV2({
 
                   {/* Central Column Profile Avatar & Visual details */}
                   <div className="flex max-w-7xl flex-col items-center gap-5 text-center relative z-10 w-full animate-fade-in mt-2">
-                    <label className="relative group shrink-0 cursor-pointer mx-auto" title="Click to upload/change corporate corporate avatar">
+                    <label className="relative group shrink-0 cursor-pointer mx-auto" title="Click to upload/change promoter avatar">
                       <div className="absolute -inset-0.5 bg-gradient-to-r from-[#ccff00] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 lime-pulse-glow" />
                       <div className="relative w-48 h-48 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#ccff00] transition-colors lime-pulse-glow">
-                        {userProfile.promoter_logo ? (
+                        {resolvedPromoterLogo ? (
                           <img 
-                            src={userProfile.promoter_logo} 
+                            src={resolvedPromoterLogo} 
                             alt="Logo" 
                             className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-350" 
                             referrerPolicy="no-referrer" 
@@ -2160,8 +2480,8 @@ export default function PromoterDashboardViewV2({
                     <div className="flex items-center gap-3.5">
                       <MessageSquare className="w-5 h-5 text-lime-400 group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250 animate-pulse" />
                       <div>
-                        <span className="block font-bold text-white text-[11px] tracking-wider uppercase">Label Message Center</span>
-                        <span className="text-[9px] text-[#ccff00] block uppercase font-bold mt-0.5">💬 Access direct discussions and booking inquiries with signed bands</span>
+                        <span className="block font-bold text-white text-[11px] tracking-wider uppercase">BOOKING MESSAGE CENTER</span>
+                        <span className="text-[9px] text-[#ccff00] block uppercase font-bold mt-0.5">💬 Access direct discussions and booking inquiries with bands & talent</span>
                       </div>
                     </div>
                     <span className="px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-lime-950/80 text-lime-400 border border-lime-500/40 animate-pulse">
@@ -2172,56 +2492,119 @@ export default function PromoterDashboardViewV2({
                 </div>
               </div>
 
-              {/* TWO COLUMN INTERACTIVE LAYOUT (REPLACED WITH HIGH-DENSITY COMMAND DECK) */}
-              <div className="w-full mt-6 space-y-4">
-                {/* High-Velocity Launcher Deck - Refactored to 2x2 Grid with Custom Color Borders */}
-                <div className="grid grid-cols-2 gap-3 mb-4">
-                  <button 
-                    onClick={() => setActiveTab('WORKSPACE')}
-                    className="bg-zinc-900/40 border-2 border-blue-500/50 hover:border-blue-400 text-blue-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(59,130,246,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
-                  >
-                    <span>📅</span> EVENT WORKSPACE
-                  </button>
-                  <button 
-                    onClick={() => setActiveTab('OFFERS')}
-                    className="bg-zinc-900/40 border-2 border-amber-500/50 hover:border-amber-400 text-amber-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(245,158,11,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
-                  >
-                    <span>📝</span> CONTRACTS HUB
-                  </button>
-                  <button 
-                    onClick={() => setActiveTab('SALES')}
-                    className="bg-zinc-900/40 border-2 border-emerald-500/50 hover:border-emerald-400 text-emerald-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(16,185,129,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
-                  >
-                    <span>📊</span> SALES MANAGER
-                  </button>
-                  <button 
-                    onClick={() => setActiveTab('SALES')}
-                    className="bg-zinc-900/40 border-2 border-purple-500/50 hover:border-purple-400 text-purple-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(168,85,247,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
-                  >
-                    <span>🎟️</span> DOOR TERMINAL
-                  </button>
-                </div>
+              {/* PROGRESSIVE DISCLOSURE COMMAND DECK: SIMPLE VIEW VS FULL COMMAND */}
+              {promoterViewMode === 'simple' ? (
+                <div className="w-full mt-6 space-y-4">
+                  {/* 2 Primary Action Tiles */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('WORKSPACE');
+                        setSubTab('');
+                      }}
+                      className="bg-zinc-900/50 border-2 border-yellow-500/50 hover:border-yellow-400 text-yellow-300 hover:text-white font-mono text-xs py-3.5 px-4 rounded-xl text-center font-black transition-all cursor-pointer shadow-[0_0_12px_rgba(234,179,8,0.12)] active:scale-98 flex items-center justify-center gap-2 uppercase tracking-wider"
+                    >
+                      <Plus className="w-4 h-4 text-yellow-400" />
+                      <span>EVENT WORKSPACE (+ Create Show)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenCrewTerminalOnSales(true);
+                        setActiveTab('SALES');
+                        setSubTab('');
+                      }}
+                      className="bg-zinc-900/50 border-2 border-amber-500/50 hover:border-amber-400 text-amber-300 hover:text-white font-mono text-xs py-3.5 px-4 rounded-xl text-center font-black transition-all cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.12)] active:scale-98 flex items-center justify-center gap-2 uppercase tracking-wider"
+                    >
+                      <span>🎟️</span>
+                      <span>DOOR TERMINAL</span>
+                    </button>
+                  </div>
 
-                {/* Tab Switcher Ribbon */}
-                <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-                  <button 
-                    onClick={() => setSubTab('calendar')}
-                    className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(!subTab || subTab === 'calendar') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
-                  >
-                    Calendar & Show Itineraries
-                  </button>
-                  <button 
-                    onClick={() => setSubTab('regional')}
-                    className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(subTab === 'regional') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
-                  >
-                    Regional Routing Control
-                  </button>
-                </div>
+                  {/* Collapsible 4-Step Promoter Launch Checklist (auto-hides once all 4 steps complete) */}
+                  {completedStepsCount < 4 && (
+                    <div className="bg-[#090b0e] border border-yellow-500/30 rounded-2xl overflow-hidden shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => setIsLaunchChecklistExpanded((prev) => !prev)}
+                        className="w-full px-4 py-3.5 bg-zinc-950/80 border-b border-yellow-500/15 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-zinc-900/60 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_#facc15] shrink-0" />
+                          <div className="min-w-0">
+                            <span className="block font-mono text-xs font-black uppercase tracking-wider text-yellow-400">
+                              Promoter Launch Checklist
+                            </span>
+                            <span className="block font-mono text-[10px] text-zinc-400">
+                              {completedStepsCount} of 4 setup steps completed
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="px-2 py-0.5 rounded-md bg-yellow-500/15 border border-yellow-500/30 text-yellow-300 font-mono text-[10px] font-black">
+                            {completedStepsCount}/4
+                          </span>
+                          {isLaunchChecklistExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-yellow-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-yellow-400" />
+                          )}
+                        </div>
+                      </button>
 
-                {/* Calendar & Show Itineraries */}
-                {(!subTab || subTab === 'calendar') && (
-                  <div className="w-full animate-fade-in -mt-2">
-                    <PromoterPortalView 
+                      {isLaunchChecklistExpanded && (
+                        <div className="p-4 space-y-2.5">
+                          <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden mb-3">
+                            <div
+                              className="h-full bg-gradient-to-r from-yellow-400 to-amber-500 transition-all duration-300"
+                              style={{ width: `${(completedStepsCount / 4) * 100}%` }}
+                            />
+                          </div>
+                          {promoterLaunchSteps.map((step) => (
+                            <div
+                              key={step.id}
+                              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl border transition-colors ${
+                                step.done
+                                  ? 'bg-emerald-950/15 border-emerald-500/25'
+                                  : 'bg-zinc-950/80 border-zinc-800/80 hover:border-yellow-500/30'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                {step.done ? (
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                                ) : (
+                                  <Circle className="w-4 h-4 text-yellow-400/80 shrink-0 mt-0.5" />
+                                )}
+                                <div className="min-w-0">
+                                  <p className={`font-mono text-xs font-bold uppercase ${step.done ? 'text-emerald-300 line-through opacity-80' : 'text-white'}`}>
+                                    {step.title}
+                                  </p>
+                                  <p className="font-mono text-[10px] text-zinc-400 mt-0.5">
+                                    {step.description}
+                                  </p>
+                                </div>
+                              </div>
+                              {!step.done && (
+                                <button
+                                  type="button"
+                                  onClick={step.onAction}
+                                  className="px-3 py-1.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-black font-mono text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 shrink-0 cursor-pointer transition-all"
+                                >
+                                  <span>{step.ctaLabel}</span>
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Scoped ALL SHOWS & DRAFTS Registry */}
+                  <div className="w-full animate-fade-in">
+                    <PromoterPortalView
                       isolatedTab="routing"
                       userProfile={userProfile}
                       setUserProfile={setUserProfile}
@@ -2233,31 +2616,134 @@ export default function PromoterDashboardViewV2({
                       onCreateOffer={onCreateOffer!}
                       onUpdateOffer={onUpdateOffer!}
                       shows={shows}
-                      showOnlyCalendar={true}
+                      showOnlyShowsDrafts={true}
+                      promoterViewMode={promoterViewMode}
+                      onNavigateParentTab={(t) => setActiveTab(t)}
+                      onOpenWorkspaceEvent={(ev) => {
+                        setPendingWorkspaceEvent(ev);
+                        setActiveTab('WORKSPACE');
+                        setSubTab('');
+                      }}
+                      onLaunchStreetTeamRun={(prefill) => {
+                        setPendingStreetTeamPrefill(prefill);
+                        setActiveTab('STREET_TEAM');
+                        setSubTab('');
+                      }}
                     />
                   </div>
-                )}
+                </div>
+              ) : (
+                <div className="w-full mt-6 space-y-4">
+                  {/* High-Velocity Launcher Deck - Refactored to 2x2 Grid with Custom Color Borders */}
+                  <div className="grid grid-cols-2 gap-3 mb-4">
+                    <button 
+                      onClick={() => setActiveTab('WORKSPACE')}
+                      className="bg-zinc-900/40 border-2 border-blue-500/50 hover:border-blue-400 text-blue-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(59,130,246,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
+                    >
+                      <span>📅</span> EVENT WORKSPACE
+                    </button>
+                    <button 
+                      onClick={() => setActiveTab('OFFERS')}
+                      className="bg-zinc-900/40 border-2 border-amber-500/50 hover:border-amber-400 text-amber-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(245,158,11,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
+                    >
+                      <span>📝</span> CONTRACTS HUB
+                    </button>
+                    <button 
+                      onClick={() => {
+                        setOpenCrewTerminalOnSales(false);
+                        setActiveTab('SALES');
+                      }}
+                      className="bg-zinc-900/40 border-2 border-emerald-500/50 hover:border-emerald-400 text-emerald-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(16,185,129,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
+                    >
+                      <span>📊</span> SALES MANAGER
+                    </button>
+                    <button 
+                      onClick={() => {
+                        setOpenCrewTerminalOnSales(true);
+                        setActiveTab('SALES');
+                      }}
+                      className="bg-zinc-900/40 border-2 border-purple-500/50 hover:border-purple-400 text-purple-300 hover:text-white font-mono text-[11px] py-3 rounded-xl text-center font-bold transition-all truncate px-2 cursor-pointer shadow-[0_0_10px_rgba(168,85,247,0.1)] active:scale-98 flex items-center justify-center gap-1.5"
+                    >
+                      <span>🎟️</span> DOOR TERMINAL
+                    </button>
+                  </div>
 
-                {/* Regional Routing Control Room */}
-                {subTab === 'regional' && (
-                  <div className="w-full animate-fade-in -mt-2">
-                    <PromoterPortalView 
-                      isolatedTab="routing"
-                      userProfile={userProfile}
-                      setUserProfile={setUserProfile}
-                      onLogout={onLogout}
-                      triggerNotification={triggerNotification}
-                      addLog={addLog}
-                      bands={bands}
-                      offers={offers}
-                      onCreateOffer={onCreateOffer!}
-                      onUpdateOffer={onUpdateOffer!}
-                      shows={shows}
-                      showOnlyRoutingAndAvailability={true}
-                    />
+                  {/* Tab Switcher Ribbon */}
+                  <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
+                    <button 
+                      onClick={() => setSubTab('calendar')}
+                      className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(!subTab || subTab === 'calendar') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
+                    >
+                      Calendar & Show Itineraries
+                    </button>
+                    <button 
+                      onClick={() => setSubTab('regional')}
+                      className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(subTab === 'regional') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
+                    >
+                      Regional Routing Control
+                    </button>
                   </div>
-                )}
-              </div>
+
+                  {/* Calendar & Show Itineraries */}
+                  {(!subTab || subTab === 'calendar') && (
+                    <div className="w-full animate-fade-in -mt-2">
+                      <PromoterPortalView 
+                        isolatedTab="routing"
+                        userProfile={userProfile}
+                        setUserProfile={setUserProfile}
+                        onLogout={onLogout}
+                        triggerNotification={triggerNotification}
+                        addLog={addLog}
+                        bands={bands}
+                        offers={offers}
+                        onCreateOffer={onCreateOffer!}
+                        onUpdateOffer={onUpdateOffer!}
+                        shows={shows}
+                        showOnlyCalendar={true}
+                        promoterViewMode={promoterViewMode}
+                        onNavigateParentTab={(t) => setActiveTab(t)}
+                        onOpenWorkspaceEvent={(ev) => {
+                          setPendingWorkspaceEvent(ev);
+                          setActiveTab('WORKSPACE');
+                          setSubTab('');
+                        }}
+                        onLaunchStreetTeamRun={(prefill) => {
+                          setPendingStreetTeamPrefill(prefill);
+                          setActiveTab('STREET_TEAM');
+                          setSubTab('');
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Regional Routing Control Room */}
+                  {subTab === 'regional' && (
+                    <div className="w-full animate-fade-in -mt-2">
+                      <PromoterPortalView 
+                        isolatedTab="routing"
+                        userProfile={userProfile}
+                        setUserProfile={setUserProfile}
+                        onLogout={onLogout}
+                        triggerNotification={triggerNotification}
+                        addLog={addLog}
+                        bands={bands}
+                        offers={offers}
+                        onCreateOffer={onCreateOffer!}
+                        onUpdateOffer={onUpdateOffer!}
+                        shows={shows}
+                        showOnlyRoutingAndAvailability={true}
+                        promoterViewMode={promoterViewMode}
+                        onNavigateParentTab={(t) => setActiveTab(t)}
+                        onFormulateOfferPrefill={(prefill) => {
+                          setPendingOfferPrefill(prefill);
+                          setActiveTab('OFFERS');
+                          setSubTab('');
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -2276,6 +2762,10 @@ export default function PromoterDashboardViewV2({
                 onCreateOffer={onCreateOffer!}
                 onUpdateOffer={onUpdateOffer!}
                 shows={shows}
+                promoterViewMode={promoterViewMode}
+                onNavigateParentTab={(t) => setActiveTab(t)}
+                pendingWorkspaceEvent={pendingWorkspaceEvent}
+                onClearPendingWorkspaceEvent={() => setPendingWorkspaceEvent(null)}
               />
             </div>
           )}
@@ -2295,6 +2785,29 @@ export default function PromoterDashboardViewV2({
                 onCreateOffer={onCreateOffer!}
                 onUpdateOffer={onUpdateOffer!}
                 shows={shows}
+                promoterViewMode={promoterViewMode}
+                onNavigateParentTab={(t) => setActiveTab(t)}
+                pendingOfferPrefill={pendingOfferPrefill}
+                onClearPendingOfferPrefill={() => setPendingOfferPrefill(null)}
+              />
+            </div>
+          )}
+
+          {/* STREET TEAM FLYER RUNS TAB */}
+          {activeTab === 'STREET_TEAM' && (
+            <div className="w-full h-full animate-fade-in">
+              <StreetTeamHub
+                mode="promoter"
+                shows={sortedShows}
+                currentUserId={userProfile?.id}
+                entityName={(userProfile.promoter_metadata?.business_name) || userProfile.full_name || 'Promoter'}
+                posterEntityType="promoter"
+                posterEntityId={userProfile?.id}
+                defaultCity={userProfile.promoter_metadata?.home_venue?.city || (userProfile as any).promoter_city || userProfile.city || ''}
+                defaultShowPostForm={promoterViewMode === 'full'}
+                prefillGig={pendingStreetTeamPrefill}
+                onClearPrefill={() => setPendingStreetTeamPrefill(null)}
+                onNotify={safeTriggerNotification}
               />
             </div>
           )}
@@ -2314,6 +2827,10 @@ export default function PromoterDashboardViewV2({
                 onCreateOffer={onCreateOffer!}
                 onUpdateOffer={onUpdateOffer!}
                 shows={shows}
+                promoterViewMode={promoterViewMode}
+                openCrewTerminalInitially={openCrewTerminalOnSales}
+                onCrewTerminalClose={() => setOpenCrewTerminalOnSales(false)}
+                onNavigateParentTab={(t) => setActiveTab(t)}
               />
             </div>
           )}
@@ -2329,9 +2846,21 @@ export default function PromoterDashboardViewV2({
                 setLabelOAuthProcessor={() => {}}
                 setLabelOAuthStep={() => {}}
                 onLogout={onLogout}
+                initialExpandedSection={settingsFocusSection}
               />
             </div>
           )}
+
+          {/* BOOKING MESSAGE CENTER MODAL */}
+          <PromoterInboxModal
+            isOpen={isInboxOpen}
+            onClose={() => setIsInboxOpen(false)}
+            initialSubTab={inboxSubTab}
+            userProfile={userProfile}
+            notifications={notifications}
+            onMarkAsRead={onMarkAsRead}
+            triggerNotification={safeTriggerNotification}
+          />
 
           {/* QUICK PITCH APPLICATION MODAL OVERLAY */}
           <AnimatePresence>

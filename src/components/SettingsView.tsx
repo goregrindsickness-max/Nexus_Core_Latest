@@ -809,8 +809,9 @@ export default function SettingsView({
         if (supabase && bandId && bandId.trim() !== '') {
           const { data, error } = await supabase
             .from('profiles')
-            .select('*')
-            .eq('band_id', bandId);
+            .select('id, full_name, email, role, avatar_url')
+            .eq('band_id', bandId)
+            .limit(100);
           
           if (data && !error && data.length > 0) {
             const dbMembers = data.map((profile: any) => ({
@@ -1222,7 +1223,7 @@ export default function SettingsView({
         title = "⚡ ROSTER ACTIVITY: Onboarding Complete";
         body = "Sub-label imprint 'Retro Records' has successfully synchronized their catalog metadata list.";
       } else if (category === 'paymentUpdates') {
-        title = "💸 ESCROW SETTLEMENT: Dispute Triggered";
+        title = "💸 PAYOUT SETTLEMENT: Dispute Triggered";
         body = "Promoter of 'The Fillmore' disputed physical venue splits. Clearance transaction placed on hold.";
       }
     } else {
@@ -2231,8 +2232,8 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
 
                                 <div className="flex items-start justify-between gap-3 pt-2 border-t border-zinc-900/40">
                                   <div className="space-y-0.5">
-                                    <span className="text-xs font-medium text-zinc-200 block">Escrows & Promoter Disputes</span>
-                                    <p className="text-[10px] text-zinc-500 leading-relaxed">Immediate physical device ping when promoter split disputes arise, payment gateway chargebacks trigger, or contract escrow settlements fail.</p>
+                                    <span className="text-xs font-medium text-zinc-200 block">Payouts & Promoter Disputes</span>
+                                    <p className="text-[10px] text-zinc-500 leading-relaxed">Immediate physical device ping when promoter split disputes arise, payment gateway chargebacks trigger, or contract payout settlements fail.</p>
                                   </div>
                                   <input 
                                     type="checkbox" 
@@ -2313,7 +2314,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                               />
                             </div>
                             <div className="flex items-center justify-between">
-                              <span className="text-xs font-medium text-zinc-350">Escrows & Promoter Payments</span>
+                              <span className="text-xs font-medium text-zinc-350">Payouts & Promoter Payments</span>
                               <input 
                                 type="checkbox" 
                                 checked={notificationSettings.paymentUpdates} 

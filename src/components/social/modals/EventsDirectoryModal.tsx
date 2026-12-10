@@ -43,6 +43,10 @@ import {
 import { getSupabase } from '../../../supabase';
 import { fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
 import { showsStore } from '../../../utils/indexedDB';
+import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
+import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
+import { ShareEarnDashboard } from '../../boxoffice/ShareEarnDashboard';
+import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
 import {
   isPastShowDate,
@@ -417,11 +421,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   onSelectEvent,
   onOpenEventPage
 }) => {
-  // View mode toggle: Single Shows vs Upcoming Tours vs Community Archives
-  const [viewMode, setViewMode] = useState<'single' | 'tours' | 'community_archives'>(() => {
+  // View mode toggle: Single Shows vs Upcoming Tours vs Extreme Metal Box Office vs My Tickets/Resale vs Share & Earn vs Archives
+  const [viewMode, setViewMode] = useState<'single' | 'tours' | 'community_archives' | 'extreme_discovery' | 'tickets_resale' | 'share_earn' | 'street_team'>(() => {
     if (initialViewMode === 'tours' || initialViewMode === 'map') return 'tours';
     if (initialViewMode === 'community_archives') return 'community_archives';
-    return 'single';
+    return 'extreme_discovery';
   });
   // Community Archives 2-tab split: Single Shows vs Concluded Tours
   const [archiveSubTab, setArchiveSubTab] = useState<'single' | 'tours'>('single');
@@ -1571,7 +1575,23 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
               {/* View Mode Toggle (Single vs Tours vs Community Archives) & Action Controls */}
               <div className="flex items-center gap-2 flex-wrap">
                 {/* Single / Tours / Community Archives View Switch */}
-                <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl p-0.5">
+                <div className="flex items-center flex-wrap bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('extreme_discovery');
+                      if (dateFilter === 'archives') setDateFilter('all');
+                      setMobileDetailOpen(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      viewMode === 'extreme_discovery'
+                        ? 'bg-[#00ffcc] text-black shadow-md'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Flame className="w-3.5 h-3.5" />
+                    <span>Box Office</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1586,7 +1606,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     }`}
                   >
                     <List className="w-3.5 h-3.5" />
-                    <span>Upcoming Single</span>
+                    <span>Single Shows</span>
                   </button>
                   <button
                     type="button"
@@ -1603,7 +1623,52 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     }`}
                   >
                     <Radio className="w-3.5 h-3.5" />
-                    <span>Upcoming Tours {toursList.length > 0 ? `(${toursList.length})` : ''}</span>
+                    <span>Tours {toursList.length > 0 ? `(${toursList.length})` : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('tickets_resale');
+                      setMobileDetailOpen(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      viewMode === 'tickets_resale'
+                        ? 'bg-[#A855F7] text-white shadow-md'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Ticket className="w-3.5 h-3.5" />
+                    <span>Tickets & Resale</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('share_earn');
+                      setMobileDetailOpen(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      viewMode === 'share_earn'
+                        ? 'bg-[#E11D48] text-white shadow-md'
+                        : 'text-rose-300 hover:text-white'
+                    }`}
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Share & Earn</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('street_team');
+                      setMobileDetailOpen(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      viewMode === 'street_team'
+                        ? 'bg-[#00ffcc] text-black shadow-md'
+                        : 'text-[#00ffcc]/80 hover:text-[#00ffcc]'
+                    }`}
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>Street Team</span>
                   </button>
                   <button
                     type="button"
@@ -1621,7 +1686,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     title="View archives specifically for community shows not booked personally"
                   >
                     <History className="w-3.5 h-3.5" />
-                    <span>Community Archives</span>
+                    <span>Archives</span>
                   </button>
                 </div>
 
@@ -1943,9 +2008,46 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
               )}
             </div>
 
-            {/* MAIN CONTENT AREA: SINGLE SHOWS, TOURS ITINERARIES, OR COMMUNITY ARCHIVES */}
+            {/* MAIN CONTENT AREA: BOX OFFICE DISCOVERY, RESALE, SHARE & EARN, SINGLE SHOWS, TOURS, OR ARCHIVES */}
             <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col md:flex-row relative">
-              {viewMode === 'single' ? (
+              {viewMode === 'extreme_discovery' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                  <ExtremeMetalDiscoveryFeed
+                    shows={filteredEvents}
+                    onNotify={triggerNotification}
+                    onSelectShowForTickets={(show) => {
+                      setSelectedMapEvent?.(show);
+                      if (onSelectEvent) onSelectEvent(show);
+                      handleOpenFullEventPage(show, 'info');
+                    }}
+                  />
+                </div>
+              ) : viewMode === 'tickets_resale' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                  <div className="max-w-2xl mx-auto">
+                    <NativeTicketsWallet
+                      currentUserId={userProfile?.id}
+                      onNotify={triggerNotification}
+                    />
+                  </div>
+                </div>
+              ) : viewMode === 'share_earn' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                  <div className="max-w-2xl mx-auto">
+                    <ShareEarnDashboard onNotify={triggerNotification} />
+                  </div>
+                </div>
+              ) : viewMode === 'street_team' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                  <div className="max-w-4xl mx-auto">
+                    <StreetTeamHub
+                      mode="fan"
+                      currentUserId={userProfile?.id}
+                      onNotify={triggerNotification}
+                    />
+                  </div>
+                </div>
+              ) : viewMode === 'single' ? (
                 /* ======================== 1. UPCOMING SINGLE SHOWS & FESTIVALS VIEW ======================== */
                 <div className="flex-1 min-h-0 min-w-0 flex flex-col md:flex-row overflow-hidden w-full h-full">
                   {/* Left Column: Events Grid / List (Hidden on mobile when detailed view is open) */}

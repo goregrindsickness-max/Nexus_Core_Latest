@@ -98,7 +98,7 @@ describe('Multi-Method Seller & Band Payout Routing', () => {
     expect(resolvedBand.destinationLabel).toContain('Apple Wallet');
   });
 
-  it('records itemized 95%/5% payout settlements + 100% shipping pass-through per band in the ledger', () => {
+  it('records itemized 92.23%/7.77% payout settlements + 100% shipping pass-through per band in the ledger', () => {
     savePayoutRoute(
       {
         entityType: 'band',
@@ -134,14 +134,14 @@ describe('Multi-Method Seller & Band Payout Routing', () => {
           name: 'Virulent Excision - Xenomorph TS',
           bandName: 'Virulent Excision',
           price: 25,
-          quantity: 2, // $50.00 gross -> $2.50 fee -> $47.50 + $6.99 shipping = $54.49 net
+          quantity: 2, // $50.00 gross -> $3.89 fee (7.77%) -> $46.11 + $6.99 shipping = $53.10 net
         },
         {
           id: 'item-2',
           name: 'PeelingFlesh - Slam Crew Hoodie',
           bandName: 'PeelingFlesh',
           price: 60,
-          quantity: 1, // $60.00 gross -> $3.00 fee -> $57.00 + $6.99 shipping = $63.99 net
+          quantity: 1, // $60.00 gross -> $4.66 fee (7.77%) -> $55.34 + $6.99 shipping = $62.33 net
         },
       ],
     });
@@ -152,22 +152,22 @@ describe('Multi-Method Seller & Band Payout Routing', () => {
     expect(veRecord).toBeDefined();
     expect(veRecord.payoutMethod).toBe('stripe');
     expect(veRecord.grossAmount).toBe(50);
-    expect(veRecord.platformFee).toBe(2.5);
+    expect(veRecord.platformFee).toBe(3.89);
     expect(veRecord.shippingCredit).toBe(6.99);
-    expect(veRecord.netPayout).toBe(54.49);
+    expect(veRecord.netPayout).toBe(53.1);
     expect(veRecord.status).toBe('stripe_transfer_queued');
 
     const pfRecord = settlements.find((s) => s.recipientName === 'PeelingFlesh')!;
     expect(pfRecord).toBeDefined();
     expect(pfRecord.payoutMethod).toBe('bank_card');
     expect(pfRecord.grossAmount).toBe(60);
-    expect(pfRecord.platformFee).toBe(3);
+    expect(pfRecord.platformFee).toBe(4.66);
     expect(pfRecord.shippingCredit).toBe(6.99);
-    expect(pfRecord.netPayout).toBe(63.99);
+    expect(pfRecord.netPayout).toBe(62.33);
     expect(pfRecord.status).toBe('settled_instant');
 
     const ledgerForVe = getPayoutLedger('Virulent Excision');
     expect(ledgerForVe).toHaveLength(1);
-    expect(ledgerForVe[0].netPayout).toBe(54.49);
+    expect(ledgerForVe[0].netPayout).toBe(53.1);
   });
 });

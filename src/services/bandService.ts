@@ -1,7 +1,7 @@
 import { getSupabase } from './clientService';
 import { ensureUUID, generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { isCommunityBandRecord } from '../lib/communityBands';
-import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import { BAND_DETAIL_COLUMNS, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 
 export const PRIMARY_GENRE_KEYWORDS = new Set([
   'extreme metal',
@@ -107,6 +107,7 @@ export const VALID_BAND_COLUMNS = new Set([
   'tour_vehicle',
   'apparel_sizes',
   'tech_rider_url',
+  'tech_rider_json',
   'lineup',
   'headcount',
   'featured_video_band_name',
@@ -313,7 +314,12 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
     clean.avatar ??
     null;
 
-  if (typeof rawLogo === 'string' && rawLogo.trim().length > 0 && !rawLogo.includes('Nexus%20Icon%20Circuits.png')) {
+  if (
+    typeof rawLogo === 'string' &&
+    rawLogo.trim().length > 0 &&
+    !rawLogo.trim().toLowerCase().startsWith('data:') &&
+    !rawLogo.includes('Nexus%20Icon%20Circuits.png')
+  ) {
     clean.logo_url = rawLogo.trim();
   } else {
     clean.logo_url = null;
@@ -332,7 +338,12 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
     clean.banner ??
     null;
 
-  if (typeof rawCover === 'string' && rawCover.trim().length > 0 && !rawCover.includes('Nexus%20Icon%20Circuits.png')) {
+  if (
+    typeof rawCover === 'string' &&
+    rawCover.trim().length > 0 &&
+    !rawCover.trim().toLowerCase().startsWith('data:') &&
+    !rawCover.includes('Nexus%20Icon%20Circuits.png')
+  ) {
     clean.cover_url = rawCover.trim();
   } else {
     clean.cover_url = null;
@@ -386,6 +397,17 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   // 11. Logistics & Technical specifications
   clean.tour_vehicle = clean.tour_vehicle ? String(clean.tour_vehicle).trim() : null;
   clean.tech_rider_url = clean.tech_rider_url ? String(clean.tech_rider_url).trim() : null;
+  if (clean.tech_rider_json !== undefined && clean.tech_rider_json !== null) {
+    if (typeof clean.tech_rider_json === 'string') {
+      try {
+        clean.tech_rider_json = JSON.parse(clean.tech_rider_json);
+      } catch {
+        clean.tech_rider_json = null;
+      }
+    } else if (typeof clean.tech_rider_json !== 'object' || Array.isArray(clean.tech_rider_json)) {
+      clean.tech_rider_json = null;
+    }
+  }
   clean.apparel_sizes = clean.apparel_sizes || null;
   clean.user_role_in_band = clean.user_role_in_band ? String(clean.user_role_in_band).trim() : null;
 
@@ -542,6 +564,21 @@ export async function upsertBandToDatabase(
     cleanBand.id = generateUUID();
   } else {
     cleanBand.id = ensureUUID(cleanBand.id || bandInput.id);
+  }
+
+  const normBandName = String(cleanBand.band_name || '').toLowerCase().trim();
+  if (
+    !normBandName ||
+    normBandName === 'artist' ||
+    normBandName === 'nexus artist' ||
+    normBandName === 'unnamed band' ||
+    normBandName === 'underground label' ||
+    cleanBand.id === '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda'
+  ) {
+    return {
+      success: false,
+      error: 'Refusing to save blank placeholder Artist band record to database.',
+    };
   }
 
   // Decode lineup for local objects and events to preserve array representation in memory
@@ -760,7 +797,16 @@ export async function upsertBandToDatabase(
 
 export const mapBandData = (rows: any[] | null) => {
   if (!rows) return [];
-  return rows.map((b) => {
+  return rows
+    .filter((b) => {
+      if (!b) return false;
+      const bId = String(b.id || '').toLowerCase().trim();
+      const bName = String(b.band_name || b.name || '').toLowerCase().trim();
+      if (bId === '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda' || bId === 'band-1') return false;
+      if (bName === 'artist' || bName === 'nexus artist' || bName === 'unnamed band' || bName === 'underground label') return false;
+      return true;
+    })
+    .map((b) => {
     const city = b.city || '';
     const state_province = b.state_province || b.state || '';
     const country = b.country || '';
@@ -848,9 +894,10 @@ export const fetchUserBands = async (userId: string) => {
   try {
     const { data, error } = await supabase
       .from('bands')
-      .select('*')
+      .select(BAND_DETAIL_COLUMNS)
       .eq('creator_id', userId)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(100);
 
     if (error) {
       console.warn('Notice fetching bands:', error.message);

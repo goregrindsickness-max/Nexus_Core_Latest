@@ -13,6 +13,7 @@ import SettingsView from '../../SettingsView';
 import HelpDeskView from '../../HelpDeskView';
 import TermsOfServiceView from '../../TermsOfServiceView';
 import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
+import { saveLabelProfileSettingsToSupabase, LabelTeamMember } from '../../../services/labelService';
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
 function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
@@ -61,6 +62,9 @@ interface TeamBillingTabProps {
   showLocalToast?: (msg: string) => void;
   setLabelOAuthProcessor?: (proc: { id: 'stripe' | 'paypal'; name: string } | null) => void;
   setLabelOAuthStep?: (step: number) => void;
+  rosterCount?: number;
+  initialTeamMembers?: LabelTeamMember[];
+  onPersistTeam?: (members: LabelTeamMember[]) => void;
 }
 
 export default function TeamBillingTab({ 
@@ -69,13 +73,28 @@ export default function TeamBillingTab({
   activeClearanceLevel = 5, 
   showLocalToast = (msg) => console.log(msg),
   setLabelOAuthProcessor: externalSetLabelOAuthProcessor,
-  setLabelOAuthStep: externalSetLabelOAuthStep
+  setLabelOAuthStep: externalSetLabelOAuthStep,
+  rosterCount,
+  initialTeamMembers,
+  onPersistTeam,
 }: TeamBillingTabProps) {
-  // Safe local wrapper functions
+  const persistTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Safe local wrapper functions with debounced Supabase persistence
   const setUserProfile = (updatedProfile: UserProfile) => {
-    if (externalSetUserProfile) {
-      externalSetUserProfile(updatedProfile);
+    const normalized: UserProfile = { ...updatedProfile, active_workspace: 'label' };
+    try {
+      localStorage.setItem('nexus_core_user_profile', JSON.stringify(normalized));
+    } catch {
+      // ignore quota errors
     }
+    if (externalSetUserProfile) {
+      externalSetUserProfile(normalized);
+    }
+    if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = setTimeout(() => {
+      void saveLabelProfileSettingsToSupabase(normalized);
+    }, 550);
   };
 
   const setLabelOAuthProcessor = (proc: { id: 'stripe' | 'paypal'; name: string } | null) => {
@@ -100,8 +119,11 @@ export default function TeamBillingTab({
   const [localVenues, setLocalVenues] = useState<any[]>([]);
   const [localLogs, setLocalLogs] = useState<string[]>([]);
   const [localBands, setLocalBands] = useState<any[]>([]);
-  const [localActiveBand, setLocalActiveBand] = useState<any>({ id: 'b1', name: 'Label Default Band' });
-  const [localActiveBandId, setLocalActiveBandId] = useState('b1');
+  const [localActiveBand, setLocalActiveBand] = useState<any>({
+    id: userProfile.id || 'label_org',
+    name: userProfile.label_company_name || 'Record Label',
+  });
+  const [localActiveBandId, setLocalActiveBandId] = useState(userProfile.id || 'label_org');
   const [isBandModalOpen, setIsBandModalOpen] = useState(false);
 
   // Local states for Review / Experience feedback
@@ -123,17 +145,42 @@ export default function TeamBillingTab({
   });
 
   // Subscription states
-  const [currentPlan, setCurrentPlan] = useState<'independent_imprint' | 'underground_syndicate' | 'sovereign_record_group'>('underground_syndicate');
+  const [currentPlan, setCurrentPlan] = useState<'independent_imprint' | 'underground_syndicate' | 'sovereign_record_group'>(() => {
+    const tier = String(userProfile?.sub_tier || '');
+    if (tier === 'independent_imprint' || tier === 'underground_syndicate' || tier === 'sovereign_record_group') {
+      return tier;
+    }
+    return 'underground_syndicate';
+  });
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [inviteEmail, setInviteEmail] = useState('');
   
   // Team states
-  const [teamMembers, setTeamMembers] = useState(() => {
+  const [teamMembers, setTeamMembers] = useState<LabelTeamMember[]>(() => {
+    if (Array.isArray(initialTeamMembers) && initialTeamMembers.length > 0) {
+      return initialTeamMembers;
+    }
     if (userProfile?.email || userProfile?.name) {
       return [{ id: userProfile.id || 'u1', name: userProfile.name || 'Account Owner', email: userProfile.email || '', role: userProfile.role || 'OWNER / ADMIN' }];
     }
     return [];
   });
+
+  useEffect(() => {
+    if (Array.isArray(initialTeamMembers) && initialTeamMembers.length > 0) {
+      setTeamMembers(initialTeamMembers);
+    }
+  }, [initialTeamMembers]);
+
+  const activeRosterCount =
+    typeof rosterCount === 'number'
+      ? rosterCount
+      : Array.isArray(userProfile.label_band_roster)
+      ? userProfile.label_band_roster.length
+      : 0;
+  const nextInvoiceLabel = new Date(
+    Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000
+  ).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
   // Local text states for inputs to prevent character lockout during typing
   const [bandRosterInput, setBandRosterInput] = useState(() => 
@@ -179,25 +226,37 @@ export default function TeamBillingTab({
     if (isLimitReached) return;
     if (!inviteEmail.trim()) return;
     
-    const newMember = {
+    const newMember: LabelTeamMember = {
       id: `u${Date.now()}`,
       name: 'Pending Invite',
-      email: inviteEmail,
+      email: inviteEmail.trim(),
       role: 'ROSTER COORDINATOR'
     };
     
-    setTeamMembers(prev => [...prev, newMember]);
+    setTeamMembers(prev => {
+      const next = [...prev, newMember];
+      onPersistTeam?.(next);
+      return next;
+    });
     setInviteEmail('');
-    showLocalToast(`Invitation sent to ${inviteEmail}.`);
+    showLocalToast(`Invitation saved for ${inviteEmail.trim()}.`);
   };
 
   const handleRemove = (id: string) => {
-    setTeamMembers(prev => prev.filter(m => m.id !== id));
+    setTeamMembers(prev => {
+      const next = prev.filter(m => m.id !== id);
+      onPersistTeam?.(next);
+      return next;
+    });
     showLocalToast(`Team member removed from workspace.`);
   };
 
   const handleRoleChange = (id: string, newRole: string) => {
-    setTeamMembers(prev => prev.map(m => m.id === id ? { ...m, role: newRole } : m));
+    setTeamMembers(prev => {
+      const next = prev.map(m => m.id === id ? { ...m, role: newRole } : m);
+      onPersistTeam?.(next);
+      return next;
+    });
     showLocalToast(`Updated member role to ${newRole}.`);
   };
 
@@ -1047,7 +1106,7 @@ export default function TeamBillingTab({
             onBack={() => {}}
             triggerNotification={showLocalToast}
             addLog={(msg) => setLocalLogs(prev => [...prev, msg])}
-            activeBandName="Label Default Band"
+            activeBandName={userProfile.label_company_name || 'Record Label'}
             logs={localLogs}
             onSubmitSale={() => {}}
             handleRestock={() => {}}
@@ -1081,7 +1140,7 @@ export default function TeamBillingTab({
                         ACTIVE PLAN: {LABEL_BILLING_MATRIX.tiers[currentPlan].name.toUpperCase()} ({billingCycle === 'monthly' ? `$${LABEL_BILLING_MATRIX.tiers[currentPlan].monthlyPrice}/MO` : `$${LABEL_BILLING_MATRIX.tiers[currentPlan].annualMonthlyPrice}/MO`})
                       </h4>
                       <p className="text-[10px] text-zinc-550 font-mono tracking-wider uppercase mt-1">
-                        Billing Cycle: {billingCycle === 'monthly' ? '1st of every month' : 'Annually'} • Next invoice: Oct 1, 2026
+                        Billing Cycle: {billingCycle === 'monthly' ? '1st of every month' : 'Annually'} • Next invoice: {nextInvoiceLabel}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
@@ -1099,16 +1158,16 @@ export default function TeamBillingTab({
                   <div className="space-y-2 pb-2">
                     <div className="flex justify-between items-end">
                       <span className="text-[10px] font-black text-zinc-400 font-mono tracking-widest uppercase">
-                        ACTIVE ROSTER ARTISTS: 14 OF {LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? 'UNLIMITED' : LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit} USED
+                        ACTIVE ROSTER ARTISTS: {activeRosterCount} OF {LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? 'UNLIMITED' : LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit} USED
                       </span>
                       <span className="text-[10px] font-mono text-[#00ffcc] font-bold">
-                        {LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? 'UNLIMITED' : Math.max(0, LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit - 14)} AVAILABLE
+                        {LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? 'UNLIMITED' : Math.max(0, LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit - activeRosterCount)} AVAILABLE
                       </span>
                     </div>
                     <div className="w-full h-2.5 bg-black rounded-full overflow-hidden border border-zinc-900">
                       <div 
                         className="h-full bg-gradient-to-r from-yellow-500 to-[#00ffcc] transition-all duration-500"
-                        style={{ width: LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? '14%' : `${Math.min(100, (14 / LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit) * 100)}%` }}
+                        style={{ width: LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? `${Math.min(100, activeRosterCount * 5)}%` : `${Math.min(100, (activeRosterCount / Math.max(1, LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit)) * 100)}%` }}
                       />
                     </div>
                   </div>
@@ -1165,6 +1224,7 @@ export default function TeamBillingTab({
                           type="button"
                           onClick={() => {
                             setCurrentPlan(plan.id as any);
+                            setUserProfile({ ...userProfile, sub_tier: plan.id as any });
                             showLocalToast(`Switched plan to ${plan.title.toUpperCase()}`);
                           }}
                           className={`w-full py-2.5 px-4 font-mono text-[9px] font-black tracking-widest rounded transition-all uppercase flex items-center justify-center gap-2 cursor-pointer ${
@@ -1213,7 +1273,7 @@ export default function TeamBillingTab({
             onBack={() => {}}
             triggerNotification={showLocalToast}
             addLog={(msg) => setLocalLogs(prev => [...prev, msg])}
-            activeBandName="Label Default Band"
+            activeBandName={userProfile.label_company_name || 'Record Label'}
             logs={localLogs}
             onSubmitSale={() => {}}
             handleRestock={() => {}}

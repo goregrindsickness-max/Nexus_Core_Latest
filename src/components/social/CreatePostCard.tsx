@@ -2084,21 +2084,23 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
             <span className="truncate">+POLL</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (setShowMerchDropModal) setShowMerchDropModal(true);
-              else togglePanel('merch');
-            }}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              merchDropName || activePanel === 'merch'
-                ? theme.activeBtnStyle
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <ShoppingBag className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
-            <span className="truncate">+MERCH DROP</span>
-          </button>
+          {!isFanRole && (
+            <button
+              type="button"
+              onClick={() => {
+                if (setShowMerchDropModal) setShowMerchDropModal(true);
+                else togglePanel('merch');
+              }}
+              className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
+                merchDropName || activePanel === 'merch'
+                  ? theme.activeBtnStyle
+                  : theme.inactiveBtnStyle
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
+              <span className="truncate">+MERCH DROP</span>
+            </button>
+          )}
 
           {/* Row 4: +TAPE / DEMO, +CLASSIFIED / GEAR */}
           <button

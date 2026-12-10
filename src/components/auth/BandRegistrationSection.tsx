@@ -3,6 +3,7 @@ import { RefreshCw, Plus, X, ShieldCheck, CheckCircle2, Upload, FileText, Truck,
 import { COUNTRIES, US_STATES } from '../../constants/location';
 import { MASTER_GENRES } from '../../constants/genres';
 import { uploadBase64ToStorage } from '../../supabase';
+import { authFetch } from '../../utils/apiConfig';
 import { communityBandManager, CommunityBandRecord } from '../../lib/communityBands';
 
 export interface BandRegistrationSectionProps {
@@ -77,6 +78,7 @@ export interface BandRegistrationSectionProps {
   setBandIsVerified?: (val: boolean) => void;
   bandVerificationPlatform?: string;
   setBandVerificationPlatform?: (val: string) => void;
+  triggerNotification?: (msg: string) => void;
 }
 
 export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = ({
@@ -150,6 +152,7 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
   setBandIsVerified,
   bandVerificationPlatform = 'Official Band Direct Registration',
   setBandVerificationPlatform,
+  triggerNotification,
 }) => {
   const allSizes = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'];
 
@@ -858,27 +861,73 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => setBandStripeConnected(true)}
-                className={`w-full p-3 rounded border text-[10px] font-mono font-bold flex items-center justify-center gap-2 transition-colors ${
+                onClick={async () => {
+                  try {
+                    triggerNotification?.('Initializing live Stripe Connect onboarding for your band...');
+                    const res = await authFetch('/api/stripe/connect/create-account', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        entityType: 'band',
+                        entityName: bandName || 'Band Profile',
+                        email: bandPrimaryEmail || undefined,
+                        country: bandCountry || 'US',
+                        returnUrl: `${window.location.origin}/?stripe_connect=return&entity_type=band`,
+                        refreshUrl: `${window.location.origin}/?stripe_connect=refresh&entity_type=band`,
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                      throw new Error(data?.error || 'Stripe Connect onboarding failed.');
+                    }
+                    const redirectUrl = data?.url || data?.onboardingUrl;
+                    if (redirectUrl) {
+                      setBandStripeConnected(true);
+                      window.location.href = redirectUrl;
+                    } else if (data?.accountId) {
+                      setBandStripeConnected(true);
+                      triggerNotification?.('Stripe Connect account linked to your band.');
+                    }
+                  } catch (err: any) {
+                    triggerNotification?.(`⚠️ STRIPE CONNECT: ${err?.message || 'Unable to start onboarding.'}`);
+                  }
+                }}
+                className={`w-full p-3 rounded border text-[10px] font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                   bandStripeConnected 
                     ? 'bg-emerald-950/40 border-emerald-500 text-emerald-400' 
-                    : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:border-zinc-700'
+                    : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
                 }`}
               >
-                <RefreshCw className="w-3 h-3 animate-spin-slow" />
-                {bandStripeConnected ? '[ STRIPE MERCHANT CONNECTED ]' : 'AUTHORIZE STRIPE'}
+                <RefreshCw className="w-3 h-3" />
+                {bandStripeConnected ? '[ STRIPE MERCHANT CONNECTED ]' : 'AUTHORIZE STRIPE CONNECT'}
               </button>
               
               <button
                 type="button"
-                onClick={() => setBandPaypalConnected(true)}
-                className={`w-full p-3 rounded border text-[10px] font-mono font-bold flex items-center justify-center gap-2 transition-colors ${
+                onClick={async () => {
+                  try {
+                    const res = await authFetch('/api/auth/paypal/url?entityType=band');
+                    const data = await res.json();
+                    if (!res.ok || !data?.url) {
+                      throw new Error(data?.error || 'PayPal OAuth is unavailable.');
+                    }
+                    const win = window.open(data.url, 'paypal_oauth_popup', 'width=600,height=700');
+                    if (win) {
+                      setBandPaypalConnected(true);
+                    } else {
+                      triggerNotification?.('⚠️ POPUP BLOCKED: Please allow popups to connect PayPal.');
+                    }
+                  } catch (err: any) {
+                    triggerNotification?.(`⚠️ PAYPAL CONNECT: ${err?.message || 'Unable to launch PayPal OAuth.'}`);
+                  }
+                }}
+                className={`w-full p-3 rounded border text-[10px] font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                   bandPaypalConnected 
                     ? 'bg-emerald-950/40 border-emerald-500 text-emerald-400' 
-                    : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:border-zinc-700'
+                    : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
                 }`}
               >
-                <RefreshCw className="w-3 h-3 animate-spin-slow" />
+                <RefreshCw className="w-3 h-3" />
                 {bandPaypalConnected ? '[ PAYPAL MERCHANT CONNECTED ]' : 'AUTHORIZE PAYPAL'}
               </button>
               

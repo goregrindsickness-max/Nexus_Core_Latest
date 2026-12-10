@@ -159,7 +159,7 @@ export default function PlansView({
 
       const data = await response.json();
       if (data.url) {
-        addLog(`[SYSTEM] Client redirecting to secure billing gateway: ${data.simulated ? 'SIMULATED INTERFACE' : 'STRIPE LIVE'}`);
+        addLog(`[SYSTEM] Redirecting to secure Stripe billing checkout.`);
         window.location.href = data.url;
       } else {
         throw new Error('Endpoint returned successful response, but stripe URL token was empty.');

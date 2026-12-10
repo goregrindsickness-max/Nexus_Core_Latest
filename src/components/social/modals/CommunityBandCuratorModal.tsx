@@ -3303,10 +3303,6 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           id="btn-import-discography-hub"
                           onClick={() => {
                             setShowImporterModal(true);
-                            const event = new CustomEvent('open_metal_archives_import', {
-                              detail: { bandId: selectedBand?.id || 'band-1', bandName: name },
-                            });
-                            window.dispatchEvent(event);
                           }}
                           className="px-3 py-1.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/40 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer shadow transition-all hover:scale-[1.02] active:scale-95"
                         >
@@ -3582,10 +3578,14 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         <MetalArchivesImportModal
           isOpen={showImporterModal}
           onClose={() => setShowImporterModal(false)}
-          bandId={selectedBand?.id ? ensureUUID(selectedBand.id) : (name.trim() ? ensureUUID(name.trim().toLowerCase()) : 'band-1')}
+          bandId={selectedBand?.id ? ensureUUID(selectedBand.id) : (name.trim() ? ensureUUID(name.trim().toLowerCase()) : '')}
           bandName={name}
-          onImportSuccess={(count, importedReleases) => {
+          deferDatabaseSync={isCreatingNew || !selectedBand?.id}
+          onImportSuccess={(count, importedReleases, resolvedBandName) => {
             setShowImporterModal(false);
+            if (!name.trim() && resolvedBandName && resolvedBandName.trim()) {
+              setName(resolvedBandName.trim());
+            }
             if (importedReleases && importedReleases.length > 0) {
               setAlbums((prev) => {
                 const merged = [...prev];
@@ -3607,7 +3607,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     merged.push(nr);
                   }
                 }
-                return deduplicateDiscography(merged, name || selectedBand?.id).sort(
+                return deduplicateDiscography(merged, name || resolvedBandName || selectedBand?.id).sort(
                   (a, b) => parseInt(b.year || '0', 10) - parseInt(a.year || '0', 10)
                 );
               });

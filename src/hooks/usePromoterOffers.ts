@@ -1,86 +1,299 @@
-import { useEffect } from 'react';
+import { useEffect, useCallback } from 'react';
 import { Offer, Show } from '../types';
 import { useOffersManagement } from './useOffersManagement';
 import { offersStore } from '../utils/indexedDB';
+import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, ensureUUID } from '../supabase';
 
 interface UsePromoterOffersOptions {
   isHydrated: boolean;
   bands: any[];
   activeBandId: string;
+  userProfile?: any;
+  activeTab?: string;
   setShows: React.Dispatch<React.SetStateAction<Show[]>>;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
+}
+
+function normalizeOfferRow(row: any): Offer {
+  const showDate = row.show_date || row.date || new Date().toISOString().split('T')[0];
+  let history = row.counter_history;
+  if (typeof history === 'string') {
+    try {
+      history = JSON.parse(history);
+    } catch {
+      history = [];
+    }
+  }
+  return {
+    id: String(row.id),
+    promoter_id: String(row.promoter_id || 'promoter-direct'),
+    promoter_name: row.promoter_name || 'Promoter',
+    promoter_email: row.promoter_email || '',
+    promoter_phone: row.promoter_phone || '',
+    band_id: String(row.band_id || ''),
+    band_name: row.band_name || 'Artist',
+    venue_name: row.venue_name || row.venue || 'Venue',
+    city: row.city || '',
+    state_province: row.state_province || '',
+    country: row.country || 'USA',
+    date: String(showDate).split('T')[0],
+    show_date: String(showDate).split('T')[0],
+    guarantee_amount: Number(row.guarantee_amount ?? 0),
+    status: row.status || 'pending',
+    created_at: row.created_at || new Date().toISOString(),
+    notes: row.notes || '',
+    renegotiation_notes: row.renegotiation_notes || '',
+    last_action_by: row.last_action_by || 'promoter',
+    load_in_time: row.load_in_time,
+    doors_time: row.doors_time,
+    set_time: row.set_time,
+    curfew_time: row.curfew_time,
+    venue_address: row.venue_address,
+    expected_attendance: row.expected_attendance,
+    age_restriction: row.age_restriction,
+    additional_notes: row.additional_notes,
+    details_completed: row.details_completed,
+    show_type: row.show_type,
+    deposit_amount: row.deposit_amount,
+    deposit_due_date: row.deposit_due_date,
+    currency: row.currency,
+    radius_clause: row.radius_clause,
+    offer_expiration: row.offer_expiration,
+    venue_cut_percentage: row.venue_cut_percentage,
+    merch_cut_percentage: row.merch_cut_percentage,
+    show_lineup: row.show_lineup,
+    event_id: row.event_id || undefined,
+    event_name: row.event_name || undefined,
+    stage_name: row.stage_name || undefined,
+    soundcheck_time: row.soundcheck_time || undefined,
+    merch_call_time: row.merch_call_time || undefined,
+    dinner_arrangements: row.dinner_arrangements || undefined,
+    travel_arrangements: row.travel_arrangements || undefined,
+    venue_id: row.venue_id,
+    show_id: row.show_id,
+    tour_package_id: row.tour_package_id,
+    tables_provided: row.tables_provided,
+    shore_power: row.shore_power,
+    wifi_network: row.wifi_network,
+    counter_history: Array.isArray(history) ? history : [],
+  };
+}
+
+export function buildShowFromAcceptedOffer(offer: Offer): Show {
+  const showDate = (offer.show_date || offer.date || new Date().toISOString().split('T')[0]).split('T')[0];
+  const deterministicId = ensureUUID(`show-offer-${offer.id}`);
+  const contactParts = [offer.promoter_name, offer.promoter_email, offer.promoter_phone].filter(Boolean);
+  return {
+    id: deterministicId,
+    created_at: new Date().toISOString(),
+    name: offer.event_name || offer.venue_name,
+    venue: offer.venue_name,
+    venue_name: offer.venue_name,
+    venue_id: offer.venue_id || undefined,
+    promoter_id: offer.promoter_id || undefined,
+    promoter_email: offer.promoter_email || undefined,
+    created_by: offer.promoter_id || undefined,
+    date: showDate,
+    show_date: showDate,
+    status: 'Active',
+    guarantee_amount: offer.guarantee_amount,
+    revenue: offer.guarantee_amount,
+    show_type: offer.show_type === 'festival' ? 'festival' : 'headliner',
+    band_id: offer.band_id,
+    source_offer_id: offer.id,
+    tour_id: offer.tour_package_id,
+    city: offer.city,
+    state_province: offer.state_province,
+    country: offer.country || 'USA',
+    promoter_contact: contactParts.join(' • '),
+    additional_notes: offer.notes || offer.additional_notes || '',
+    event_scope: offer.tour_package_id ? 'tour' : 'single',
+    load_in_time: offer.load_in_time || '',
+    doors_time: offer.doors_time || '',
+    set_time: offer.set_time || '',
+    curfew_time: offer.curfew_time || '',
+    venue_address: offer.venue_address || '',
+    expected_attendance: offer.expected_attendance || '300-700',
+    age_restriction: offer.age_restriction || 'all',
+    tables_provided: offer.tables_provided,
+    shore_power: offer.shore_power,
+    wifi_network: offer.wifi_network,
+  };
 }
 
 export function usePromoterOffers({
   isHydrated,
   bands,
   activeBandId,
+  userProfile,
+  activeTab,
   setShows,
   triggerNotification,
-  addLog
+  addLog,
 }: UsePromoterOffersOptions) {
   const { offers, setOffers, blockedPromoters, setBlockedPromoters } = useOffersManagement();
+
+  const persistOfferToSupabase = useCallback(async (offer: Offer) => {
+    const supabase = getSupabase();
+    if (!supabase) return;
+    const payload = {
+      id: ensureUUID(offer.id),
+      promoter_id: offer.promoter_id || null,
+      promoter_name: offer.promoter_name,
+      promoter_email: offer.promoter_email,
+      promoter_phone: offer.promoter_phone || null,
+      band_id: offer.band_id ? ensureUUID(offer.band_id) : null,
+      band_name: offer.band_name,
+      venue_name: offer.venue_name,
+      venue_id: offer.venue_id ? ensureUUID(offer.venue_id) : null,
+      show_id: offer.show_id ? ensureUUID(offer.show_id) : null,
+      event_id: offer.event_id || null,
+      event_name: offer.event_name || null,
+      stage_name: offer.stage_name || null,
+      show_type: offer.show_type || 'standard',
+      tour_package_id: offer.tour_package_id || null,
+      city: offer.city,
+      state_province: offer.state_province || null,
+      country: offer.country || 'USA',
+      date: offer.date,
+      show_date: offer.show_date || offer.date,
+      guarantee_amount: Number(offer.guarantee_amount ?? 0) || 0,
+      deposit_amount: offer.deposit_amount ?? null,
+      deposit_due_date: offer.deposit_due_date || null,
+      currency: offer.currency || 'USD',
+      radius_clause: offer.radius_clause || null,
+      offer_expiration: offer.offer_expiration || null,
+      venue_cut_percentage: offer.venue_cut_percentage ?? null,
+      merch_cut_percentage: offer.merch_cut_percentage ?? null,
+      show_lineup: offer.show_lineup || null,
+      soundcheck_time: offer.soundcheck_time || null,
+      merch_call_time: offer.merch_call_time || null,
+      dinner_arrangements: offer.dinner_arrangements || null,
+      travel_arrangements: offer.travel_arrangements || null,
+      additional_notes: offer.additional_notes || null,
+      details_completed: offer.details_completed ?? null,
+      status: offer.status,
+      notes: offer.notes || null,
+      renegotiation_notes: offer.renegotiation_notes || null,
+      last_action_by: offer.last_action_by || 'band',
+      counter_history: offer.counter_history || [],
+      load_in_time: offer.load_in_time || null,
+      doors_time: offer.doors_time || null,
+      set_time: offer.set_time || null,
+      curfew_time: offer.curfew_time || null,
+      venue_address: offer.venue_address || null,
+      expected_attendance: offer.expected_attendance || null,
+      age_restriction: offer.age_restriction || null,
+      tables_provided: offer.tables_provided ?? null,
+      shore_power: offer.shore_power ?? null,
+      wifi_network: offer.wifi_network || null,
+      created_at: offer.created_at || new Date().toISOString(),
+    };
+    try {
+      await executeWithSchemaResilience(
+        async (clean) => await supabase.from('booking_offers').upsert(clean, { onConflict: 'id' }),
+        payload
+      );
+    } catch (err) {
+      console.warn('[usePromoterOffers] Failed to sync booking_offers to Supabase:', err);
+    }
+  }, []);
+
+  const persistAcceptedShowToSupabase = useCallback(async (newShow: Show) => {
+    const supabase = getSupabase();
+    if (!supabase) return;
+    try {
+      const dbShow = sanitizeShowForDb(newShow);
+      await executeWithSchemaResilience(
+        async (clean) => await supabase.from('shows').upsert(clean, { onConflict: 'id' }),
+        dbShow
+      );
+    } catch (err) {
+      console.warn('[usePromoterOffers] Failed to insert accepted offer show into public.shows:', err);
+    }
+  }, []);
 
   // Save offers to offline store when offers or isHydrated change
   useEffect(() => {
     if (!isHydrated) return;
     try {
-      offersStore.setItem('nexus_master_offers', JSON.stringify(offers)).catch(e => console.warn(e));
+      offersStore.setItem('nexus_master_offers', JSON.stringify(offers)).catch((e) => console.warn(e));
       localStorage.setItem('nexus_core_offers_offline', JSON.stringify(offers));
     } catch (e) {
       console.error('Failed to save offers:', e);
     }
   }, [offers, isHydrated]);
 
-  // Seed default offers on mount if empty
+  // Hydrate offers directly from public.booking_offers on Supabase
   useEffect(() => {
-    if (offers.length === 0) {
-      const activeBand = bands.find(b => b.id === activeBandId) || bands[0] || null;
-      const seedOffers: Offer[] = [
-        {
-          id: 'offer-seed-1',
-          promoter_id: 'promoter-live-nation',
-          promoter_name: 'Live Nation Austin',
-          promoter_email: 'austin-booking@livenation.com',
-          promoter_phone: '+1 (512) 555-0112',
-          band_id: activeBandId || '',
-          band_name: activeBand ? activeBand?.name : 'Sanguisugabogg',
-          venue_name: "Emo's Austin",
-          city: 'Austin',
-          state_province: 'TX',
-          country: 'USA',
-          date: '2026-07-12',
-          guarantee_amount: 1500,
-          status: 'pending',
-          created_at: new Date(Date.now() - 3600000 * 4).toISOString(),
-          notes: 'Direct support slot. Soundcheck allocated: 30 minutes. Merch split 80/20 in band favor.',
-          last_action_by: 'promoter'
-        },
-        {
-          id: 'offer-seed-2',
-          promoter_id: 'promoter-spune',
-          promoter_name: 'Spune Productions',
-          promoter_email: 'booking@spune.com',
-          promoter_phone: '+1 (214) 555-0144',
-          band_id: activeBandId || '',
-          band_name: activeBand ? activeBand?.name : 'Sanguisugabogg',
-          venue_name: 'Tulips FTW',
-          city: 'Fort Worth',
-          state_province: 'TX',
-          country: 'USA',
-          date: '2026-07-20',
-          guarantee_amount: 1800,
-          status: 'renegotiating',
-          created_at: new Date(Date.now() - 3600000 * 24).toISOString(),
-          notes: 'Full headline slot. Catering: $25 buyout per crew member. Hotel accommodations included.',
-          renegotiation_notes: 'Could we raise starting guarantee to $2,000 flat to offset transportation?',
-          last_action_by: 'band'
+    if (!isHydrated) return;
+    let cancelled = false;
+
+    const loadBookingOffersFromDb = async () => {
+      const supabase = getSupabase();
+      if (!supabase) return;
+      try {
+        const isPromoterMode =
+          activeTab === 'promoter' ||
+          userProfile?.active_workspace === 'promoter' ||
+          userProfile?.account_type === 'promoter';
+        const promoterId = userProfile?.id ? String(userProfile.id) : '';
+        const promoterEmail = userProfile?.email ? String(userProfile.email) : '';
+        const bandUuid = activeBandId ? ensureUUID(activeBandId) : '';
+        const hasValidBandUuid = Boolean(bandUuid && bandUuid !== '00000000-0000-4000-a000-000000000000');
+
+        let query = supabase
+          .from('booking_offers')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100);
+
+        if (isPromoterMode) {
+          if (promoterId && promoterEmail) {
+            query = query.or(`promoter_id.eq.${promoterId},promoter_email.eq.${promoterEmail}`);
+          } else if (promoterId) {
+            query = query.eq('promoter_id', promoterId);
+          } else if (promoterEmail) {
+            query = query.eq('promoter_email', promoterEmail);
+          } else {
+            return;
+          }
+        } else if (hasValidBandUuid) {
+          query = query.eq('band_id', bandUuid);
+        } else if (promoterId) {
+          query = query.eq('promoter_id', promoterId);
+        } else if (promoterEmail) {
+          query = query.eq('promoter_email', promoterEmail);
+        } else {
+          return;
         }
-      ];
-      setOffers(seedOffers);
-    }
-  }, [bands, activeBandId, offers.length, setOffers]);
+
+        const { data, error } = await query;
+        if (cancelled) return;
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const normalized = data.map(normalizeOfferRow);
+          setOffers((prev) => {
+            const byId = new Map<string, Offer>();
+            normalized.forEach((o) => byId.set(o.id, o));
+            prev.forEach((localOffer) => {
+              if (!byId.has(localOffer.id)) {
+                byId.set(localOffer.id, localOffer);
+              }
+            });
+            return Array.from(byId.values());
+          });
+        }
+      } catch (err) {
+        console.warn('[usePromoterOffers] Could not fetch booking_offers:', err);
+      }
+    };
+
+    loadBookingOffersFromDb();
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, activeBandId, activeTab, userProfile?.id, userProfile?.email, userProfile?.active_workspace, userProfile?.account_type, setOffers]);
 
   // Sync blocked promoters persistence
   useEffect(() => {
@@ -88,164 +301,269 @@ export function usePromoterOffers({
     localStorage.setItem('nexus_core_blocked_promoters', JSON.stringify(blockedPromoters));
   }, [blockedPromoters, isHydrated]);
 
-  const handleCreateOffer = (newOffer: Offer) => {
-    if (blockedPromoters.includes(newOffer.promoter_id)) {
-      newOffer.status = 'declined';
-      newOffer.notes = 'AUTOMATICALLY DECLINED: The target roster has blocked future offers from your account.';
-    }
-    setOffers(prev => [newOffer, ...prev]);
-    triggerNotification(`Formal Booking Offer for ${newOffer.band_name} registered!`);
-    addLog(`Promoter offered $${newOffer.guarantee_amount} to ${newOffer.band_name} at ${newOffer.venue_name}.`);
-  };
-
-  const handleUpdateOffer = (updatedOffer: Offer) => {
-    setOffers(prev => prev.map(o => o.id === updatedOffer.id ? updatedOffer : o));
-    if (updatedOffer.status === 'accepted') {
-      const newShow: Show = {
-        id: `show-offer-${updatedOffer.id}`,
-        created_at: new Date().toISOString(),
-        name: updatedOffer.venue_name,
-        date: updatedOffer.date,
-        status: 'Active',
-        guarantee_amount: updatedOffer.guarantee_amount,
-        revenue: updatedOffer.guarantee_amount,
-        show_type: updatedOffer.show_type === 'festival' ? 'festival' : 'headliner',
-        band_id: updatedOffer.band_id,
-        city: updatedOffer.city,
-        state_province: updatedOffer.state_province,
-        country: updatedOffer.country,
-        promoter_contact: `${updatedOffer.promoter_name} (${updatedOffer.promoter_email})`,
-        additional_notes: updatedOffer.notes || '',
-        event_scope: 'single',
-        load_in_time: updatedOffer.load_in_time || '16:00',
-        doors_time: updatedOffer.doors_time || '19:00',
-        set_time: updatedOffer.set_time || '21:00',
-        curfew_time: updatedOffer.curfew_time || '23:30',
-        venue_address: updatedOffer.venue_address || '',
-        expected_attendance: updatedOffer.expected_attendance || '300-700',
-        age_restriction: updatedOffer.age_restriction || 'all'
-      };
-
-      setShows(sPrev => {
-        if ((sPrev || []).some(s => s.id === newShow.id)) {
-          return sPrev.map(s => s.id === newShow.id ? {
-            ...s,
-            load_in_time: updatedOffer.load_in_time || s.load_in_time,
-            doors_time: updatedOffer.doors_time || s.doors_time,
-            set_time: updatedOffer.set_time || s.set_time,
-            curfew_time: updatedOffer.curfew_time || s.curfew_time,
-            venue_address: updatedOffer.venue_address || s.venue_address,
-            expected_attendance: updatedOffer.expected_attendance || s.expected_attendance,
-            age_restriction: updatedOffer.age_restriction || s.age_restriction,
-            additional_notes: updatedOffer.additional_notes ? `${s.additional_notes}\n\nPromoter details:\n${updatedOffer.additional_notes}` : s.additional_notes
-          } : s);
+  const handoffAcceptedOfferToShow = useCallback(
+    (offer: Offer) => {
+      const newShow = buildShowFromAcceptedOffer(offer);
+      setShows((sPrev) => {
+        const existingIndex = (sPrev || []).findIndex(
+          (s) => s.id === newShow.id || (s.source_offer_id && s.source_offer_id === offer.id)
+        );
+        let nextShows: Show[];
+        if (existingIndex >= 0) {
+          nextShows = sPrev.map((s, idx) =>
+            idx === existingIndex
+              ? {
+                  ...s,
+                  venue_name: newShow.venue_name || s.venue_name,
+                  name: newShow.name || s.name,
+                  city: newShow.city || s.city,
+                  state_province: newShow.state_province || s.state_province,
+                  country: newShow.country || s.country,
+                  date: newShow.date || s.date,
+                  show_date: newShow.show_date || s.show_date,
+                  guarantee_amount: newShow.guarantee_amount ?? s.guarantee_amount,
+                  promoter_contact: newShow.promoter_contact || s.promoter_contact,
+                  load_in_time: offer.load_in_time || s.load_in_time,
+                  doors_time: offer.doors_time || s.doors_time,
+                  set_time: offer.set_time || s.set_time,
+                  curfew_time: offer.curfew_time || s.curfew_time,
+                  venue_address: offer.venue_address || s.venue_address,
+                  expected_attendance: offer.expected_attendance || s.expected_attendance,
+                  age_restriction: offer.age_restriction || s.age_restriction,
+                  source_offer_id: offer.id,
+                }
+              : s
+          );
+        } else {
+          nextShows = [newShow, ...(sPrev || [])];
         }
-        const nextShows = [...sPrev, newShow];
-        localStorage.setItem('nexus_core_shows_offline', JSON.stringify(nextShows));
+        try {
+          localStorage.setItem('nexus_core_shows_offline', JSON.stringify(nextShows));
+        } catch {}
         return nextShows;
       });
-    }
-  };
+      void persistAcceptedShowToSupabase(newShow);
+      return newShow.id;
+    },
+    [setShows, persistAcceptedShowToSupabase]
+  );
 
-  const handleAcceptOffer = (offerId: string) => {
-    setOffers(prev => prev.map(o => {
-      if (o.id === offerId) {
-        const newShow: Show = {
-          id: `show-offer-${o.id}`,
-          created_at: new Date().toISOString(),
-          name: o.venue_name,
-          date: o.date,
-          status: 'Active',
-          guarantee_amount: o.guarantee_amount,
-          revenue: o.guarantee_amount,
-          show_type: o.show_type === 'festival' ? 'festival' : 'headliner',
-          band_id: o.band_id,
-          city: o.city,
-          state_province: o.state_province,
-          country: o.country,
-          promoter_contact: `${o.promoter_name} (${o.promoter_email})`,
-          additional_notes: o.notes || '',
-          event_scope: 'single',
-          load_in_time: o.load_in_time || '16:00',
-          doors_time: o.doors_time || '19:00',
-          set_time: o.set_time || '21:00',
-          curfew_time: o.curfew_time || '23:30',
-          venue_address: o.venue_address || '',
-          expected_attendance: o.expected_attendance || '300-700',
-          age_restriction: o.age_restriction || 'all'
-        };
+  const notifyTargetBandOfOffer = useCallback(
+    async (offer: Offer) => {
+      if (offer.status === 'draft' || offer.status === 'declined') return;
+      const supabase = getSupabase();
+      if (!supabase) return;
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      const matchedBand = (bands || []).find(
+        (b: any) => String(b?.id || '') === String(offer.band_id || '') ||
+          (b?.name && offer.band_name && String(b.name).toLowerCase() === String(offer.band_name).toLowerCase())
+      );
+      let targetUserId =
+        matchedBand?.user_id ||
+        matchedBand?.owner_id ||
+        matchedBand?.admin_id ||
+        matchedBand?.created_by ||
+        (uuidRegex.test(String(offer.band_id || '')) ? String(offer.band_id) : '');
 
-        setShows(sPrev => {
-          if ((sPrev || []).some(s => s.id === newShow.id)) return sPrev;
-          const nextShows = [...sPrev, newShow];
-          localStorage.setItem('nexus_core_shows_offline', JSON.stringify(nextShows));
-          return nextShows;
-        });
-
-        triggerNotification(`Offer accepted! Added ${o.venue_name} - ${o.date} to Calendar.`);
-        addLog(`Accepted booking proposal of $${o.guarantee_amount} at ${o.venue_name}.`);
-
-        return {
-          ...o,
-          status: 'accepted',
-          last_action_by: 'band'
-        };
+      if (!targetUserId && offer.band_id && uuidRegex.test(String(offer.band_id))) {
+        try {
+          const { data: bandRow } = await supabase
+            .from('bands')
+            .select('user_id, owner_id, created_by')
+            .eq('id', offer.band_id)
+            .maybeSingle();
+          targetUserId = bandRow?.user_id || bandRow?.owner_id || bandRow?.created_by || String(offer.band_id);
+        } catch (_) {}
       }
-      return o;
-    }));
-  };
 
-  const handleDeclineOffer = (offerId: string) => {
-    setOffers(prev => prev.map(o => {
-      if (o.id === offerId) {
-        triggerNotification(`Offer for ${o.venue_name} declined.`);
-        addLog(`Declined promoter offer for proposed date ${o.date} at ${o.venue_name}.`);
-        return {
-          ...o,
-          status: 'declined',
-          last_action_by: 'band'
-        };
+      if (!targetUserId || !uuidRegex.test(String(targetUserId))) return;
+
+      try {
+        const actorId = offer.promoter_id && uuidRegex.test(String(offer.promoter_id)) ? String(offer.promoter_id) : null;
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('nexus_notifications').insert([clean]),
+          {
+            id: ensureUUID(`notif-offer-${offer.id}`),
+            user_id: String(targetUserId),
+            actor_id: actorId,
+            title: `Booking Offer: ${offer.event_name || offer.venue_name}`,
+            message: `${offer.promoter_name || 'Promoter'} sent a $${Number(offer.guarantee_amount || 0).toLocaleString()} booking offer for ${offer.venue_name} (${offer.date}).`,
+            type: 'booking_offer',
+            data: {
+              offer_id: offer.id,
+              band_id: offer.band_id,
+              venue_name: offer.venue_name,
+              date: offer.date,
+              guarantee_amount: offer.guarantee_amount,
+              category: 'GIGS',
+            },
+            is_read: false,
+            created_at: new Date().toISOString(),
+          }
+        );
+      } catch (err) {
+        console.warn('[usePromoterOffers] Failed to insert band offer notification:', err);
       }
-      return o;
-    }));
-  };
+    },
+    [bands]
+  );
 
-  const handleBlockPromoter = (offerId: string) => {
-    const targetOffer = offers.find(o => o.id === offerId);
-    if (!targetOffer) return;
-    
-    const promoterId = targetOffer.promoter_id;
-    if (!blockedPromoters.includes(promoterId)) {
-      setBlockedPromoters(prev => [...prev, promoterId]);
-      
-      setOffers(prev => prev.map(o => {
-        if (o.promoter_id === promoterId && o.status !== 'accepted') {
-          return { ...o, status: 'declined', last_action_by: 'band', notes: 'AUTOMATICALLY DECLINED DUE TO PROMOTER BLOCK' };
-        }
-        return o;
+  const handleCreateOffer = useCallback(
+    (newOffer: Offer) => {
+      const cleanOffer: Offer = {
+        ...newOffer,
+        id: ensureUUID(newOffer.id || `offer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+        show_date: newOffer.show_date || newOffer.date,
+      };
+      if (blockedPromoters.includes(cleanOffer.promoter_id)) {
+        cleanOffer.status = 'declined';
+        cleanOffer.notes = 'AUTOMATICALLY DECLINED: The target roster has blocked future offers from your account.';
+      }
+      setOffers((prev) => [cleanOffer, ...prev]);
+      void persistOfferToSupabase(cleanOffer);
+      void notifyTargetBandOfOffer(cleanOffer);
+      triggerNotification(
+        cleanOffer.status === 'draft'
+          ? `Contract draft for ${cleanOffer.band_name} saved!`
+          : `Formal Booking Offer for ${cleanOffer.band_name} registered!`
+      );
+      addLog(`Offer logged ($${Number(cleanOffer.guarantee_amount || 0).toLocaleString()}) for ${cleanOffer.band_name} at ${cleanOffer.venue_name}.`);
+    },
+    [blockedPromoters, setOffers, persistOfferToSupabase, notifyTargetBandOfOffer, triggerNotification, addLog]
+  );
+
+  const handleCreateBatchOffers = useCallback(
+    (batchOffers: Offer[]) => {
+      if (!Array.isArray(batchOffers) || batchOffers.length === 0) return;
+      const prepared = batchOffers.map((o) => ({
+        ...o,
+        id: ensureUUID(o.id || `offer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+        show_date: o.show_date || o.date,
       }));
+      setOffers((prev) => [...prepared, ...prev]);
+      prepared.forEach((o) => void persistOfferToSupabase(o));
+      triggerNotification(`Drafted ${prepared.length} venue booking proposal${prepared.length === 1 ? '' : 's'} into Offers pipeline.`);
+      addLog(`Created ${prepared.length} batch booking proposals from constrained tour router.`);
+    },
+    [setOffers, persistOfferToSupabase, triggerNotification, addLog]
+  );
 
-      triggerNotification(`Promoter ${targetOffer.promoter_name} has been permanently blocked.`);
-      addLog(`Blocked promoter ${targetOffer.promoter_name}. All their pending offers were declined and future offers are suppressed.`);
-    }
-  };
-
-  const handleRenegotiateOffer = (offerId: string, extraNotes: string, targetGuarantee: number) => {
-    setOffers(prev => prev.map(o => {
-      if (o.id === offerId) {
-        triggerNotification(`Counter-offer submitted of $${targetGuarantee}.`);
-        addLog(`Submitted counter-offer to promoter for ${o.venue_name} ($${targetGuarantee}).`);
-        return {
-          ...o,
-          status: 'renegotiating',
-          guarantee_amount: targetGuarantee,
-          renegotiation_notes: extraNotes,
-          last_action_by: 'band'
-        };
+  const handleUpdateOffer = useCallback(
+    (updatedOffer: Offer) => {
+      let enriched = { ...updatedOffer, show_date: updatedOffer.show_date || updatedOffer.date };
+      if (enriched.status === 'accepted') {
+        const showId = handoffAcceptedOfferToShow(enriched);
+        enriched = { ...enriched, show_id: showId };
       }
-      return o;
-    }));
-  };
+      setOffers((prev) => prev.map((o) => (o.id === enriched.id ? enriched : o)));
+      void persistOfferToSupabase(enriched);
+    },
+    [handoffAcceptedOfferToShow, setOffers, persistOfferToSupabase]
+  );
+
+  const handleAcceptOffer = useCallback(
+    (offerId: string) => {
+      const target = offers.find((o) => o.id === offerId);
+      if (!target) return;
+      const showId = handoffAcceptedOfferToShow(target);
+      const acceptedOffer: Offer = {
+        ...target,
+        status: 'accepted',
+        last_action_by: 'band',
+        show_id: showId,
+      };
+      setOffers((prev) => prev.map((o) => (o.id === offerId ? acceptedOffer : o)));
+      void persistOfferToSupabase(acceptedOffer);
+      triggerNotification(`Offer accepted! Created Confirmed show at ${target.venue_name} (${target.date}).`);
+      addLog(`Accepted booking proposal of $${target.guarantee_amount} at ${target.venue_name}.`);
+    },
+    [offers, handoffAcceptedOfferToShow, setOffers, persistOfferToSupabase, triggerNotification, addLog]
+  );
+
+  const handleDeclineOffer = useCallback(
+    (offerId: string) => {
+      const target = offers.find((o) => o.id === offerId);
+      if (!target) return;
+      const declined: Offer = { ...target, status: 'declined', last_action_by: 'band' };
+      setOffers((prev) => prev.map((o) => (o.id === offerId ? declined : o)));
+      void persistOfferToSupabase(declined);
+      triggerNotification(`Offer for ${target.venue_name} declined.`);
+      addLog(`Declined promoter offer for proposed date ${target.date} at ${target.venue_name}.`);
+    },
+    [offers, setOffers, persistOfferToSupabase, triggerNotification, addLog]
+  );
+
+  const handleBlockPromoter = useCallback(
+    (offerId: string) => {
+      const targetOffer = offers.find((o) => o.id === offerId);
+      if (!targetOffer) return;
+
+      const promoterId = targetOffer.promoter_id;
+      if (!blockedPromoters.includes(promoterId)) {
+        setBlockedPromoters((prev) => [...prev, promoterId]);
+
+        setOffers((prev) =>
+          prev.map((o) => {
+            if (o.promoter_id === promoterId && o.status !== 'accepted') {
+              const updated = {
+                ...o,
+                status: 'declined' as const,
+                last_action_by: 'band' as const,
+                notes: 'AUTOMATICALLY DECLINED DUE TO PROMOTER BLOCK',
+              };
+              void persistOfferToSupabase(updated);
+              return updated;
+            }
+            return o;
+          })
+        );
+
+        triggerNotification(`Promoter ${targetOffer.promoter_name} has been permanently blocked.`);
+        addLog(`Blocked promoter ${targetOffer.promoter_name}. All their pending offers were declined.`);
+      }
+    },
+    [offers, blockedPromoters, setBlockedPromoters, setOffers, persistOfferToSupabase, triggerNotification, addLog]
+  );
+
+  const handleRenegotiateOffer = useCallback(
+    (offerId: string, extraNotes: string, targetGuarantee: number) => {
+      const target = offers.find((o) => o.id === offerId);
+      if (!target) return;
+
+      const existingHistory = Array.isArray(target.counter_history) ? [...target.counter_history] : [];
+      if (existingHistory.length === 0) {
+        existingHistory.push({
+          id: `hist-init-${target.id}`,
+          actor: target.last_action_by || 'promoter',
+          guarantee_amount: target.guarantee_amount,
+          notes: target.notes || 'Initial offer',
+          created_at: target.created_at,
+        });
+      }
+      existingHistory.push({
+        id: `hist-${Date.now()}`,
+        actor: 'band',
+        guarantee_amount: targetGuarantee,
+        notes: extraNotes || `Counter proposal at $${targetGuarantee}`,
+        created_at: new Date().toISOString(),
+      });
+
+      const updated: Offer = {
+        ...target,
+        status: 'renegotiating',
+        guarantee_amount: targetGuarantee,
+        renegotiation_notes: extraNotes,
+        last_action_by: 'band',
+        counter_history: existingHistory,
+      };
+
+      setOffers((prev) => prev.map((o) => (o.id === offerId ? updated : o)));
+      void persistOfferToSupabase(updated);
+      triggerNotification(`Counter-offer submitted of $${targetGuarantee}.`);
+      addLog(`Submitted counter-offer to promoter for ${target.venue_name} ($${targetGuarantee}).`);
+    },
+    [offers, setOffers, persistOfferToSupabase, triggerNotification, addLog]
+  );
 
   return {
     offers,
@@ -253,10 +571,11 @@ export function usePromoterOffers({
     blockedPromoters,
     setBlockedPromoters,
     handleCreateOffer,
+    handleCreateBatchOffers,
     handleUpdateOffer,
     handleAcceptOffer,
     handleDeclineOffer,
     handleBlockPromoter,
-    handleRenegotiateOffer
+    handleRenegotiateOffer,
   };
 }

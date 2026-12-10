@@ -112,6 +112,8 @@ export interface MainTabRouterProps {
   handleRenegotiateOffer: (id: string, text: string, targetGuarantee?: number) => void;
   handleBlockPromoter: (id: string) => void;
   handleUpdateOffer: (offer: Offer) => void;
+  handleCreateOffer?: (offer: Offer) => void;
+  handleCreateBatchOffers?: (offers: Offer[]) => void;
 
   // Tour Notes
   filteredNotes: TourNote[];
@@ -137,6 +139,7 @@ export interface MainTabRouterProps {
 
   // Guestlists
   selectedGuestlistShowId: string | null;
+  setSelectedGuestlistShowId?: (id: string) => void;
 
   // Reports
   expenses: any[];
@@ -238,6 +241,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     handleRenegotiateOffer,
     handleBlockPromoter,
     handleUpdateOffer,
+    handleCreateOffer,
     filteredNotes,
     handleDeleteNote,
     handleUpdateNote,
@@ -429,6 +433,15 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             onRenegotiateOffer={handleRenegotiateOffer}
             onBlockPromoter={handleBlockPromoter}
             onUpdateOffer={handleUpdateOffer}
+            onCreateBatchOffers={props.handleCreateBatchOffers}
+            onOpenPosForShow={() => {
+              setActiveTab('new-sale');
+            }}
+            onOpenGuestlistForShow={(showId: string) => {
+              if (props.setSelectedGuestlistShowId) props.setSelectedGuestlistShowId(showId);
+              setActiveTab('guestlist');
+            }}
+            activeBand={activeBand}
             isOffline={isOfflineSimActive || !isOnline}
             activeClearanceLevel={activeClearanceLevel}
           />
@@ -602,9 +615,11 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
           triggerNotification={triggerNotification}
           userProfile={userProfile}
           setUserProfile={setUserProfile}
+          activeBandId={activeBandId}
           activeBandName={activeBand?.name || ''}
           offers={offers}
           onUpdateOffer={handleUpdateOffer}
+          onCreateOffer={handleCreateOffer}
           userReviews={userReviews}
           venues={venues}
           setVenues={setVenues}

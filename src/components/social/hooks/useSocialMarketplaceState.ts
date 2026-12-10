@@ -7,12 +7,10 @@ import {
 } from '../../../services/shopCommerceService';
 
 export interface UseSocialMarketplaceStateParams {
-  setShowAddItemModal: (open: boolean) => void;
   triggerNotification?: (msg: string) => void;
 }
 
 export function useSocialMarketplaceState({
-  setShowAddItemModal,
   triggerNotification
 }: UseSocialMarketplaceStateParams) {
   // Checkout & Purchasing
@@ -37,19 +35,6 @@ export function useSocialMarketplaceState({
   const [songShareSpotifyUrl, setSongShareSpotifyUrl] = useState('');
   const [songShareCoverUrl, setSongShareCoverUrl] = useState('');
 
-  // Add Item Modal
-  const [itemCategory, setItemCategory] = useState<'merch' | 'ticket' | 'music' | 'other'>('merch');
-  const [itemTitle, setItemTitle] = useState('');
-  const [itemDescription, setItemDescription] = useState('');
-  const [itemPrice, setItemPrice] = useState('');
-  const [itemLocation, setItemLocation] = useState('');
-  const [itemImages, setItemImages] = useState<string[]>([]);
-
-  const handleSaveItem = () => {
-    setShowAddItemModal(false);
-    triggerNotification?.('Item listed on marketplace!');
-  };
-
   // Cart & Stripe Checkout (Persistent)
   const [cartItems, setCartItems] = useState<{
     id: string;
@@ -70,6 +55,13 @@ export function useSocialMarketplaceState({
     bandId?: string;
     band_id?: string;
     dropId?: string;
+    sellerId?: string;
+    sellerName?: string;
+    sourceTable?: string;
+    marketplaceItemId?: string;
+    shippingPrice?: number;
+    shippingScope?: string;
+    allowLocalPickup?: boolean;
   }[]>(() => readStoredCart());
   const [fulfillmentMap, setFulfillmentMap] = useState<CartFulfillmentMap>({});
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -81,10 +73,10 @@ export function useSocialMarketplaceState({
 
   const addToCart = (product: any, size?: string, qty: number = 1) => {
     const requestedQty = Math.max(1, Number(qty) || 1);
-    const normalizedSize = size || undefined;
+    const normalizedSize = size || product.size || undefined;
     const stockCheck = getItemAvailableStock(product, normalizedSize);
 
-    if (stockCheck.isSoldOut || stockCheck.isVariantSoldOut) {
+    if (stockCheck.isSoldOut || stockCheck.isVariantSoldOut || product.is_sold || product.status === 'sold') {
       triggerNotification?.(
         normalizedSize
           ? `Sorry, "${product.name}" (${normalizedSize}) is currently sold out.`
@@ -93,7 +85,12 @@ export function useSocialMarketplaceState({
       return;
     }
 
-    const maxAvailable = stockCheck.isUnlimited ? null : (stockCheck.variantStock ?? stockCheck.totalStock);
+    const isClosetP2P = product.sourceTable === 'user_marketplace_items';
+    const maxAvailable = isClosetP2P
+      ? 1
+      : stockCheck.isUnlimited
+        ? null
+        : (stockCheck.variantStock ?? stockCheck.totalStock);
 
     setCartItems(prev => {
       const existing = prev.find(
@@ -113,20 +110,37 @@ export function useSocialMarketplaceState({
       const initialQty = maxAvailable !== null ? Math.min(maxAvailable, requestedQty) : requestedQty;
       const linkedInvId = product.inventory_id || product.inventoryId;
       const linkedBandId = product.band_id || product.bandId;
+      const resolvedSellerId = product.sellerId || product.seller_id || linkedBandId || undefined;
+      const resolvedSellerName =
+        product.sellerName ||
+        product.seller_name ||
+        product.bandName ||
+        product.artist ||
+        product.band ||
+        product.seller ||
+        product.brand ||
+        'Nexus Merchant';
+      const resolvedShippingPrice =
+        product.shippingPrice !== undefined
+          ? Number(product.shippingPrice)
+          : product.shipping_price !== undefined
+            ? Number(product.shipping_price)
+            : undefined;
+
       return [
         ...prev,
         {
           id: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
           productId: product.id,
-          name: product.name,
+          name: product.name || product.title || 'Item',
           price: Number(product.price) || 0,
-          image: product.thumbnail || product.image || product.fallbackThumbnail,
-          bandName: product.bandName || product.artist || product.band || product.seller || product.brand || 'Nexus Merchant',
+          image: product.thumbnail || product.image || product.image_url || product.fallbackThumbnail,
+          bandName: resolvedSellerName,
           quantity: initialQty,
           size: normalizedSize,
           category: product.category,
           subcategory: product.subcategory,
-          stock: product.stock,
+          stock: isClosetP2P ? 1 : product.stock,
           maxStock: maxAvailable,
           tracks: product.tracks,
           inventoryId: linkedInvId,
@@ -134,11 +148,18 @@ export function useSocialMarketplaceState({
           bandId: linkedBandId,
           band_id: linkedBandId,
           dropId: product.dropId,
+          sellerId: resolvedSellerId,
+          sellerName: resolvedSellerName,
+          sourceTable: product.sourceTable,
+          marketplaceItemId: isClosetP2P ? product.marketplaceItemId || product.id : undefined,
+          shippingPrice: Number.isFinite(resolvedShippingPrice as number) ? resolvedShippingPrice : undefined,
+          shippingScope: product.shippingScope || product.shipping_scope,
+          allowLocalPickup: Boolean(product.allowLocalPickup ?? product.allow_local_pickup),
         },
       ];
     });
     setIsCartOpen(true);
-    triggerNotification?.(`Added ${product.name}${normalizedSize ? ` (${normalizedSize})` : ''} to cart.`);
+    triggerNotification?.(`Added ${product.name || product.title}${normalizedSize ? ` (${normalizedSize})` : ''} to cart.`);
   };
 
   // Direct Merch Checkout
@@ -185,20 +206,6 @@ export function useSocialMarketplaceState({
     setSongShareSpotifyUrl,
     songShareCoverUrl,
     setSongShareCoverUrl,
-
-    itemCategory,
-    setItemCategory,
-    itemTitle,
-    setItemTitle,
-    itemDescription,
-    setItemDescription,
-    itemPrice,
-    setItemPrice,
-    itemLocation,
-    setItemLocation,
-    itemImages,
-    setItemImages,
-    handleSaveItem,
 
     cartItems,
     setCartItems,

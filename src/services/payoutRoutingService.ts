@@ -1,5 +1,7 @@
 import { getStoredWallets, UserWalletsState, WalletCard } from './digitalWalletService';
 import { supabase } from '../lib/supabaseClient';
+import { PLATFORM_PAYOUT_FEE_RATE } from '../constants/fees';
+import { authFetch } from '../utils/apiConfig';
 
 export type PayoutMethodType =
   | 'stripe'
@@ -8,11 +10,65 @@ export type PayoutMethodType =
   | 'apple_wallet'
   | 'bank_card';
 
+export type ConnectEntityType = 'band' | 'profile' | 'promoter' | 'label' | 'creative';
+
+export interface OwnedConnectEntity {
+  entityType: ConnectEntityType;
+  entityId: string;
+  entityName: string;
+  roleLabel: string;
+  stripeAccountId?: string;
+  chargesEnabled?: boolean;
+  payoutsEnabled?: boolean;
+  detailsSubmitted?: boolean;
+}
+
+export interface PayoutLedgerEntry {
+  id: string;
+  order_id?: string;
+  contract_id?: string;
+  show_id?: string;
+  transfer_group?: string;
+  direction: 'incoming' | 'outgoing' | string;
+  source_module: string;
+  recipient_entity_type: string;
+  recipient_entity_id?: string;
+  recipient_name: string;
+  payer_user_id?: string;
+  payer_name?: string;
+  payout_method: string;
+  destination_label?: string;
+  stripe_account_id?: string;
+  stripe_payment_intent_id?: string;
+  stripe_transfer_id?: string;
+  gross_cents: number;
+  platform_fee_cents: number;
+  shipping_credit_cents: number;
+  net_cents: number;
+  currency: string;
+  payout_status: 'pending_confirmation' | 'clearing' | 'ready_for_payout' | 'paid' | 'disputed' | 'refunded' | string;
+  unlocks_at?: string;
+  confirmed_at?: string;
+  paid_at?: string;
+  label_id?: string;
+  band_id?: string;
+  items?: any[];
+  metadata?: Record<string, any>;
+  created_at: string;
+}
+
+export interface PayoutLedgerSummary {
+  pendingConfirmationCents: number;
+  clearingCents: number;
+  readyForPayoutCents: number;
+  paidToDateCents: number;
+}
+
 export interface SellerPayoutRoute {
   entityKey: string; // e.g., "band:virulent excision" or "profile:bdmceo"
   entityId?: string;
   entityName: string;
-  entityType: 'band' | 'profile';
+  entityType: ConnectEntityType;
   preferredMethod: PayoutMethodType;
   stripeAccountId?: string;
   paypalEmail?: string;
@@ -65,7 +121,7 @@ export function normalizeEntityToken(value?: string | null): string {
 }
 
 export function buildEntityKey(
-  entityType: 'band' | 'profile',
+  entityType: ConnectEntityType,
   nameOrId?: string | null
 ): string {
   const token = normalizeEntityToken(nameOrId) || 'default';
@@ -135,44 +191,6 @@ export function savePayoutRoute(
       }
       localStorage.setItem(PAYOUT_ROUTES_STORAGE_KEY, JSON.stringify(current));
 
-      // Also keep nexus_bands_v1 in sync if this is a band route
-      if (routeInput.entityType === 'band') {
-        try {
-          const rawBands = localStorage.getItem('nexus_bands_v1');
-          if (rawBands) {
-            const parsedBands = JSON.parse(rawBands);
-            if (Array.isArray(parsedBands)) {
-              let updated = false;
-              const nextBands = parsedBands.map((b: any) => {
-                const bId = normalizeEntityToken(b?.id);
-                const bName = normalizeEntityToken(b?.name || b?.band_name);
-                if (
-                  (normalizedId && bId === normalizedId) ||
-                  (normalizedName && bName === normalizedName)
-                ) {
-                  updated = true;
-                  return {
-                    ...b,
-                    payout_method: savedRoute.preferredMethod,
-                    payout_destination: savedRoute.destinationLabel,
-                    stripe_account_id:
-                      savedRoute.stripeAccountId || b.stripe_account_id,
-                    paypal_email: savedRoute.paypalEmail || b.paypal_email,
-                    payout_route: savedRoute,
-                  };
-                }
-                return b;
-              });
-              if (updated) {
-                localStorage.setItem('nexus_bands_v1', JSON.stringify(nextBands));
-              }
-            }
-          }
-        } catch {
-          // Ignore local band sync error
-        }
-      }
-
       window.dispatchEvent(
         new CustomEvent('nexus_payout_routes_updated', { detail: savedRoute })
       );
@@ -181,22 +199,23 @@ export function savePayoutRoute(
     }
   }
 
-  if (options?.syncBackend !== false && supabase) {
-    if (routeInput.entityType === 'band' && routeInput.entityId) {
+  if (options?.syncBackend !== false && supabase && routeInput.entityId) {
+    const tableByType: Record<ConnectEntityType, string> = {
+      band: 'bands',
+      profile: 'profiles',
+      promoter: 'promoters',
+      label: 'labels',
+      creative: 'creatives',
+    };
+    const targetTable = tableByType[routeInput.entityType];
+    if (targetTable) {
       Promise.resolve(
         supabase
-          .from('bands')
+          .from(targetTable)
           .update({
             stripe_account_id: savedRoute.stripeAccountId || null,
-          })
-          .eq('id', routeInput.entityId)
-      ).catch(() => {});
-    } else if (routeInput.entityType === 'profile' && routeInput.entityId) {
-      Promise.resolve(
-        supabase
-          .from('profiles')
-          .update({
-            stripe_account_id: savedRoute.stripeAccountId || null,
+            payout_method: savedRoute.preferredMethod,
+            updated_at: new Date().toISOString(),
           })
           .eq('id', routeInput.entityId)
       ).catch(() => {});
@@ -207,7 +226,7 @@ export function savePayoutRoute(
 }
 
 function buildFallbackRouteFromWallets(
-  entityType: 'band' | 'profile',
+  entityType: ConnectEntityType,
   entityName: string,
   entityId: string | undefined,
   wallets: UserWalletsState,
@@ -348,7 +367,7 @@ function buildFallbackRouteFromWallets(
     entityName,
     entityType,
     preferredMethod: 'stripe',
-    destinationLabel: `${entityName} Direct Artist Account (95% Payout Split)`,
+    destinationLabel: `${entityName} Direct Artist Account (92.23% Payout Split)`,
     updatedAt: now,
   };
 }
@@ -411,20 +430,9 @@ export function resolvePayoutRouteForSeller(
     return (bySellerName || bySellerId)!;
   }
 
-  // 3. Look up band record from provided bands list or localStorage
+  // 3. Look up band record from provided bands list
   let matchedBand: any = null;
   const candidateBands: any[] = Array.isArray(ctx.bands) ? [...ctx.bands] : [];
-  if (typeof window !== 'undefined' && candidateBands.length === 0) {
-    try {
-      const rawBands = localStorage.getItem('nexus_bands_v1');
-      if (rawBands) {
-        const parsed = JSON.parse(rawBands);
-        if (Array.isArray(parsed)) candidateBands.push(...parsed);
-      }
-    } catch {
-      // Ignore
-    }
-  }
 
   if (hasSpecificBand && candidateBands.length > 0) {
     matchedBand = candidateBands.find((b: any) => {
@@ -689,7 +697,7 @@ export function recordOrderPayoutSettlements(params: {
 
   groups.forEach((group, idxKey) => {
     const { route, groupBandKey, items: groupItems, grossSubtotal } = group;
-    const platformFee = Math.round(grossSubtotal * 0.05 * 100) / 100;
+    const platformFee = Math.round(grossSubtotal * PLATFORM_PAYOUT_FEE_RATE * 100) / 100;
 
     let shippingCredit = 0;
     if (fulfillmentMap && groupBandKey in fulfillmentMap) {
@@ -751,9 +759,9 @@ export function recordOrderPayoutSettlements(params: {
       // Ignore quota errors
     }
 
-    // Best-effort sync to backend ledger endpoint
+    // Best-effort authenticated sync to backend ledger endpoint
     try {
-      fetch('/api/payments/payout-settlements', {
+      authFetch('/api/payments/payout-settlements', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settlements: records }),
@@ -764,4 +772,86 @@ export function recordOrderPayoutSettlements(params: {
   }
 
   return records;
+}
+
+export async function fetchOwnedConnectEntitiesFromServer(): Promise<OwnedConnectEntity[]> {
+  try {
+    const res = await authFetch('/api/stripe/connect/entities');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.entities) ? data.entities : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPayoutLedgerFromServer(filters?: {
+  entityId?: string;
+  direction?: string;
+  sourceModule?: string;
+}): Promise<{ entries: PayoutLedgerEntry[]; summary: PayoutLedgerSummary }> {
+  const emptySummary: PayoutLedgerSummary = {
+    pendingConfirmationCents: 0,
+    clearingCents: 0,
+    readyForPayoutCents: 0,
+    paidToDateCents: 0,
+  };
+  try {
+    const qs = new URLSearchParams();
+    if (filters?.entityId) qs.set('entityId', filters.entityId);
+    if (filters?.direction && filters.direction !== 'all') qs.set('direction', filters.direction);
+    if (filters?.sourceModule && filters.sourceModule !== 'all') qs.set('sourceModule', filters.sourceModule);
+    const queryStr = qs.toString();
+    const res = await authFetch(`/api/payments/ledger${queryStr ? `?${queryStr}` : ''}`);
+    if (!res.ok) return { entries: [], summary: emptySummary };
+    const data = await res.json();
+    return {
+      entries: Array.isArray(data?.entries) ? data.entries : [],
+      summary: data?.summary || emptySummary,
+    };
+  } catch {
+    return { entries: [], summary: emptySummary };
+  }
+}
+
+export async function confirmLedgerEntryOnServer(ledgerId: string): Promise<{
+  success: boolean;
+  entry?: PayoutLedgerEntry;
+  error?: string;
+}> {
+  try {
+    const res = await authFetch(`/api/payments/ledger/${encodeURIComponent(ledgerId)}/confirm`, {
+      method: 'POST',
+    });
+    const data = await res.json();
+    if (!res.ok) return { success: false, error: data?.error || 'Confirmation failed' };
+    return { success: true, entry: data.entry };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Network error confirming payout' };
+  }
+}
+
+export async function disburseLedgerOnServer(payload: {
+  ledgerIds?: string[];
+  entityId?: string;
+  labelId?: string;
+}): Promise<{
+  disbursedCount?: number;
+  totalDisbursedCents?: number;
+  transfers?: Array<{ ledgerId: string; transferId: string; destination: string; amountCents: number }>;
+  skipped?: Array<{ ledgerId: string; reason: string }>;
+  error?: string;
+}> {
+  try {
+    const res = await authFetch('/api/payments/disburse-ledger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) return { error: data?.error || 'Disbursement failed' };
+    return data;
+  } catch (err: any) {
+    return { error: err?.message || 'Network error disbursing payouts' };
+  }
 }

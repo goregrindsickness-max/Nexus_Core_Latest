@@ -6,12 +6,13 @@ import {
   Trash2, RotateCw, Type, Palette, Star, Smartphone, HelpCircle, 
   AlertTriangle, Flame, ShieldAlert, Award, Hash, Check,
   QrCode, UserPlus, Users, CheckCircle2, Ticket, FileText, Copy, Plus, Search,
-  ChevronDown, ChevronUp, ShoppingBag, Globe
+  ChevronDown, ChevronUp, ShoppingBag, Globe, MapPin
 } from 'lucide-react';
 import { InventoryItem, LoyaltyMember, StagedDistroItem } from '../../../types';
 import { getSupabase } from '../../../supabase';
 import DevBandDistroDeck from './DevBandDistroDeck';
 import { authFetch } from '../../../utils/apiConfig';
+import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
 
 interface PromoHubViewProps {
   inventory: InventoryItem[];
@@ -21,7 +22,7 @@ interface PromoHubViewProps {
   activeBandName: string;
   loyaltyMembers?: LoyaltyMember[];
   setLoyaltyMembers?: React.Dispatch<React.SetStateAction<LoyaltyMember[]>>;
-  initialSubTab?: 'distro' | 'stories' | 'loyalty';
+  initialSubTab?: 'distro' | 'stories' | 'loyalty' | 'street_team';
   shows?: any[];
   initialSelectedItemId?: string;
   onNavigateToTab?: (tab: string) => void;
@@ -53,7 +54,7 @@ export default function PromoHubView({
   const loyaltyMembers = propLoyaltyMembers || internalLoyaltyMembers;
   const setLoyaltyMembers = propSetLoyaltyMembers || setInternalLoyaltyMembers;
 
-  const [activeSubTab, setActiveSubTab] = useState<'distro' | 'stories' | 'loyalty'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'distro' | 'stories' | 'loyalty' | 'street_team'>(() => {
     if (subTabMode === 'stories_only') return 'stories';
     if (subTabMode === 'loyalty_only') return 'loyalty';
     return initialSubTab || 'distro';
@@ -612,7 +613,9 @@ export default function PromoHubView({
                 ? 'Establish direct fan merchandise pipelines and secure follow networks. Post band updates, customize storefront layouts, manage staged items, and connect with your local follower base.' 
                 : activeSubTab === 'loyalty' 
                   ? 'A centralized fan rewards console. Track repeat attendee history, distribute exclusive merch discount codes, manage fan-tier list profiles, and issue early ticket presale access links.' 
-                  : 'Generate customized promotional flyers, custom art with customizable text positions, choose upcoming gig alert schedules, overlay theme-vibe filter masks, generate live companion QR scan widgets, and launch outreach campaigns.'
+                  : activeSubTab === 'street_team'
+                    ? 'Post funded street team flyer runs, review 3-checkpoint timestamped photo proof, and release direct 92.23% Stripe Connect payouts to local runners.'
+                    : 'Generate customized promotional flyers, custom art with customizable text positions, choose upcoming gig alert schedules, overlay theme-vibe filter masks, generate live companion QR scan widgets, and launch outreach campaigns.'
               }
             </p>
           </div>
@@ -680,6 +683,17 @@ export default function PromoHubView({
           >
             <QrCode className="w-4 h-4 text-purple-400" />
             VIP Loyalty Club & Kiosk
+          </button>
+          <button
+            onClick={() => setActiveSubTab('street_team')}
+            className={`flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-mono font-bold uppercase transition-all cursor-pointer ${
+              activeSubTab === 'street_team' 
+                ? 'bg-[#18181b] text-[#00ffcc] border border-[#00ffcc]/40 font-black' 
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900/30'
+            }`}
+          >
+            <MapPin className="w-4 h-4 text-[#00ffcc]" />
+            Street Team
           </button>
         </div>
       )}
@@ -1570,6 +1584,16 @@ export default function PromoHubView({
             </div>
           )}
 
+        </div>
+      ) : activeSubTab === 'street_team' ? (
+        <div className="space-y-4 animate-fadeIn" id="street-team-subtab-container">
+          <StreetTeamHub
+            mode="promoter"
+            shows={shows}
+            entityName={activeBandName}
+            posterEntityType="band"
+            onNotify={triggerNotification}
+          />
         </div>
       ) : (
         <div className="space-y-6">

@@ -129,6 +129,38 @@ export const mockStripeClient: any = {
       status: 'canceled',
     })),
   },
+  accounts: {
+    create: vi.fn(async (params: any) => ({
+      id: 'acct_test_deterministic_001',
+      type: params?.type || 'express',
+      charges_enabled: false,
+      payouts_enabled: false,
+      details_submitted: false,
+      metadata: params?.metadata || {},
+    })),
+    retrieve: vi.fn(async (id: string) => ({
+      id,
+      charges_enabled: true,
+      payouts_enabled: true,
+      details_submitted: true,
+    })),
+  },
+  accountLinks: {
+    create: vi.fn(async (params: any) => ({
+      url: `https://connect.stripe.mock/setup/s/${params?.account || 'acct_test_deterministic_001'}`,
+      expires_at: 1800000000,
+    })),
+  },
+  transfers: {
+    create: vi.fn(async (params: any) => ({
+      id: 'tr_test_deterministic_001',
+      amount: params?.amount || 0,
+      currency: params?.currency || 'usd',
+      destination: params?.destination || 'acct_test_deterministic_001',
+      transfer_group: params?.transfer_group || null,
+      metadata: params?.metadata || {},
+    })),
+  },
 };
 
 export function resetStripeMock(): void {
@@ -143,4 +175,8 @@ export function resetStripeMock(): void {
   vi.mocked(mockStripeClient.subscriptions.retrieve).mockClear();
   vi.mocked(mockStripeClient.subscriptions.update).mockClear();
   vi.mocked(mockStripeClient.subscriptions.cancel).mockClear();
+  vi.mocked(mockStripeClient.accounts.create).mockClear();
+  vi.mocked(mockStripeClient.accounts.retrieve).mockClear();
+  vi.mocked(mockStripeClient.accountLinks.create).mockClear();
+  vi.mocked(mockStripeClient.transfers.create).mockClear();
 }

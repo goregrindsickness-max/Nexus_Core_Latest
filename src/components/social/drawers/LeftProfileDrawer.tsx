@@ -43,6 +43,9 @@ import { useModalStore } from "../../../store/useModalStore";
 import { handleImageErrorWithCache } from "../../../services/profileImageCacheService";
 import { AffiliatedEntitiesSection } from '../cards/AffiliatedEntitiesSection';
 import { hasRegisteredWorkspace } from '../../../types';
+import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
+import { ShareEarnDashboard } from '../../boxoffice/ShareEarnDashboard';
+import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
 import {
   getChecklistPersistedState,
   setShowSetupChecklist,
@@ -1235,7 +1238,18 @@ if (!leftDrawerOpen) return null;
                         </div>
                       )}
                     </div>
-                  <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-zinc-900 bg-zinc-950/50 mt-auto shrink-0">
+                  <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-zinc-900 bg-zinc-950/50 mt-auto shrink-0 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeftDrawerOpen(false);
+                        window.dispatchEvent(new CustomEvent('nexus_open_my_tickets'));
+                      }}
+                      className="w-full py-3 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-black uppercase tracking-wider rounded-lg hover:bg-amber-500/25 transition-colors cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <span>🎟️</span>
+                      <span>My Tickets & QR Passes</span>
+                    </button>
                     <button onClick={() => { setLeftDrawerOpen(false); onLogout?.(); }} className="w-full py-3.5 bg-zinc-900 text-rose-500 text-xs font-black uppercase tracking-wider rounded-lg hover:bg-zinc-800 transition-colors">
                       Log Out
                     </button>
@@ -3148,7 +3162,7 @@ if (!leftDrawerOpen) return null;
                       {drawerCurrentView === 'collections' && (
                         <div className="space-y-4">
                           <h3 className="text-sm font-black text-rose-500 uppercase tracking-widest mb-4">My Collections</h3>
-                          <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-2 gap-1.5 shadow-inner">
+                          <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-3 gap-1.5 shadow-inner">
                             <button
                               type="button"
                               onClick={() => setCollectionTab('tickets')}
@@ -3186,19 +3200,6 @@ if (!leftDrawerOpen) return null;
                             >
                               <Shirt className={collectionTab === 'merch' ? 'text-purple-400' : 'text-zinc-500'} size={14}/>
                               <span>Merch</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setCollectionTab('for_sale')}
-                              className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                                collectionTab === 'for_sale'
-                                  ? 'bg-red-950/40 text-red-400 border border-red-800/60 shadow-md'
-                                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                              }`}
-                            >
-                              <Tag className={collectionTab === 'for_sale' ? 'text-red-400' : 'text-zinc-500'} size={14}/>
-                              <span>For Sale</span>
                             </button>
                           </div>
                           
@@ -3540,23 +3541,28 @@ if (!leftDrawerOpen) return null;
                               (() => {
                                 const filteredItems = myCollections.filter(item => {
                                   if (collectionTab === 'tickets') return item.type === 'ticket';
-                                  if (collectionTab === 'merch') return item.type === 'merch' && !item.data?.isForSale && !(item as any).forSale;
-                                  if (collectionTab === 'for_sale') return (item as any).forSale || item.data?.isForSale || item.data?.forSale;
                                   return item.type === 'merch';
                                 });
                                 
                                 return (
                                   <div className="space-y-4">
-                                    {collectionTab === 'for_sale' && (
-                                      <button
-                                        onClick={() => setShowAddItemModal(true)}
-                                        className="w-full py-3 bg-red-950/20 border border-red-900/50 hover:bg-red-900/40 hover:border-red-500/50 rounded-xl flex flex-col items-center justify-center gap-1 text-red-400 transition-all group shadow-inner"
-                                      >
-                                        <div className="bg-red-500/20 p-2 rounded-full group-hover:scale-110 transition-transform">
-                                          <Plus className="w-5 h-5 text-red-400" />
+                                    {collectionTab === 'tickets' && (
+                                      <div className="space-y-4">
+                                        <NativeTicketsWallet
+                                          currentUserId={userProfile?.id}
+                                          onNotify={triggerNotification}
+                                        />
+                                        <div className="pt-2 border-t border-zinc-800/80">
+                                          <ShareEarnDashboard onNotify={triggerNotification} />
                                         </div>
-                                        <span className="text-xs font-bold uppercase tracking-widest mt-1">Add New Item</span>
-                                      </button>
+                                        <div className="pt-2 border-t border-zinc-800/80">
+                                          <StreetTeamHub
+                                            mode="fan"
+                                            currentUserId={userProfile?.id}
+                                            onNotify={triggerNotification}
+                                          />
+                                        </div>
+                                      </div>
                                     )}
 
                                     {filteredItems.length === 0 ? (
@@ -3568,9 +3574,7 @@ if (!leftDrawerOpen) return null;
                                           No {collectionTab.replace('_', ' ')} yet
                                         </div>
                                         <div className="text-zinc-600 text-xs px-6">
-                                          {collectionTab === 'for_sale' 
-                                            ? "List items from your collection to sell to other fans."
-                                            : "Items you collect will appear here."}
+                                          Items you collect will appear here.
                                         </div>
                                       </div>
                                     ) : (
@@ -3603,7 +3607,7 @@ if (!leftDrawerOpen) return null;
                                                       </div>
                                                     </div>
                                                   </div>
-                                                  <div className="border-t border-dashed border-zinc-800 bg-white p-3 flex flex-col items-center mt-2 rounded-b-lg">
+                                                  <div className="border-t border-dashed border-zinc-800 bg-zinc-900 border border-zinc-800 p-3 flex flex-col items-center mt-2 rounded-b-lg">
                                                     <Barcode 
                                                       value={`TKT-${item.id.slice(-6).toUpperCase()}`} 
                                                       format="CODE128" 
@@ -3611,9 +3615,9 @@ if (!leftDrawerOpen) return null;
                                                       height={26} 
                                                       displayValue={false} 
                                                       background="transparent" 
-                                                      lineColor="#000000" 
+                                                      lineColor="#00ffcc" 
                                                     />
-                                                    <span className="text-[7px] font-mono text-zinc-500 tracking-[0.25em] font-bold mt-0.5">
+                                                    <span className="text-[7px] font-mono text-zinc-400 tracking-[0.25em] font-bold mt-0.5">
                                                       *TKT-{item.id.slice(-6).toUpperCase()}*
                                                     </span>
                                                   </div>
@@ -3631,9 +3635,6 @@ if (!leftDrawerOpen) return null;
                                                   <div className="flex-1">
                                                     <div className="text-sm font-bold text-white leading-tight">{item.data.name}</div>
                                                     <div className="text-[10px] text-zinc-400 mt-1 uppercase tracking-wider font-mono">Qty: {item.quantity} • Receipt #{item.id.slice(-6)}</div>
-                                                    {collectionTab === 'for_sale' && item.data.price && (
-                                                      <div className="text-xs font-bold text-emerald-400 mt-1">${item.data.price.toFixed(2)}</div>
-                                                    )}
                                                   </div>
                                                 </div>
                                               )}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { markChatAsRead, handleMarkAllAsRead } from '../../lib/chat';
+import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
 import {
   Search,
   Settings,
@@ -1052,9 +1053,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     try {
       const { data: messages, error } = await supabase
         .from('nexus_chats')
-        .select('*')
+        .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
         .or(filterConditions.join(','))
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(50);
 
       if (error) {
         console.error('[InboxTerminal] Error fetching nexus_chats:', error.message);
@@ -1220,11 +1222,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           });
           const { data } = await supabase
             .from('nexus_chats')
-            .select('*')
+            .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
             .or(orConditions.join(','))
-            .order('created_at', { ascending: true });
+            .order('created_at', { ascending: false })
+            .limit(50);
 
-          rawRows = data || [];
+          rawRows = (data || []).slice().reverse();
           const timeline = buildThreadTimeline(rawRows, {
             groupId: targetConv.groupId,
             myIds: allIdentifiers,
@@ -1279,12 +1282,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
           const { data, error } = await supabase
             .from('nexus_chats')
-            .select('*')
+            .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
             .or(queryPairs.join(','))
-            .order('created_at', { ascending: true });
+            .order('created_at', { ascending: false })
+            .limit(50);
 
           if (!error && data) {
-            rawRows = data;
+            rawRows = data.slice().reverse();
           } else {
             const orFallback = activeUuids
               .flatMap((myId) => [
@@ -1296,10 +1300,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               .join(',');
             const { data: fallbackData } = await supabase
               .from('nexus_chats')
-              .select('*')
+              .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
               .or(orFallback)
-              .order('created_at', { ascending: true });
-            rawRows = fallbackData || [];
+              .order('created_at', { ascending: false })
+              .limit(50);
+            rawRows = (fallbackData || []).slice().reverse();
           }
 
           const timeline = buildThreadTimeline(rawRows, {
@@ -1500,72 +1505,70 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     window.addEventListener('nexus_chat_read', handleReadSync);
     window.addEventListener('nexus_all_read', handleAllReadSync);
 
-    const channel = supabase
-      .channel(`inbox_terminal_db_sync_${Date.now()}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'nexus_chats' },
-        (payload) => {
-          const incomingMessage = payload.new as any;
-          if (!incomingMessage) return;
+    const realtimeUserId = currentUserIdRef.current || initialUserProfile?.id || '';
+    const unsubscribeChats = subscribeToUserNexusChats(
+      realtimeUserId,
+      (payload) => {
+        if (payload.eventType && payload.eventType !== 'INSERT') return;
+        const incomingMessage = payload.new as any;
+        if (!incomingMessage) return;
 
-          const activeUuidLower = new Set(
-            [currentUserIdRef.current, ...myValidUuidsRef.current]
-              .filter(Boolean)
-              .map((id) => String(id).toLowerCase())
-          );
+        const activeUuidLower = new Set(
+          [currentUserIdRef.current, ...myValidUuidsRef.current]
+            .filter(Boolean)
+            .map((id) => String(id).toLowerCase())
+        );
 
-          const senderLower = String(incomingMessage.sender_id || '').toLowerCase();
-          const recLower = String(
-            incomingMessage.receiver_id || incomingMessage.recipient_id || ''
-          ).toLowerCase();
+        const senderLower = String(incomingMessage.sender_id || '').toLowerCase();
+        const recLower = String(
+          incomingMessage.receiver_id || incomingMessage.recipient_id || ''
+        ).toLowerCase();
 
-          // Ignore unrelated global rows if we know our user IDs
-          if (
-            activeUuidLower.size > 0 &&
-            !activeUuidLower.has(senderLower) &&
-            !activeUuidLower.has(recLower)
-          ) {
-            return;
+        if (
+          activeUuidLower.size > 0 &&
+          !activeUuidLower.has(senderLower) &&
+          !activeUuidLower.has(recLower)
+        ) {
+          return;
+        }
+
+        fetchInboxConversations();
+
+        const currentOpen = selectedContactRef.current;
+        if (!currentOpen) return;
+
+        const parsed = parseChatMessagePayload(incomingMessage);
+        if (currentOpen.isGroup && currentOpen.groupId) {
+          if (parsed.group?.groupId === currentOpen.groupId) {
+            fetchThreadMessages(currentOpen);
           }
-
-          fetchInboxConversations();
-
-          const currentOpen = selectedContactRef.current;
-          if (!currentOpen) return;
-
-          const parsed = parseChatMessagePayload(incomingMessage);
-          if (currentOpen.isGroup && currentOpen.groupId) {
-            if (parsed.group?.groupId === currentOpen.groupId) {
-              fetchThreadMessages(currentOpen);
+        } else if (!parsed.group) {
+          const activePartnerId = currentOpen.contactId;
+          if (
+            activePartnerId &&
+            (incomingMessage.sender_id === activePartnerId ||
+              incomingMessage.receiver_id === activePartnerId ||
+              incomingMessage.recipient_id === activePartnerId)
+          ) {
+            if (incomingMessage.sender_id === activePartnerId) {
+              markChatAsRead(
+                incomingMessage.sender_id,
+                currentUserIdRef.current || undefined
+              );
             }
-          } else if (!parsed.group) {
-            const activePartnerId = currentOpen.contactId;
-            if (
-              activePartnerId &&
-              (incomingMessage.sender_id === activePartnerId ||
-                incomingMessage.receiver_id === activePartnerId ||
-                incomingMessage.recipient_id === activePartnerId)
-            ) {
-              if (incomingMessage.sender_id === activePartnerId) {
-                markChatAsRead(
-                  incomingMessage.sender_id,
-                  currentUserIdRef.current || undefined
-                );
-              }
-              fetchThreadMessages(currentOpen);
-            }
+            fetchThreadMessages(currentOpen);
           }
         }
-      )
-      .subscribe();
+      },
+      'INSERT'
+    );
 
     return () => {
       authSub?.subscription?.unsubscribe();
       window.removeEventListener('nexus_chats_updated', handleSync);
       window.removeEventListener('nexus_chat_read', handleReadSync);
       window.removeEventListener('nexus_all_read', handleAllReadSync);
-      supabase.removeChannel(channel);
+      unsubscribeChats();
     };
   }, [initialUserProfile?.id, fetchInboxConversations, fetchThreadMessages]);
 

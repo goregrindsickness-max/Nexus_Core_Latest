@@ -40,7 +40,10 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { getSupabase } from "../../../supabase";
+import { authFetch } from "../../../utils/apiConfig";
+import { PLATFORM_PAYOUT_FEE_RATE } from "../../../constants/fees";
 import CreativeWorkspaceProtocols from "../Creative/CreativeWorkspaceProtocols";
+import { CreativeServicePackagesView } from "../../creatives/CreativeServicePackagesView";
 
 // Fullscreen external media embed parser helper
 export function getEmbedData(url: string) {
@@ -380,8 +383,25 @@ export default function CreativesHubView({
   activeBandName = "Artist",
 }: CreativesHubViewProps) {
   const [activeTab, setActiveTab2] = useState<
-    "discover" | "rfp-bulletin" | "contracts"
+    "discover" | "packages" | "rfp-bulletin" | "contracts"
   >("discover");
+  const [hubUserMeta] = useState<{ id?: string; isCreative: boolean }>(() => {
+    try {
+      const raw = localStorage.getItem("nexus_core_user_profile");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          id: parsed?.id ? String(parsed.id) : undefined,
+          isCreative:
+            String(parsed?.account_type || "").toLowerCase() === "creative" ||
+            Boolean(parsed?.creative_metadata),
+        };
+      }
+    } catch {
+      // ignore storage read error
+    }
+    return { id: undefined, isCreative: false };
+  });
   const [selectedFilter, setSelectedFilter] = useState<string>("all");
   const [selectedRegion, setSelectedRegion] = useState<string>("");
   const [showcaseDescCollapsed, setShowcaseDescCollapsed] =
@@ -1090,7 +1110,10 @@ export default function CreativesHubView({
     // 1. Fetch Freelance talent from creatives table
     if (supabase) {
       try {
-        let { data, error } = await supabase.from("creatives").select("*");
+        let { data, error } = await supabase
+          .from("creatives")
+          .select("id, name, creative_name, business_name, category, title_block, skills, core_skill_1, core_skill_2, location, rate_range, day_rate, base_rate_value, bio, biography, availability_status, gear, primary_gear, avatar_url, creative_avatar, image, image_url")
+          .limit(50);
 
         if (error) {
           console.warn(
@@ -1191,7 +1214,9 @@ export default function CreativesHubView({
       try {
         const { data, error } = await supabase
           .from("creative_contracts_v1")
-          .select("*");
+          .select("id, created_at, project_title, creative_id, creative_name, creative_category, band_name, fee, timeline_days, enforced_protocols, verified_protocols, status, milestones")
+          .order("created_at", { ascending: false })
+          .limit(50);
 
         if (error) {
           loadOfflineContracts();
@@ -1221,8 +1246,9 @@ export default function CreativesHubView({
       if (supabase) {
         const { data, error } = await supabase
           .from("creative_lookbook_feed")
-          .select("*")
-          .order("created_at", { ascending: false });
+          .select("id, title, creative_id, creative_name, category, image_url, media_url, tags, description, created_at")
+          .order("created_at", { ascending: false })
+          .limit(40);
         if (!error && data) {
           setSupabaseLookbook(data);
         }
@@ -1644,17 +1670,42 @@ export default function CreativesHubView({
         : undefined,
     };
 
-    const updated = [newContract, ...contracts];
+    let paymentIntentId: string | undefined;
+    try {
+      const intentRes = await authFetch("/api/payments/create-payout-intent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: feeVal,
+          contractId: newContract.id,
+          creativeId: hiringCreative.id,
+          projectTitle: newContract.project_title,
+          sourceModule: "creative_crew",
+        }),
+      });
+      if (intentRes.ok) {
+        const intentData = await intentRes.json();
+        paymentIntentId = intentData?.paymentIntentId;
+      }
+    } catch {
+      // Non-blocking if backend Stripe is not yet configured in local sandbox
+    }
+
+    const contractWithIntent = paymentIntentId
+      ? { ...newContract, payment_intent_id: paymentIntentId }
+      : newContract;
+
+    const updated = [contractWithIntent, ...contracts];
     saveContracts(updated);
 
     if (triggerNotification) {
       triggerNotification(
-        `🚀 INDUSTRIAL PAYOUT DISPATCHED: $${newContract.fee} secured for ${newContract.creative_name}! ${useMilestonePayout ? "(3 progressive milestones configuration)" : ""}`,
+        `🚀 PROTECTED PAYOUT DISPATCHED: $${newContract.fee} secured for ${newContract.creative_name}! ${useMilestonePayout ? "(3 progressive milestones configuration)" : ""}`,
       );
     }
     if (addLog) {
       addLog(
-        `Created direct merchant contract for "${newContract.project_title}" with ${newContract.creative_name}. Funds locked in Payout.`,
+        `Created protected contract for "${newContract.project_title}" with ${newContract.creative_name}. Funds locked in Protected Payout.`,
       );
     }
 
@@ -1689,10 +1740,32 @@ export default function CreativesHubView({
     saveContracts(updated);
   };
 
-  const handleAuthorizeRelease = (contractId: string) => {
+  const handleAuthorizeRelease = async (contractId: string) => {
+    const target = contracts.find((c) => c.id === contractId);
+    try {
+      const res = await authFetch("/api/payments/release-payout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: Number(target?.fee) || 250,
+          contractId,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        if (errData?.error && triggerNotification) {
+          triggerNotification(`⚠️ STRIPE PAYOUT RELEASE: ${errData.error}`);
+        }
+        if (res.status >= 400 && res.status < 500) {
+          return;
+        }
+      }
+    } catch {
+      // Fallback gracefully if network unavailable
+    }
+
     const updated = contracts.map((c) => {
       if (c.id === contractId) {
-        // If they had milestones, release all of them
         const releasedMilestones = c.milestones?.map((m) => ({
           ...m,
           status: "released" as const,
@@ -1707,15 +1780,14 @@ export default function CreativesHubView({
     });
     saveContracts(updated);
 
-    const target = contracts.find((c) => c.id === contractId);
     if (triggerNotification) {
       triggerNotification(
-        `⚡ FUNDS DISPATCHED: Flat rate fee of $${target?.fee || 0} released successfully to ${target?.creative_name || "Creative"}.`,
+        `⚡ FUNDS DISPATCHED: Protected payout of $${target?.fee || 0} released to ${target?.creative_name || "Creative"}.`,
       );
     }
     if (addLog) {
       addLog(
-        `Released payout flat rate funding of $${target?.fee || 0} via standard PayPal interface connection to ${target?.creative_name || "Independent Specialist"}.`,
+        `Released protected payout of $${target?.fee || 0} via Stripe Connect to ${target?.creative_name || "Independent Specialist"}.`,
       );
     }
   };
@@ -2215,7 +2287,7 @@ export default function CreativesHubView({
         </div>
 
         {/* WORKSPACE TOGGLES */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <button
             type="button"
             onClick={() => setActiveTab2("discover")}
@@ -2236,6 +2308,30 @@ export default function CreativesHubView({
                 className={`text-[9.5px] sm:text-[10px] md:text-[11px] font-mono text-center ${activeTab === "discover" ? "text-violet-300" : "text-zinc-600 group-hover:text-zinc-400"}`}
               >
                 Browse our network of top creators
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab2("packages")}
+            className={`relative py-3 px-4 text-center border rounded-xl transition-all duration-300 cursor-pointer overflow-hidden group ${
+              activeTab === "packages"
+                ? "bg-zinc-900 border-[#00ffcc] text-[#00ffcc] shadow-[0_0_20px_rgba(0,255,204,0.12)] ring-1 ring-[#00ffcc]/50"
+                : "bg-black border-zinc-900 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300"
+            }`}
+          >
+            <div
+              className={`absolute inset-0 bg-[#00ffcc]/10 blur-xl transition-opacity duration-500 pointer-events-none ${activeTab === "packages" ? "opacity-100" : "opacity-0 group-hover:opacity-30"}`}
+            />
+            <div className="relative z-10 flex flex-col items-center justify-center text-center">
+              <div className="font-mono font-black uppercase tracking-wider text-[12px] sm:text-[13px] md:text-sm mb-1 text-center">
+                [ SERVICE PACKAGES ]
+              </div>
+              <div
+                className={`text-[9.5px] sm:text-[10px] md:text-[11px] font-mono text-center ${activeTab === "packages" ? "text-teal-200" : "text-zinc-600 group-hover:text-zinc-400"}`}
+              >
+                1-click fixed-scope creative gigs
               </div>
             </div>
           </button>
@@ -3520,6 +3616,19 @@ export default function CreativesHubView({
               </div>
             )}
 
+            {/* VIEW 1.5: PRODUCTIZED SERVICE PACKAGES */}
+            {activeTab === "packages" && (
+              <div className="w-full animate-fade-in">
+                <CreativeServicePackagesView
+                  mode="marketplace"
+                  currentUserId={hubUserMeta.id}
+                  isCreativeUser={hubUserMeta.isCreative}
+                  buyerName={activeBandName}
+                  onNotify={triggerNotification}
+                />
+              </div>
+            )}
+
             {/* VIEW 2: ACTIVE CONTRACTS & WORKSPACE TRACKING */}
             {activeTab === "contracts" && (
               <div className="w-full animate-fade-in">
@@ -4171,7 +4280,7 @@ export default function CreativesHubView({
                       [ PROGRESSIVE PAYOUT MILESTONES ]
                     </span>
                     <span className="text-[9.5px] text-zinc-550 font-sans block max-w-sm">
-                      Split the flat fee into 3 progressive payout phases (35% / 35% / 30%). If disabled, funds will be held in escrow until project completion for a single lump sum payout.
+                      Split the flat fee into 3 progressive payout phases (35% / 35% / 30%). If disabled, funds are held in Protected Payout until project completion for a single lump sum payout.
                     </span>
                   </div>
                   <button
@@ -4239,7 +4348,7 @@ export default function CreativesHubView({
               {/* BILLING MATRIX */}
               {(() => {
                 const grossAmount = newProjectFee;
-                const platformFee = +(grossAmount * 0.0475).toFixed(2);
+                const platformFee = +(grossAmount * PLATFORM_PAYOUT_FEE_RATE).toFixed(2);
                 const netPayout = +(grossAmount - platformFee).toFixed(2);
                 return (
                   <>
@@ -4254,7 +4363,7 @@ export default function CreativesHubView({
                       </div>
                       <div className="flex justify-between items-center text-xs text-amber-500/80">
                         <span className="uppercase tracking-wide">
-                          Secure Platform Fee (4.75%)
+                          Secure Platform Fee (7.77%)
                         </span>
                         <span className="font-mono">
                           -${platformFee.toFixed(2)}
@@ -4272,7 +4381,7 @@ export default function CreativesHubView({
 
                     <div className="bg-black border border-dashed border-zinc-700 p-3 mt-2 text-center">
                       <span className="text-[9.5px] text-zinc-500 font-mono tracking-widest uppercase">
-                        [ NEXUS CORE SECURE GATEWAY: A 4.75% TRANSACTION
+                        [ NEXUS CORE SECURE GATEWAY: A 7.77% TRANSACTION
                         INFRASTRUCTURE FEE IS APPLIED UPON SUCCESSFUL PAYOUT
                         RELEASE. ZERO UPFRONT CHARGES ENFORCED. ]
                       </span>
@@ -4490,7 +4599,7 @@ export default function CreativesHubView({
             {(() => {
               const rentalSubtotal = rentalDailyRate * rentalDays;
               const insuranceCost = rentalInsurance ? 15 * rentalDays : 0;
-              const platformFee = rentalSubtotal * 0.0475;
+              const platformFee = rentalSubtotal * PLATFORM_PAYOUT_FEE_RATE;
               const totalDueNow =
                 rentalSubtotal + insuranceCost + rentalDeposit + platformFee;
 
@@ -4520,7 +4629,7 @@ export default function CreativesHubView({
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-zinc-500">
-                    <span>Secure Platform Processing Fee (4.75%)</span>
+                    <span>Secure Platform Processing Fee (7.77%)</span>
                     <span className="font-mono font-bold">
                       ${platformFee.toFixed(2)}
                     </span>

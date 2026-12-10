@@ -1,7 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
-import { VENUE_CARD_COLUMNS, VenueResult, getAllBlackBookVenues } from '../services/venueSearchService';
+import {
+  VENUE_BASE_COLUMNS,
+  VENUE_CARD_COLUMNS,
+  VenueResult,
+  getAllBlackBookVenues,
+} from '../services/venueSearchService';
 import { createMonogramPlaceholderSvg } from '../utils/imageFallbacks';
+import { cachedSupabaseQuery } from '../lib/supabaseQueryCache';
 
 export const VENUE_CARD_SELECT_COLUMNS = VENUE_CARD_COLUMNS;
 
@@ -16,6 +22,20 @@ export interface UseVenuesOptions {
   pageSize?: number;
   debounceMs?: number;
   enabled?: boolean;
+  placeType?: string;
+  standbyOnly?: boolean;
+  cityFilter?: string | null;
+}
+
+function isMissingColumnError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || err?.details || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the')
+  );
 }
 
 export function mapVenueRowToCard(row: any): VenueCardRecord {
@@ -27,28 +47,70 @@ export function mapVenueRowToCard(row: any): VenueCardRecord {
   const state = String(row?.state || row?.state_province || '').trim();
   const streetAddress = row?.streetAddress || row?.street_address || row?.address || '';
   const fullAddress =
-    row?.fullAddress || [streetAddress, city, state].filter(Boolean).join(', ');
+    row?.full_address ||
+    row?.fullAddress ||
+    [streetAddress, city, state].filter(Boolean).join(', ');
+  const parsedLat =
+    typeof row?.lat === 'number'
+      ? row.lat
+      : row?.lat != null && row?.lat !== ''
+        ? Number(row.lat)
+        : undefined;
+  const parsedLng =
+    typeof row?.lng === 'number'
+      ? row.lng
+      : row?.lng != null && row?.lng !== ''
+        ? Number(row.lng)
+        : undefined;
+  const intelList = Array.isArray(row?.intel_entries)
+    ? row.intel_entries
+    : Array.isArray(row?.intelEntries)
+      ? row.intelEntries
+      : undefined;
 
   return {
     id: String(row?.id || `venue_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`),
     name,
-    category: String(row?.category || 'venues'),
+    category: String(row?.category || row?.place_type || 'venues'),
+    place_type: row?.place_type || row?.category || 'venue',
     avatar_url: avatarUrl,
     placeholder_svg: createMonogramPlaceholderSvg(name, 'venue'),
     city,
     state,
+    state_province: state,
     country: row?.country || 'USA',
+    address: streetAddress,
     streetAddress,
     fullAddress,
     capacity: row?.capacity,
-    payoutRating: row?.payoutRating || row?.payout_rating || 4.5,
-    loadInRating: row?.loadInRating || row?.load_in_rating || 4.0,
-    genreFit: row?.genreFit || row?.genre_fit || 90,
-    contactName: row?.contactName || row?.buyers,
-    contactEmail: row?.contactEmail || row?.email,
+    payoutRating: row?.payoutRating ?? row?.payout_rating ?? 4.5,
+    loadInRating: row?.loadInRating ?? row?.load_in_rating ?? 4.0,
+    genreFit: row?.genreFit ?? row?.genre_fit ?? 90,
+    lat: Number.isFinite(parsedLat as number) ? parsedLat : undefined,
+    lng: Number.isFinite(parsedLng as number) ? parsedLng : undefined,
+    contactName: row?.contactName || row?.talent_buyer || row?.buyers,
+    contactEmail: row?.contactEmail || row?.booking_email || row?.email,
     contactPhone: row?.contactPhone || row?.phone,
+    buyers: row?.buyers || row?.talent_buyer || row?.contactName || '',
+    talent_buyer: row?.talent_buyer || row?.buyers,
+    email: row?.email || row?.booking_email || row?.contactEmail || '',
+    booking_email: row?.booking_email || row?.email,
+    phone: row?.phone || row?.contactPhone,
     website: row?.website,
-    source: 'blackbook',
+    sound_specs: row?.sound_specs,
+    load_in_notes: row?.load_in_notes,
+    promoter_id: row?.promoter_id,
+    is_standby_open: Boolean(row?.is_standby_open),
+    standby_notes: row?.standby_notes,
+    is_blacklisted: Boolean(row?.is_blacklisted),
+    blacklist_reason: row?.blacklist_reason,
+    intel_entries: intelList,
+    intelEntries: intelList,
+    created_by: row?.created_by,
+    updated_by: row?.updated_by,
+    updated_at: row?.updated_at,
+    deleted_at: row?.deleted_at ?? null,
+    source: row?.source || 'blackbook',
     displayText:
       row?.displayText ||
       `${name}${city ? ` • ${city}${state ? `, ${state}` : ''}` : ''}${row?.capacity ? ` (Cap: ${row.capacity})` : ''}`,
@@ -59,49 +121,114 @@ export async function queryPaginatedVenues(params: {
   search?: string;
   page?: number;
   pageSize?: number;
+  placeType?: string;
+  standbyOnly?: boolean;
+  cityFilter?: string | null;
+  includeDeleted?: boolean;
 }): Promise<{ venues: VenueCardRecord[]; hasMore: boolean }> {
-  const { search = '', page = 0, pageSize = 20 } = params;
+  const {
+    search = '',
+    page = 0,
+    pageSize = 30,
+    placeType,
+    standbyOnly = false,
+    cityFilter,
+    includeDeleted = false,
+  } = params;
   const from = Math.max(0, page * pageSize);
   const to = from + pageSize - 1;
   const cleanSearch = search.trim().replace(/[%_]/g, '');
+  const cacheKey = `venues:page:${page}:size:${pageSize}:q:${cleanSearch.toLowerCase()}:pt:${placeType || ''}:sb:${standbyOnly ? 1 : 0}:city:${(cityFilter || '').trim().toLowerCase()}:del:${includeDeleted ? 1 : 0}`;
 
-  // 1. Primary: Query Supabase `venues` table with explicit column selection, .order(), .range(from, to), and .ilike()
-  let qb = supabase
-    .from('venues')
-    .select(VENUE_CARD_COLUMNS)
-    .order('name', { ascending: true })
-    .range(from, to);
+  return cachedSupabaseQuery(
+    cacheKey,
+    async () => {
+      const buildQuery = (columns: string, withExtendedFilters: boolean) => {
+        let qb = supabase
+          .from('venues')
+          .select(columns)
+          .order('name', { ascending: true })
+          .range(from, to);
 
-  if (cleanSearch.length > 0) {
-    qb = qb.or(
-      `name.ilike.%${cleanSearch}%,city.ilike.%${cleanSearch}%,state_province.ilike.%${cleanSearch}%`
-    );
-  }
+        if (withExtendedFilters && !includeDeleted) {
+          qb = qb.is('deleted_at', null);
+        }
+        if (withExtendedFilters && standbyOnly) {
+          qb = qb.eq('is_standby_open', true);
+        }
+        if (withExtendedFilters && placeType && (placeType === 'studio' || placeType === 'rehearsal')) {
+          qb = qb.eq('place_type', placeType);
+        }
+        if (cityFilter && cityFilter.trim()) {
+          qb = qb.ilike('city', cityFilter.trim());
+        }
+        if (cleanSearch.length > 0) {
+          qb = qb.or(
+            `name.ilike.%${cleanSearch}%,city.ilike.%${cleanSearch}%,state_province.ilike.%${cleanSearch}%`
+          );
+        }
+        return qb;
+      };
 
-  const { data, error } = await qb;
-  if (!error && Array.isArray(data) && data.length > 0) {
-    const venues = data.map(mapVenueRowToCard);
-    return {
-      venues,
-      hasMore: data.length >= pageSize,
-    };
-  }
+      // 1. Primary: Query Supabase `venues` table with explicit column selection & deleted_at IS NULL
+      let { data, error } = await buildQuery(VENUE_CARD_COLUMNS, true);
+      if (error && isMissingColumnError(error)) {
+        const fallbackRes = await buildQuery(VENUE_BASE_COLUMNS, false);
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
-  // 2. Fallback: Paginated server query via getAllBlackBookVenues
-  const serverVenues = await getAllBlackBookVenues({
-    query: cleanSearch,
-    page,
-    pageSize,
-  });
-  const mapped = serverVenues.map(mapVenueRowToCard);
-  return {
-    venues: mapped,
-    hasMore: mapped.length >= pageSize,
-  };
+      if (!error && Array.isArray(data)) {
+        const venues = data.map(mapVenueRowToCard);
+        return {
+          venues,
+          hasMore: data.length >= pageSize,
+        };
+      }
+
+      // 2. Fallback: Paginated server query via getAllBlackBookVenues
+      const serverVenues = await getAllBlackBookVenues({
+        query: cleanSearch,
+        page,
+        pageSize,
+      });
+      const mapped = serverVenues.map(mapVenueRowToCard);
+      return {
+        venues: mapped,
+        hasMore: mapped.length >= pageSize,
+      };
+    },
+    5 * 60_000,
+    (res) => Boolean(res && Array.isArray(res.venues) && res.venues.length > 0)
+  );
+}
+
+export async function queryDeletedVenues(limit = 50): Promise<VenueCardRecord[]> {
+  try {
+    const { data, error } = await supabase
+      .from('venues')
+      .select(VENUE_CARD_COLUMNS)
+      .not('deleted_at', 'is', null)
+      .order('deleted_at', { ascending: false })
+      .limit(limit);
+
+    if (!error && Array.isArray(data)) {
+      return data.map(mapVenueRowToCard);
+    }
+  } catch (_) {}
+  return [];
 }
 
 export function useVenues(options: UseVenuesOptions = {}) {
-  const { initialSearch = '', pageSize = 20, debounceMs = 300, enabled = true } = options;
+  const {
+    initialSearch = '',
+    pageSize = 30,
+    debounceMs = 300,
+    enabled = true,
+    placeType,
+    standbyOnly = false,
+    cityFilter = null,
+  } = options;
 
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [debouncedQuery, setDebouncedQuery] = useState(initialSearch.trim());
@@ -133,6 +260,9 @@ export function useVenues(options: UseVenuesOptions = {}) {
           search: queryStr,
           page: targetPage,
           pageSize,
+          placeType,
+          standbyOnly,
+          cityFilter,
         });
         if (reqId !== requestIdRef.current) return;
 
@@ -159,7 +289,7 @@ export function useVenues(options: UseVenuesOptions = {}) {
         }
       }
     },
-    [enabled, pageSize]
+    [enabled, pageSize, placeType, standbyOnly, cityFilter]
   );
 
   useEffect(() => {
@@ -180,6 +310,7 @@ export function useVenues(options: UseVenuesOptions = {}) {
 
   return {
     venues,
+    setVenues,
     loading,
     error,
     hasMore,

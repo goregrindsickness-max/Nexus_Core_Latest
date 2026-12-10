@@ -702,25 +702,32 @@ export const LabelRegistrationSection: React.FC<LabelRegistrationSectionProps> =
                 type="button"
                 onClick={async () => {
                   try {
-                    const supabase = getSupabase();
                     triggerNotification?.("Initiating secure Stripe Connect onboarding...");
-                    const { data, error } = await supabase.functions.invoke('create-connect-account', {
-                      body: {
-                        email: labelArOperationsEmail || labelBookingEmail || 'label@operations.io',
+                    const res = await authFetch('/api/stripe/connect/create-account', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        entityType: 'label',
+                        entityName: labelCompanyName || 'Record Label',
+                        email: labelArOperationsEmail || labelBookingEmail || undefined,
                         country: labelShippingCountry || 'US',
-                        business_type: 'company',
-                        return_url: window.location.href,
-                        refresh_url: window.location.href,
-                      }
+                        businessType: 'company',
+                        returnUrl: `${window.location.origin}/?stripe_connect=return&entity_type=label`,
+                        refreshUrl: `${window.location.origin}/?stripe_connect=refresh&entity_type=label`,
+                      }),
                     });
-                    if (error) throw error;
-                    if (data?.url) {
-                      window.location.href = data.url;
-                    } else {
-                      triggerNotification?.("Stripe account initialization requested.");
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data?.error || 'Stripe Connect onboarding failed.');
+                    const redirectUrl = data?.url || data?.onboardingUrl;
+                    if (redirectUrl) {
+                      setLabelStripeConnected(true);
+                      window.location.href = redirectUrl;
+                    } else if (data?.accountId) {
+                      setLabelStripeConnected(true);
+                      triggerNotification?.("Stripe Connect account linked to your label.");
                     }
                   } catch (err: any) {
-                    triggerNotification?.(`⚠️ STRIPE CONNECT: ${err.message || 'Verification redirect ready'}`);
+                    triggerNotification?.(`⚠️ STRIPE CONNECT: ${err.message || 'Verification redirect unavailable'}`);
                   }
                 }}
                 className={`w-full p-3 rounded border text-[10px] font-mono font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${

@@ -42,6 +42,8 @@ import {
 } from '../../../utils/bandProfileUtils';
 import { BandWorkspaceNavBanner } from './BandWorkspaceNavBanner';
 import { PromoterWorkspaceNavBanner } from './PromoterWorkspaceNavBanner';
+import { CreativeWorkspaceNavBanner } from './CreativeWorkspaceNavBanner';
+import { LabelWorkspaceNavBanner } from './LabelWorkspaceNavBanner';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
 import { handleImageErrorWithCache, getCachedProfileImage } from '../../../services/profileImageCacheService';
 import {
@@ -63,6 +65,7 @@ import { FestivalLineupEditorModal } from '../modals/FestivalLineupEditorModal';
 import { getSupabase } from '../../../lib/supabaseClient';
 import {
   BAND_CARD_COLUMNS,
+  VENUE_BASE_COLUMNS,
   VENUE_CARD_COLUMNS,
   cachedSupabaseQuery,
 } from '../../../lib/supabaseQueryCache';
@@ -292,13 +295,27 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
         let vQuery = client
           .from('venues')
           .select(VENUE_CARD_COLUMNS)
+          .is('deleted_at', null)
           .order('name', { ascending: true })
           .range(from, to);
         if (q) {
           vQuery = vQuery.or(`name.ilike.%${q}%,city.ilike.%${q}%,state_province.ilike.%${q}%`);
         }
 
-        return Promise.all([bQuery, vQuery]);
+        const [bRes, initialVRes] = await Promise.all([bQuery, vQuery]);
+        let vRes = initialVRes;
+        if (vRes?.error) {
+          let fallbackV = client
+            .from('venues')
+            .select(VENUE_BASE_COLUMNS)
+            .order('name', { ascending: true })
+            .range(from, to);
+          if (q) {
+            fallbackV = fallbackV.or(`name.ilike.%${q}%,city.ilike.%${q}%,state_province.ilike.%${q}%`);
+          }
+          vRes = await fallbackV;
+        }
+        return [bRes, vRes];
       };
 
       try {
@@ -813,7 +830,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                   const updatedProfile = {
                                     ...userProfile,
                                     active_workspace: 'industry_pro',
-                                    account_type: 'industry pro',
+                                    account_type: 'industry_pro',
                                     role: 'Industry Pro',
                                   };
                                   if (setUserProfile) setUserProfile(updatedProfile);
@@ -830,7 +847,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                   if (supabase && userProfile?.id) {
                                     await supabase
                                       .from('profiles')
-                                      .update({ active_workspace: 'industry_pro', account_type: 'industry pro' })
+                                      .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })
                                       .eq('id', userProfile.id);
                                   }
                                 }}
@@ -878,7 +895,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                     const updatedProfile = {
                                       ...userProfile,
                                       active_workspace: 'industry_pro',
-                                      account_type: 'industry pro',
+                                      account_type: 'industry_pro',
                                     };
                                     if (setUserProfile) setUserProfile(updatedProfile);
                                     if (typeof window !== 'undefined') {
@@ -894,7 +911,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                     if (supabase && userProfile?.id) {
                                       await supabase
                                         .from('profiles')
-                                        .update({ active_workspace: 'industry_pro', account_type: 'industry pro' })
+                                        .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })
                                         .eq('id', userProfile.id);
                                     }
                                   }}
@@ -987,7 +1004,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                       const updatedProfile = {
                                         ...userProfile,
                                         active_workspace: 'band',
-                                        account_type: 'industry pro',
+                                        account_type: 'industry_pro',
                                         band_id: selectedEntity.id || userProfile?.band_id,
                                         band_name: selectedEntity.name || userProfile?.band_name,
                                         band_handle: selectedEntity.handle || userProfile?.band_handle,
@@ -1008,7 +1025,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                       if (supabase && userProfile?.id) {
                                         await supabase
                                           .from('profiles')
-                                          .update({ active_workspace: 'band', account_type: 'industry pro' })
+                                          .update({ active_workspace: 'band', account_type: 'industry_pro' })
                                           .eq('id', userProfile.id);
                                       }
                                     }}
@@ -1072,23 +1089,28 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                       const updatedProfile = {
                                         ...userProfile,
                                         active_workspace: 'promoter',
-                                        account_type: 'industry pro',
+                                        account_type: 'industry_pro',
                                         promoter_agency: selectedEntity.name || (userProfile as any)?.promoter_agency,
                                         promoter_handle: selectedEntity.handle || (userProfile as any)?.promoter_handle,
                                         promoter_logo: selectedEntity.logoUrl || (userProfile as any)?.promoter_logo,
                                       };
                                       if (setUserProfile) setUserProfile(updatedProfile);
+                                      if (setActiveTab) setActiveTab('promoter');
                                       if (typeof window !== 'undefined') {
                                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
                                         window.dispatchEvent(
                                           new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
+                                        );
+                                        window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'promoter' }));
+                                        window.dispatchEvent(
+                                          new CustomEvent('nexus_navigate_tab', { detail: 'promoter' })
                                         );
                                       }
                                       const supabase = getSupabase?.();
                                       if (supabase && userProfile?.id) {
                                         await supabase
                                           .from('profiles')
-                                          .update({ active_workspace: 'promoter', account_type: 'industry pro' })
+                                          .update({ active_workspace: 'promoter', account_type: 'industry_pro' })
                                           .eq('id', userProfile.id);
                                       }
                                     }}
@@ -1238,23 +1260,28 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                       const updatedProfile = {
                                         ...userProfile,
                                         active_workspace: 'label',
-                                        account_type: 'industry pro',
+                                        account_type: 'industry_pro',
                                         label_name: selectedEntity.name || (userProfile as any)?.label_name,
                                         label_handle: selectedEntity.handle || (userProfile as any)?.label_handle,
                                         label_avatar: selectedEntity.logoUrl || (userProfile as any)?.label_avatar,
                                       };
                                       if (setUserProfile) setUserProfile(updatedProfile);
+                                      if (setActiveTab) setActiveTab('label');
                                       if (typeof window !== 'undefined') {
                                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
                                         window.dispatchEvent(
                                           new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
+                                        );
+                                        window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'label' }));
+                                        window.dispatchEvent(
+                                          new CustomEvent('nexus_navigate_tab', { detail: 'label' })
                                         );
                                       }
                                       const supabase = getSupabase?.();
                                       if (supabase && userProfile?.id) {
                                         await supabase
                                           .from('profiles')
-                                          .update({ active_workspace: 'label', account_type: 'industry pro' })
+                                          .update({ active_workspace: 'label', account_type: 'industry_pro' })
                                           .eq('id', userProfile.id);
                                       }
                                     }}
@@ -1361,13 +1388,24 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       </button>
                     </div>
 
-                    <div className="pt-2 border-t border-zinc-900/80">
+                    <div className="pt-2 border-t border-zinc-900/80 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoleMenuOpen(false);
+                          window.dispatchEvent(new CustomEvent('nexus_open_my_tickets'));
+                        }}
+                        className="flex items-center gap-2 text-xs font-bold text-amber-300 hover:text-amber-200 transition-colors w-full px-2 py-1.5 rounded-lg hover:bg-amber-500/10 cursor-pointer"
+                      >
+                        <span className="text-sm leading-none">🎟️</span>
+                        <span>My Tickets & QR Passes</span>
+                      </button>
                       <button 
                         onClick={handleLogout} 
                         className="flex items-center gap-2 text-xs font-bold text-[#a268ff] hover:text-[#b78aff] transition-colors w-full px-2 py-1.5 rounded-lg hover:bg-[#6601BB]/10 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
-                        Log Out from Terminal
+                        Log Out
                       </button>
                     </div>
                   </motion.div>
@@ -1414,6 +1452,28 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
       {/* Promoter Workspace Navigation Bar - Only for Promoter workspace */}
       {portalRole === 'promoter' && (
         <PromoterWorkspaceNavBanner
+          userProfile={userProfile}
+          onNavigateToTab={onNavigateToTab}
+          setActiveTab={setActiveTab}
+          triggerNotification={triggerNotification}
+          portalRole={portalRole}
+        />
+      )}
+
+      {/* Creative Workspace Navigation Bar - Only for Creative workspace */}
+      {portalRole === 'creative' && (
+        <CreativeWorkspaceNavBanner
+          userProfile={userProfile}
+          onNavigateToTab={onNavigateToTab}
+          setActiveTab={setActiveTab}
+          triggerNotification={triggerNotification}
+          portalRole={portalRole}
+        />
+      )}
+
+      {/* Label Workspace Navigation Bar - Only for Label workspace */}
+      {(portalRole === 'label' || userProfile?.active_workspace === 'label') && (
+        <LabelWorkspaceNavBanner
           userProfile={userProfile}
           onNavigateToTab={onNavigateToTab}
           setActiveTab={setActiveTab}

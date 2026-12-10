@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import { Type } from '@google/genai';
@@ -10,7 +11,7 @@ import {
 } from '../lib/supabaseAdmin';
 import {
   getGemini,
-  uploadsDir,
+  dataDir,
   enrichVenueWithBlackBook,
   readShowRsvps,
   writeShowRsvps,
@@ -25,12 +26,26 @@ import {
 } from '../lib/pushDispatcher';
 import {
   requireAuth,
+  requireAdmin,
 } from '../middleware/auth';
 import {
   aiLimiter,
   scrapeLimiter,
   apiMutationLimiter,
 } from '../middleware/security';
+import {
+  resolveOrCreateBlackBookVenue,
+  normalizeVenueName,
+} from '../lib/venueResolver';
+import {
+  assertSafeCalendarUrl,
+  ingestVenueCalendar,
+  tagCalendarEventsForVenue,
+  buildExternalEventKey,
+} from '../lib/venueCalendarIngestor';
+import { loadKnownBandDirectory } from './bands';
+
+export { resolveOrCreateBlackBookVenue, normalizeVenueName };
 
 export const showsRouter = express.Router();
 
@@ -39,7 +54,7 @@ export const showsRouter = express.Router();
 // ============================================================
 showsRouter.post('/api/venues/check-or-stub', requireAuth, apiMutationLimiter, async (req, res) => {
   try {
-    const { name, city, state } = req.body || {};
+    const { name, city, state, address, lat, lng, capacity } = req.body || {};
     if (!name || !city) {
       return res.status(400).json({ error: 'Venue name and city are required' });
     }
@@ -49,53 +64,201 @@ showsRouter.post('/api/venues/check-or-stub', requireAuth, apiMutationLimiter, a
       return res.status(503).json({ error: 'Supabase service unavailable' });
     }
 
-    const { data: existing } = await sb
-      .from('venues')
-      .select('*')
-      .ilike('name', name.trim())
-      .ilike('city', city.trim())
-      .limit(1);
+    const resolution = await resolveOrCreateBlackBookVenue(sb, {
+      venueName: name,
+      city,
+      state,
+      address,
+      lat,
+      lng,
+      capacity: typeof capacity === 'number' ? capacity : undefined,
+      createdByUserId: req.authUser!.id,
+      source: 'auto_show_entry',
+    });
 
-    if (existing && existing.length > 0) {
-      return res.json({ status: 'exists', venue: existing[0] });
+    if (!resolution.venueId) {
+      return res.status(500).json({ error: 'Unable to resolve or create venue listing' });
     }
 
-    const stubId = `v-stub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-    const newStub = {
-      id: stubId,
-      name: name.trim(),
-      city: city.trim(),
-      state: (state || '').trim(),
-      capacity: 300,
-      needs_enrichment: true,
-      created_at: new Date().toISOString(),
-    };
-
-    const { data: inserted, error: insertErr } = await sb
-      .from('venues')
-      .insert(newStub)
-      .select()
-      .single();
-
-    const targetVenue = inserted || newStub;
-    if (insertErr) {
-      console.warn('[BLACK BOOK STUB] Insert warning:', insertErr.message);
-    }
-
-    enrichVenueWithBlackBook(
-      targetVenue.id,
-      targetVenue.name,
-      targetVenue.city,
-      targetVenue.state || ''
-    ).catch(() => {});
-
-    return res.json({ status: 'stub_created_and_enriching', venue: targetVenue });
+    return res.json({
+      status: resolution.created ? 'stub_created' : 'exists',
+      venue: resolution.venue,
+      venueId: resolution.venueId,
+      matched: resolution.matched,
+      created: resolution.created,
+      matchReason: resolution.matchReason,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Check or stub failed' });
   }
 });
 
-showsRouter.post('/api/parse-flyer', requireAuth, aiLimiter, async (req, res) => {
+// ============================================================
+// SHOW CREATION / UPDATE WITH BLACK BOOK VENUE AUTO-RESOLVER
+// ============================================================
+showsRouter.post(
+  '/api/shows',
+  requireAuth,
+  apiMutationLimiter,
+  express.json(),
+  async (req: express.Request, res: express.Response) => {
+    try {
+      const body = req.body?.show || req.body || {};
+      const user = req.authUser!;
+      const sb = getSupabaseService();
+      if (!sb) {
+        return res.status(503).json({ error: 'Database unavailable.' });
+      }
+
+      const showDate = String(body.date || body.show_date || '').trim();
+      const venueName = String(body.venueName || body.venue_name || body.venue || '').trim();
+      const showName = String(
+        body.name || body.show_name || body.title || body.headliner || venueName || ''
+      ).trim();
+
+      if (!showName || !showDate) {
+        return res.status(400).json({ error: 'Show name/title and date are required.' });
+      }
+
+      if (body.band_id && !user.isAdmin) {
+        const ownsBand = await assertBandOrEntityOwner(sb, user, String(body.band_id));
+        if (!ownsBand) {
+          return res.status(403).json({
+            error: 'Forbidden: Not authorized to create or update shows for this band.',
+          });
+        }
+      }
+
+      const city = String(body.city || '').trim();
+      const state = String(body.state || body.state_province || '').trim();
+      const address = String(body.venue_address || body.address || '').trim();
+
+      const venueResolution = await resolveOrCreateBlackBookVenue(sb, {
+        existingVenueId: body.venue_id || body.venueId || null,
+        venueName,
+        city,
+        state,
+        address,
+        lat: body.lat ?? body.venue_lat ?? null,
+        lng: body.lng ?? body.venue_lng ?? null,
+        createdByUserId: user.id,
+        source: 'auto_show_entry',
+      });
+
+      const showId = String(body.id || '').trim() || `show-${crypto.randomUUID()}`;
+      let existingShowRow: Record<string, any> | null = null;
+      if (body.id) {
+        const existingCheck = await sb
+          .from('shows')
+          .select('id,creator_id,band_id')
+          .eq('id', showId)
+          .maybeSingle();
+        if (
+          existingCheck.error &&
+          (existingCheck.error.code === '42703' ||
+            existingCheck.error.code === 'PGRST204' ||
+            String(existingCheck.error.message || '').toLowerCase().includes('does not exist'))
+        ) {
+          const fallbackCheck = await sb
+            .from('shows')
+            .select('id,band_id')
+            .eq('id', showId)
+            .maybeSingle();
+          existingShowRow = fallbackCheck.data || null;
+        } else {
+          existingShowRow = existingCheck.data || null;
+        }
+      }
+
+      if (existingShowRow && !user.isAdmin) {
+        const ownedIds = await getUserOwnedEntityIds(sb, user);
+        const canModify = hasAnyOwnershipMatch(user, ownedIds, [
+          existingShowRow.creator_id,
+          existingShowRow.band_id,
+        ]);
+        if (!canModify) {
+          return res.status(403).json({
+            error: 'Forbidden: Not authorized to modify this show.',
+          });
+        }
+      }
+
+      const showRecord: Record<string, any> = {
+        id: showId,
+        name: showName,
+        date: showDate,
+        city: city || 'Tour City',
+        state_province: state || null,
+        country: String(body.country || 'USA').trim(),
+        venue_address: address || null,
+        venue_id: venueResolution.venueId || null,
+        band_id: body.band_id || null,
+        tour_id: body.tour_id || null,
+        festival_name: body.festival_name || null,
+        doors_time: body.doors_time || body.doorsTime || null,
+        set_time: body.set_time || body.setTime || null,
+        load_in_time: body.load_in_time || body.loadInTime || null,
+        curfew_time: body.curfew_time || body.curfewTime || null,
+        guarantee_amount: Number(body.guarantee_amount) || 0,
+        status: String(body.status || 'Scheduled').trim(),
+        genre: body.genre || undefined,
+        genre_bucket: body.genre_bucket || 'extreme_metal',
+        additional_notes: body.additional_notes || null,
+      };
+
+      if (venueResolution.venueId) {
+        showRecord.external_event_key =
+          body.external_event_key ||
+          buildExternalEventKey(venueResolution.venueId, showDate, showName);
+      }
+
+      Object.keys(showRecord).forEach((k) => {
+        if (showRecord[k] === undefined) delete showRecord[k];
+      });
+
+      let upsertRes = await sb
+        .from('shows')
+        .upsert(showRecord, { onConflict: 'id' })
+        .select('id,name,date,city,state_province,venue_id,status,genre,genre_bucket')
+        .single();
+
+      if (
+        upsertRes.error &&
+        (upsertRes.error.code === '42703' ||
+          upsertRes.error.code === 'PGRST204' ||
+          String(upsertRes.error.message || '').toLowerCase().includes('does not exist'))
+      ) {
+        const fallbackRecord = { ...showRecord };
+        delete fallbackRecord.venue_id;
+        delete fallbackRecord.genre_bucket;
+        delete fallbackRecord.external_event_key;
+        upsertRes = await sb
+          .from('shows')
+          .upsert(fallbackRecord, { onConflict: 'id' })
+          .select('id,name,date,city,state_province,status')
+          .single();
+      }
+
+      if (upsertRes.error) {
+        return res.status(500).json({ error: upsertRes.error.message || 'Failed to save show.' });
+      }
+
+      return res.json({
+        success: true,
+        show: {
+          ...upsertRes.data,
+          venue_id: upsertRes.data?.venue_id ?? venueResolution.venueId,
+        },
+        venueId: venueResolution.venueId,
+        venueResolution,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || 'Failed to save show.' });
+    }
+  }
+);
+
+showsRouter.post('/api/parse-flyer', requireAuth, aiLimiter, express.json({ limit: '25mb' }), async (req, res) => {
   try {
     const { imageBase64, mimeType = 'image/jpeg' } = req.body;
     if (!imageBase64) {
@@ -204,37 +367,23 @@ Return ONLY valid JSON matching the schema.`;
     const sb = getSupabaseService();
     if (sb && Array.isArray(parsed.dates)) {
       for (const stop of parsed.dates) {
-        if (stop.venueName && stop.city) {
-          (async () => {
-            try {
-              const { data: existing } = await sb
-                .from('venues')
-                .select('id')
-                .ilike('name', stop.venueName.trim())
-                .ilike('city', stop.city.trim())
-                .limit(1);
-
-              if (!existing || existing.length === 0) {
-                const stubId = `v-stub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-                await sb.from('venues').insert({
-                  id: stubId,
-                  name: stop.venueName.trim(),
-                  city: stop.city.trim(),
-                  state: (stop.stateOrCountry || '').trim(),
-                  capacity: stop.estimatedVenueCapacity || 300,
-                  address: stop.venueAddress || null,
-                  needs_enrichment: true,
-                  created_at: new Date().toISOString(),
-                });
-                await enrichVenueWithBlackBook(
-                  stubId,
-                  stop.venueName.trim(),
-                  stop.city.trim(),
-                  (stop.stateOrCountry || '').trim()
-                );
-              }
-            } catch (_) {}
-          })();
+        if (stop?.venueName && stop?.city) {
+          try {
+            const resolved = await resolveOrCreateBlackBookVenue(sb, {
+              venueName: stop.venueName,
+              city: stop.city,
+              state: stop.stateOrCountry || '',
+              address: stop.venueAddress || null,
+              capacity: stop.estimatedVenueCapacity || undefined,
+              createdByUserId: req.authUser!.id,
+              source: 'auto_show_entry',
+            });
+            if (resolved.venueId) {
+              stop.venue_id = resolved.venueId;
+              stop.venueId = resolved.venueId;
+              stop.venueMatchReason = resolved.matchReason;
+            }
+          } catch (_) {}
         }
       }
     }
@@ -495,9 +644,13 @@ showsRouter.post(
         status: String(status || 'settled'),
       };
 
-      const targetRecipientIds = new Set<string>(
-        Array.isArray(recipientUserIds) ? recipientUserIds.map((id: any) => String(id).trim()).filter(Boolean) : []
-      );
+      const targetRecipientIds = new Set<string>();
+      if (authUser.isAdmin && Array.isArray(recipientUserIds)) {
+        recipientUserIds.forEach((id: any) => {
+          const clean = String(id || '').trim();
+          if (clean) targetRecipientIds.add(clean);
+        });
+      }
       let resolvedTitle = String(show_title || showTitle || '').trim();
 
       if (sb) {
@@ -511,7 +664,7 @@ showsRouter.post(
           if (!resolvedTitle) {
             resolvedTitle = showRow.show_name || showRow.headliner || 'Live Show';
           }
-          if (!authUser.isAdmin && !resolvedBandId) {
+          if (!authUser.isAdmin) {
             const ownedIds = await getUserOwnedEntityIds(sb, authUser);
             const isShowParty = hasAnyOwnershipMatch(authUser, ownedIds, [
               showRow.creator_id,
@@ -526,6 +679,8 @@ showsRouter.post(
           if (showRow.creator_id) targetRecipientIds.add(String(showRow.creator_id));
           if (showRow.promoter_id) targetRecipientIds.add(String(showRow.promoter_id));
           if (showRow.owner_id) targetRecipientIds.add(String(showRow.owner_id));
+        } else if (!authUser.isAdmin) {
+          return res.status(404).json({ error: 'Show not found.' });
         }
 
         await sb.from('show_settlements_v1').insert([settlementPayload]);
@@ -632,13 +787,16 @@ showsRouter.post(
       }
 
       const targetIds = new Set<string>();
-      if (recipientUserId) targetIds.add(String(recipientUserId).trim());
-      if (Array.isArray(recipientUserIds)) {
-        recipientUserIds.forEach((id: any) => {
-          if (id) targetIds.add(String(id).trim());
-        });
+      if (authUser.isAdmin) {
+        if (recipientUserId) targetIds.add(String(recipientUserId).trim());
+        if (Array.isArray(recipientUserIds)) {
+          recipientUserIds.forEach((id: any) => {
+            if (id) targetIds.add(String(id).trim());
+          });
+        }
       }
 
+      let isVerifiedShowParty = authUser.isAdmin;
       if (sb && resolvedShowId) {
         const { data: showRow } = await sb
           .from('shows')
@@ -648,13 +806,32 @@ showsRouter.post(
 
         if (showRow) {
           if (!resolvedTitle) resolvedTitle = showRow.show_name || showRow.headliner || 'Live Show';
-          if (showRow.creator_id) targetIds.add(String(showRow.creator_id));
-          if (showRow.promoter_id) targetIds.add(String(showRow.promoter_id));
-          if (showRow.owner_id) targetIds.add(String(showRow.owner_id));
+          if (!authUser.isAdmin) {
+            const ownedIds = await getUserOwnedEntityIds(sb, authUser);
+            isVerifiedShowParty = hasAnyOwnershipMatch(authUser, ownedIds, [
+              showRow.creator_id,
+              showRow.promoter_id,
+              showRow.owner_id,
+              showRow.band_id,
+            ]);
+          }
+          if (isVerifiedShowParty) {
+            if (showRow.creator_id) targetIds.add(String(showRow.creator_id));
+            if (showRow.promoter_id) targetIds.add(String(showRow.promoter_id));
+            if (showRow.owner_id) targetIds.add(String(showRow.owner_id));
+          }
         }
       }
 
-      if (buyerUserId && String(buyerUserId) === authUser.id) {
+      if (!isVerifiedShowParty) {
+        if (alertType !== 'ticket_confirmation') {
+          return res.status(403).json({
+            error: 'Forbidden: Only the show owner, promoter, band, or an admin may dispatch ticket alerts.',
+          });
+        }
+        targetIds.clear();
+        targetIds.add(authUser.id);
+      } else if (buyerUserId && String(buyerUserId) === authUser.id) {
         targetIds.add(authUser.id);
       }
 
@@ -765,7 +942,7 @@ showsRouter.delete(
 // ============================================================
 // VENUES PERSISTENCE & CROSS-DEVICE SYNC APIS
 // ============================================================
-const venuesCacheFile = path.join(uploadsDir, 'venues_cache.json');
+const venuesCacheFile = path.join(dataDir, 'venues_cache.json');
 
 const initialSeededVenues = [
   {
@@ -970,6 +1147,23 @@ showsRouter.get('/api/venues', async (req: express.Request, res: express.Respons
   }
 });
 
+function findMatchingVenue(existing: any[], venue: any): any | undefined {
+  const normId = venue?.id ? String(venue.id).trim().toLowerCase() : '';
+  const normName = String(venue?.name || '').trim().toLowerCase();
+  const normCity = String(venue?.city || '').trim().toLowerCase();
+  return existing.find((v: any) => {
+    if (!v) return false;
+    if (normId && v.id && String(v.id).trim().toLowerCase() === normId) return true;
+    if (normName && normCity) {
+      return (
+        String(v.name || '').trim().toLowerCase() === normName &&
+        String(v.city || '').trim().toLowerCase() === normCity
+      );
+    }
+    return false;
+  });
+}
+
 showsRouter.post(
   '/api/venues',
   requireAuth,
@@ -980,9 +1174,18 @@ showsRouter.post(
       if (!venue || !venue.name) {
         return res.status(400).json({ error: 'Venue name is required' });
       }
+      const existing = await loadCachedVenues();
+      const matched = findMatchingVenue(existing, venue);
+      if (matched && !req.authUser!.isAdmin) {
+        if (!matched.created_by || matched.created_by !== req.authUser!.id) {
+          return res.status(403).json({
+            error: 'Forbidden: Only the venue creator or an administrator may modify this venue.',
+          });
+        }
+      }
       const venueWithOwner = {
         ...venue,
-        created_by: venue.created_by || req.authUser!.id,
+        created_by: matched ? matched.created_by || req.authUser!.id : req.authUser!.id,
       };
       await saveCachedVenues([venueWithOwner]);
       const updated = await loadCachedVenues();
@@ -1003,7 +1206,24 @@ showsRouter.post(
       if (!Array.isArray(venues) || venues.length === 0) {
         return res.status(400).json({ error: 'Venues array is required' });
       }
-      await saveCachedVenues(venues);
+      const existing = await loadCachedVenues();
+      const sanitizedVenues: any[] = [];
+      for (const venue of venues) {
+        if (!venue || !venue.name) continue;
+        const matched = findMatchingVenue(existing, venue);
+        if (matched && !req.authUser!.isAdmin) {
+          if (!matched.created_by || matched.created_by !== req.authUser!.id) {
+            return res.status(403).json({
+              error: `Forbidden: Only the venue creator or an administrator may modify "${matched.name}".`,
+            });
+          }
+        }
+        sanitizedVenues.push({
+          ...venue,
+          created_by: matched ? matched.created_by || req.authUser!.id : req.authUser!.id,
+        });
+      }
+      await saveCachedVenues(sanitizedVenues);
       const updated = await loadCachedVenues();
       res.json({ success: true, count: updated.length, venues: updated });
     } catch (err: any) {
@@ -1029,7 +1249,10 @@ showsRouter.post(
         const key = `${(v.name || '').trim().toLowerCase()}_${(v.city || '').trim().toLowerCase()}`;
         const matchedByKey = keySet.has(key);
         if (matchedById || matchedByKey) {
-          if (v.created_by && v.created_by !== req.authUser!.id && !req.authUser!.isAdmin) {
+          const canDelete =
+            req.authUser!.isAdmin ||
+            (Boolean(v.created_by) && v.created_by === req.authUser!.id);
+          if (!canDelete) {
             return true;
           }
           return false;
@@ -1075,9 +1298,8 @@ showsRouter.delete(
 
       if (
         target &&
-        target.created_by &&
-        target.created_by !== req.authUser!.id &&
-        !req.authUser!.isAdmin
+        !req.authUser!.isAdmin &&
+        (!target.created_by || target.created_by !== req.authUser!.id)
       ) {
         return res.status(403).json({
           error: 'Forbidden: Only the venue creator or admin may remove this venue.',
@@ -1109,9 +1331,198 @@ showsRouter.delete(
 );
 
 // ============================================================
+// 4-TIER VENUE CALENDAR INGESTOR (MANUAL TRIGGER ONLY — NO CRON)
+// ============================================================
+showsRouter.post(
+  '/api/venues/:id/sync-calendar',
+  requireAuth,
+  apiMutationLimiter,
+  express.json(),
+  async (req: express.Request, res: express.Response) => {
+    try {
+      const venueId = String(req.params.id || '').trim();
+      if (!venueId) {
+        return res.status(400).json({ error: 'Venue ID is required.' });
+      }
+
+      const sb = getSupabaseService();
+      if (!sb) {
+        return res.status(503).json({ error: 'Database unavailable.' });
+      }
+
+      const user = req.authUser!;
+
+      // Load venue with explicit columns (fallback if calendar_source_url/status not yet migrated)
+      const venueFullQuery = await sb
+        .from('venues')
+        .select('id,name,city,state_province,address,created_by,promoter_id,calendar_source_url,status')
+        .eq('id', venueId)
+        .maybeSingle();
+
+      let venue: Record<string, any> | null = venueFullQuery.data || null;
+      if (
+        venueFullQuery.error &&
+        (venueFullQuery.error.code === '42703' ||
+          venueFullQuery.error.code === 'PGRST204' ||
+          String(venueFullQuery.error.message || '').toLowerCase().includes('does not exist'))
+      ) {
+        const venueFallbackQuery = await sb
+          .from('venues')
+          .select('id,name,city,state_province,address,created_by,promoter_id')
+          .eq('id', venueId)
+          .maybeSingle();
+        venue = venueFallbackQuery.data || null;
+      }
+
+      if (!venue) {
+        return res.status(404).json({ error: 'Venue not found.' });
+      }
+
+      // Enforce Admin or Venue Owner authorization
+      if (!user.isAdmin) {
+        const ownedIds = await getUserOwnedEntityIds(sb, user);
+        const isVenueOwner = hasAnyOwnershipMatch(user, ownedIds, [
+          venue.created_by,
+          venue.owner_id,
+          venue.promoter_id,
+          venue.id,
+        ]);
+        if (!isVenueOwner) {
+          return res.status(403).json({
+            error: 'Forbidden: Only an admin or the venue owner may sync this venue calendar.',
+          });
+        }
+      }
+
+      const overrideSourceUrl = String(
+        req.body?.sourceUrl || req.body?.calendar_source_url || ''
+      ).trim();
+      const targetSourceUrl = overrideSourceUrl || String(venue.calendar_source_url || '').trim();
+
+      if (!targetSourceUrl) {
+        return res.status(400).json({
+          error: 'A calendar_source_url or sourceUrl override is required to sync this venue.',
+        });
+      }
+
+      // SSRF-validate before persisting calendar_source_url or fetching externally
+      const safeParsedUrl = await assertSafeCalendarUrl(targetSourceUrl);
+      const safeSourceUrl = safeParsedUrl.toString();
+
+      if (overrideSourceUrl) {
+        try {
+          await sb
+            .from('venues')
+            .update({ calendar_source_url: safeSourceUrl })
+            .eq('id', venueId);
+        } catch {
+          // Non-fatal if calendar_source_url column has not been migrated yet
+        }
+      }
+
+      // Run 4-tier ingestor (Tier 1 ICS/Squarespace -> Tier 2 JSON-LD -> Tier 3 Aggregators -> Tier 4 Gemini)
+      const ingestResult = await ingestVenueCalendar(safeSourceUrl, String(venue.name || 'Venue'));
+
+      // Heavy-first tagging against public.bands directory + heavy scene keywords
+      const knownBands = await loadKnownBandDirectory(sb, 500);
+      const taggedEvents = tagCalendarEventsForVenue(venue.id, ingestResult.events, knownBands);
+
+      let syncedCount = 0;
+      const upsertWarnings: string[] = [];
+
+      if (taggedEvents.length > 0) {
+        const showRows = taggedEvents.map((evt) => ({
+          id: evt.deterministicShowId,
+          venue_id: venue!.id,
+          name: evt.title,
+          date: evt.date,
+          city: venue!.city || 'TBA',
+          state_province: venue!.state_province || null,
+          venue_address: venue!.address || null,
+          doors_time: evt.doorsTime || null,
+          status: evt.status || 'Scheduled',
+          genre: evt.resolvedGenre,
+          genre_bucket: evt.genreBucket,
+          tour_group_slug: buildTourGroupSlug(evt.headliner || evt.title, evt.title),
+          external_source: 'venue_calendar',
+          external_event_id: evt.externalEventKey,
+          external_event_key: evt.externalEventKey,
+          is_published: true,
+          additional_notes: JSON.stringify({
+            headliner: evt.headliner || evt.title,
+            support_acts: evt.supportActs,
+            ticket_url: evt.ticketUrl || null,
+            calendar_tier: ingestResult.tierUsed,
+            calendar_source_url: safeSourceUrl,
+            matched_band_ids: evt.matchedBandIds,
+            matched_band_names: evt.matchedBandNames,
+            is_heavy_scene: evt.isHeavyScene,
+          }),
+        }));
+
+        // Primary idempotent upsert on external_event_key
+        const primaryUpsert = await sb
+          .from('shows')
+          .upsert(showRows, { onConflict: 'external_event_key' });
+
+        if (!primaryUpsert.error) {
+          syncedCount = showRows.length;
+        } else {
+          // Graceful fallback if external_event_key / genre_bucket / venue_id aren't indexed yet
+          const fallbackRows = showRows.map((row) => {
+            const copy: Record<string, any> = { ...row };
+            const msg = String(primaryUpsert.error.message || '').toLowerCase();
+            if (msg.includes('external_event_key')) delete copy.external_event_key;
+            if (msg.includes('genre_bucket')) delete copy.genre_bucket;
+            if (msg.includes('venue_id')) delete copy.venue_id;
+            return copy;
+          });
+
+          const idUpsert = await sb
+            .from('shows')
+            .upsert(fallbackRows, { onConflict: 'id' });
+
+          if (!idUpsert.error) {
+            syncedCount = fallbackRows.length;
+          } else {
+            upsertWarnings.push(idUpsert.error.message || 'Upsert failed');
+          }
+        }
+      }
+
+      const extremeMetalCount = taggedEvents.filter(
+        (e) => e.genreBucket === 'extreme_metal'
+      ).length;
+      const generalCount = taggedEvents.filter((e) => e.genreBucket === 'general').length;
+
+      return res.json({
+        success: true,
+        venueId: venue.id,
+        venueName: venue.name,
+        sourceUrl: safeSourceUrl,
+        resolvedFeedUrl: ingestResult.resolvedFeedUrl,
+        tierUsed: ingestResult.tierUsed,
+        aggregatorPlatform: ingestResult.aggregatorPlatform,
+        syncedCount,
+        totalExtracted: taggedEvents.length,
+        extremeMetalCount,
+        generalCount,
+        warnings: upsertWarnings.length > 0 ? upsertWarnings : undefined,
+        events: taggedEvents,
+      });
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      return res.status(status).json({
+        error: err?.message || 'Venue calendar sync failed.',
+      });
+    }
+  }
+);
+
+// ============================================================
 // TOUR PACKAGES PERSISTENCE & CROSS-DEVICE SYNC APIS
 // ============================================================
-const tourPackagesCacheFile = path.join(uploadsDir, 'tour_packages_cache.json');
+const tourPackagesCacheFile = path.join(dataDir, 'tour_packages_cache.json');
 
 function isServerCommunityTour(t: any): boolean {
   if (!t) return false;
@@ -1296,32 +1707,83 @@ showsRouter.post(
         });
       }
 
-      await saveCachedTourPackages(authorizedToursToSave);
+      const computeStopUuid = (stopId: string) => {
+        const hexId = (stopId || '')
+          .replace(/[^a-f0-9]/gi, '')
+          .padEnd(32, '0')
+          .slice(0, 32);
+        return (
+          hexId.slice(0, 8) +
+          '-' +
+          hexId.slice(8, 12) +
+          '-4' +
+          hexId.slice(13, 16) +
+          '-a' +
+          hexId.slice(17, 20) +
+          '-' +
+          hexId.slice(20, 32)
+        );
+      };
+
+      if (supabase && !user.isAdmin) {
+        const stopUuids = new Set<string>();
+        for (const tour of authorizedToursToSave) {
+          if (Array.isArray(tour.stops)) {
+            for (const stop of tour.stops) {
+              stopUuids.add(computeStopUuid(stop?.id || ''));
+            }
+          }
+        }
+        if (stopUuids.size > 0) {
+          const { data: existingShows } = await supabase
+            .from('shows')
+            .select('id, creator_id, owner_id, promoter_id, band_id')
+            .in('id', Array.from(stopUuids));
+          if (Array.isArray(existingShows)) {
+            for (const exShow of existingShows) {
+              const ownsStop = hasAnyOwnershipMatch(user, ownedIds, [
+                exShow.creator_id,
+                exShow.owner_id,
+                exShow.promoter_id,
+                exShow.band_id,
+              ]);
+              if (!ownsStop) {
+                return res.status(403).json({
+                  error: `Forbidden: Not authorized to overwrite existing show stop ${exShow.id}.`,
+                });
+              }
+            }
+          }
+        }
+      }
 
       if (supabase) {
         for (const tour of authorizedToursToSave) {
           if (Array.isArray(tour.stops)) {
             for (const stop of tour.stops) {
               try {
-                const hexId = (stop.id || '')
-                  .replace(/[^a-f0-9]/gi, '')
-                  .padEnd(32, '0')
-                  .slice(0, 32);
-                const stopUuid =
-                  hexId.slice(0, 8) +
-                  '-' +
-                  hexId.slice(8, 12) +
-                  '-4' +
-                  hexId.slice(13, 16) +
-                  '-a' +
-                  hexId.slice(17, 20) +
-                  '-' +
-                  hexId.slice(20, 32);
+                const resolvedVenue = await resolveOrCreateBlackBookVenue(supabase, {
+                  existingVenueId: stop.venueId || stop.venue_id || null,
+                  venueName: stop.venueName,
+                  city: stop.city,
+                  state: stop.state,
+                  address: stop.venueAddress || null,
+                  lat: stop.lat ?? null,
+                  lng: stop.lng ?? null,
+                  createdByUserId: user.id,
+                  source: 'auto_show_entry',
+                });
+                if (resolvedVenue.venueId) {
+                  stop.venueId = resolvedVenue.venueId;
+                  stop.venue_id = resolvedVenue.venueId;
+                }
+
+                const stopUuid = computeStopUuid(stop?.id || '');
                 const isPublished = tour.publicationStatus === 'public_announced';
-                const isEmbargoed = tour.publicationStatus === 'embargoed_private';
-                const showRecord = {
+                const showRecord: Record<string, any> = {
                   id: stopUuid,
                   creator_id: tour.creator_id || user.id,
+                  venue_id: resolvedVenue.venueId || null,
                   show_name: (tour.title || 'Tour') + ' - ' + (stop.city || 'Tour Stop'),
                   headliner: tour.headlinerClientName || 'Headliner Band',
                   date: stop.date,
@@ -1342,6 +1804,7 @@ showsRouter.post(
                     tour_id: tour.id,
                     tour_title: tour.title,
                     stop_id: stop.id,
+                    venue_id: resolvedVenue.venueId || null,
                     load_in_time: stop.loadInTime,
                     soundcheck_time: stop.soundcheckTime,
                     curfew_time: stop.curfewTime,
@@ -1357,12 +1820,23 @@ showsRouter.post(
                     ? tour.bands.map((b: any) => b.name).join(', ')
                     : '',
                 };
-                await supabase.from('shows').upsert(showRecord, { onConflict: 'id' });
+                const stopUpsert = await supabase
+                  .from('shows')
+                  .upsert(showRecord, { onConflict: 'id' });
+                if (
+                  stopUpsert.error &&
+                  String(stopUpsert.error.message || '').toLowerCase().includes('venue_id')
+                ) {
+                  delete showRecord.venue_id;
+                  await supabase.from('shows').upsert(showRecord, { onConflict: 'id' });
+                }
               } catch (_) {}
             }
           }
         }
       }
+
+      await saveCachedTourPackages(authorizedToursToSave);
 
       const updated = await loadCachedTourPackages();
       res.json({ success: true, count: updated.length, tours: authorizedToursToSave });
@@ -1818,6 +2292,28 @@ Extract all details accurately:
       }
 
       const parsed = JSON.parse(text);
+      const sb = getSupabaseService();
+      if (sb && Array.isArray(parsed.stops)) {
+        for (const stop of parsed.stops) {
+          if (stop?.venueName && stop?.city) {
+            try {
+              const resolved = await resolveOrCreateBlackBookVenue(sb, {
+                venueName: stop.venueName,
+                city: stop.city,
+                state: stop.state || '',
+                address: stop.address || null,
+                createdByUserId: req.authUser!.id,
+                source: 'auto_show_entry',
+              });
+              if (resolved.venueId) {
+                stop.venue_id = resolved.venueId;
+                stop.venueId = resolved.venueId;
+                stop.venueMatchReason = resolved.matchReason;
+              }
+            } catch (_) {}
+          }
+        }
+      }
       res.json({ success: true, data: parsed });
     } catch (error: any) {
       console.error('[PARSE SHOW FLYER ERROR]:', error);
@@ -1998,7 +2494,7 @@ interface PitWallStoreData {
   pinnedByEvent: Record<string, PitWallPinnedNotice | null>;
 }
 
-const PIT_WALL_STORE_PATH = path.join(uploadsDir, 'venue_pit_walls.json');
+const PIT_WALL_STORE_PATH = path.join(dataDir, 'venue_pit_walls.json');
 
 const LEGACY_MOCK_AUTHORS = new Set([
   'pit host',
@@ -2038,8 +2534,8 @@ function readPitWallStore(): PitWallStoreData {
 
 function writePitWallStore(store: PitWallStoreData): void {
   try {
-    if (!fs.existsSync(uploadsDir)) {
-      fs.mkdirSync(uploadsDir, { recursive: true });
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
     }
     fs.writeFileSync(PIT_WALL_STORE_PATH, JSON.stringify(store, null, 2), 'utf-8');
   } catch (err) {
@@ -2139,12 +2635,11 @@ showsRouter.get('/api/shows/:eventId/pitwall', async (req, res) => {
   }
 });
 
-showsRouter.post('/api/shows/:eventId/pitwall', apiMutationLimiter, async (req, res) => {
+showsRouter.post('/api/shows/:eventId/pitwall', requireAuth, apiMutationLimiter, async (req, res) => {
   try {
     const eventKey = normalizeEventKey(req.params.eventId);
+    const actor = req.authUser!;
     const {
-      id,
-      user_id,
       username,
       handle,
       avatar_url,
@@ -2161,7 +2656,7 @@ showsRouter.post('/api/shows/:eventId/pitwall', apiMutationLimiter, async (req, 
 
     const nowIso = new Date().toISOString();
     const timeFormatted = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const msgId = String(id || `pit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+    const msgId = `pit_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
     const validCategories = new Set(['chat', 'set_times', 'merch', 'meetup', 'pit']);
     const normalizedCat = validCategories.has(category) ? category : 'chat';
@@ -2169,18 +2664,18 @@ showsRouter.post('/api/shows/:eventId/pitwall', apiMutationLimiter, async (req, 
     const newMessage: PitWallMessage = {
       id: msgId,
       eventId: eventKey,
-      user_id: String(user_id || 'guest_fan'),
-      username: String(username || 'Scene Attendee').trim(),
-      handle: handle ? String(handle).trim() : undefined,
-      avatar_url: avatar_url ? String(avatar_url).trim() : '',
-      role: role ? String(role).trim() : 'Fan',
+      user_id: actor.id,
+      username: String(username || actor.userMetadata?.name || actor.email?.split('@')[0] || 'Scene Attendee').trim().slice(0, 80),
+      handle: handle ? String(handle).trim().slice(0, 60) : undefined,
+      avatar_url: avatar_url ? String(avatar_url).trim().slice(0, 1024) : '',
+      role: role ? String(role).trim().slice(0, 50) : 'Fan',
       category: normalizedCat,
       text: cleanText.slice(0, 1000),
       replyTo:
         replyTo && replyTo.id && replyTo.text
           ? {
               id: String(replyTo.id),
-              username: String(replyTo.username || 'Attendee'),
+              username: String(replyTo.username || 'Attendee').slice(0, 80),
               text: String(replyTo.text).slice(0, 200),
             }
           : null,
@@ -2202,7 +2697,7 @@ showsRouter.post('/api/shows/:eventId/pitwall', apiMutationLimiter, async (req, 
       try {
         await sb.from('nexus_venue_chat').insert({
           event_id: eventKey,
-          profile_id: user_id && /^[0-9a-f-]{36}$/i.test(String(user_id)) ? user_id : null,
+          profile_id: /^[0-9a-f-]{36}$/i.test(actor.id) ? actor.id : null,
           sender_name: newMessage.username,
           message: newMessage.text,
           created_at: nowIso,
@@ -2221,13 +2716,13 @@ showsRouter.post('/api/shows/:eventId/pitwall', apiMutationLimiter, async (req, 
   }
 });
 
-showsRouter.post('/api/shows/:eventId/pitwall/:messageId/react', apiMutationLimiter, async (req, res) => {
+showsRouter.post('/api/shows/:eventId/pitwall/:messageId/react', requireAuth, apiMutationLimiter, async (req, res) => {
   try {
     const eventKey = normalizeEventKey(req.params.eventId);
     const messageId = String(req.params.messageId || '').trim();
-    const { emoji, userId } = req.body || {};
-    const cleanEmoji = String(emoji || '🤘').trim();
-    const actorId = String(userId || 'guest_fan').trim();
+    const { emoji } = req.body || {};
+    const cleanEmoji = String(emoji || '🤘').trim().slice(0, 16);
+    const actorId = req.authUser!.id;
 
     const store = readPitWallStore();
     const list = store.messagesByEvent[eventKey] || [];
@@ -2260,11 +2755,38 @@ showsRouter.post('/api/shows/:eventId/pitwall/:messageId/react', apiMutationLimi
   }
 });
 
-showsRouter.post('/api/shows/:eventId/pitwall/pin', apiMutationLimiter, async (req, res) => {
+showsRouter.post('/api/shows/:eventId/pitwall/pin', requireAuth, apiMutationLimiter, async (req, res) => {
   try {
     const eventKey = normalizeEventKey(req.params.eventId);
     const { text, updatedBy } = req.body || {};
     const cleanText = String(text || '').trim();
+    const actor = req.authUser!;
+
+    if (!actor.isAdmin) {
+      const sb = getSupabaseService();
+      let authorizedHost = false;
+      if (sb) {
+        const { data: showRow } = await sb
+          .from('shows')
+          .select('id, creator_id, promoter_id, owner_id, band_id')
+          .eq('id', eventKey)
+          .maybeSingle();
+        if (showRow) {
+          const ownedIds = await getUserOwnedEntityIds(sb, actor);
+          authorizedHost = hasAnyOwnershipMatch(actor, ownedIds, [
+            showRow.creator_id,
+            showRow.promoter_id,
+            showRow.owner_id,
+            showRow.band_id,
+          ]);
+        }
+      }
+      if (!authorizedHost) {
+        return res.status(403).json({
+          error: 'Forbidden: Only the show creator, promoter, performing band owner, or admin can pin notices.',
+        });
+      }
+    }
 
     const store = readPitWallStore();
     if (!cleanText) {
@@ -2272,7 +2794,7 @@ showsRouter.post('/api/shows/:eventId/pitwall/pin', apiMutationLimiter, async (r
     } else {
       store.pinnedByEvent[eventKey] = {
         text: cleanText.slice(0, 300),
-        updatedBy: String(updatedBy || 'Show Host').trim(),
+        updatedBy: String(updatedBy || actor.email || 'Show Host').trim(),
         updatedAt: new Date().toISOString(),
       };
     }
@@ -2288,13 +2810,22 @@ showsRouter.post('/api/shows/:eventId/pitwall/pin', apiMutationLimiter, async (r
   }
 });
 
-showsRouter.delete('/api/shows/:eventId/pitwall/:messageId', apiMutationLimiter, async (req, res) => {
+showsRouter.delete('/api/shows/:eventId/pitwall/:messageId', requireAuth, apiMutationLimiter, async (req, res) => {
   try {
     const eventKey = normalizeEventKey(req.params.eventId);
     const messageId = String(req.params.messageId || '').trim();
+    const actor = req.authUser!;
 
     const store = readPitWallStore();
     const existing = store.messagesByEvent[eventKey] || [];
+    const target = existing.find(m => m.id === messageId);
+    if (!target) {
+      return res.status(404).json({ error: 'Message not found' });
+    }
+    if (!actor.isAdmin && String(target.user_id) !== String(actor.id)) {
+      return res.status(403).json({ error: 'Forbidden: you can only delete your own Pit Wall messages.' });
+    }
+
     store.messagesByEvent[eventKey] = existing.filter(m => m.id !== messageId);
     writePitWallStore(store);
 
@@ -2307,4 +2838,1257 @@ showsRouter.delete('/api/shows/:eventId/pitwall/:messageId', apiMutationLimiter,
     res.status(500).json({ error: error.message || 'Failed to delete Pit Wall message' });
   }
 });
+
+// ============================================================
+// SMART ITINERARY & FLYER / PDF PARSER
+// ============================================================
+showsRouter.post('/api/routing/parse-flyer', requireAuth, aiLimiter, express.json({ limit: '25mb' }), async (req, res) => {
+  try {
+    const rawBase64 = req.body?.fileBase64 || req.body?.imageBase64;
+    const mimeType = String(req.body?.mimeType || 'image/jpeg').trim();
+    if (!rawBase64 || typeof rawBase64 !== 'string') {
+      return res.status(400).json({ error: 'Missing fileBase64 payload' });
+    }
+
+    const ai = await getGemini();
+    if (!ai) {
+      return res.status(503).json({ error: 'Gemini AI is not configured on the server.' });
+    }
+
+    const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/, '');
+    const prompt = `Extract every tour date / concert stop visible in this flyer image or PDF document.
+Convert dates to YYYY-MM-DD (assume ${new Date().getFullYear()} if year is omitted).
+For each stop return:
+- date: YYYY-MM-DD
+- city: city name
+- state_province: US state or region code if shown
+- venue_name: venue name if shown, otherwise empty string
+- notes: short note (supporting bands, fest name, doors time, or ticket note if visible)
+
+Return ONLY valid JSON matching the schema.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [
+        {
+          inlineData: {
+            data: cleanBase64,
+            mimeType,
+          },
+        },
+        { text: prompt },
+      ],
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            stops: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  date: { type: Type.STRING },
+                  city: { type: Type.STRING },
+                  state_province: { type: Type.STRING },
+                  venue_name: { type: Type.STRING },
+                  notes: { type: Type.STRING },
+                },
+                required: ['date', 'city'],
+              },
+            },
+          },
+          required: ['stops'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}');
+    const stops = Array.isArray(parsed.stops) ? parsed.stops : [];
+    const sb = getSupabaseService();
+    if (sb && stops.length > 0) {
+      for (const stop of stops) {
+        if (stop?.venue_name && stop?.city) {
+          try {
+            const resolved = await resolveOrCreateBlackBookVenue(sb, {
+              venueName: stop.venue_name,
+              city: stop.city,
+              state: stop.state_province || '',
+              createdByUserId: req.authUser!.id,
+              source: 'auto_show_entry',
+            });
+            if (resolved.venueId) {
+              stop.venue_id = resolved.venueId;
+              stop.venueId = resolved.venueId;
+              stop.venueMatchReason = resolved.matchReason;
+            }
+          } catch (_) {}
+        }
+      }
+    }
+    return res.json({ success: true, stops });
+  } catch (err: any) {
+    const msg = String(err?.message || 'Failed to parse tour flyer');
+    const status = msg.includes('402') || msg.includes('RESOURCE_EXHAUSTED') ? 402 : 500;
+    console.error('[ROUTING FLYER PARSE ERROR]', err);
+    return res.status(status).json({ error: msg });
+  }
+});
+
+// ============================================================
+// BOX OFFICE UPGRADE: EXTREME METAL DISCOVERY, DOOR SCANNER,
+// ANTI-SCALP QR RESALE & SHARE-AND-EARN AFFILIATE APIS
+// ============================================================
+
+export const EXTREME_METAL_GENRES = [
+  'Brutal Death Metal',
+  'Death Metal',
+  'Slam',
+  'Technical Death',
+  'Black Metal',
+  'Grindcore',
+  'Doom / Sludge',
+  'Thrash',
+  'Hardcore / Punk',
+] as const;
+
+const ALLOWED_EXTERNAL_DISCOVERY_KEYWORDS = [
+  'metal',
+  'death metal',
+  'brutal death',
+  'black metal',
+  'grindcore',
+  'slam',
+  'thrash',
+  'doom',
+  'sludge',
+  'hardcore',
+  'punk',
+  'crust',
+  'powerviolence',
+  'metalcore',
+  'deathcore',
+  'stoner',
+];
+
+export function normalizeExtremeMetalGenre(rawGenre?: string | null, fallbackText?: string | null): string {
+  const combined = `${rawGenre || ''} ${fallbackText || ''}`.toLowerCase();
+  if (/brutal\s*death|bdm/.test(combined)) return 'Brutal Death Metal';
+  if (/slam/.test(combined)) return 'Slam';
+  if (/tech(nical)?\s*death/.test(combined)) return 'Technical Death';
+  if (/death\s*metal|deathcore|osdm/.test(combined)) return 'Death Metal';
+  if (/black\s*metal|dsbm|war\s*metal|blackened/.test(combined)) return 'Black Metal';
+  if (/grind(core)?|goregrind|mince|powerviolence/.test(combined)) return 'Grindcore';
+  if (/doom|sludge|stoner|drone/.test(combined)) return 'Doom / Sludge';
+  if (/thrash|speed\s*metal|crossover/.test(combined)) return 'Thrash';
+  if (/hardcore|punk|crust|d-beat|beatdown/.test(combined)) return 'Hardcore / Punk';
+  if (rawGenre && EXTREME_METAL_GENRES.includes(rawGenre as any)) return rawGenre;
+  return 'Death Metal';
+}
+
+export function isExtremeMetalOrHardcoreMatch(text: string): boolean {
+  const lower = String(text || '').toLowerCase();
+  return ALLOWED_EXTERNAL_DISCOVERY_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+export function buildTourGroupSlug(headliner?: string | null, tourName?: string | null): string {
+  const base = String(tourName || headliner || 'underground-show')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+  return base || 'underground-show';
+}
+
+export function timingSafeTokenMatch(expected?: string | null, provided?: string | null): boolean {
+  if (!expected || !provided) return false;
+  const a = Buffer.from(String(expected), 'utf8');
+  const b = Buffer.from(String(provided), 'utf8');
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function isWithinDoorScannerWindow(showDateRaw?: string | null, now = new Date()): boolean {
+  if (!showDateRaw) return false;
+  const raw = String(showDateRaw).trim();
+  // Support YYYY-MM-DD (treat as full show day +/- 24 hours across timezones) or full ISO timestamp
+  const dateOnlyMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  let windowStartMs: number;
+  let windowEndMs: number;
+  if (dateOnlyMatch) {
+    const startOfDayUtc = Date.UTC(
+      Number(dateOnlyMatch[1]),
+      Number(dateOnlyMatch[2]) - 1,
+      Number(dateOnlyMatch[3]),
+      0,
+      0,
+      0
+    );
+    const endOfDayUtc = startOfDayUtc + 24 * 60 * 60 * 1000 - 1;
+    windowStartMs = startOfDayUtc - 24 * 60 * 60 * 1000;
+    windowEndMs = endOfDayUtc + 24 * 60 * 60 * 1000;
+  } else {
+    const parsed = Date.parse(raw);
+    if (!Number.isFinite(parsed)) return false;
+    windowStartMs = parsed - 24 * 60 * 60 * 1000;
+    windowEndMs = parsed + 24 * 60 * 60 * 1000;
+  }
+  const nowMs = now.getTime();
+  return nowMs >= windowStartMs && nowMs <= windowEndMs;
+}
+
+export function generateCryptoSecret(prefix = ''): string {
+  return `${prefix}${crypto.randomBytes(24).toString('base64url')}`;
+}
+
+export function groupDiscoveryShows(shows: any[]) {
+  const bySlug = new Map<string, any[]>();
+  for (const s of shows) {
+    const headliner = String(s.headliner || s.band_name || s.name || 'Underground Live').trim();
+    const slug =
+      String(s.tour_group_slug || '').trim() ||
+      buildTourGroupSlug(headliner, s.tour_name || s.festival_name || headliner);
+    const list = bySlug.get(slug) || [];
+    list.push({ ...s, tour_group_slug: slug, headliner });
+    bySlug.set(slug, list);
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const groups = Array.from(bySlug.entries()).map(([slug, items]) => {
+    const sorted = [...items].sort((a, b) =>
+      String(a.date || a.show_date || '9999-12-31').localeCompare(
+        String(b.date || b.show_date || '9999-12-31')
+      )
+    );
+    const upcoming = sorted.filter((item) => String(item.date || item.show_date || '') >= todayIso);
+    const nextStop = upcoming[0] || sorted[0];
+    return {
+      tour_group_slug: slug,
+      headliner: nextStop.headliner || nextStop.name || 'Underground Live',
+      tour_name: nextStop.tour_name || nextStop.festival_name || null,
+      genre: normalizeExtremeMetalGenre(nextStop.genre, `${nextStop.headliner || ''} ${nextStop.name || ''}`),
+      nextStop,
+      totalDates: sorted.length,
+      moreDatesCount: Math.max(0, sorted.length - 1),
+      dates: sorted,
+    };
+  });
+
+  groups.sort((a, b) =>
+    String(a.nextStop?.date || a.nextStop?.show_date || '9999-12-31').localeCompare(
+      String(b.nextStop?.date || b.nextStop?.show_date || '9999-12-31')
+    )
+  );
+
+  return groups;
+}
+
+const DISCOVERY_SHOW_COLUMNS = [
+  'id',
+  'name',
+  'headliner',
+  'date',
+  'venue_address',
+  'city',
+  'state_province',
+  'country',
+  'doors_time',
+  'set_time',
+  'price',
+  'ticket_url',
+  'external_ticket_url',
+  'flyer_url',
+  'genre',
+  'tour_group_slug',
+  'tour_id',
+  'band_id',
+  'festival_name',
+  'share_earn_enabled',
+  'share_earn_commission_pct',
+  'tickets_sold',
+  'checked_in_count',
+  'face_value_cents',
+  'external_source',
+  'external_event_id',
+  'is_published',
+].join(',');
+
+// 1) GET /api/shows/discovery — Bounded extreme-metal-first event discovery with attraction grouping
+showsRouter.get('/api/shows/discovery', async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const genreFilter = String(req.query.genre || 'all').trim();
+    const searchFilter = String(req.query.q || '').trim().toLowerCase();
+    const dateRange = String(req.query.dateRange || 'all').trim();
+
+    const { data, error } = await sb
+      .from('shows')
+      .select(DISCOVERY_SHOW_COLUMNS)
+      .order('date', { ascending: true })
+      .limit(150);
+
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+
+    const normalized = (data || [])
+      .filter((s: any) => s.is_published !== false)
+      .map((s: any) => ({
+        ...s,
+        genre: normalizeExtremeMetalGenre(s.genre, `${s.headliner || ''} ${s.name || ''} ${s.festival_name || ''}`),
+        tour_group_slug:
+          s.tour_group_slug || buildTourGroupSlug(s.headliner || s.name, s.festival_name || s.headliner || s.name),
+      }))
+      .filter((s: any) => {
+        if (genreFilter && genreFilter.toLowerCase() !== 'all') {
+          if (String(s.genre).toLowerCase() !== genreFilter.toLowerCase()) return false;
+        }
+        if (searchFilter) {
+          const hay = `${s.headliner || ''} ${s.name || ''} ${s.city || ''} ${s.state_province || ''} ${s.genre || ''} ${s.festival_name || ''}`.toLowerCase();
+          if (!hay.includes(searchFilter)) return false;
+        }
+        if (dateRange && dateRange !== 'all') {
+          const dStr = String(s.date || '').slice(0, 10);
+          if (!dStr) return false;
+          const dMs = Date.parse(`${dStr}T00:00:00Z`);
+          const todayMs = Date.parse(`${todayStr}T00:00:00Z`);
+          if (!Number.isFinite(dMs)) return false;
+          const diffDays = (dMs - todayMs) / (24 * 60 * 60 * 1000);
+          if (diffDays < 0) return false;
+          if (dateRange === 'next_7_days' && diffDays > 7) return false;
+          if (dateRange === 'next_30_days' && diffDays > 30) return false;
+          if (dateRange === 'next_60_days' && diffDays > 60) return false;
+          if (dateRange === 'this_week' && diffDays > 7) return false;
+          if (dateRange === 'this_month') {
+            const dObj = new Date(dMs);
+            if (dObj.getUTCMonth() !== now.getUTCMonth() || dObj.getUTCFullYear() !== now.getUTCFullYear()) {
+              return false;
+            }
+          }
+          if (dateRange === 'this_weekend') {
+            const dow = new Date(dMs).getUTCDay();
+            if (diffDays > 7 || (dow !== 5 && dow !== 6 && dow !== 0)) return false;
+          }
+        }
+        return true;
+      });
+
+    const groups = groupDiscoveryShows(normalized);
+    return res.json({
+      shows: normalized,
+      groups,
+      total: normalized.length,
+    });
+  } catch (err: any) {
+    console.error('[DISCOVERY GET ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to load discovery events.' });
+  }
+});
+
+// 2) POST /api/shows/sync-discovery — Optional Ticketmaster Metal/Hardcore/Punk sync merged with native shows
+showsRouter.post('/api/shows/sync-discovery', requireAdmin, apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const tmApiKey = String(process.env.TICKETMASTER_API_KEY || '').trim();
+    const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 80) : '';
+    const countryCode = typeof req.body?.countryCode === 'string' ? req.body.countryCode.trim().slice(0, 2).toUpperCase() : 'US';
+    let syncedExternalCount = 0;
+    const externalShows: any[] = [];
+
+    if (tmApiKey) {
+      // Strictly hardcoded Ticketmaster Discovery v2 endpoint filtered to Metal / Hardcore / Punk
+      const keywords = ['Metal', 'Hardcore', 'Punk'];
+      for (const kw of keywords) {
+        const tmUrl = new URL('https://app.ticketmaster.com/discovery/v2/events.json');
+        tmUrl.searchParams.set('apikey', tmApiKey);
+        tmUrl.searchParams.set('classificationName', 'music');
+        tmUrl.searchParams.set('keyword', kw);
+        tmUrl.searchParams.set('countryCode', countryCode || 'US');
+        tmUrl.searchParams.set('size', '25');
+        tmUrl.searchParams.set('sort', 'date,asc');
+        if (city) tmUrl.searchParams.set('city', city);
+
+        try {
+          const tmRes = await fetch(tmUrl.toString(), {
+            headers: { Accept: 'application/json' },
+          });
+          if (!tmRes.ok) continue;
+          const tmJson: any = await tmRes.json();
+          const events = tmJson?._embedded?.events || [];
+
+          for (const evt of events) {
+            const classificationText = (evt.classifications || [])
+              .map((c: any) => `${c.genre?.name || ''} ${c.subGenre?.name || ''} ${c.segment?.name || ''}`)
+              .join(' ');
+            const attractionName =
+              evt._embedded?.attractions?.[0]?.name || evt.name || 'Metal Live';
+            const matchHaystack = `${classificationText} ${attractionName} ${evt.name || ''}`;
+            if (!isExtremeMetalOrHardcoreMatch(matchHaystack)) {
+              continue;
+            }
+
+            const venueObj = evt._embedded?.venues?.[0];
+            const dateStr = evt.dates?.start?.localDate;
+            if (!dateStr) continue;
+            const slug = buildTourGroupSlug(attractionName, attractionName);
+            const normalizedGenre = normalizeExtremeMetalGenre(classificationText, `${attractionName} ${kw}`);
+            const minPrice = Number(evt.priceRanges?.[0]?.min);
+            const faceValueCents = Number.isFinite(minPrice) && minPrice > 0 ? Math.round(minPrice * 100) : 2500;
+
+            externalShows.push({
+              id: `tm_${evt.id}`,
+              name: venueObj?.name || evt.name || attractionName,
+              headliner: attractionName,
+              date: dateStr,
+              city: venueObj?.city?.name || city || 'TBA',
+              state_province: venueObj?.state?.stateCode || '',
+              country: venueObj?.country?.countryCode || countryCode || 'US',
+              venue_address: venueObj?.address?.line1 || '',
+              doors_time: evt.dates?.start?.localTime ? String(evt.dates.start.localTime).slice(0, 5) : '19:00',
+              price: Number.isFinite(minPrice) && minPrice > 0 ? `$${Math.round(minPrice)}` : '$25',
+              face_value_cents: faceValueCents,
+              external_ticket_url: evt.url || '',
+              ticket_url: evt.url || '',
+              flyer_url: evt.images?.[0]?.url || '',
+              genre: normalizedGenre,
+              tour_group_slug: slug,
+              external_source: 'ticketmaster',
+              external_event_id: String(evt.id),
+              is_published: true,
+            });
+          }
+        } catch (tmErr) {
+          console.warn(`[TM SYNC WARN] keyword=${kw}:`, tmErr);
+        }
+      }
+
+      if (externalShows.length > 0) {
+        // Deduplicate by external_event_id before upserting
+        const deduped = Array.from(
+          new Map(externalShows.map((item) => [item.external_event_id, item])).values()
+        );
+        const { error: upsertErr } = await sb
+          .from('shows')
+          .upsert(deduped, { onConflict: 'external_source,external_event_id' });
+        if (!upsertErr) {
+          syncedExternalCount = deduped.length;
+        } else {
+          console.warn('[TM UPSERT WARN]:', upsertErr.message);
+        }
+      }
+    }
+
+    const { data: allShows, error: loadErr } = await sb
+      .from('shows')
+      .select(DISCOVERY_SHOW_COLUMNS)
+      .order('date', { ascending: true })
+      .limit(150);
+
+    if (loadErr) {
+      return res.status(500).json({ error: loadErr.message });
+    }
+
+    const normalized = (allShows || [])
+      .filter((s: any) => s.is_published !== false)
+      .map((s: any) => ({
+        ...s,
+        genre: normalizeExtremeMetalGenre(s.genre, `${s.headliner || ''} ${s.name || ''}`),
+        tour_group_slug:
+          s.tour_group_slug || buildTourGroupSlug(s.headliner || s.name, s.festival_name || s.headliner || s.name),
+      }));
+
+    return res.json({
+      success: true,
+      ticketmasterConfigured: Boolean(tmApiKey),
+      syncedExternalCount,
+      groups: groupDiscoveryShows(normalized),
+      shows: normalized,
+    });
+  } catch (err: any) {
+    console.error('[SYNC DISCOVERY ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Discovery sync failed.' });
+  }
+});
+
+// 3) DOOR CREW SCANNER TOKEN MANAGEMENT & PUBLIC TOKENIZED CHECK-IN
+showsRouter.post('/api/shows/:showId/door-token', requireAuth, apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const showId = String(req.params.showId || '').trim();
+    const rotate = Boolean(req.body?.rotate);
+    const userId = req.authUser!.id;
+
+    const { data: show, error } = await sb
+      .from('shows')
+      .select('id, name, headliner, date, band_id, user_id, promoter_id, door_scan_token, door_scan_token_rotated_at')
+      .eq('id', showId)
+      .maybeSingle();
+
+    if (error || !show) {
+      return res.status(404).json({ error: 'Show not found.' });
+    }
+
+    const ownedIds = await getUserOwnedEntityIds(sb, req.authUser!);
+    const isOwner =
+      String(show.user_id || '') === userId ||
+      hasAnyOwnershipMatch(req.authUser!, ownedIds, [show.band_id, show.promoter_id, show.user_id]);
+
+    if (!isOwner) {
+      return res.status(403).json({ error: 'Only the show band or promoter can manage door scanner tokens.' });
+    }
+
+    let token = show.door_scan_token;
+    let rotatedAt = show.door_scan_token_rotated_at;
+
+    if (!token || rotate) {
+      token = generateCryptoSecret('door_');
+      rotatedAt = new Date().toISOString();
+      const { error: updateErr } = await sb
+        .from('shows')
+        .update({
+          door_scan_token: token,
+          door_scan_token_rotated_at: rotatedAt,
+        })
+        .eq('id', showId);
+
+      if (updateErr) {
+        return res.status(500).json({ error: updateErr.message });
+      }
+    }
+
+    return res.json({
+      showId,
+      token,
+      rotatedAt,
+      scannerPath: `/door-scan/${encodeURIComponent(showId)}/${encodeURIComponent(token)}`,
+    });
+  } catch (err: any) {
+    console.error('[DOOR TOKEN ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to generate door scanner link.' });
+  }
+});
+
+showsRouter.get('/api/door-scan/:showId/:token', apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const showId = String(req.params.showId || '').trim();
+    const token = String(req.params.token || '').trim();
+
+    const { data: show, error } = await sb
+      .from('shows')
+      .select('id, name, headliner, date, venue_address, city, state_province, doors_time, door_scan_token, tickets_sold, checked_in_count')
+      .eq('id', showId)
+      .maybeSingle();
+
+    if (error || !show) {
+      return res.status(404).json({ error: 'Show not found.' });
+    }
+
+    if (!timingSafeTokenMatch(show.door_scan_token, token)) {
+      return res.status(403).json({ error: 'Invalid or rotated door scanner link.', code: 'INVALID_TOKEN' });
+    }
+
+    if (!isWithinDoorScannerWindow(show.date)) {
+      return res.status(403).json({
+        error: 'Door scanner link is only active within 24 hours of show date.',
+        code: 'OUTSIDE_SHOW_WINDOW',
+        showDate: show.date,
+      });
+    }
+
+    const { data: tickets, error: tErr } = await sb
+      .from('show_tickets')
+      .select('id, attendee_name, attendee_email, tier_name, status, checked_in_at, created_at')
+      .eq('show_id', showId)
+      .order('created_at', { ascending: false })
+      .limit(500);
+
+    if (tErr) {
+      return res.status(500).json({ error: tErr.message });
+    }
+
+    const rows = tickets || [];
+    const checkedInCount = rows.filter((t: any) => t.status === 'checked_in').length;
+    const validRemaining = rows.filter((t: any) => t.status === 'valid').length;
+    const listedForResaleCount = rows.filter((t: any) => t.status === 'listed_for_resale').length;
+    const totalIssued = Math.max(Number(show.tickets_sold) || 0, rows.length);
+
+    return res.json({
+      show: {
+        id: show.id,
+        name: show.name,
+        headliner: show.headliner || show.name,
+        date: show.date,
+        city: show.city,
+        state_province: show.state_province,
+        doors_time: show.doors_time,
+      },
+      stats: {
+        checkedInCount,
+        ticketsSold: totalIssued,
+        validRemaining,
+        listedForResaleCount,
+      },
+      roster: rows,
+    });
+  } catch (err: any) {
+    console.error('[DOOR SCAN LOAD ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to initialize door scanner.' });
+  }
+});
+
+showsRouter.post('/api/door-scan/:showId/:token/check-in', apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const showId = String(req.params.showId || '').trim();
+    const token = String(req.params.token || '').trim();
+    const qrSecret = typeof req.body?.qrSecret === 'string' ? req.body.qrSecret.trim() : '';
+    const ticketId = typeof req.body?.ticketId === 'string' ? req.body.ticketId.trim() : '';
+
+    if (!qrSecret && !ticketId) {
+      return res.status(400).json({ error: 'Provide a QR code secret or ticket ID.' });
+    }
+
+    const { data: show, error } = await sb
+      .from('shows')
+      .select('id, name, headliner, date, door_scan_token, tickets_sold, checked_in_count')
+      .eq('id', showId)
+      .maybeSingle();
+
+    if (error || !show) {
+      return res.status(404).json({ error: 'Show not found.' });
+    }
+
+    if (!timingSafeTokenMatch(show.door_scan_token, token)) {
+      return res.status(403).json({ error: 'Invalid or rotated door scanner link.', code: 'INVALID_TOKEN' });
+    }
+
+    if (!isWithinDoorScannerWindow(show.date)) {
+      return res.status(403).json({
+        error: 'Door scanner link is only active within 24 hours of show date.',
+        code: 'OUTSIDE_SHOW_WINDOW',
+      });
+    }
+
+    let lookupQuery = sb
+      .from('show_tickets')
+      .select('id, show_id, attendee_name, attendee_email, tier_name, status, checked_in_at, qr_secret')
+      .eq('show_id', showId);
+
+    if (qrSecret) {
+      lookupQuery = lookupQuery.eq('qr_secret', qrSecret);
+    } else {
+      lookupQuery = lookupQuery.eq('id', ticketId);
+    }
+
+    const { data: ticket } = await lookupQuery.maybeSingle();
+
+    if (!ticket) {
+      return res.status(404).json({
+        valid: false,
+        status: 'invalid',
+        headline: 'INVALID TICKET',
+        message: 'QR code does not match any active ticket for this show (it may be fake or invalidated for resale).',
+      });
+    }
+
+    if (ticket.status === 'listed_for_resale') {
+      return res.status(409).json({
+        valid: false,
+        status: 'listed_for_resale',
+        headline: 'LISTED FOR RESALE — INVALID',
+        message: 'This pass is listed on the resale market. Its original QR code has been revoked.',
+        ticket: {
+          id: ticket.id,
+          attendee_name: ticket.attendee_name,
+          tier_name: ticket.tier_name,
+          status: ticket.status,
+        },
+      });
+    }
+
+    if (ticket.status === 'checked_in') {
+      return res.status(409).json({
+        valid: false,
+        status: 'already_scanned',
+        headline: 'ALREADY SCANNED',
+        message: `Ticket was already checked in${ticket.checked_in_at ? ` at ${new Date(ticket.checked_in_at).toLocaleTimeString()}` : ''}.`,
+        checkedInAt: ticket.checked_in_at,
+        ticket: {
+          id: ticket.id,
+          attendee_name: ticket.attendee_name,
+          tier_name: ticket.tier_name,
+          status: ticket.status,
+          checked_in_at: ticket.checked_in_at,
+        },
+      });
+    }
+
+    if (ticket.status !== 'valid') {
+      return res.status(409).json({
+        valid: false,
+        status: ticket.status,
+        headline: 'INVALID PASS',
+        message: `Pass status is "${ticket.status}" and cannot be admitted.`,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: updatedTicket, error: updateErr } = await sb
+      .from('show_tickets')
+      .update({
+        status: 'checked_in',
+        checked_in_at: nowIso,
+        checked_in_by: 'door_crew_token',
+        updated_at: nowIso,
+      })
+      .eq('id', ticket.id)
+      .eq('show_id', showId)
+      .eq('status', 'valid')
+      .select('id, attendee_name, attendee_email, tier_name, status, checked_in_at')
+      .maybeSingle();
+
+    if (updateErr) {
+      return res.status(500).json({ error: updateErr.message });
+    }
+
+    if (!updatedTicket) {
+      return res.status(409).json({
+        valid: false,
+        status: 'already_scanned',
+        headline: 'ALREADY SCANNED',
+        message: 'Concurrent scan detected — ticket already checked in.',
+      });
+    }
+
+    const { data: allTickets } = await sb
+      .from('show_tickets')
+      .select('status')
+      .eq('show_id', showId)
+      .limit(1000);
+
+    const rows = allTickets || [];
+    const checkedInCount = rows.filter((t: any) => t.status === 'checked_in').length;
+    const validRemaining = rows.filter((t: any) => t.status === 'valid').length;
+    const ticketsSold = Math.max(Number(show.tickets_sold) || 0, rows.length);
+
+    await sb
+      .from('shows')
+      .update({ checked_in_count: checkedInCount })
+      .eq('id', showId);
+
+    return res.json({
+      valid: true,
+      status: 'checked_in',
+      headline: 'VALID — CHECKED IN',
+      message: `${updatedTicket.attendee_name || 'Ticket Holder'} admitted (${updatedTicket.tier_name || 'GA'}).`,
+      ticket: updatedTicket,
+      stats: {
+        checkedInCount,
+        ticketsSold,
+        validRemaining,
+      },
+    });
+  } catch (err: any) {
+    console.error('[DOOR CHECK-IN ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Check-in failed.' });
+  }
+});
+
+// 4) NATIVE TICKETS WALLET & ANTI-SCALP QR RESALE MANAGEMENT
+showsRouter.get('/api/tickets/my', requireAuth, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+    const userId = req.authUser!.id;
+    const { data, error } = await sb
+      .from('show_tickets')
+      .select(
+        'id, show_id, order_id, owner_user_id, attendee_name, attendee_email, tier_name, face_value_cents, resale_price_cents, status, qr_secret, resale_listed_at, checked_in_at, show_title, show_date, venue_name, city, band_id, promoter_id, created_at'
+      )
+      .eq('owner_user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+
+    // Never expose active QR secret if ticket is listed for resale (already rotated & suspended)
+    const tickets = (data || []).map((t: any) => ({
+      ...t,
+      qr_secret: t.status === 'valid' ? t.qr_secret : null,
+    }));
+
+    return res.json({ tickets });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to load tickets.' });
+  }
+});
+
+showsRouter.get('/api/tickets/resale-marketplace', async (_req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+    const { data, error } = await sb
+      .from('show_tickets')
+      .select(
+        'id, show_id, owner_user_id, tier_name, face_value_cents, resale_price_cents, status, resale_listed_at, show_title, show_date, venue_name, city, band_id, promoter_id'
+      )
+      .eq('status', 'listed_for_resale')
+      .order('resale_listed_at', { ascending: false })
+      .limit(100);
+
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+
+    return res.json({ listings: data || [] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to load resale listings.' });
+  }
+});
+
+showsRouter.post('/api/tickets/:ticketId/list-resale', requireAuth, apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const ticketId = String(req.params.ticketId || '').trim();
+    const userId = req.authUser!.id;
+    const rawPriceDollars = Number(req.body?.resalePrice);
+    if (!Number.isFinite(rawPriceDollars) || rawPriceDollars < 1 || rawPriceDollars > 5000) {
+      return res.status(400).json({ error: 'Resale price must be between $1 and $5,000.' });
+    }
+    const resalePriceCents = Math.round(rawPriceDollars * 100);
+
+    const { data: ticket, error: fetchErr } = await sb
+      .from('show_tickets')
+      .select('*')
+      .eq('id', ticketId)
+      .maybeSingle();
+
+    if (fetchErr || !ticket) {
+      return res.status(404).json({ error: 'Ticket not found.' });
+    }
+    if (String(ticket.owner_user_id) !== userId) {
+      return res.status(403).json({ error: 'You can only list tickets you own.' });
+    }
+    if (ticket.status !== 'valid') {
+      return res.status(409).json({
+        error: `Only valid, unscanned tickets can be listed for resale (current status: ${ticket.status}).`,
+      });
+    }
+
+    // Anti-scalp: immediately rotate/invalidate the seller's old QR secret
+    const revokedSecret = generateCryptoSecret('revoked_resale_');
+    const nowIso = new Date().toISOString();
+
+    const { data: updated, error: updateErr } = await sb
+      .from('show_tickets')
+      .update({
+        status: 'listed_for_resale',
+        resale_price_cents: resalePriceCents,
+        resale_listed_at: nowIso,
+        qr_secret: revokedSecret,
+        updated_at: nowIso,
+      })
+      .eq('id', ticketId)
+      .eq('owner_user_id', userId)
+      .eq('status', 'valid')
+      .select('id, show_id, owner_user_id, tier_name, face_value_cents, resale_price_cents, status, resale_listed_at, show_title, show_date, venue_name, city')
+      .maybeSingle();
+
+    if (updateErr || !updated) {
+      return res.status(409).json({ error: updateErr?.message || 'Could not list ticket for resale.' });
+    }
+
+    const faceValueCents = Number(updated.face_value_cents) || 0;
+    const markupCents = Math.max(0, resalePriceCents - faceValueCents);
+    const platformFeeCents = Math.round(resalePriceCents * 0.0777);
+    const artistCutCents = markupCents > 0 ? Math.round(markupCents * 0.03) : 0;
+    const promoterCutCents = markupCents > 0 ? Math.round(markupCents * 0.02) : 0;
+    const sellerNetCents = Math.max(0, resalePriceCents - platformFeeCents - artistCutCents - promoterCutCents);
+
+    return res.json({
+      success: true,
+      qrInvalidated: true,
+      ticket: { ...updated, qr_secret: null },
+      breakdown: {
+        faceValueCents,
+        resalePriceCents,
+        markupCents,
+        platformFeeCents,
+        artistCutCents,
+        promoterCutCents,
+        sellerNetCents,
+      },
+    });
+  } catch (err: any) {
+    console.error('[TICKET LIST RESALE ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to list ticket for resale.' });
+  }
+});
+
+showsRouter.post('/api/tickets/:ticketId/cancel-resale', requireAuth, apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const ticketId = String(req.params.ticketId || '').trim();
+    const userId = req.authUser!.id;
+
+    const { data: ticket } = await sb
+      .from('show_tickets')
+      .select('*')
+      .eq('id', ticketId)
+      .maybeSingle();
+
+    if (!ticket) {
+      return res.status(404).json({ error: 'Ticket not found.' });
+    }
+    if (String(ticket.owner_user_id) !== userId) {
+      return res.status(403).json({ error: 'You can only cancel resale for your own ticket.' });
+    }
+    if (ticket.status !== 'listed_for_resale') {
+      return res.status(409).json({ error: 'Ticket is not currently listed for resale.' });
+    }
+
+    const restoredQrSecret = generateCryptoSecret('nxs_tkt_');
+    const nowIso = new Date().toISOString();
+
+    const { data: updated, error: updateErr } = await sb
+      .from('show_tickets')
+      .update({
+        status: 'valid',
+        resale_price_cents: null,
+        resale_listed_at: null,
+        qr_secret: restoredQrSecret,
+        updated_at: nowIso,
+      })
+      .eq('id', ticketId)
+      .eq('owner_user_id', userId)
+      .eq('status', 'listed_for_resale')
+      .select('*')
+      .maybeSingle();
+
+    if (updateErr || !updated) {
+      return res.status(409).json({ error: updateErr?.message || 'Failed to cancel resale listing.' });
+    }
+
+    return res.json({
+      success: true,
+      ticket: updated,
+    });
+  } catch (err: any) {
+    console.error('[TICKET CANCEL RESALE ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to cancel resale listing.' });
+  }
+});
+
+// 5) PROMOTER-CONTROLLED SHARE & EARN FAN AFFILIATE ENDPOINTS
+showsRouter.post('/api/affiliates/track-click', apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const showId = String(req.body?.showId || '').trim();
+    const rawHandle = String(req.body?.refHandle || '').trim().replace(/^@/, '');
+    if (!showId || !rawHandle || rawHandle.length < 2 || rawHandle.length > 48) {
+      return res.status(400).json({ error: 'Valid showId and refHandle are required.' });
+    }
+
+    const safeHandle = rawHandle.replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safeHandle) {
+      return res.status(400).json({ error: 'Invalid referral handle.' });
+    }
+
+    const { data: show } = await sb
+      .from('shows')
+      .select('id, share_earn_enabled, share_earn_commission_pct')
+      .eq('id', showId)
+      .maybeSingle();
+
+    if (!show || !show.share_earn_enabled) {
+      return res.status(200).json({ tracked: false, reason: 'share_earn_disabled' });
+    }
+
+    const commissionPct = Number(show.share_earn_commission_pct) || 5;
+
+    // Resolve referrer profile ID by console_handle or username/handle
+    let referrerUserId: string | null = null;
+    try {
+      const { data: profile } = await sb
+        .from('profiles')
+        .select('id, console_handle')
+        .ilike('console_handle', safeHandle)
+        .maybeSingle();
+      if (profile?.id) referrerUserId = profile.id;
+    } catch {
+      // Optional profile lookup
+    }
+
+    const { data: existing } = await sb
+      .from('affiliate_referrals')
+      .select('*')
+      .eq('show_id', showId)
+      .eq('referrer_handle', safeHandle)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    if (existing) {
+      const nextClicks = (Number(existing.clicks_count) || 0) + 1;
+      await sb
+        .from('affiliate_referrals')
+        .update({
+          clicks_count: nextClicks,
+          last_click_at: nowIso,
+          updated_at: nowIso,
+          ...(referrerUserId && !existing.referrer_user_id ? { referrer_user_id: referrerUserId } : {}),
+        })
+        .eq('id', existing.id);
+
+      return res.json({
+        tracked: true,
+        showId,
+        refHandle: safeHandle,
+        clicksCount: nextClicks,
+        commissionPct,
+      });
+    }
+
+    await sb.from('affiliate_referrals').insert({
+      show_id: showId,
+      referrer_user_id: referrerUserId,
+      referrer_handle: safeHandle,
+      clicks_count: 1,
+      tickets_sold_count: 0,
+      total_earned_cents: 0,
+      commission_pct: commissionPct,
+      last_click_at: nowIso,
+      updated_at: nowIso,
+    });
+
+    return res.json({
+      tracked: true,
+      showId,
+      refHandle: safeHandle,
+      clicksCount: 1,
+      commissionPct,
+    });
+  } catch (err: any) {
+    console.error('[AFFILIATE CLICK TRACK ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to track referral click.' });
+  }
+});
+
+showsRouter.get('/api/affiliates/dashboard', requireAuth, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+    const userId = req.authUser!.id;
+
+    const { data: profile } = await sb
+      .from('profiles')
+      .select('id, console_handle, display_name, full_name, email')
+      .eq('id', userId)
+      .maybeSingle();
+
+    const handle =
+      String(profile?.console_handle || '').trim().replace(/^@/, '') ||
+      String(profile?.display_name || profile?.full_name || profile?.email?.split('@')[0] || userId.slice(0, 8))
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]/g, '');
+
+    const { data: activeShows, error: showErr } = await sb
+      .from('shows')
+      .select(
+        'id, name, headliner, date, city, state_province, price, face_value_cents, genre, share_earn_enabled, share_earn_commission_pct, tickets_sold, flyer_url'
+      )
+      .eq('share_earn_enabled', true)
+      .order('date', { ascending: true })
+      .limit(100);
+
+    if (showErr) {
+      return res.status(500).json({ error: showErr.message });
+    }
+
+    const { data: myReferrals } = await sb
+      .from('affiliate_referrals')
+      .select('*')
+      .or(`referrer_user_id.eq.${userId},referrer_handle.eq.${handle}`)
+      .limit(100);
+
+    const referralByShow = new Map<string, any>();
+    for (const r of myReferrals || []) {
+      referralByShow.set(String(r.show_id), r);
+    }
+
+    const programs = (activeShows || []).map((s: any) => {
+      const ref = referralByShow.get(String(s.id));
+      return {
+        showId: s.id,
+        headliner: s.headliner || s.name || 'Underground Show',
+        venueName: s.name || 'Venue',
+        date: s.date,
+        city: s.city,
+        stateProvince: s.state_province,
+        genre: normalizeExtremeMetalGenre(s.genre, s.headliner || s.name),
+        price: s.price || (s.face_value_cents ? `$${(s.face_value_cents / 100).toFixed(2)}` : '$25'),
+        commissionPct: Number(s.share_earn_commission_pct) || 5,
+        flyerUrl: s.flyer_url || null,
+        clicksCount: Number(ref?.clicks_count) || 0,
+        ticketsSoldCount: Number(ref?.tickets_sold_count) || 0,
+        totalEarnedCents: Number(ref?.total_earned_cents) || 0,
+        referralPath: `/s/${encodeURIComponent(s.id)}?ref=${encodeURIComponent(handle)}`,
+      };
+    });
+
+    const totals = programs.reduce(
+      (acc, p) => {
+        acc.clicks += p.clicksCount;
+        acc.ticketsSold += p.ticketsSoldCount;
+        acc.totalEarnedCents += p.totalEarnedCents;
+        return acc;
+      },
+      { clicks: 0, ticketsSold: 0, totalEarnedCents: 0 }
+    );
+
+    return res.json({
+      handle,
+      programs,
+      totals,
+    });
+  } catch (err: any) {
+    console.error('[AFFILIATE DASHBOARD ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to load Share & Earn dashboard.' });
+  }
+});
+
+// ============================================================
+// SERVER-SIDE FLIGHT RADAR PROXY (AERODATABOX / RAPIDAPI)
+// ============================================================
+showsRouter.get('/api/flights/search', requireAuth, async (req, res) => {
+  try {
+    const rawFlight = String(req.query.flightNumber || '').replace(/\s+/g, '').toUpperCase();
+    const rawDate = String(req.query.date || '').trim();
+
+    if (!/^[A-Z0-9]{2,10}$/.test(rawFlight)) {
+      return res.status(400).json({ error: 'Invalid flightNumber format.' });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      return res.status(400).json({ error: 'Invalid date format (expected YYYY-MM-DD).' });
+    }
+
+    const apiKey = String(
+      process.env.AERODATABOX_API_KEY || process.env.RAPIDAPI_KEY || ''
+    ).trim();
+
+    if (!apiKey) {
+      return res.status(503).json({
+        configured: false,
+        error: 'Flight lookup API is not configured on the server.',
+      });
+    }
+
+    const upstreamUrl = `https://aerodatabox.p.rapidapi.com/flights/number/${encodeURIComponent(rawFlight)}/${encodeURIComponent(rawDate)}`;
+    const upstreamRes = await fetch(upstreamUrl, {
+      method: 'GET',
+      headers: {
+        'x-rapidapi-key': apiKey,
+        'x-rapidapi-host': 'aerodatabox.p.rapidapi.com',
+        Accept: 'application/json',
+      },
+    });
+
+    if (!upstreamRes.ok) {
+      return res.status(upstreamRes.status === 404 ? 404 : 502).json({
+        configured: true,
+        error: `Upstream flight provider responded with status ${upstreamRes.status}.`,
+      });
+    }
+
+    const contentType = upstreamRes.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return res.status(502).json({
+        configured: true,
+        error: 'Unexpected response format from flight provider.',
+      });
+    }
+
+    const data: any = await upstreamRes.json();
+    if (!Array.isArray(data) || data.length === 0) {
+      return res.status(404).json({
+        configured: true,
+        error: 'No scheduled flight found for that flight number and date.',
+      });
+    }
+
+    const flight = data[0];
+    const depTime = flight?.departure?.scheduledTime?.local || flight?.departure?.actualTime?.local || '';
+    const arrTime = flight?.arrival?.scheduledTime?.local || flight?.arrival?.actualTime?.local || '';
+
+    let status = 'Scheduled';
+    const apiStatus = String(flight?.status || '').toLowerCase();
+    if (apiStatus.includes('arrived')) status = 'Landed';
+    else if (apiStatus.includes('active') || apiStatus.includes('en route')) status = 'In Air';
+    else if (apiStatus.includes('delay')) status = 'Delayed';
+    else if (apiStatus.includes('cancel')) status = 'Canceled';
+
+    return res.json({
+      configured: true,
+      flight: {
+        airline: flight?.airline?.name || '',
+        departureAirport: flight?.departure?.airport?.iata || '',
+        arrivalAirport: flight?.arrival?.airport?.iata || '',
+        depTime,
+        arrTime,
+        departureTerminal: flight?.departure?.terminal || '',
+        departureGate: flight?.departure?.gate || '',
+        arrivalTerminal: flight?.arrival?.terminal || '',
+        arrivalGate: flight?.arrival?.gate || '',
+        status,
+      },
+    });
+  } catch (err: any) {
+    console.error('[FLIGHT SEARCH PROXY ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Flight lookup failed.' });
+  }
+});
+
 

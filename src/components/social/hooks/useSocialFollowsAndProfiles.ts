@@ -20,6 +20,8 @@ import {
   fetchCachedLabelsDirectory,
   fetchCachedPromotersDirectory,
   batchResolveBandsAndProfilesByName,
+  fetchCachedUserFollows,
+  invalidateSupabaseQueryCache,
 } from '../../../lib/supabaseQueryCache';
 
 const isValidUUID = (str: string | null | undefined): boolean => {
@@ -127,11 +129,8 @@ export function useSocialFollowsAndProfiles({
 
           if (extractedUid) {
             resolvedFollowerUid = extractedUid;
-            const { data: followsData, error: fErr } = await supabaseClient
-              .from('follows')
-              .select('follower_id, followed_id')
-              .eq('follower_id', extractedUid);
-            if (!fErr && followsData) {
+            const followsData = await fetchCachedUserFollows(supabaseClient, [extractedUid]);
+            if (Array.isArray(followsData) && followsData.length > 0) {
               followedArtistIds = followsData
                 .map((f: any) => String(f.followed_id || '').toLowerCase().trim())
                 .filter(Boolean);
@@ -165,7 +164,8 @@ export function useSocialFollowsAndProfiles({
               const { data: followersData } = await supabaseClient
                 .from('follows')
                 .select('follower_id')
-                .in('followed_id', cleanUserIds);
+                .in('followed_id', cleanUserIds)
+                .limit(500);
               if (followersData) {
                 whoFollowsUs = followersData.map((f: any) => String(f.follower_id || '').toLowerCase().trim());
               }
@@ -650,18 +650,38 @@ export function useSocialFollowsAndProfiles({
 
     fetchRealData();
 
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const handleUpdate = () => {
-      fetchRealData();
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        fetchRealData();
+      }, 400);
+    };
+    const handleStorage = (evt: StorageEvent) => {
+      if (evt && evt.key !== null) {
+        const k = evt.key;
+        if (
+          !k.includes('follow') &&
+          !k.includes('band') &&
+          !k.includes('avatar') &&
+          !k.includes('profile')
+        ) {
+          return;
+        }
+      }
+      handleUpdate();
     };
     window.addEventListener('nexus_community_bands_updated', handleUpdate);
     window.addEventListener('nexus_avatar_updated', handleUpdate);
     window.addEventListener(FOLLOW_EVENT_NAME, handleUpdate);
-    window.addEventListener('storage', handleUpdate);
+    window.addEventListener('storage', handleStorage);
     return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
       window.removeEventListener('nexus_community_bands_updated', handleUpdate);
       window.removeEventListener('nexus_avatar_updated', handleUpdate);
       window.removeEventListener(FOLLOW_EVENT_NAME, handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
+      window.removeEventListener('storage', handleStorage);
     };
   }, [userProfile?.id, userProfile?.email]);
 
@@ -818,16 +838,39 @@ export function useSocialFollowsAndProfiles({
           } catch (e) {}
         }
 
-        // If band doesn't exist yet in Supabase bands table, ensure a record is created so the relation is valid (only for real band targets)
+        // Check public.bands by lower(custom_slug) or lower(band_name) before ever auto-creating a row
+        if ((!targetUserId || !isValidUUID(targetUserId)) && isBand) {
+          const slugCandidate = cleanSearch.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          try {
+            const { data: existingBandRows } = await supabaseClient
+              .from('bands')
+              .select('id, band_name, custom_slug')
+              .or(
+                slugCandidate
+                  ? `custom_slug.ilike.${slugCandidate},band_name.ilike.${cleanSearch}`
+                  : `band_name.ilike.${cleanSearch}`
+              )
+              .limit(1);
+            if (Array.isArray(existingBandRows) && existingBandRows[0]?.id && isValidUUID(existingBandRows[0].id)) {
+              targetUserId = existingBandRows[0].id;
+            }
+          } catch (_) {}
+        }
+
+        // Only auto-create if no existing band matches by slug or name
         if ((!targetUserId || !isValidUUID(targetUserId)) && isBand) {
           const autoBandId = generateDeterministicUUID(`band-${cleanSearch.toLowerCase()}`);
+          const slugCandidate = cleanSearch.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const rawLogo = typeof targetInput === 'object' ? (targetInput.logo_url || targetInput.logo || targetInput.band_logo) : undefined;
+          const rawCover = typeof targetInput === 'object' ? (targetInput.cover_url || targetInput.cover || targetInput.band_cover) : undefined;
           const bandPayload = sanitizeBandPayload({
             id: autoBandId,
             band_name: cleanSearch,
+            custom_slug: slugCandidate || undefined,
             name: cleanSearch,
             genre: (typeof targetInput === 'object' && (targetInput.genre || targetInput.genres?.[0])) || 'Metal',
-            logo_url: typeof targetInput === 'object' ? (targetInput.logo_url || targetInput.logo || targetInput.band_logo) : undefined,
-            cover_url: typeof targetInput === 'object' ? (targetInput.cover_url || targetInput.cover || targetInput.band_cover) : undefined
+            logo_url: typeof rawLogo === 'string' && !rawLogo.startsWith('data:') ? rawLogo : undefined,
+            cover_url: typeof rawCover === 'string' && !rawCover.startsWith('data:') ? rawCover : undefined
           });
           try {
             await executeWithSchemaResilience(
@@ -945,6 +988,7 @@ export function useSocialFollowsAndProfiles({
           console.log('✅ Supabase Follow Record Removed Successfully:', { follower_id: followerId, followed_id: finalTargetId });
         }
       }
+      invalidateSupabaseQueryCache('follows:');
     }
 
     const matchesFollow = (f: any) => {
@@ -1150,6 +1194,7 @@ export function useSocialFollowsAndProfiles({
         if (error) console.warn("Supabase Mutual Unfollow Notice:", error.message);
         else console.log("✅ Supabase Mutual Follow Removed:", { follower_id: targetUserId, followed_id: myId });
       }
+      invalidateSupabaseQueryCache('follows:');
     }
 
     setAllFollows(prev => {

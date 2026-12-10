@@ -747,7 +747,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                   <div className="p-3 bg-emerald-950/20 border border-emerald-500/30 rounded-xl flex items-start gap-2.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     <div className="text-[11px] font-mono text-emerald-300">
-                      <strong>Escrow & Settlement Guarantee:</strong> Verified promoter deals route through Nexus Tour & Gig protocol with date lock protection.
+                      <strong>Payout & Settlement Guarantee:</strong> Verified promoter deals route through Nexus Tour & Gig protocol with date lock protection.
                     </div>
                   </div>
                 </div>

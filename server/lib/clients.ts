@@ -11,6 +11,147 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
+export const dataDir = path.resolve(process.cwd(), 'data');
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+
+export const SAFE_STATIC_UPLOAD_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.mp4',
+  '.webm',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.pdf',
+]);
+
+export const INLINE_IMAGE_MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+};
+
+export const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_MEDIA_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+
+export function validateUploadMagicBytes(buffer: Buffer, ext: string): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  const cleanExt = ext.toLowerCase().replace(/^\./, '');
+
+  switch (cleanExt) {
+    case 'jpg':
+    case 'jpeg':
+      return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    case 'png':
+      return (
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+      );
+    case 'gif': {
+      const hdr = buffer.subarray(0, 6).toString('ascii');
+      return hdr === 'GIF87a' || hdr === 'GIF89a';
+    }
+    case 'webp':
+      return (
+        buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    case 'avif': {
+      if (buffer.length < 12) return false;
+      const box = buffer.subarray(4, 8).toString('ascii');
+      const brand = buffer.subarray(8, Math.min(buffer.length, 32)).toString('ascii');
+      return box === 'ftyp' && (brand.includes('avif') || brand.includes('avis') || brand.includes('mif1'));
+    }
+    case 'mp4':
+    case 'm4v':
+    case 'm4a':
+    case 'mov': {
+      if (buffer.length < 8) return false;
+      const box = buffer.subarray(4, 8).toString('ascii');
+      return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(box);
+    }
+    case 'webm':
+      return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
+    case 'mp3': {
+      const id3 = buffer.subarray(0, 3).toString('ascii') === 'ID3';
+      const sync = buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0;
+      return id3 || sync;
+    }
+    case 'wav':
+      return (
+        buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WAVE'
+      );
+    case 'ogg':
+      return buffer.subarray(0, 4).toString('ascii') === 'OggS';
+    case 'aac':
+      return (
+        (buffer[0] === 0xff && (buffer[1] === 0xf1 || buffer[1] === 0xf9)) ||
+        buffer.subarray(0, 4).toString('ascii') === 'ADIF'
+      );
+    case 'flac':
+      return buffer.subarray(0, 4).toString('ascii') === 'fLaC';
+    case 'pdf':
+      return buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    default:
+      return false;
+  }
+}
+
+export function decodeValidatedBase64Image(
+  dataUrl: string,
+  maxBytes = MAX_IMAGE_UPLOAD_BYTES
+): { ok: true; buffer: Buffer; ext: string; mimeType: string } | { ok: false; error: string } {
+  const matches = String(dataUrl || '').match(/^data:([^;]+);base64,([\s\S]+)$/);
+  if (!matches || matches.length !== 3) {
+    return { ok: false, error: 'Invalid base64 image data URL.' };
+  }
+  const mimeType = matches[1].trim().toLowerCase();
+  const ext = INLINE_IMAGE_MIME_TO_EXT[mimeType];
+  if (!ext) {
+    return {
+      ok: false,
+      error: `Unsupported image MIME type (${mimeType}). Only JPEG, PNG, WebP, GIF, and AVIF are allowed.`,
+    };
+  }
+  const cleanBase64 = matches[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length === 0) {
+    return { ok: false, error: 'Empty image payload.' };
+  }
+  if (buffer.length > maxBytes) {
+    return {
+      ok: false,
+      error: `Image exceeds maximum size limit of ${Math.round(maxBytes / (1024 * 1024))}MB.`,
+    };
+  }
+  if (!validateUploadMagicBytes(buffer, ext)) {
+    return {
+      ok: false,
+      error: 'Image file signature does not match declared MIME type.',
+    };
+  }
+  return { ok: true, buffer, ext, mimeType };
+}
+
 export async function atomicWriteJsonFile(targetPath: string, data: any): Promise<void> {
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
@@ -206,11 +347,34 @@ export function getNexusEmailWrapper(
 
 let geminiClient: GoogleGenAI | null = null;
 let geminiLastKeyUsed: string | null = null;
+let geminiQuotaExhaustedUntil = 0;
+
+export function isGeminiQuotaOrBillingError(err: any): boolean {
+  if (!err) return false;
+  const status = err?.status || err?.code || err?.error?.code;
+  const msg = String(err?.message || err?.error?.message || err || '').toLowerCase();
+  return (
+    status === 402 ||
+    status === 429 ||
+    status === 'RESOURCE_EXHAUSTED' ||
+    msg.includes('402') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('prepayment credits are depleted') ||
+    msg.includes('quota') ||
+    msg.includes('billing')
+  );
+}
+
+export function markGeminiQuotaExhausted(cooldownMs = 10 * 60 * 1000): void {
+  geminiQuotaExhaustedUntil = Date.now() + cooldownMs;
+}
 
 export async function getGemini(): Promise<GoogleGenAI | null> {
-  const key = (await getVaultSecret('gemini_api_key')) || process.env.GEMINI_API_KEY;
+  if (Date.now() < geminiQuotaExhaustedUntil) {
+    return null;
+  }
+  const key = process.env.GEMINI_API_KEY || (await getVaultSecret('gemini_api_key'));
   if (!key) {
-    console.warn('GEMINI_API_KEY is not set in Vault or env. AI capabilities will not work.');
     return null;
   }
   if (!geminiClient || geminiLastKeyUsed !== key) {
@@ -282,8 +446,12 @@ Return strict JSON with:
       }).eq('id', venueId);
       console.log(`[BLACK BOOK AUTO-GROUNDING] Successfully enriched ${venueName}!`);
     }
-  } catch (err) {
-    console.warn(`[BLACK BOOK AUTO-GROUNDING] Failed to enrich ${venueName}:`, err);
+  } catch (err: any) {
+    if (isGeminiQuotaOrBillingError(err)) {
+      markGeminiQuotaExhausted();
+      return;
+    }
+    console.warn(`[BLACK BOOK AUTO-GROUNDING] Notice for ${venueName}:`, err?.message || err);
   }
 }
 

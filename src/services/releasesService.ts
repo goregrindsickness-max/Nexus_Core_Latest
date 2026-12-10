@@ -150,9 +150,14 @@ registerSchemaSanitizers({ sanitizeReleaseForDb });
  * Persist releases reliably into both IndexedDB (client storage),
  * localStorage, and the server /api/releases cache.
  */
-export async function persistReleasesLocallyAndServer(releases: any[]): Promise<void> {
+export async function persistReleasesLocallyAndServer(
+  releases: any[],
+  options?: { skipCacheInvalidation?: boolean; skipServerSync?: boolean }
+): Promise<void> {
   if (!Array.isArray(releases) || releases.length === 0) return;
-  invalidateSupabaseQueryCache('releases:');
+  if (!options?.skipCacheInvalidation) {
+    invalidateSupabaseQueryCache('releases:');
+  }
 
   // 1. IndexedDB persistence (labelCatalogStore)
   try {
@@ -201,17 +206,19 @@ export async function persistReleasesLocallyAndServer(releases: any[]): Promise<
     }
   } catch (_) {}
 
-  // 3. Server-side persistence via /api/releases
-  try {
-    if (typeof fetch !== 'undefined' && (await getSupabaseAccessToken())) {
-      await authFetch('/api/releases', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ releases })
-      });
+  // 3. Server-side persistence via /api/releases (writes only, never on read-through sync)
+  if (!options?.skipServerSync) {
+    try {
+      if (typeof fetch !== 'undefined' && (await getSupabaseAccessToken())) {
+        await authFetch('/api/releases', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ releases })
+        });
+      }
+    } catch (srvErr) {
+      console.warn('[releasesService] Server releases cache sync warning:', srvErr);
     }
-  } catch (srvErr) {
-    console.warn('[releasesService] Server releases cache sync warning:', srvErr);
   }
 }
 
@@ -280,12 +287,15 @@ export async function fetchReleasesFromDatabase(portalType?: 'band' | 'promoter'
           .from('releases')
           .select(RELEASE_LIST_COLUMNS)
           .order('created_at', { ascending: false })
-          .limit(1000);
+          .limit(200);
 
         if (!error && data && Array.isArray(data) && data.length > 0) {
           const mapped = data.map(mapDbRowToRelease);
-          // Synchronously cache into IndexedDB/localStorage for offline resilience
-          persistReleasesLocallyAndServer(mapped).catch(() => {});
+          // Cache into IndexedDB/localStorage for offline resilience without invalidating the active query cache
+          persistReleasesLocallyAndServer(mapped, {
+            skipCacheInvalidation: true,
+            skipServerSync: true,
+          }).catch(() => {});
           return mapped;
         }
 
@@ -421,9 +431,36 @@ export async function upsertReleaseToDatabase(
       return { success: true, data: payload, preservedLocally: true };
     }
 
-    // Auto-heal: If foreign key constraint failed on 'bands', insert placeholder band preserving details and retry
+    const isPlaceholderBandIdentity = (idCandidate?: string, nameCandidate?: string) => {
+      const cleanId = String(idCandidate || '').toLowerCase().trim();
+      const cleanName = String(nameCandidate || '').toLowerCase().trim();
+      const badIds = new Set([
+        'band-1',
+        '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda',
+        'b1',
+        'ae93750c-4571-4878-9c35-abba0a83f12e',
+        'band_admin',
+        'f6e21c88-c08d-402d-b9f6-4bba1d5a9676'
+      ]);
+      const badNames = new Set([
+        '',
+        'artist',
+        'nexus artist',
+        'nexus-artist',
+        'unnamed band',
+        'unnamed-band',
+        'underground label',
+        'underground-label',
+        'band',
+        'band-1',
+        'b1'
+      ]);
+      return badIds.has(cleanId) || badNames.has(cleanName);
+    };
+
+    // Auto-heal: If foreign key constraint failed on 'bands', insert band preserving details ONLY if it has a real band name
     if (error && (error.message?.includes('foreign key') || error.code === '23503' || String(error).includes('foreign key'))) {
-      console.warn('[releasesService] Foreign key constraint on bands detected. Auto-provisioning band row:', targetBandId);
+      console.warn('[releasesService] Foreign key constraint on bands detected. Checking band row:', targetBandId);
       try {
         const { data: existingBand } = await client
           .from('bands')
@@ -432,45 +469,53 @@ export async function upsertReleaseToDatabase(
           .maybeSingle();
 
         if (!existingBand) {
-          let resolvedName = '';
+          let resolvedName = (
+            rawPayload.band_name ||
+            rawPayload.artist ||
+            rawPayload.band ||
+            payload.band ||
+            ''
+          ).trim();
           let foundArchive: any = null;
           try {
-            const archives = JSON.parse(localStorage.getItem('nexus_community_band_archives') || '[]');
-            foundArchive = archives.find((b: any) => b && (b.id === targetBandId || ensureUUID(b.id) === targetBandId));
-            if (foundArchive?.name || foundArchive?.band_name) resolvedName = (foundArchive.name || foundArchive.band_name).trim();
+            const { communityBandManager } = await import('../lib/communityBands');
+            foundArchive = communityBandManager.getById(targetBandId);
+            if (!resolvedName && (foundArchive?.name || foundArchive?.band_name)) {
+              resolvedName = (foundArchive.name || foundArchive.band_name).trim();
+            }
           } catch {}
-          if (!resolvedName) {
-            resolvedName = payload.artist || 'Artist';
-          }
-          const slug = resolvedName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 
-          const bandPayload: any = {
-            id: targetBandId,
-            band_name: resolvedName,
-            custom_slug: slug,
-            updated_at: new Date().toISOString()
-          };
-          if (foundArchive) {
-            if (foundArchive.logo_url || foundArchive.avatar_url) bandPayload.logo_url = foundArchive.logo_url || foundArchive.avatar_url;
-            if (foundArchive.cover_url || foundArchive.banner_url) bandPayload.cover_url = foundArchive.cover_url || foundArchive.banner_url;
-            if (foundArchive.genre) bandPayload.genre = foundArchive.genre;
-            if (foundArchive.bio) bandPayload.bio = foundArchive.bio;
-          }
+          if (!isPlaceholderBandIdentity(targetBandId, resolvedName)) {
+            const slug = resolvedName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 
-          await executeWithSchemaResilience(
-            async (p) => await client.from('bands').upsert(p, { onConflict: 'id' }),
-            bandPayload
-          );
+            const bandPayload: any = {
+              id: targetBandId,
+              band_name: resolvedName,
+              custom_slug: slug,
+              updated_at: new Date().toISOString()
+            };
+            if (foundArchive) {
+              if (foundArchive.logo_url || foundArchive.avatar_url) bandPayload.logo_url = foundArchive.logo_url || foundArchive.avatar_url;
+              if (foundArchive.cover_url || foundArchive.banner_url) bandPayload.cover_url = foundArchive.cover_url || foundArchive.banner_url;
+              if (foundArchive.genre) bandPayload.genre = foundArchive.genre;
+              if (foundArchive.bio) bandPayload.bio = foundArchive.bio;
+            }
+
+            await executeWithSchemaResilience(
+              async (p) => await client.from('bands').upsert(p, { onConflict: 'id' }),
+              bandPayload
+            );
+
+            // Retry release upsert with schema resilience
+            const retryResult = await executeWithSchemaResilience(
+              async (cleanPayload) => await client.from('releases').upsert(cleanPayload, { onConflict: 'id' }).select().maybeSingle(),
+              payload
+            );
+            
+            error = retryResult?.error;
+            data = retryResult?.data;
+          }
         }
-
-        // Retry release upsert with schema resilience
-        const retryResult = await executeWithSchemaResilience(
-          async (cleanPayload) => await client.from('releases').upsert(cleanPayload, { onConflict: 'id' }).select().maybeSingle(),
-          payload
-        );
-        
-        error = retryResult?.error;
-        data = retryResult?.data;
       } catch (bandProvisionErr) {
         console.warn('[releasesService] Band auto-provision notice:', bandProvisionErr);
       }
@@ -526,57 +571,101 @@ export async function upsertReleasesBatchToDatabase(
       return { success: true, count: 0 };
     }
 
-    const targetBandId = ensureUUID(String(bandId || 'b1').trim());
+    const rawBandIdStr = String(bandId || '').trim();
+    const targetBandId = ensureUUID(rawBandIdStr || 'b1');
     const isValidUUID = (str?: string | null) => 
       str ? /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str) : false;
 
-    // Auto-provision band row in Supabase 'bands' table before inserting releases to ensure foreign key integrity
+    const isPlaceholderBandIdentity = (idCandidate?: string, nameCandidate?: string) => {
+      const cleanId = String(idCandidate || '').toLowerCase().trim();
+      const cleanName = String(nameCandidate || '').toLowerCase().trim();
+      const badIds = new Set([
+        '',
+        'band-1',
+        '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda',
+        'b1',
+        'ae93750c-4571-4878-9c35-abba0a83f12e',
+        'band_admin',
+        'f6e21c88-c08d-402d-b9f6-4bba1d5a9676'
+      ]);
+      const badNames = new Set([
+        '',
+        'artist',
+        'nexus artist',
+        'nexus-artist',
+        'unnamed band',
+        'unnamed-band',
+        'underground label',
+        'underground-label',
+        'band',
+        'band-1',
+        'b1'
+      ]);
+      return badIds.has(cleanId) || badNames.has(cleanName);
+    };
+
+    // Look up existing band row in Supabase 'bands' table before inserting releases
     let existingBandName = '';
     try {
-      const { data: existingBand } = await client
-        .from('bands')
-        .select('id, band_name')
-        .eq('id', targetBandId)
-        .maybeSingle();
+      if (!isPlaceholderBandIdentity(rawBandIdStr) && !isPlaceholderBandIdentity(targetBandId)) {
+        const { data: existingBand } = await client
+          .from('bands')
+          .select('id, band_name')
+          .eq('id', targetBandId)
+          .maybeSingle();
 
-      if (existingBand?.band_name) {
-        existingBandName = existingBand.band_name;
-      }
-
-      if (!existingBand) {
-        let resolvedName = '';
-        let foundArchive: any = null;
-        try {
-          const archives = JSON.parse(localStorage.getItem('nexus_community_band_archives') || '[]');
-          foundArchive = archives.find((b: any) => b && (b.id === targetBandId || ensureUUID(b.id) === targetBandId));
-          if (foundArchive?.name || foundArchive?.band_name) resolvedName = (foundArchive.name || foundArchive.band_name).trim();
-        } catch {}
-        if (!resolvedName && releaseList[0]?.artist) {
-          resolvedName = releaseList[0].artist;
-        }
-        if (!resolvedName) {
-          resolvedName = 'Artist';
-        }
-        existingBandName = resolvedName;
-        const slug = resolvedName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
-
-        const bandPayload: any = {
-          id: targetBandId,
-          band_name: resolvedName,
-          custom_slug: slug,
-          updated_at: new Date().toISOString()
-        };
-        if (foundArchive) {
-          if (foundArchive.logo_url || foundArchive.avatar_url) bandPayload.logo_url = foundArchive.logo_url || foundArchive.avatar_url;
-          if (foundArchive.cover_url || foundArchive.banner_url) bandPayload.cover_url = foundArchive.cover_url || foundArchive.banner_url;
-          if (foundArchive.genre) bandPayload.genre = foundArchive.genre;
-          if (foundArchive.bio) bandPayload.bio = foundArchive.bio;
+        if (existingBand?.band_name && !isPlaceholderBandIdentity(targetBandId, existingBand.band_name)) {
+          existingBandName = existingBand.band_name;
         }
 
-        await executeWithSchemaResilience(
-          async (p) => await client.from('bands').upsert(p, { onConflict: 'id' }),
-          bandPayload
-        );
+        if (!existingBand) {
+          let resolvedName = '';
+          let foundArchive: any = null;
+          try {
+            const { communityBandManager } = await import('../lib/communityBands');
+            foundArchive = communityBandManager.getById(targetBandId);
+            if (foundArchive?.name || foundArchive?.band_name) {
+              resolvedName = (foundArchive.name || foundArchive.band_name).trim();
+            }
+          } catch {}
+          if (!resolvedName) {
+            const firstWithArtist = releaseList.find(
+              (r) => r && (r.artist || r.band_name || r.band || r.artist_name)
+            );
+            if (firstWithArtist) {
+              resolvedName = String(
+                firstWithArtist.artist ||
+                  firstWithArtist.band_name ||
+                  firstWithArtist.band ||
+                  firstWithArtist.artist_name ||
+                  ''
+              ).trim();
+            }
+          }
+
+          if (resolvedName && !isPlaceholderBandIdentity(targetBandId, resolvedName)) {
+            existingBandName = resolvedName;
+            const slug = resolvedName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+
+            const bandPayload: any = {
+              id: targetBandId,
+              band_name: resolvedName,
+              custom_slug: slug,
+              updated_at: new Date().toISOString()
+            };
+            if (foundArchive) {
+              if (foundArchive.logo_url || foundArchive.avatar_url) bandPayload.logo_url = foundArchive.logo_url || foundArchive.avatar_url;
+              if (foundArchive.cover_url || foundArchive.banner_url) bandPayload.cover_url = foundArchive.cover_url || foundArchive.banner_url;
+              if (foundArchive.genre) bandPayload.genre = foundArchive.genre;
+              if (foundArchive.bio) bandPayload.bio = foundArchive.bio;
+            }
+
+            await executeWithSchemaResilience(
+              async (p) => await client.from('bands').upsert(p, { onConflict: 'id' }),
+              bandPayload
+            );
+          }
+        }
       }
     } catch (e) {
       console.warn('[releasesService] Pre-sync band check notice:', e);

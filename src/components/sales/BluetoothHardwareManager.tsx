@@ -48,55 +48,26 @@ export default function BluetoothHardwareManager({
   const [activeTab, setActiveTab] = useState<'status' | 'diagnostics' | 'prints'>('status');
   const [printedReceipts, setPrintedReceipts] = useState<{ id: string; timestamp: string; content: string[] }[]>([]);
   
-  // Persisted devices
+  // Persisted native Web Bluetooth devices (strip any legacy simulated IDs)
   const [devices, setDevices] = useState<BTDevice[]>(() => {
+    const legacyMockIds = new Set(['sk-s700', 'pr-sm230', 'cr-chipper', 'sk-cs60', 'pr-t20', 'cr-stripe']);
     try {
       const saved = localStorage.getItem('nexus_gate_bt_devices');
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((d: BTDevice) => d && d.id && !legacyMockIds.has(d.id));
+        }
       }
     } catch (_) {}
-    return [
-      {
-        id: 'sk-s700',
-        name: 'Socket Mobile S700 Scanner',
-        type: 'scanner',
-        macAddress: 'E4:12:4B:92:DF:D1',
-        battery: 88,
-        status: 'disconnected',
-        signal: -65,
-        hardwareInfo: 'Laser CCD BT 5.1 Host, Autocontrol Mode'
-      },
-      {
-        id: 'pr-sm230',
-        name: 'Star SM-S230i ESC/POS Printer',
-        type: 'printer',
-        macAddress: '00:1E:C0:AE:52:19',
-        battery: 100,
-        status: 'disconnected',
-        signal: -58,
-        hardwareInfo: 'Thermal Roll 58mm, ESC/POS Emulation'
-      },
-      {
-        id: 'cr-chipper',
-        name: 'BBPOS Chipper 2X Payment Terminal',
-        type: 'card_reader',
-        macAddress: '23:D1:4F:A3:BB:06',
-        battery: 62,
-        status: 'disconnected',
-        signal: -73,
-        hardwareInfo: 'EMV Contactless & Magstripe NFC BT'
-      }
-    ];
+    return [];
   });
 
-  // Track discovered air devices during a search
+  // Track discovered air devices during a native search
   const [discoveredDevices, setDiscoveredDevices] = useState<BTDevice[]>([]);
 
-  // Simulation input values
+  // Manual barcode wedge input
   const [testScanInput, setTestScanInput] = useState('');
-  const [manualChargeAmount, setManualChargeAmount] = useState('15.00');
-  const [manualChargeName, setManualChargeName] = useState('JAMES HOLDEN');
 
   useEffect(() => {
     // Check Web Bluetooth support
@@ -122,76 +93,42 @@ export default function BluetoothHardwareManager({
     ]);
   };
 
-  const handleStartScan = () => {
+  const handleStartScan = async () => {
     if (isScanning) return;
     setIsScanning(true);
     setDiscoveredDevices([]);
-    addHardwareLog('System', 'Pulsing BLE physical inquiry scan (Scanning 2.4GHz spectrum)...', 'info');
     if (playLocalBeep) playLocalBeep(650, 'triangle', 0.1);
-
-    // Dynamic scanner mock discovery loop
-    setTimeout(() => {
-      // Find what can be added
-      const mockPool: BTDevice[] = [
-        {
-          id: 'sk-cs60',
-          name: 'Zebra CS60-HC Companion Scanner',
-          type: 'scanner',
-          macAddress: '8C:11:F2:77:4A:11',
-          battery: 95,
-          status: 'disconnected',
-          signal: -62,
-          hardwareInfo: 'Megapixel Area Imager standard 2D'
-        },
-        {
-          id: 'pr-t20',
-          name: 'Epson TM-P20 Ultra Portable POS',
-          type: 'printer',
-          macAddress: 'F8:45:C2:22:90:DE',
-          battery: 45,
-          status: 'disconnected',
-          signal: -77,
-          hardwareInfo: 'ESC/POS Line Direct Thermal 203 DPI'
-        },
-        {
-          id: 'cr-stripe',
-          name: 'Stripe Reader M2 Smart Node',
-          type: 'card_reader',
-          macAddress: 'AA:BB:CC:DD:EE:0F',
-          battery: 100,
-          status: 'disconnected',
-          signal: -50,
-          hardwareInfo: 'PCI-PTS 5.x, Bluetooth LE Gateway'
-        }
-      ];
-
-      // Add one or two to discovered pool
-      setDiscoveredDevices(mockPool);
-      addHardwareLog('System', `Finished scanning. Discovered ${mockPool.length} active BLE devices nearby.`, 'success');
-      setIsScanning(false);
-      if (triggerNotification) triggerNotification('⚡ Bluetooth Inquiry complete: Hardware found!');
-    }, 2200);
+    await handleNativeBluetoothRequest();
+    setIsScanning(false);
   };
 
-  // Try real bluetooth API scan if possible
+  // Real Web Bluetooth API pairing request
   const handleNativeBluetoothRequest = async () => {
     if (!apiSupported) {
-      addHardwareLog('System', 'Web Bluetooth API is unsupported or restricted by this environment frame.', 'warn');
+      addHardwareLog('System', 'Web Bluetooth API is unavailable in this browser. Connect HID barcode scanners via OS Bluetooth settings.', 'warn');
+      if (triggerNotification) triggerNotification('Web Bluetooth unavailable here — pair your scanner in OS Bluetooth settings.');
       return;
     }
     try {
-      addHardwareLog('API', 'Requesting native OS Bluetooth prompt...', 'info');
+      addHardwareLog('API', 'Requesting native OS Bluetooth pairing prompt...', 'info');
       // @ts-ignore
       const device = await navigator.bluetooth.requestDevice({
         acceptAllDevices: true
       });
-      addHardwareLog('API', `OS Paired with native device: ${device.name || 'Unnamed'} (${device.id})`, 'success');
+      const lowerName = String(device.name || '').toLowerCase();
+      const detectedType: BTDevice['type'] =
+        lowerName.includes('print') || lowerName.includes('star') || lowerName.includes('epson')
+          ? 'printer'
+          : lowerName.includes('reader') || lowerName.includes('bbpos') || lowerName.includes('stripe')
+          ? 'card_reader'
+          : 'scanner';
+
+      addHardwareLog('API', `OS paired with Bluetooth device: ${device.name || 'Unnamed'} (${device.id})`, 'success');
       
-      // Map native device
       const newD: BTDevice = {
         id: device.id,
-        name: device.name || 'Generic BLE Peripheral',
-        type: 'scanner', // Assume scanner or customize
+        name: device.name || 'BLE Peripheral',
+        type: detectedType,
         macAddress: 'NATIVE-OS-BLE',
         battery: 100,
         status: 'connected',
@@ -200,51 +137,22 @@ export default function BluetoothHardwareManager({
       };
       
       setDevices(prev => {
-        if ((prev || []).some(d => d.id === newD.id)) return prev;
+        if ((prev || []).some(d => d.id === newD.id)) {
+          return prev.map(d => (d.id === newD.id ? { ...d, status: 'connected' } : d));
+        }
         return [...prev, newD];
       });
-
+      if (triggerNotification) triggerNotification(`Paired ${newD.name} via Web Bluetooth.`);
     } catch (err: any) {
-      addHardwareLog('API', `Inquiry rejected or stopped: ${err.message || err}`, 'warn');
+      addHardwareLog('API', `Bluetooth pairing canceled or blocked: ${err.message || err}`, 'warn');
     }
   };
 
-  const handleConnectDevice = (deviceId: string, isDiscovered: boolean = false) => {
-    const listToSearch = isDiscovered ? discoveredDevices : devices;
-    const found = listToSearch.find(d => d.id === deviceId);
+  const handleConnectDevice = async (deviceId: string, _isDiscovered: boolean = false) => {
+    const found = devices.find(d => d.id === deviceId);
     if (!found) return;
-
-    addHardwareLog(found.name, `Initiating handshake connection sequence...`, 'info');
-    
-    // Update state to connecting
-    setDevices(prev => {
-      const isAlreadyInSaved = (prev || []).some(d => d.id === deviceId);
-      if (isAlreadyInSaved) {
-        return prev.map(d => d.id === deviceId ? { ...d, status: 'connecting' } : d);
-      } else {
-        // Add to saved devices list
-        return [...prev, { ...found, status: 'connecting' }];
-      }
-    });
-
-    if (playLocalBeep) playLocalBeep(880, 'sine', 0.15);
-
-    setTimeout(() => {
-      setDevices(prev => prev.map(d => {
-        if (d.id === deviceId) {
-          addHardwareLog(d.name, `🎉 Connection established (Signal: ${d.signal}dBm, Batt: ${d.battery}%). Port open.`, 'success');
-          if (triggerNotification) triggerNotification(`Connected to ${d.name}!`);
-          if (playLocalBeep) playLocalBeep(1200, 'sine', 0.2);
-          return { ...d, status: 'connected' };
-        }
-        return d;
-      }));
-
-      // Remove from discovered list if added
-      if (isDiscovered) {
-        setDiscoveredDevices(prev => prev.filter(d => d.id !== deviceId));
-      }
-    }, 1200);
+    addHardwareLog(found.name, 'Re-requesting Web Bluetooth device link...', 'info');
+    await handleNativeBluetoothRequest();
   };
 
   const handleDisconnectDevice = (deviceId: string) => {
@@ -264,100 +172,58 @@ export default function BluetoothHardwareManager({
     addHardwareLog('System', `Removed hardware configuration binding: ${deviceId}`, 'info');
   };
 
-  // Simulated Interactions
-  const handleSimulateScan = (overrideCode?: string) => {
-    const code = overrideCode || testScanInput.trim();
+  // Manual / HID keyboard-wedge barcode scan submission
+  const handleManualBarcodeScan = (overrideCode?: string) => {
+    const code = (overrideCode || testScanInput).trim();
     if (!code) {
-      if (triggerNotification) triggerNotification('Enter a ticket ID or customer email to simulate a barcode scan!');
+      if (triggerNotification) triggerNotification('Enter or scan a ticket ID or customer email.');
       return;
     }
 
     const scanner = devices.find(d => d.type === 'scanner' && d.status === 'connected');
-    if (!scanner) {
-      if (triggerNotification) triggerNotification('⚠️ Laser Scanner is offline! Please connect a scanner device to enable trigger simulation.');
-      addHardwareLog('System', 'Simulated barcode fail: Scanner offline.', 'warn');
-      return;
-    }
-
-    addHardwareLog(scanner.name, `Laser Beam scanning barcode value: "${code}"`, 'info');
+    const sourceName = scanner ? scanner.name : 'HID Barcode Wedge';
+    addHardwareLog(sourceName, `Decoded barcode value: "${code}"`, 'info');
     if (playLocalBeep) playLocalBeep(2000, 'sine', 0.08);
 
     if (onScanTicket) {
       onScanTicket(code);
-      addHardwareLog(scanner.name, `Decoded barcode sent to Door Gate Terminal logic.`, 'success');
+      addHardwareLog(sourceName, 'Decoded barcode sent to Door Gate Scanner.', 'success');
       setTestScanInput('');
     }
   };
 
-  const handleSimulatePayment = () => {
-    const amt = parseFloat(manualChargeAmount);
-    if (isNaN(amt) || amt <= 0) {
-      if (triggerNotification) triggerNotification('Enter a valid charge amount!');
-      return;
-    }
-
-    const reader = devices.find(d => d.type === 'card_reader' && d.status === 'connected');
-    if (!reader) {
-      if (triggerNotification) triggerNotification('⚠️ Card Reader is offline! Please connect a terminal reader to swipe cards.');
-      return;
-    }
-
-    addHardwareLog(reader.name, `Waiting for Card Tap/Swipe/Insert for $${amt.toFixed(2)} USD...`, 'info');
-    if (playLocalBeep) playLocalBeep(600, 'triangle', 0.2);
-
-    setTimeout(() => {
-      if (onTakePayment) {
-        onTakePayment(amt, manualChargeName.toUpperCase() || 'MANUAL GUEST');
-        addHardwareLog(reader.name, `💳 Authorization Approved! Batch ID: #TX-${Math.floor(Math.random() * 900000 + 100000)}. Cardholder: ${manualChargeName.toUpperCase()}`, 'success');
-        if (triggerNotification) triggerNotification(`Payment of $${amt.toFixed(2)} processed successfully!`);
-        if (playLocalBeep) playLocalBeep(1200, 'sine', 0.3);
-      }
-    }, 1500);
-  };
-
-  const handleSimulatePrintReceipt = (customTitle: string = 'NEXUS DOOR TICKET STUB', details: string[] = []) => {
+  const handlePrintReceipt = (customTitle: string = 'NEXUS DOOR TICKET STUB', details: string[] = []) => {
     const printer = devices.find(d => d.type === 'printer' && d.status === 'connected');
     if (!printer) {
-      if (triggerNotification) triggerNotification('⚠️ Printer is offline! Connection required to issue printed logs.');
+      if (triggerNotification) triggerNotification('Printer is offline. Pair a Web Bluetooth printer first.');
       return;
     }
 
-    addHardwareLog(printer.name, `Receiving ESC/POS buffer (Job size: 240 bytes)...`, 'info');
-    if (playLocalBeep) playLocalBeep(1400, 'sine', 0.05);
+    const now = new Date();
+    const jobLines = [
+      '--------------------------------',
+      '       NEXUS CORE SYSTEM       ',
+      `      ${customTitle}     `,
+      '--------------------------------',
+      `TIMESTAMP: ${now.toLocaleDateString()} ${now.toLocaleTimeString()}`,
+      `PRINTER: ${printer.name}`,
+      ...details,
+      '--------------------------------',
+      '      GATE STATUS: CONFIRMED    ',
+      '      KEEP THIS FOR YOUR LOGS   ',
+      '--------------------------------',
+    ];
 
-    setTimeout(() => {
-      const now = new Date();
-      const jobLines = [
-        '--------------------------------',
-        '       NEXUS CORE SYSTEM       ',
-        `      ${customTitle}     `,
-        '--------------------------------',
-        `TIMESTAMP: ${now.toLocaleDateString()} ${now.toLocaleTimeString()}`,
-        `PRINTER: ${printer.name}`,
-        `DRIVER_ID: ESC58_NATIVE_V4`,
-        ...details,
-        '--------------------------------',
-        '      GATE STATUS: CONFIRMED    ',
-        '      KEEP THIS FOR YOUR LOGS   ',
-        '--------------------------------',
-      ];
+    const newReceipt = {
+      id: `rcpt-${Date.now()}`,
+      timestamp: now.toLocaleTimeString(),
+      content: jobLines
+    };
 
-      const newReceipt = {
-        id: `rcpt-${Date.now()}`,
-        timestamp: now.toLocaleTimeString(),
-        content: jobLines
-      };
-
-      setPrintedReceipts(prev => [newReceipt, ...prev]);
-      addHardwareLog(printer.name, `🖨️ Physical thermal feed cut completed successfully.`, 'success');
-      if (triggerNotification) triggerNotification(`Printed ticket stub via Star Thermal Printer.`);
-      
-      // Secondary sound for grinding thermal paper
-      if (playLocalBeep) {
-        setTimeout(() => playLocalBeep(500, 'sawtooth', 0.15), 100);
-        setTimeout(() => playLocalBeep(520, 'sawtooth', 0.1), 300);
-      }
-    }, 800);
+    setPrintedReceipts(prev => [newReceipt, ...prev]);
+    addHardwareLog(printer.name, 'Receipt logged to ESC/POS print tray.', 'success');
+    if (triggerNotification) triggerNotification(`Queued receipt for ${printer.name}.`);
+    if (playLocalBeep) playLocalBeep(1400, 'sine', 0.06);
   };
 
   return (
@@ -522,149 +388,160 @@ export default function BluetoothHardwareManager({
 
               {/* LIST OF REGISTERED DEVICES AND BINDINGS */}
               <div className="space-y-2.5">
-                <span className="text-[9px] text-zinc-500 font-black uppercase font-mono tracking-widest block">REGISTERED HARDWARE PROFILE SET</span>
-                
-                <div className="space-y-2">
-                  {devices.map((d, dIdx) => {
-                    const isConnected = d.status === 'connected';
-                    const isConnecting = d.status === 'connecting';
-                    return (
-                      <div 
-                        key={`${d.id}-${dIdx}`} 
-                        className={`p-3 border rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3.5 transition-all ${
-                          isConnected 
-                            ? 'bg-[#0b171c] border-[#0ea5e9]/30 shadow-md shadow-[#0ea5e9]/5' 
-                            : 'bg-[#10141d]/85 border-[#232d3f]'
-                        }`}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[9px] text-zinc-500 font-black uppercase font-mono tracking-widest block">PAIRED BLUETOOTH HARDWARE</span>
+                  {onScanTicket && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="HID scanner / ticket code..."
+                        value={testScanInput}
+                        onChange={(e) => setTestScanInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleManualBarcodeScan()}
+                        className="bg-black text-[10px] h-7 w-44 px-2 border border-zinc-800 rounded placeholder-zinc-600 font-mono text-zinc-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleManualBarcodeScan()}
+                        className="bg-[#00ffcc] hover:bg-emerald-300 text-black text-[9px] h-7 px-2.5 font-black uppercase font-mono tracking-widest rounded-md cursor-pointer"
                       >
-                        {/* Device general label & Specs */}
-                        <div className="flex items-start gap-3">
-                          <div className={`p-2 rounded-lg ${isConnected ? 'bg-[#0ea5e9]/10 border border-[#0ea5e9]/35 text-[#0ea5e9]' : 'bg-zinc-900 border border-zinc-800 text-zinc-500'}`}>
-                            {d.type === 'scanner' && <QrCode className="w-5 h-5" />}
-                            {d.type === 'printer' && <Printer className="w-5 h-5" />}
-                            {d.type === 'card_reader' && <CreditCard className="w-5 h-5" />}
+                        SCAN
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {devices.length === 0 ? (
+                  <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-5 text-center space-y-1.5">
+                    <p className="text-xs font-mono font-bold text-zinc-300 uppercase">No Bluetooth Hardware Paired</p>
+                    <p className="text-[10px] text-zinc-500 font-sans max-w-md mx-auto">
+                      Use Native Pairing Prompt to bind a Web Bluetooth scanner or printer. USB/Bluetooth HID keyboard-wedge scanners also work directly in the scan box above. Card payments process via the Stripe POS Register.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {devices.map((d, dIdx) => {
+                      const isConnected = d.status === 'connected';
+                      const isConnecting = d.status === 'connecting';
+                      return (
+                        <div 
+                          key={`${d.id}-${dIdx}`} 
+                          className={`p-3 border rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3.5 transition-all ${
+                            isConnected 
+                              ? 'bg-[#0b171c] border-[#0ea5e9]/30 shadow-md shadow-[#0ea5e9]/5' 
+                              : 'bg-[#10141d]/85 border-[#232d3f]'
+                          }`}
+                        >
+                          {/* Device general label & Specs */}
+                          <div className="flex items-start gap-3">
+                            <div className={`p-2 rounded-lg ${isConnected ? 'bg-[#0ea5e9]/10 border border-[#0ea5e9]/35 text-[#0ea5e9]' : 'bg-zinc-900 border border-zinc-800 text-zinc-500'}`}>
+                              {d.type === 'scanner' && <QrCode className="w-5 h-5" />}
+                              {d.type === 'printer' && <Printer className="w-5 h-5" />}
+                              {d.type === 'card_reader' && <CreditCard className="w-5 h-5" />}
+                            </div>
+
+                            <div className="text-left min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h5 className="text-[12px] font-black text-white hover:text-[#00ffcc] font-mono uppercase truncate">{d.name}</h5>
+                                
+                                <span className={`text-[8px] font-mono px-2 py-0.5 rounded font-bold uppercase tracking-widest ${
+                                  isConnected 
+                                    ? 'bg-[#0ea5e9]/20 border border-[#0ea5e9]/40 text-[#0ea5e9]' 
+                                    : isConnecting 
+                                      ? 'bg-amber-500/10 border border-amber-500/20 text-amber-500 animate-pulse'
+                                      : 'bg-zinc-900 border border-zinc-800 text-zinc-500'
+                                }`}>
+                                  {d.status}
+                                </span>
+                              </div>
+                              <p className="text-[9.5px] text-zinc-500 font-mono mt-1">
+                                BIND: <span className="text-zinc-400 font-sans">{d.macAddress}</span> • SIGNAL: <span className="text-[#00ffcc] font-mono">{d.signal} dBm</span> • BATT: <span className="font-sans font-bold text-zinc-400">{d.battery}%</span>
+                              </p>
+                              <p className="text-[9px] text-zinc-600 font-mono italic mt-0.5">{d.hardwareInfo}</p>
+                            </div>
                           </div>
 
-                          <div className="text-left min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <h5 className="text-[12px] font-black text-white hover:text-[#00ffcc] font-mono uppercase truncate">{d.name}</h5>
-                              
-                              <span className={`text-[8px] font-mono px-2 py-0.5 rounded font-bold uppercase tracking-widest ${
-                                isConnected 
-                                  ? 'bg-[#0ea5e9]/20 border border-[#0ea5e9]/40 text-[#0ea5e9]' 
-                                  : isConnecting 
-                                    ? 'bg-amber-500/10 border border-amber-500/20 text-amber-500 animate-pulse'
-                                    : 'bg-zinc-900 border border-zinc-800 text-zinc-500'
-                              }`}>
-                                {d.status}
-                              </span>
-                            </div>
-                            <p className="text-[9.5px] text-zinc-500 font-mono mt-1">
-                              MAC: <span className="text-zinc-400 font-sans">{d.macAddress}</span> • SIGNAL: <span className="text-[#00ffcc] font-mono">{d.signal} dBm</span> • BATT: <span className="font-sans font-bold text-zinc-400">{d.battery}%</span>
-                            </p>
-                            <p className="text-[9px] text-zinc-600 font-mono italic mt-0.5">SKU: {d.hardwareInfo}</p>
-                          </div>
-                        </div>
+                          {/* Real device actions */}
+                          <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
+                            {isConnected && (
+                              <div className="bg-black/60 border border-zinc-900 px-2 py-1.5 rounded-lg flex items-center gap-2">
+                                {d.type === 'scanner' && (
+                                  <div className="flex items-center gap-1.5">
+                                    <input 
+                                      type="text"
+                                      placeholder="Scan barcode..."
+                                      value={testScanInput}
+                                      onChange={(e) => setTestScanInput(e.target.value)}
+                                      onKeyDown={(e) => e.key === 'Enter' && handleManualBarcodeScan()}
+                                      className="bg-black text-[10px] h-7 w-28 px-2 border border-zinc-800 rounded placeholder-zinc-700 font-mono lowercase text-zinc-200"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleManualBarcodeScan()}
+                                      className="bg-[#0ea5e9] hover:bg-[#00ffcc] text-black text-[9px] h-7 px-2.5 font-black uppercase font-mono tracking-widest rounded-md cursor-pointer"
+                                    >
+                                      SCAN
+                                    </button>
+                                  </div>
+                                )}
 
-                        {/* Interactive simulation actions for connected devices */}
-                        <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
-                          {isConnected && (
-                            <div className="bg-black/60 border border-zinc-900 px-2 py-1.5 rounded-lg flex items-center gap-2">
-                              {/* Scanner simulation input */}
-                              {d.type === 'scanner' && (
-                                <div className="flex items-center gap-1.5">
-                                  <input 
-                                    type="text"
-                                    placeholder="Sim barcode..."
-                                    value={testScanInput}
-                                    onChange={(e) => setTestScanInput(e.target.value)}
-                                    onKeyDown={(e) => e.key === 'Enter' && handleSimulateScan()}
-                                    className="bg-black text-[10px] h-7 w-28 px-2 border border-zinc-800 rounded placeholder-zinc-700 font-mono lowercase"
-                                  />
+                                {d.type === 'printer' && (
                                   <button
                                     type="button"
-                                    onClick={() => handleSimulateScan()}
-                                    className="bg-[#0ea5e9] hover:bg-[#00ffcc] text-black text-[9px] h-7 px-2.5 font-black uppercase font-mono tracking-widest rounded-md"
+                                    onClick={() => handlePrintReceipt()}
+                                    className="border border-[#0ea5e9]/30 hover:bg-[#0ea5e9]/10 text-white text-[9px] h-7 px-3.5 uppercase font-black font-mono tracking-widest rounded-md flex items-center gap-1 cursor-pointer"
                                   >
-                                    SCAN
+                                    🖨️ Print Stub
                                   </button>
-                                </div>
-                              )}
+                                )}
 
-                              {/* Printer simulated print receipt trigger */}
-                              {d.type === 'printer' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSimulatePrintReceipt()}
-                                  className="border border-[#0ea5e9]/30 hover:bg-[#0ea5e9]/10 text-white text-[9px] h-7 px-3.5 uppercase font-black font-mono tracking-widest rounded-md flex items-center gap-1"
-                                >
-                                  🖨️ Print Test
-                                </button>
-                              )}
+                                {d.type === 'card_reader' && (
+                                  <span className="text-[9px] font-mono text-zinc-400 px-2 uppercase">
+                                    Use POS Register Card Checkout
+                                  </span>
+                                )}
+                              </div>
+                            )}
 
-                              {/* Card reader test transaction input */}
-                              {d.type === 'card_reader' && (
-                                <div className="flex items-center gap-1">
-                                  <input 
-                                    type="text"
-                                    placeholder="Amt"
-                                    value={manualChargeAmount}
-                                    onChange={(e) => setManualChargeAmount(e.target.value)}
-                                    className="bg-black text-[#00ffcc] text-[10px] h-7 w-12 px-1 text-center border border-zinc-800 rounded font-mono font-bold"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={handleSimulatePayment}
-                                    className="bg-purple-600 hover:bg-purple-500 text-white text-[9px] h-7 px-2 font-black uppercase font-mono rounded"
-                                  >
-                                    CHARGE
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Connection Toggles */}
-                          {isConnected ? (
-                            <button
-                              type="button"
-                              onClick={() => handleDisconnectDevice(d.id)}
-                              className="px-2.5 py-1.5 border border-red-900/30 hover:bg-red-950/20 text-red-400 text-[9.5px] uppercase font-bold tracking-wider rounded-lg flex items-center gap-1 font-mono cursor-pointer"
-                            >
-                              <Power className="w-3 h-3 text-red-500" /> Disconnect
-                            </button>
-                          ) : (
-                            <div className="flex items-center gap-1.5">
+                            {/* Connection Toggles */}
+                            {isConnected ? (
                               <button
                                 type="button"
-                                disabled={isConnecting}
-                                onClick={() => handleConnectDevice(d.id)}
-                                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all font-mono cursor-pointer flex items-center gap-1 ${
-                                  isConnecting 
-                                    ? 'bg-zinc-800 text-zinc-500 cursor-wait border border-zinc-700' 
-                                    : 'bg-[#1e293b] hover:bg-zinc-800 text-white border border-zinc-800'
-                                }`}
+                                onClick={() => handleDisconnectDevice(d.id)}
+                                className="px-2.5 py-1.5 border border-red-900/30 hover:bg-red-950/20 text-red-400 text-[9.5px] uppercase font-bold tracking-wider rounded-lg flex items-center gap-1 font-mono cursor-pointer"
                               >
-                                Connect
+                                <Power className="w-3 h-3 text-red-500" /> Disconnect
                               </button>
-                              
-                              {/* Option to clear binding */}
-                              {!['sk-s700', 'pr-sm230', 'cr-chipper'].includes(d.id) && (
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isConnecting}
+                                  onClick={() => handleConnectDevice(d.id)}
+                                  className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all font-mono cursor-pointer flex items-center gap-1 ${
+                                    isConnecting 
+                                      ? 'bg-zinc-800 text-zinc-500 cursor-wait border border-zinc-700' 
+                                      : 'bg-[#1e293b] hover:bg-zinc-800 text-white border border-zinc-800'
+                                  }`}
+                                >
+                                  Connect
+                                </button>
+                                
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveSavedDevice(d.id)}
-                                  className="text-zinc-650 hover:text-red-400 text-xs font-mono p-1"
+                                  className="text-zinc-600 hover:text-red-400 text-xs font-mono p-1 cursor-pointer"
                                 >
                                   ×
                                 </button>
-                              )}
-                            </div>
-                          )}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </motion.div>
           )}
@@ -760,13 +637,13 @@ export default function BluetoothHardwareManager({
                       key={`${rcpt.id}-${idx}`}
                       initial={{ scale: 0.95, y: 10 }}
                       animate={{ scale: 1, y: 0 }}
-                      className="bg-white border-2 border-dashed border-zinc-300 rounded-lg p-4 font-mono text-zinc-900 shadow-xl overflow-hidden relative"
+                      className="bg-zinc-900 border-2 border-dashed border-zinc-700 rounded-lg p-4 font-mono text-zinc-100 shadow-xl overflow-hidden relative"
                     >
-                      {/* Paper cut jagged outline mock top */}
-                      <div className="absolute top-0 inset-x-0 h-1 bg-zinc-200"></div>
+                      {/* Top accent strip */}
+                      <div className="absolute top-0 inset-x-0 h-1 bg-[#A855F7]/50"></div>
                       
                       {/* Receipt body */}
-                      <div className="text-zinc-950 text-[10.5px] font-mono leading-relaxed space-y-0.5 text-center select-none" style={{ fontFamily: '"Courier New", Courier, monospace' }}>
+                      <div className="text-zinc-100 text-[10.5px] font-mono leading-relaxed space-y-0.5 text-center select-none">
                         {rcpt.content.map((ln, idx) => {
                           const isHeading = ln.includes('NEXUS CORE SYSTEM') || ln.includes('PASS');
                           return (
@@ -774,8 +651,8 @@ export default function BluetoothHardwareManager({
                               key={`bt-device-row-${idx}`} 
                               className={`break-words whitespace-pre-wrap ${
                                 isHeading 
-                                  ? 'font-black tracking-wider text-black text-[11px]' 
-                                  : 'text-zinc-800'
+                                  ? 'font-black tracking-wider text-[#00ffcc] text-[11px]' 
+                                  : 'text-zinc-300'
                               }`}
                             >
                               {ln}
@@ -785,9 +662,9 @@ export default function BluetoothHardwareManager({
                       </div>
 
                       {/* Print details signature footer */}
-                      <div className="mt-4 pt-2.5 border-t border-zinc-205 border-dotted flex justify-between items-center text-[8.5px] font-bold text-zinc-500">
+                      <div className="mt-4 pt-2.5 border-t border-zinc-800 border-dotted flex justify-between items-center text-[8.5px] font-bold text-zinc-400">
                         <span>PRINTED @ {rcpt.timestamp}</span>
-                        <span className="text-[8px] bg-zinc-100 border border-zinc-200 px-1 py-0.2 rounded font-black font-mono">FEED GRIND</span>
+                        <span className="text-[8px] bg-zinc-950 border border-zinc-700 text-[#00ffcc] px-1.5 py-0.5 rounded font-black font-mono">THERMAL LOG</span>
                       </div>
                     </motion.div>
                   ))}

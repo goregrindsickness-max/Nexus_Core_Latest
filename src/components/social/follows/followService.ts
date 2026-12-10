@@ -1,4 +1,5 @@
 import { getSupabase, executeWithSchemaResilience } from '../../../supabase';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 
 export interface FollowRecord {
   id?: string;
@@ -74,6 +75,7 @@ export async function persistFollowToSupabase(
         return { success: false, error: insertRes.error.message };
       }
     }
+    invalidateSupabaseQueryCache('follows:');
     return { success: true };
   } catch (err: any) {
     console.warn('Persist follow exception:', err?.message || err);
@@ -116,6 +118,7 @@ export async function persistUnfollowToSupabase(
       }
       return { success: false, error: error.message };
     }
+    invalidateSupabaseQueryCache('follows:');
     return { success: true };
   } catch (err: any) {
     console.warn('Persist unfollow exception:', err?.message || err);
@@ -137,8 +140,9 @@ export async function fetchFollowsForUser(
     const column = type === 'followers' ? 'followed_id' : 'follower_id';
     const { data, error } = await supabase
       .from('follows')
-      .select('*')
-      .eq(column, userId);
+      .select('id, follower_id, followed_id, target_type, created_at')
+      .eq(column, userId)
+      .limit(200);
 
     if (error) {
       console.warn(`Fetch ${type} notice:`, error.message);

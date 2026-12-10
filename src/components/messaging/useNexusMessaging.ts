@@ -6,6 +6,7 @@ import { markChatAsRead } from '../../lib/chat';
 import { useChats } from '../../hooks/useChats';
 import { presenceManager } from '../../lib/presence';
 import { pushManager } from '../../lib/pushNotifications';
+import { fetchCachedProfilesDirectory, fetchCachedUserFollows, NEXUS_CHAT_LIST_COLUMNS } from '../../lib/supabaseQueryCache';
 
 export type MessageType = {
   id: string;
@@ -71,22 +72,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
 
   const isIncomingChatSync = useRef(false);
 
-  // Sync listener effect
-  useEffect(() => {
-    const handleSync = () => {
-      refetchChats();
-    };
-
-    window.addEventListener('nexus_chats_updated', handleSync);
-    window.addEventListener('nexus_chat_read', handleSync);
-    window.addEventListener('nexus_all_read', handleSync);
-
-    return () => {
-      window.removeEventListener('nexus_chats_updated', handleSync);
-      window.removeEventListener('nexus_chat_read', handleSync);
-      window.removeEventListener('nexus_all_read', handleSync);
-    };
-  }, [refetchChats]);
+  // Chat sync/read window events are handled directly inside useChats() with debouncing
 
   const getRecipientEmail = useCallback(async (chat: ChatType) => {
     if (chat.id && chat.id.includes('@')) {
@@ -95,14 +81,12 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     const supabaseClient = getSupabase();
     if (!supabaseClient) return null;
     try {
-      const { data: profiles } = await supabaseClient
-        .from('profiles')
-        .select('*');
+      const profiles = await fetchCachedProfilesDirectory(supabaseClient);
       if (profiles) {
         const chatNameLower = chat.name.toLowerCase().trim();
         const chatIdLower = chat.id.toLowerCase().trim();
         const found = profiles.find((p: any) => {
-          const pName = (p?.name || "User" || p.full_name || p.email || '').toLowerCase().trim();
+          const pName = (p?.name || p?.full_name || p?.email || '').toLowerCase().trim();
           const pHandle = (p.console_handle || '').toLowerCase().trim();
           const pLabel = (p.label_company_name || '').toLowerCase().trim();
           const pBand = (p.bandName || '').toLowerCase().trim();
@@ -138,35 +122,12 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     try {
       const emailKey = userProfile.email.toLowerCase().trim();
 
-      // 1. Fetch all profiles safely with resilience
+      // 1. Fetch all profiles safely via cached directory (persisted in sessionStorage)
       let profiles: any[] = [];
-      let pErr: any = null;
-
       try {
-        const res = await supabaseClient.from('profiles').select('*');
-        if (res.error) {
-          pErr = res.error;
-        } else if (res.data) {
-          profiles = res.data;
-        }
+        profiles = await fetchCachedProfilesDirectory(supabaseClient);
       } catch (err: any) {
-        pErr = err;
-      }
-
-      if (pErr) {
-        console.warn('Notice fetching profiles in useNexusMessaging:', pErr?.message || pErr);
-        const clientInstance = getSupabase();
-        if (clientInstance && clientInstance !== supabaseClient) {
-          try {
-            const fallback = await clientInstance.from('profiles').select('*');
-            if (!fallback.error && fallback.data) {
-              profiles = fallback.data;
-              pErr = null;
-            }
-          } catch (fErr) {
-            console.warn('Fallback profile query notice:', fErr);
-          }
-        }
+        console.warn('Notice fetching profiles in useNexusMessaging:', err?.message || err);
       }
 
       if (setAllProfiles) {
@@ -194,20 +155,13 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
 
       if (setAllFollows) {
         if (validFollowerUuids.length > 0) {
-          const { data: followsData, error: fErr } = await supabaseClient
-            .from('follows')
-            .select('follower_id, followed_id')
-            .in('follower_id', validFollowerUuids);
-          if (!fErr && followsData) {
-            setAllFollows(followsData.map((f: any) => ({
-              follower_id: f.follower_id,
-              followed_id: f.followed_id,
-              fan_profile_id: f.follower_id,
-              artist_id: f.followed_id
-            })));
-          } else if (!fErr) {
-            setAllFollows([]);
-          }
+          const followsData = await fetchCachedUserFollows(supabaseClient, validFollowerUuids);
+          setAllFollows(followsData.map((f: any) => ({
+            follower_id: f.follower_id,
+            followed_id: f.followed_id,
+            fan_profile_id: f.follower_id,
+            artist_id: f.followed_id
+          })));
         } else {
           setAllFollows([]);
         }
@@ -228,14 +182,15 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         if (filterParts.length > 0) {
           const { data: rawRemoteMsgs, error: mErr } = await supabaseClient
             .from('nexus_chats')
-            .select('*')
+            .select(NEXUS_CHAT_LIST_COLUMNS)
             .or(filterParts.join(','))
-            .order('created_at', { ascending: true });
+            .order('created_at', { ascending: false })
+            .limit(50);
 
           if (mErr) {
             console.warn("Failed to fetch relational messages in useNexusMessaging:", mErr);
           } else if (rawRemoteMsgs) {
-            messages = rawRemoteMsgs;
+            messages = rawRemoteMsgs.slice().reverse();
           }
         }
       } catch (err) {
@@ -280,7 +235,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         const otherProfile = profiles?.find((p: any) =>
           p.id === otherUserId ||
           p.email?.toLowerCase().trim() === String(otherUserId).toLowerCase().trim() ||
-          (p?.name || "User").toLowerCase().trim() === String(otherUserId).toLowerCase().trim() ||
+          (p?.name || p?.full_name || '').toLowerCase().trim() === String(otherUserId).toLowerCase().trim() ||
           p.username?.toLowerCase().trim() === String(otherUserId).toLowerCase().trim() ||
           p.console_handle?.toLowerCase().trim() === String(otherUserId).toLowerCase().trim()
         );
@@ -318,7 +273,15 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
           rawTime: new Date(msg.created_at).getTime()
         };
 
-        if (!(thread?.messages || []).some((m) => m.id === msg.id || (m.text === formattedMsg.text && m.sender === formattedMsg.sender))) {
+        if (
+          !(thread?.messages || []).some(
+            (m: any) =>
+              m.id === msg.id ||
+              (m.text === formattedMsg.text &&
+                m.sender === formattedMsg.sender &&
+                Math.abs((m.rawTime || 0) - formattedMsg.rawTime) < 5000)
+          )
+        ) {
           thread.messages.push(formattedMsg);
         }
 
@@ -350,7 +313,15 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
                 }
                 if (Array.isArray(lc.messages)) {
                   lc.messages.forEach((lm: any) => {
-                    if (!(rc?.messages || []).some((rm: any) => rm.id === lm.id || (rm.text === lm.text && rm.sender === lm.sender))) {
+                    if (
+                      !(rc?.messages || []).some(
+                        (rm: any) =>
+                          rm.id === lm.id ||
+                          (rm.text === lm.text &&
+                            rm.sender === lm.sender &&
+                            Math.abs((rm.rawTime || 0) - (lm.rawTime || 0)) < 5000)
+                      )
+                    ) {
                       rc.messages.push(lm);
                     }
                   });
@@ -399,25 +370,28 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     }
   }, [userProfile?.id, userProfile?.email, setAllProfiles, setAllFollows, selectedChatId]);
 
-  // Handle message sending
+  // Handle message sending (supports optional { chatId, text } override from DirectMessageDrawer)
   const handleSendMessage = useCallback((customData?: any) => {
-    if (!typedMessage.trim() && !customData && !selectedChatId) return;
-    if (!selectedChatId) return;
-    
-    const textToSend = typedMessage;
+    const targetChatId = customData?.chatId || selectedChatId;
+    const textToSend = typeof customData?.text === 'string' ? customData.text : typedMessage;
+    if (!targetChatId) return;
+    if (!textToSend.trim() && !customData) return;
+
+    const { chatId: _ignoredChatId, ...restCustom } = customData && typeof customData === 'object' ? customData : {};
     const newMessage = {
       id: `sent-${Date.now()}`,
       sender: 'user',
       text: textToSend,
       time: 'Just now',
+      rawTime: Date.now(),
       replyTo: replyingToMessage || undefined,
-      ...customData
+      ...restCustom
     };
-    
+
     const emailKey = userProfile?.email?.toLowerCase().trim();
     setChats(prev => {
       const newList = prev.map(c => {
-        if (c.id === selectedChatId) {
+        if (c.id === targetChatId) {
           return {
             ...c,
             messages: [...c.messages, newMessage]
@@ -434,8 +408,10 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     });
 
     window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-    
-    setTypedMessage('');
+
+    if (!customData?.text) {
+      setTypedMessage('');
+    }
     setReplyingToMessage(null);
     setAttachmentMenuOpen(false);
 
@@ -444,7 +420,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       const supabaseClient = getSupabase();
       if (!supabaseClient || !userProfile?.email) return;
 
-      const activeChat = chats.find(c => c.id === selectedChatId);
+      const activeChat = chats.find(c => c.id === targetChatId);
       if (!activeChat) return;
 
       const rawRecipientEmail = await getRecipientEmail(activeChat);
@@ -598,10 +574,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
 
     const myProfileUuid = extractUUID(userProfile.id) || userProfile.id;
 
-    // Direct RPC call
-    supabaseClient.rpc('mark_all_chats_and_notifications_read', {
-      p_profile_id: myProfileUuid
-    }).then(() => {}, () => {});
+    // Only mark the actively opened thread as read (never globally wipe all threads/notifications)
 
     const isUuid = extractUUID(selectedChatId);
     if (isUuid) {

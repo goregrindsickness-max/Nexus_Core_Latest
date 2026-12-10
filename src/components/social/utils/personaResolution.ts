@@ -177,7 +177,7 @@ export function getAvailablePersonas({
       name: labelName,
       avatarUrl: labelAvatar,
       roleBadge: 'Record Label',
-      subtitle: 'Record Label Terminal',
+      subtitle: 'Record Label Hub',
       realName: legalName,
     }, true);
   } else if (normalizedRole === 'promoter') {
@@ -277,7 +277,7 @@ export function getAvailablePersonas({
       name: userProfile.label_company_name,
       avatarUrl: userProfile?.label_logo || liveUserAvatar,
       roleBadge: 'Record Label',
-      subtitle: 'Record Label Terminal',
+      subtitle: 'Record Label Hub',
       realName: legalName,
     });
   }

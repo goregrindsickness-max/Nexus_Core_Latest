@@ -197,9 +197,13 @@ export const PromoterArchivesModal: React.FC<PromoterArchivesModalProps> = ({
         };
         reader.readAsDataURL(file);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Error uploading flyer to archives:', err);
-      triggerNotification?.('⚠️ Flyer upload issue, using local image.');
+      if (err?.code === 'UPLOAD_SIZE_LIMIT_EXCEEDED' || err?.name === 'UploadSizeLimitError') {
+        triggerNotification?.(err.message || 'Flyer exceeds the 5 MB upload limit.');
+      } else {
+        triggerNotification?.('⚠️ Flyer upload issue, using local image.');
+      }
     } finally {
       setIsUploadingFlyer(false);
       if (e.target) e.target.value = '';

@@ -137,14 +137,14 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
                     onClick={async () => {
                       setIsBlacklistLoading(true);
                       if (supabase) {
-                        const { data } = await supabase.from('app_blacklist').select('*').order('created_at', { ascending: false });
+                        const { data } = await supabase
+                          .from('app_blacklist')
+                          .select('id, type, value, reason, created_at')
+                          .order('created_at', { ascending: false })
+                          .limit(100);
                         if (data) setBlacklistRecords(data);
                       } else {
-                        // Mock data if no supabase
-                        setBlacklistRecords([
-                          { id: '1', type: 'email', value: 'banned@tour-hq.com', created_at: new Date().toISOString() },
-                          { id: '2', type: 'handle', value: 'troublemaker', created_at: new Date().toISOString() }
-                        ]);
+                        setBlacklistRecords([]);
                       }
                       setIsBlacklistLoading(false);
                     }}

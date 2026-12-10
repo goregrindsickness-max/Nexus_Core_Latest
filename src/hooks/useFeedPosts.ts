@@ -37,7 +37,14 @@ export function useFeedPosts(options: UseFeedPostsOptions) {
   } = options;
 
   // 1. Feed local cache hydration + Supabase realtime `nexus_posts` sync
-  const { feed, setFeed, _setFeed } = useFeedLocalCache({
+  const {
+    feed,
+    setFeed,
+    _setFeed,
+    loadMoreFeedPosts,
+    hasMoreFeed,
+    isLoadingMoreFeed,
+  } = useFeedLocalCache({
     portalRole,
     userProfile,
     activeBand,
@@ -78,6 +85,9 @@ export function useFeedPosts(options: UseFeedPostsOptions) {
     feed,
     setFeed,
     _setFeed,
+    loadMoreFeedPosts,
+    hasMoreFeed,
+    isLoadingMoreFeed,
     labelPosts,
     setLabelPosts,
     ...feedState,

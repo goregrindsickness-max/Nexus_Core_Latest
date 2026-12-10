@@ -32,6 +32,7 @@ import {
 import { MASTER_GENRES } from '../../constants/genres';
 import { getSupabase } from '../../supabase';
 import { uploadBase64ToStorage } from '../../services/storageService';
+import { guardAndPrepareUpload, isUploadSizeLimitError, UploadSizeLimitError } from '../../lib/uploadGuard';
 import {
   BRUTAL_DEATH_METAL_HIGHLIGHTS,
   LEGACY_MOCK_THREAD_IDS,
@@ -67,6 +68,18 @@ export function isVideoUrl(url?: string): boolean {
 }
 
 export async function uploadForumMediaToStorage(file: File): Promise<string> {
+  const guard = await guardAndPrepareUpload(file, {
+    bucketName: 'forum-media',
+    pathOrToken: file.name,
+  });
+  if (!guard.ok) {
+    throw new UploadSizeLimitError(
+      guard.errorMessage || 'File exceeds 5 MB upload limit.',
+      guard.byteSize
+    );
+  }
+  const uploadPayload: File | Blob = guard.payload instanceof Blob ? guard.payload : file;
+
   const supabase = getSupabase();
   if (!supabase) {
     return new Promise((resolve) => {
@@ -74,27 +87,42 @@ export async function uploadForumMediaToStorage(file: File): Promise<string> {
       reader.onload = async (e) => {
         const base64 = (e.target?.result as string) || '';
         if (base64) {
-          const storageUrl = await uploadBase64ToStorage(base64, 'forum-media', 'forum', 'forum-upload');
-          resolve(storageUrl || base64);
+          try {
+            const storageUrl = await uploadBase64ToStorage(base64, 'forum-media', 'forum', 'forum-upload');
+            resolve(storageUrl && !storageUrl.startsWith('data:') ? storageUrl : '');
+          } catch {
+            resolve('');
+          }
         } else {
           resolve('');
         }
       };
       reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(uploadPayload);
     });
   }
 
   try {
-    const fileExt = file.name.split('.').pop() || 'bin';
-    const sanitizedName = file.name.replace(/[^a-zA-Z0-9]/g, '_');
+    const payloadType = guard.contentType || uploadPayload.type || '';
+    const fileExt =
+      payloadType === 'image/webp'
+        ? 'webp'
+        : payloadType === 'image/jpeg'
+          ? 'jpg'
+          : file.name.split('.').pop() || 'bin';
+    const sanitizedName = file.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9]/g, '_');
     const filePath = `forum_uploads/forum_${Date.now()}_${sanitizedName}.${fileExt}`;
 
     // Attempt upload to 'forum-media' bucket
-    const { data, error } = await supabase.storage.from('forum-media').upload(filePath, file, {
-      cacheControl: '3600',
+    const { data, error } = await supabase.storage.from('forum-media').upload(filePath, uploadPayload, {
+      cacheControl: '31536000',
       upsert: true,
+      ...(payloadType ? { contentType: payloadType } : {}),
     });
+
+    if (isUploadSizeLimitError(error)) {
+      throw error;
+    }
 
     if (!error && data) {
       const { data: publicData } = supabase.storage.from('forum-media').getPublicUrl(filePath);
@@ -104,10 +132,15 @@ export async function uploadForumMediaToStorage(file: File): Promise<string> {
     }
 
     // Fallback to 'media' bucket
-    const res2 = await supabase.storage.from('media').upload(filePath, file, {
-      cacheControl: '3600',
+    const res2 = await supabase.storage.from('media').upload(filePath, uploadPayload, {
+      cacheControl: '31536000',
       upsert: true,
+      ...(payloadType ? { contentType: payloadType } : {}),
     });
+
+    if (isUploadSizeLimitError(res2.error)) {
+      throw res2.error;
+    }
 
     if (!res2.error && res2.data) {
       const { data: publicData2 } = supabase.storage.from('media').getPublicUrl(filePath);
@@ -116,17 +149,22 @@ export async function uploadForumMediaToStorage(file: File): Promise<string> {
       }
     }
   } catch (err) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.warn('[Forum Storage] Bucket upload failed, using storage service fallback:', err);
   }
 
-  // Convert to base64 and upload via storage service to storage bucket
+  // Convert to base64 and upload via storage service to storage bucket (never return raw base64)
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = async (e) => {
       const base64 = (e.target?.result as string) || '';
       if (base64) {
-        const storageUrl = await uploadBase64ToStorage(base64, 'forum-media', 'forum', 'forum-upload');
-        resolve(storageUrl || base64);
+        try {
+          const storageUrl = await uploadBase64ToStorage(base64, 'forum-media', 'forum', 'forum-upload');
+          resolve(storageUrl && !storageUrl.startsWith('data:') ? storageUrl : '');
+        } catch {
+          resolve('');
+        }
       } else {
         resolve('');
       }
@@ -161,11 +199,14 @@ const NativeMediaUploader: React.FC<NativeMediaUploaderProps> = ({ value, onChan
     setIsUploading(true);
     try {
       const publicUrl = await uploadForumMediaToStorage(file);
-      if (publicUrl) {
+      if (publicUrl && !publicUrl.startsWith('data:')) {
         onChange(publicUrl);
+      } else {
+        alert('Media upload failed. Please check your connection and try again.');
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('File upload failed:', e);
+      alert(e?.message || 'Media upload failed. Please try again.');
     } finally {
       setIsUploading(false);
     }

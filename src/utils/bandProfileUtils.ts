@@ -491,35 +491,66 @@ export const resolveCreativeLocation = (userProfile: any): string => {
   return isOwnerMiguel ? 'Denison, Texas' : '';
 };
 
+export const OFFICIAL_NEXUS_LIVE_LOGO = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
+
 export const resolvePromoterLogo = (userProfile: any, profileAvatarUrl?: string | null): string => {
   const pm = userProfile?.promoter_metadata;
   const canReadLocal = isSameLocalUserProfile(userProfile);
   const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
-  const OFFICIAL_NEXUS_LIVE_LOGO = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
 
-  if (profileAvatarUrl && typeof profileAvatarUrl === 'string' && profileAvatarUrl.trim() && !isCreativeAvatarUrl(profileAvatarUrl)) {
+  const personalAvatars = new Set(
+    [
+      userProfile?.avatar_url,
+      userProfile?.avatar,
+      userProfile?.profile_avatar,
+      userProfile?.user_avatar,
+      MIGUEL_DEFAULT_AVATAR,
+      DEFAULT_PERSONAL_AVATAR,
+      canReadLocal ? localStorage.getItem('nexus_user_avatar') : null,
+      canReadLocal ? localStorage.getItem('nexus_avatar') : null,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+
+  const isDedicatedPromoterLogo = (url?: string | null): url is string => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return false;
+    if (isCreativeAvatarUrl(trimmed)) return false;
+    if (isPromoterAvatarUrl(trimmed)) return true;
+    if (personalAvatars.has(trimmed)) return false;
+    return true;
+  };
+
+  if (isDedicatedPromoterLogo(profileAvatarUrl)) {
     return profileAvatarUrl.trim();
   }
 
-  const cand =
-    (userProfile as any)?.promoter_logo ||
-    pm?.logo_url ||
-    pm?.avatar_url ||
-    userProfile?.logo_url ||
-    userProfile?.logo ||
-    userProfile?.avatar_url ||
-    userProfile?.avatar;
+  const directCandidates = [
+    (userProfile as any)?.promoter_logo,
+    pm?.promoter_logo,
+    pm?.logo_url,
+    pm?.avatar_url,
+    userProfile?.logo_url,
+    userProfile?.logo,
+  ];
 
-  if (cand && typeof cand === 'string' && cand.trim() && !isCreativeAvatarUrl(cand)) {
-    return cand.trim();
+  for (const cand of directCandidates) {
+    if (isDedicatedPromoterLogo(cand)) {
+      return cand.trim();
+    }
   }
 
   const saved = canReadLocal ? localStorage.getItem('nexus_promoter_logo') : null;
-  if (saved && typeof saved === 'string' && saved.trim()) {
+  if (isDedicatedPromoterLogo(saved)) {
     return saved.trim();
   }
 
-  if (isOwnerMiguel || (userProfile?.name && String(userProfile.name).toLowerCase().includes('nexus live'))) {
+  const brandLower = String(
+    pm?.brand_name || pm?.agency_name || pm?.business_name || userProfile?.promoter_agency || userProfile?.name || ''
+  ).toLowerCase();
+  if (isOwnerMiguel || brandLower.includes('nexus live')) {
     return OFFICIAL_NEXUS_LIVE_LOGO;
   }
 

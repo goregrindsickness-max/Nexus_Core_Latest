@@ -10,8 +10,12 @@ import {
 } from '../lib/supabaseAdmin';
 import {
   getGemini,
+  isGeminiQuotaOrBillingError,
+  markGeminiQuotaExhausted,
   uploadsDir,
+  dataDir,
   atomicWriteJsonFile,
+  decodeValidatedBase64Image,
 } from '../lib/clients';
 import {
   requireAuth,
@@ -23,6 +27,7 @@ import {
   apiMutationLimiter,
 } from '../middleware/security';
 import { searchYouTubeVideos } from '../lib/youtubeSearch';
+import { INITIAL_COMMUNITY_BANDS } from '../seeds/seedBandsData';
 
 export const bandsRouter = express.Router();
 
@@ -608,10 +613,11 @@ bandsRouter.post('/api/playlist/:playlistId/enrich', requireAuth, scrapeLimiter,
 
 bandsRouter.get('/api/oembed', async (req, res) => {
   try {
-    const videoId = req.query.videoId as string;
-    if (!videoId) {
-      return res.status(400).json({ error: 'Missing videoId query parameter' });
+    const rawVideoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
+    if (!rawVideoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(rawVideoId)) {
+      return res.status(400).json({ error: 'Invalid or missing videoId query parameter' });
     }
+    const videoId = rawVideoId;
     const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&format=json`;
     const response = await fetch(oembedUrl, {
       headers: {
@@ -663,16 +669,201 @@ bandsRouter.get('/api/youtube/search', scrapeLimiter, async (req, res) => {
 // ============================================================
 // AI BAND ENRICHMENT & DISCOGRAPHY SCRAPING
 // ============================================================
-bandsRouter.post('/api/enrich-band', requireAuth, aiLimiter, async (req, res) => {
-  try {
-    const { bandName, genre, city } = req.body;
-    if (!bandName) {
-      return res.status(400).json({ error: 'Band name is required' });
-    }
+async function enrichBandViaOpenDatabases(bandName: string, genre?: string, city?: string) {
+  const cleanName = String(bandName || '').trim();
+  const normName = cleanName.toLowerCase();
 
+  // 1. Check local community seed archive first
+  const seedBand = INITIAL_COMMUNITY_BANDS.find(
+    (b: any) =>
+      (b.name || b.band_name || '').toLowerCase().trim() === normName ||
+      (b.custom_slug || '').toLowerCase().trim() === normName.replace(/[^a-z0-9]+/g, '-')
+  );
+
+  let bio = seedBand?.bio && seedBand.bio !== 'Not written yet.' ? seedBand.bio : '';
+  let formedYear = seedBand?.founded_year ? String(seedBand.founded_year) : '';
+  let hometown = [seedBand?.city || city, seedBand?.state_province || seedBand?.state, seedBand?.country]
+    .filter(Boolean)
+    .join(', ');
+  const genresSet = new Set<string>(
+    Array.isArray(seedBand?.subgenres) && seedBand.subgenres.length > 0
+      ? seedBand.subgenres
+      : seedBand?.genre
+      ? [seedBand.genre]
+      : genre
+      ? [genre]
+      : []
+  );
+  let members: Array<{ name: string; role: string }> = Array.isArray(seedBand?.lineup)
+    ? seedBand.lineup
+        .filter((m: any) => m && m.name)
+        .map((m: any) => ({ name: String(m.name), role: String(m.role || 'Musician') }))
+    : [];
+  const discographyMap = new Map<string, { title: string; year: string; type: string; label: string }>();
+
+  if (Array.isArray(seedBand?.discography)) {
+    for (const rel of seedBand.discography) {
+      if (!rel?.title) continue;
+      discographyMap.set(rel.title.toLowerCase().trim(), {
+        title: rel.title,
+        year: String(rel.year || ''),
+        type: String(rel.type || 'Album'),
+        label: String(rel.label || seedBand?.record_label || 'Independent'),
+      });
+    }
+  }
+
+  const socials: Record<string, string> = {
+    instagram: '',
+    spotify: seedBand?.spotify_url || (seedBand as any)?.spotify || '',
+    bandcamp: seedBand?.bandcamp_url || (seedBand as any)?.bandcamp || '',
+    youtube: seedBand?.youtube_url || seedBand?.featured_youtube_url || '',
+    website: seedBand?.metal_archives_url || '',
+  };
+
+  // 2. Query MusicBrainz for artist metadata, member relations, and release-groups
+  try {
+    const mbHeaders = {
+      'User-Agent': 'NexusCoreMusicOS/2.0 ( https://thenexuscoreapp.com )',
+      Accept: 'application/json',
+    };
+    const searchRes = await fetch(
+      `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(`"${cleanName}"`)}&fmt=json&limit=10`,
+      { headers: mbHeaders }
+    );
+    if (searchRes.ok) {
+      const searchData = await searchRes.json();
+      const artists: any[] = searchData?.artists || [];
+      const best =
+        artists.find((a) => (a.name || '').toLowerCase().trim() === normName) || artists[0];
+
+      if (best) {
+        if (!formedYear && best['life-span']?.begin) {
+          formedYear = String(best['life-span'].begin).substring(0, 4);
+        }
+        if (!hometown) {
+          hometown = [best['begin-area']?.name, best.area?.name || best.country]
+            .filter(Boolean)
+            .join(', ');
+        }
+        if (Array.isArray(best.tags)) {
+          best.tags
+            .slice(0, 5)
+            .forEach((t: any) => t?.name && genresSet.add(String(t.name)));
+        }
+
+        if (best.id && discographyMap.size < 5) {
+          await new Promise((r) => setTimeout(r, 1050));
+          const rgRes = await fetch(
+            `https://musicbrainz.org/ws/2/release-group?artist=${best.id}&fmt=json&limit=40`,
+            { headers: mbHeaders }
+          );
+          if (rgRes.ok) {
+            const rgData = await rgRes.json();
+            const rgs: any[] = rgData?.['release-groups'] || [];
+            for (const rg of rgs) {
+              if (!rg?.title) continue;
+              const key = rg.title.toLowerCase().trim();
+              if (!discographyMap.has(key)) {
+                discographyMap.set(key, {
+                  title: rg.title,
+                  year: rg['first-release-date']
+                    ? String(rg['first-release-date']).substring(0, 4)
+                    : '',
+                  type: rg['primary-type'] || 'Album',
+                  label: seedBand?.record_label || 'Independent',
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 3. Query Wikipedia REST Summary API for a clean biography if bio is still empty
+  if (!bio) {
+    for (const wikiSlug of [`${cleanName} (band)`, cleanName]) {
+      try {
+        const wikiRes = await fetch(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiSlug)}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (wikiRes.ok) {
+          const wikiData = await wikiRes.json();
+          const extract = String(wikiData?.extract || '').trim();
+          if (
+            extract &&
+            /band|metal|music|musical|formed|rock|grind|punk|album|vocal|guitar/i.test(extract)
+          ) {
+            bio = extract;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  // 4. Query Apple Music / iTunes for additional releases & genre tags
+  try {
+    const itRes = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(cleanName)}&entity=album&limit=20`
+    );
+    if (itRes.ok) {
+      const itData = await itRes.json();
+      const albums: any[] = (itData?.results || []).filter(
+        (a: any) => (a.artistName || '').toLowerCase().trim() === normName
+      );
+      for (const alb of albums) {
+        if (alb.primaryGenreName) genresSet.add(alb.primaryGenreName);
+        const title = String(alb.collectionName || '').trim();
+        if (!title) continue;
+        const key = title.toLowerCase();
+        if (!discographyMap.has(key)) {
+          discographyMap.set(key, {
+            title,
+            year: alb.releaseDate ? String(alb.releaseDate).substring(0, 4) : '',
+            type: /-\s*ep/i.test(title) ? 'EP' : /-\s*single/i.test(title) ? 'Single' : 'Album',
+            label: alb.copyright
+              ? String(alb.copyright).replace(/^℗\s*\d{4}\s*/, '').trim()
+              : 'Independent',
+          });
+        }
+      }
+    }
+  } catch (_) {}
+
+  const finalGenres = Array.from(genresSet).filter(Boolean);
+  if (finalGenres.length === 0) finalGenres.push(genre || 'Extreme Metal');
+
+  if (!bio) {
+    bio = `${cleanName} is a ${finalGenres.slice(0, 2).join(' / ')} band${
+      hometown ? ` from ${hometown}` : ''
+    }${formedYear ? `, formed in ${formedYear}` : ''}.`;
+  }
+
+  return {
+    bio,
+    formedYear,
+    hometown,
+    genres: finalGenres,
+    members,
+    discography: Array.from(discographyMap.values()),
+    socials,
+  };
+}
+
+bandsRouter.post('/api/enrich-band', requireAuth, aiLimiter, async (req, res) => {
+  const { bandName, genre, city } = req.body || {};
+  if (!bandName) {
+    return res.status(400).json({ error: 'Band name is required' });
+  }
+
+  try {
     const ai = await getGemini();
     if (!ai) {
-      return res.status(500).json({ error: 'Gemini API is not configured on the server.' });
+      const fallbackData = await enrichBandViaOpenDatabases(bandName, genre, city);
+      return res.json({ success: true, data: fallbackData, provider: 'open-music-db' });
     }
 
     const prompt = `Search the web for the musical artist or band named "${bandName}" ${city ? `from ${city}` : ''} ${genre ? `(Genre: ${genre})` : ''}. 
@@ -754,15 +945,19 @@ bandsRouter.post('/api/enrich-band', requireAuth, aiLimiter, async (req, res) =>
     }
 
     const enrichedData = JSON.parse(resultText);
-    res.json({ success: true, data: enrichedData });
+    return res.json({ success: true, data: enrichedData, provider: 'gemini' });
   } catch (error: any) {
-    console.error('[ENRICH BAND ERROR]:', error);
-    res.status(500).json({ error: error.message || 'Failed to enrich band profile' });
+    if (isGeminiQuotaOrBillingError(error)) {
+      markGeminiQuotaExhausted();
+    }
+    const fallbackData = await enrichBandViaOpenDatabases(bandName, genre, city);
+    return res.json({ success: true, data: fallbackData, provider: 'open-music-db' });
   }
 });
 
 bandsRouter.post(
   ['/api/scrape/metal-archives', '/api/scrape/discography'],
+  requireAuth,
   scrapeLimiter,
   async (req: express.Request, res: express.Response) => {
     const startTime = Date.now();
@@ -1491,13 +1686,43 @@ bandsRouter.post(
         } catch (_) {}
       }
 
+      // Check seeded community bands catalog before falling back to Gemini
+      if (releases.length === 0) {
+        const normTarget = cleanBandName.toLowerCase();
+        const seedMatch = INITIAL_COMMUNITY_BANDS.find(
+          (b: any) =>
+            (b.name || b.band_name || '').toLowerCase().trim() === normTarget ||
+            (b.custom_slug || '').toLowerCase().trim() === normTarget.replace(/[^a-z0-9]+/g, '-')
+        );
+        if (seedMatch && Array.isArray(seedMatch.discography) && seedMatch.discography.length > 0) {
+          releases = seedMatch.discography.map((r: any) => ({
+            title: r.title,
+            type: r.type || 'Album',
+            originalType: r.type || 'Album',
+            year: String(r.year || 'Unknown'),
+            label: r.label || seedMatch.record_label || 'Independent',
+            cover_url: r.cover_url || r.cover_image || '',
+            tracks: Array.isArray(r.tracks)
+              ? r.tracks.map((t: any) =>
+                  typeof t === 'string'
+                    ? t
+                    : `${t.title || 'Track'} (${t.duration || '3:30'})`
+                )
+              : [],
+          }));
+          matchedBand = {
+            name: seedMatch.name || cleanBandName,
+            country: seedMatch.country || country || 'Global',
+            genre: seedMatch.genre || genre || 'Extreme Metal',
+          };
+          providerUsed = 'community-seed';
+        }
+      }
+
       if (releases.length === 0) {
         const ai = await getGemini();
         if (ai) {
           try {
-            console.log(
-              `[DISCOGRAPHY SCRAPER] Falling back to Gemini Search Grounding for "${cleanBandName}"...`
-            );
             const aiRes = await ai.models.generateContent({
               model: 'gemini-4-hydrogen',
               contents: `Find the official discography (albums, EPs, demos, singles) for the musical artist or metal/rock/punk band "${cleanBandName}" ${country ? `from ${country}` : ''} ${genre ? `(${genre})` : ''}. Search Metal Archives, Bandcamp, Spotify, and Discogs. Return a JSON object with a "releases" array containing objects with "title", "year", "type" (Album, EP, Single, Demo, Split), "label", and "tracks" (array of track titles if known).`,
@@ -1567,9 +1792,9 @@ bandsRouter.post(
               }
             }
           } catch (aiErr: any) {
-            console.warn(
-              `[DISCOGRAPHY SCRAPER] Gemini fallback warning: ${aiErr.message}`
-            );
+            if (isGeminiQuotaOrBillingError(aiErr)) {
+              markGeminiQuotaExhausted();
+            }
           }
         }
       }
@@ -1608,6 +1833,7 @@ bandsRouter.post(
   '/api/scrape/parse-discography-image',
   requireAuth,
   scrapeLimiter,
+  express.json({ limit: '25mb' }),
   async (req: express.Request, res: express.Response) => {
     try {
       const {
@@ -1627,10 +1853,55 @@ bandsRouter.post(
         });
       }
 
+      const parseRawTextDeterministic = (text: string) => {
+        const lines = String(text || '')
+          .split(/\r?\n/)
+          .map((l) => l.replace(/\bShow lyrics\b/gi, '').replace(/\(loading lyrics\.\.\.\)/gi, '').trim())
+          .filter(Boolean);
+        const tracks: { num: string; number: number; title: string; duration: string }[] = [];
+        for (const line of lines) {
+          if (/^(Side [A-Z]|Disc \d+|Songs|Total playing time|Additional notes|Reviews)/i.test(line)) continue;
+          const match = line.match(/^(?:(\d+)[\.\)\-\s]+)?(.+?)(?:\s+[\(\[]?(\d{1,2}:\d{2})[\)\]]?)?$/);
+          if (match) {
+            const title = (match[2] || '').trim();
+            if (!title || /^\d{1,2}:\d{2}$/.test(title)) continue;
+            const num = tracks.length + 1;
+            tracks.push({
+              num: String(num),
+              number: num,
+              title,
+              duration: match[3] ? match[3].replace(/^0(\d:)/, '$1') : '3:30',
+            });
+          }
+        }
+        return tracks;
+      };
+
       const ai = await getGemini();
       if (!ai) {
+        if (rawText && String(rawText).trim()) {
+          const parsedTracks = parseRawTextDeterministic(String(rawText));
+          return res.json({
+            success: parsedTracks.length > 0,
+            bandName: bandName || 'Artist',
+            genre: 'Extreme Metal',
+            country: 'Global',
+            releases: [
+              {
+                title: defaultAlbumTitle || 'Imported Release',
+                year: defaultYear || String(new Date().getFullYear()),
+                release_date: defaultYear || String(new Date().getFullYear()),
+                type: defaultType || 'Full-length',
+                label: defaultLabel || 'Metal Archives Verified',
+                catalog_id: '',
+                cover_url: '',
+                tracks: parsedTracks,
+              },
+            ],
+          });
+        }
         return res.status(503).json({
-          error: 'Vision AI parser is currently unavailable on the server.',
+          error: 'Vision AI parser is temporarily unavailable while API credits are exhausted. Please paste the tracklist text directly.',
         });
       }
 
@@ -1770,7 +2041,7 @@ Extraction Rules:
                   if (sRes.ok) {
                     const sData = await sRes.json();
                     const songs = (sData?.results || []).filter((x: any) => x.wrapperType === 'track');
-                    songs.sort((a: any, b: any) => (a.trackNumber || 0) - (b.trackNumber || 0));
+                    songs.sort((a, b) => (a.trackNumber || 0) - (b.trackNumber || 0));
                     tracks = songs.map((s: any, idx: number) => {
                       const durMs = s.trackTimeMillis;
                       const dur = durMs
@@ -1811,6 +2082,12 @@ Extraction Rules:
         releases: enriched,
       });
     } catch (err: any) {
+      if (isGeminiQuotaOrBillingError(err)) {
+        markGeminiQuotaExhausted();
+        return res.status(503).json({
+          error: 'Vision AI parser is temporarily unavailable while API credits are exhausted. Please paste the tracklist text directly.',
+        });
+      }
       console.error('[SCREENSHOT DISCOGRAPHY PARSER ERROR]:', err);
       return res.status(500).json({
         error: err?.message || 'Failed to parse screenshot discography.',
@@ -1822,47 +2099,21 @@ Extraction Rules:
 // ============================================================
 // RELEASES / DISCOGRAPHY LOCAL & SERVER PERSISTENCE
 // ============================================================
-const primaryReleasesFile = path.join(process.cwd(), 'data', 'releases_cache.json');
-const uploadsReleasesFile = path.join(uploadsDir, 'releases_cache.json');
+const primaryReleasesFile = path.join(dataDir, 'releases_cache.json');
 
 async function loadCachedReleases(): Promise<any[]> {
-  let primaryData: any[] | null = null;
-  let uploadsData: any[] | null = null;
-
   if (fs.existsSync(primaryReleasesFile)) {
     try {
       const content = await fs.promises.readFile(primaryReleasesFile, 'utf8');
       if (content && content.trim()) {
         const parsed = JSON.parse(content);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          primaryData = parsed;
+          return parsed;
         }
       }
     } catch (e) {
       console.warn('[SERVER RELEASES] Primary cache read warning:', e);
     }
-  }
-
-  if (fs.existsSync(uploadsReleasesFile)) {
-    try {
-      const content = await fs.promises.readFile(uploadsReleasesFile, 'utf8');
-      if (content && content.trim()) {
-        const parsed = JSON.parse(content);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          uploadsData = parsed;
-        }
-      }
-    } catch (e) {
-      console.warn('[SERVER RELEASES] Uploads cache read warning:', e);
-    }
-  }
-
-  if (primaryData) {
-    return primaryData;
-  }
-  if (uploadsData) {
-    atomicWriteJsonFile(primaryReleasesFile, uploadsData).catch(() => {});
-    return uploadsData;
   }
   return [];
 }
@@ -1898,7 +2149,6 @@ async function saveCachedReleases(releasesList: any[]): Promise<void> {
 
     const finalArray = Array.from(map.values());
     await atomicWriteJsonFile(primaryReleasesFile, finalArray);
-    await atomicWriteJsonFile(uploadsReleasesFile, finalArray);
   } catch (e) {
     console.error('[SERVER RELEASES] Cache write error:', e);
     throw e;
@@ -1922,7 +2172,11 @@ async function handleGetReleases(req: express.Request, res: express.Response) {
     const supabase = getSupabaseService();
     if (supabase) {
       try {
-        let q = supabase.from('releases').select('*');
+        let q = supabase
+          .from('releases')
+          .select('id, band_id, title, release_type, release_year, cover_url, spotify_url, apple_music_url, youtube_url, bandcamp_embed_url, tracks, created_at')
+          .order('created_at', { ascending: false })
+          .limit(100);
         if (bandId && !bandId.includes(' ')) q = q.eq('band_id', bandId);
         const { data, error } = await q;
         if (!error && Array.isArray(data)) {
@@ -1990,42 +2244,65 @@ bandsRouter.post(
       const user = req.authUser!;
       const supabase = getSupabaseService();
       const ownedIds = await getUserOwnedEntityIds(supabase, user);
+      const cachedReleases = await loadCachedReleases();
 
       for (const rel of validList) {
-        if (rel.band_id) {
+        if (!user.isAdmin) {
+          if (!rel.band_id) {
+            return res.status(403).json({
+              error: 'Forbidden: A verified band_id is required to create or modify releases.',
+            });
+          }
           const ownsBand = await assertBandOrEntityOwner(supabase, user, String(rel.band_id));
           if (!ownsBand) {
             return res.status(403).json({
               error: 'Forbidden: You cannot modify releases for an entity you do not own.',
             });
           }
+          if (rel.id) {
+            const existingCached = cachedReleases.find((c: any) => String(c.id) === String(rel.id));
+            if (
+              existingCached &&
+              !hasAnyOwnershipMatch(user, ownedIds, [existingCached.created_by, existingCached.band_id])
+            ) {
+              return res.status(403).json({
+                error: 'Forbidden: Cannot overwrite another artist release.',
+              });
+            }
+            if (
+              supabase &&
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(rel.id))
+            ) {
+              const { data: existingDb } = await supabase
+                .from('releases')
+                .select('id, band_id')
+                .eq('id', rel.id)
+                .maybeSingle();
+              if (existingDb && !hasAnyOwnershipMatch(user, ownedIds, [existingDb.band_id])) {
+                return res.status(403).json({
+                  error: 'Forbidden: Cannot overwrite another artist release.',
+                });
+              }
+            }
+          }
         }
-        rel.created_by = rel.created_by || user.id;
+        rel.created_by = user.id;
       }
 
       const normalizedList: any[] = [];
       for (const r of validList) {
         let coverUrl = r.cover_url || r.coverUrl || '';
 
-        if (typeof coverUrl === 'string' && coverUrl.startsWith('data:image/')) {
-          try {
-            const matches = coverUrl.match(/^data:([^;]+);base64,([\s\S]+)$/);
-            if (matches && matches.length === 3) {
-              const mimeType = matches[1];
-              const base64Payload = matches[2].replace(/\s+/g, '');
-              const buffer = Buffer.from(base64Payload, 'base64');
-              const ext = (mimeType.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '');
-              const fileName = `cover_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${ext}`;
-              const filePath = path.join(uploadsDir, fileName);
-              await fs.promises.writeFile(filePath, buffer);
-              coverUrl = `/uploads/${fileName}`;
-            }
-          } catch (imgErr) {
-            console.warn(
-              '[SERVER RELEASES] Could not extract base64 cover image, keeping inline:',
-              imgErr
-            );
+        if (typeof coverUrl === 'string' && coverUrl.trim().toLowerCase().startsWith('data:')) {
+          const decoded = decodeValidatedBase64Image(coverUrl);
+          if (decoded.ok === false) {
+            return res.status(400).json({ error: (decoded as { ok: false; error: string }).error });
           }
+          const validImg = decoded as { ok: true; buffer: Buffer; ext: string; mimeType: string };
+          const fileName = `cover_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${validImg.ext}`;
+          const filePath = path.join(uploadsDir, fileName);
+          await fs.promises.writeFile(filePath, validImg.buffer);
+          coverUrl = `/uploads/${fileName}`;
         }
 
         normalizedList.push({
@@ -2046,7 +2323,7 @@ bandsRouter.post(
           youtube_url: r.youtube_url || '',
           tracks: Array.isArray(r.tracks) ? r.tracks : [],
           label: r.label || 'Independent',
-          created_by: r.created_by || user.id,
+          created_by: user.id,
           created_at: r.created_at || new Date().toISOString(),
         });
       }
@@ -2156,6 +2433,21 @@ async function deleteReleaseRecord(
     }
   }
 
+  if (supabase && releaseId && releaseId !== 'undefined' && !authUser!.isAdmin) {
+    const { data: dbRelease } = await supabase
+      .from('releases')
+      .select('id, band_id')
+      .eq('id', releaseId)
+      .maybeSingle();
+    if (dbRelease && !hasAnyOwnershipMatch(authUser!, ownedIds, [dbRelease.band_id])) {
+      const err: any = new Error(
+        'Forbidden: You are not authorized to delete this release.'
+      );
+      err.status = 403;
+      throw err;
+    }
+  }
+
   const filtered = existing.filter((r: any) => {
     if (!r) return false;
     if (
@@ -2178,7 +2470,6 @@ async function deleteReleaseRecord(
   });
 
   await atomicWriteJsonFile(primaryReleasesFile, filtered);
-  await atomicWriteJsonFile(uploadsReleasesFile, filtered);
 
   if (supabase && releaseId && releaseId !== 'undefined') {
     try {
@@ -2237,3 +2528,55 @@ bandsRouter.post(
     }
   }
 );
+
+export interface KnownBandEntry {
+  id: string;
+  name: string;
+  normalizedName: string;
+  genre: string;
+}
+
+export function normalizeBandToken(raw?: string | null): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Loads a bounded directory of known bands from public.bands (explicit columns only)
+ * for cross-checking venue calendar performers during heavy-first genre tagging.
+ */
+export async function loadKnownBandDirectory(
+  supabase: any,
+  limit = 500
+): Promise<KnownBandEntry[]> {
+  if (!supabase) return [];
+  try {
+    const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 1000);
+    const { data, error } = await supabase
+      .from('bands')
+      .select('id,name,genre')
+      .limit(safeLimit);
+
+    if (error || !Array.isArray(data)) {
+      return [];
+    }
+
+    return data
+      .filter((row: any) => row && row.name)
+      .map((row: any) => ({
+        id: String(row.id || ''),
+        name: String(row.name).trim(),
+        normalizedName: normalizeBandToken(row.name),
+        genre: String(row.genre || '').trim(),
+      }))
+      .filter((entry: KnownBandEntry) => entry.normalizedName.length > 0);
+  } catch {
+    return [];
+  }
+}
+

@@ -11,10 +11,21 @@ import SettingsView from '../../SettingsView';
 import HelpDeskView from '../../HelpDeskView';
 import TermsOfServiceView from '../../TermsOfServiceView';
 import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
-import { getSupabase, uploadBase64ToStorage, sanitizeCreativePayload, formatCreativePayload, extractGlobalProfilePayload, executeWithSchemaResilience, autoSyncCreativeProfile } from '../../../supabase';
+import {
+  getSupabase,
+  uploadBase64ToStorage,
+  formatCreativePayload,
+  extractGlobalProfilePayload,
+  executeWithSchemaResilience,
+  autoSyncCreativeProfile,
+  fetchCreativeProfileCached,
+  invalidateCreativeProfileCache,
+  normalizeCreativeCategoryEnum,
+} from '../../../supabase';
 import { COUNTRIES, US_STATES } from '../../../constants/location';
 import { CREATIVE_CORE_SKILLS, GENRE_CLUSTERS } from '../../auth/authConstants';
 import { authFetch } from '../../../utils/apiConfig';
+import { CreativeServicePackagesView } from '../../creatives/CreativeServicePackagesView';
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
 function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
@@ -95,6 +106,7 @@ interface CreativeSettingsTabProps {
   setLabelOAuthProcessor?: (proc: { id: 'stripe' | 'paypal'; name: string } | null) => void;
   setLabelOAuthStep?: (step: number) => void;
   onLogout?: () => void;
+  initialSubTab?: string;
 }
 
 export default function CreativeSettingsTab({ 
@@ -104,7 +116,8 @@ export default function CreativeSettingsTab({
   showLocalToast = (msg) => console.log(msg),
   setLabelOAuthProcessor: externalSetLabelOAuthProcessor,
   setLabelOAuthStep: externalSetLabelOAuthStep,
-  onLogout
+  onLogout,
+  initialSubTab
 }: CreativeSettingsTabProps) {
   
   const setUserProfile = (updatedProfile: any) => {
@@ -126,7 +139,21 @@ export default function CreativeSettingsTab({
   };
 
   // Accordion expansion state
-  const [expandedSection, setExpandedSection] = useState<string | null>('profile_ab');
+  const resolveSubTabSection = (sub?: string): string => {
+    if (!sub) return 'profile_ab';
+    if (sub === 'team_subscription' || sub === 'team') return 'team';
+    if (sub === 'packages' || sub === 'service_packages') return 'service_packages';
+    if (sub === 'payouts' || sub === 'profile_d') return 'profile_d';
+    if (sub === 'gear' || sub === 'profile_c') return 'profile_c';
+    return 'profile_ab';
+  };
+  const [expandedSection, setExpandedSection] = useState<string | null>(() => resolveSubTabSection(initialSubTab));
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setExpandedSection(resolveSubTabSection(initialSubTab));
+    }
+  }, [initialSubTab]);
 
   // Local states for System Preferences (SettingsView props)
   const [localShows, setLocalShows] = useState<any[]>([]);
@@ -147,34 +174,19 @@ export default function CreativeSettingsTab({
   const [reviewerGroup, setReviewerGroup] = useState('');
   const [respondingToId, setRespondingToId] = useState<string | null>(null);
   const [responseText, setResponseText] = useState('');
+  const reviewsStorageKey = userProfile?.id
+    ? `nexus_core_user_reviews_${userProfile.id}`
+    : 'nexus_core_user_reviews';
+
   const [userReviews, setUserReviews] = useState<any[]>(() => {
-    const existing = localStorage.getItem('nexus_core_user_reviews');
-    if (existing) {
-      try {
-        return JSON.parse(existing);
-      } catch (e) {
-        return [];
+    try {
+      const existing = localStorage.getItem(reviewsStorageKey);
+      if (existing) {
+        const parsed = JSON.parse(existing);
+        if (Array.isArray(parsed)) return parsed;
       }
-    }
-    return [
-      {
-        id: 'rev-sample-1',
-        name: 'Vera Collins',
-        group: 'Relapse Records / Devourment',
-        score: 5,
-        text: 'Incredible turnaround on the vinyl gatefold artwork. Highest print fidelity we have seen this season.',
-        date: '2026-07-14',
-        creativeResponse: 'Honored to work with the Relapse team on this release!'
-      },
-      {
-        id: 'rev-sample-2',
-        name: 'Darius Vance',
-        group: 'North American Tour Ops',
-        score: 5,
-        text: 'Handled our 18-date tour screenprinting logistics without a single hitch. Total professional.',
-        date: '2026-08-02'
-      }
-    ];
+    } catch (_) {}
+    return [];
   });
 
   // Creative Profile states linked directly to metadata
@@ -184,14 +196,32 @@ export default function CreativeSettingsTab({
   const [country, setCountry] = useState(userProfile.country || userProfile.creative_metadata?.country || 'USA');
   const [portfolioLink, setPortfolioLink] = useState(userProfile.creative_metadata?.portfolio_link || '');
   const [bio, setBio] = useState(userProfile.creative_metadata?.bio || '');
-  const [dayRate, setDayRate] = useState(userProfile.creative_metadata?.day_rate || '350');
+  const [dayRate, setDayRate] = useState(userProfile.creative_metadata?.day_rate || '');
   const [pricingNotes, setPricingNotes] = useState(userProfile.creative_metadata?.pricing_notes || '');
-  const [primaryCategory, setPrimaryCategory] = useState(userProfile.creative_metadata?.primary_category || 'GRAPHIC_DESIGN');
-  const [primarySkill, setPrimarySkill] = useState(userProfile.creative_metadata?.primary_skill || 'MERCH_DESIGN');
-  const [secondaryCategory, setSecondaryCategory] = useState(userProfile.creative_metadata?.secondary_category || '');
+  const [primaryCategory, setPrimaryCategory] = useState(
+    normalizeCreativeCategoryEnum(userProfile.creative_metadata?.primary_category)
+  );
+  const [primarySkill, setPrimarySkill] = useState(userProfile.creative_metadata?.primary_skill || '');
+  const [secondaryCategory, setSecondaryCategory] = useState(
+    userProfile.creative_metadata?.secondary_category
+      ? normalizeCreativeCategoryEnum(userProfile.creative_metadata.secondary_category)
+      : ''
+  );
   const [secondarySkill, setSecondarySkill] = useState(userProfile.creative_metadata?.secondary_skill || '');
   const [availabilityStatus, setAvailabilityStatus] = useState(userProfile.creative_metadata?.availability_status || 'Available');
-  const [quickBroadcast, setQuickBroadcast] = useState(userProfile.creative_metadata?.live_update_ticker || userProfile.creative_metadata?.quick_broadcast || userProfile.creative_metadata?.broadcast_bulletin || 'Ready for assignments.');
+  const [maxActiveSlots, setMaxActiveSlots] = useState<number>(() => {
+    const raw = Number(userProfile.creative_metadata?.max_active_slots ?? 3);
+    return Number.isFinite(raw) && raw > 0 ? Math.min(20, Math.round(raw)) : 3;
+  });
+  const [turnaroundEstimate, setTurnaroundEstimate] = useState<string>(
+    userProfile.creative_metadata?.turnaround_estimate || '3–7 Days'
+  );
+  const [quickBroadcast, setQuickBroadcast] = useState(
+    userProfile.creative_metadata?.live_update_ticker ||
+    userProfile.creative_metadata?.quick_broadcast ||
+    userProfile.creative_metadata?.broadcast_bulletin ||
+    ''
+  );
   const [rateType, setRateType] = useState<'day' | 'project'>('day');
 
   // Additional schema-aligned states: Socials, Legal, Tax
@@ -214,11 +244,29 @@ export default function CreativeSettingsTab({
   });
 
   // Gear & specialty local states
-  const [gearTags, setGearTags] = useState<string[]>(Array.isArray(userProfile.creative_metadata?.gear_tags) ? userProfile.creative_metadata.gear_tags : (userProfile.creative_metadata?.gear_tags ? [userProfile.creative_metadata.gear_tags as string] : ['Sony Alpha 7S III', 'Adobe Creative Cloud', 'DJI Ronin SC2']));
+  const [gearTags, setGearTags] = useState<string[]>(
+    Array.isArray(userProfile.creative_metadata?.gear_tags)
+      ? userProfile.creative_metadata.gear_tags
+      : Array.isArray(userProfile.creative_metadata?.gear)
+      ? userProfile.creative_metadata.gear
+      : []
+  );
   const [newGearTag, setNewGearTag] = useState('');
-  const [genreTags, setGenreTags] = useState<string[]>(Array.isArray(userProfile.creative_metadata?.genre_tags) ? userProfile.creative_metadata.genre_tags : (Array.isArray(userProfile.creative_metadata?.genres) ? userProfile.creative_metadata.genres : (userProfile.creative_metadata?.genre_tags ? [userProfile.creative_metadata.genre_tags as string] : ['Grindcore', 'Darkwave', 'Hardcore'])));
+  const [genreTags, setGenreTags] = useState<string[]>(
+    Array.isArray(userProfile.creative_metadata?.genre_tags)
+      ? userProfile.creative_metadata.genre_tags
+      : Array.isArray(userProfile.creative_metadata?.genres)
+      ? userProfile.creative_metadata.genres
+      : []
+  );
   const [newGenreInput, setNewGenreInput] = useState('');
-  const [selectedSkills, setSelectedSkills] = useState<string[]>(Array.isArray(userProfile.creative_metadata?.selected_skills) ? userProfile.creative_metadata.selected_skills : (Array.isArray(userProfile.creative_metadata?.skills) ? userProfile.creative_metadata.skills : (userProfile.creative_metadata?.selected_skills ? [userProfile.creative_metadata.selected_skills as string] : ['Flyer Art', 'Logo Design', 'Merch Prepress'])));
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(
+    Array.isArray(userProfile.creative_metadata?.selected_skills)
+      ? userProfile.creative_metadata.selected_skills
+      : Array.isArray(userProfile.creative_metadata?.skills)
+      ? userProfile.creative_metadata.skills
+      : []
+  );
   const [newSkillInput, setNewSkillInput] = useState('');
 
   // Payout Config State from V1
@@ -229,6 +277,7 @@ export default function CreativeSettingsTab({
   const [paypalEmail, setPaypalEmail] = useState(userProfile?.creative_metadata?.paypal_email || '');
   const [isConnectingStripe, setIsConnectingStripe] = useState(false);
   const [isConnectingPaypal, setIsConnectingPaypal] = useState(false);
+  const [confirmDisconnectPaypal, setConfirmDisconnectPaypal] = useState(false);
   const [isSuccessfullyConnected, setIsSuccessfullyConnected] = useState<boolean>(() => {
     return (userProfile?.creative_metadata?.stripe_account_id || '').startsWith('acct_');
   });
@@ -260,20 +309,9 @@ export default function CreativeSettingsTab({
 
   useEffect(() => {
     async function loadCreativeProfileData() {
-      const supabase = getSupabase();
-      if (!supabase || !userProfile?.id) return;
+      if (!userProfile?.id) return;
       try {
-        const upAny = userProfile as any;
-        const creativeIdToQuery = upAny.creative_id || upAny.registered_creative_id;
-        let query = supabase.from('creatives').select('*');
-        if (creativeIdToQuery) {
-          query = query.or(`id.eq.${creativeIdToQuery},creator_id.eq.${userProfile.id}`);
-        } else {
-          query = query.eq('creator_id', userProfile.id);
-        }
-        const { data } = await query.maybeSingle();
-
-        let creativeRow = data;
+        let creativeRow = await fetchCreativeProfileCached(userProfile);
         if (!creativeRow) {
           creativeRow = await autoSyncCreativeProfile(userProfile);
         }
@@ -287,11 +325,13 @@ export default function CreativeSettingsTab({
           if (creativeRow.biography || creativeRow.bio) setBio(creativeRow.biography || creativeRow.bio);
           if (creativeRow.day_rate || creativeRow.base_rate_value) setDayRate(String(creativeRow.day_rate || creativeRow.base_rate_value));
           if (creativeRow.pricing_notes) setPricingNotes(creativeRow.pricing_notes);
-          if (creativeRow.primary_category || creativeRow.category) setPrimaryCategory(creativeRow.primary_category || creativeRow.category);
+          if (creativeRow.primary_category || creativeRow.category) setPrimaryCategory(normalizeCreativeCategoryEnum(creativeRow.primary_category || creativeRow.category));
           if (creativeRow.primary_skill || (Array.isArray(creativeRow.skills) && creativeRow.skills[0])) setPrimarySkill(creativeRow.primary_skill || creativeRow.skills[0]);
-          if (creativeRow.secondary_category) setSecondaryCategory(creativeRow.secondary_category);
+          if (creativeRow.secondary_category) setSecondaryCategory(normalizeCreativeCategoryEnum(creativeRow.secondary_category));
           if (creativeRow.secondary_skill || (Array.isArray(creativeRow.skills) && creativeRow.skills[1])) setSecondarySkill(creativeRow.secondary_skill || creativeRow.skills[1]);
           if (creativeRow.availability_status) setAvailabilityStatus(creativeRow.availability_status);
+          if (creativeRow.max_active_slots && Number(creativeRow.max_active_slots) > 0) setMaxActiveSlots(Math.min(20, Math.round(Number(creativeRow.max_active_slots))));
+          if (creativeRow.turnaround_estimate) setTurnaroundEstimate(String(creativeRow.turnaround_estimate));
           if (creativeRow.live_update_ticker || creativeRow.quick_broadcast || creativeRow.broadcast_bulletin) setQuickBroadcast(creativeRow.live_update_ticker || creativeRow.quick_broadcast || creativeRow.broadcast_bulletin);
           if (Array.isArray(creativeRow.gear) && creativeRow.gear.length > 0) setGearTags(creativeRow.gear);
           if (Array.isArray(creativeRow.genres) && creativeRow.genres.length > 0) setGenreTags(creativeRow.genres);
@@ -320,14 +360,16 @@ export default function CreativeSettingsTab({
           if (userProfile.creative_metadata.country || userProfile.country) setCountry(userProfile.creative_metadata.country || userProfile.country || 'USA');
           setPortfolioLink(userProfile.creative_metadata.portfolio_link || '');
           setBio(userProfile.creative_metadata.bio || '');
-          setDayRate(String(userProfile.creative_metadata.day_rate || '350'));
+          setDayRate(String(userProfile.creative_metadata.day_rate || ''));
           setPricingNotes(userProfile.creative_metadata.pricing_notes || '');
-          setPrimaryCategory(userProfile.creative_metadata.primary_category || 'GRAPHIC_DESIGN');
-          setPrimarySkill(userProfile.creative_metadata.primary_skill || 'MERCH_DESIGN');
-          setSecondaryCategory(userProfile.creative_metadata.secondary_category || '');
+          setPrimaryCategory(normalizeCreativeCategoryEnum(userProfile.creative_metadata.primary_category));
+          setPrimarySkill(userProfile.creative_metadata.primary_skill || '');
+          setSecondaryCategory(userProfile.creative_metadata.secondary_category ? normalizeCreativeCategoryEnum(userProfile.creative_metadata.secondary_category) : '');
           setSecondarySkill(userProfile.creative_metadata.secondary_skill || '');
           setAvailabilityStatus(userProfile.creative_metadata.availability_status || 'Available');
-          setQuickBroadcast(userProfile.creative_metadata.live_update_ticker || userProfile.creative_metadata.quick_broadcast || userProfile.creative_metadata.broadcast_bulletin || 'Ready for assignments.');
+          if (userProfile.creative_metadata.max_active_slots) setMaxActiveSlots(Math.min(20, Math.max(1, Math.round(Number(userProfile.creative_metadata.max_active_slots) || 3))));
+          if (userProfile.creative_metadata.turnaround_estimate) setTurnaroundEstimate(String(userProfile.creative_metadata.turnaround_estimate));
+          setQuickBroadcast(userProfile.creative_metadata.live_update_ticker || userProfile.creative_metadata.quick_broadcast || userProfile.creative_metadata.broadcast_bulletin || '');
           if (userProfile.creative_metadata.instagram) setInstagram(userProfile.creative_metadata.instagram);
           if (userProfile.creative_metadata.artstation) setArtstation(userProfile.creative_metadata.artstation);
           if (userProfile.creative_metadata.legal_full_name || userProfile.creative_metadata.legal_name) setLegalFullName(userProfile.creative_metadata.legal_full_name || userProfile.creative_metadata.legal_name);
@@ -399,6 +441,7 @@ export default function CreativeSettingsTab({
               if (supabase && userProfile?.id) {
                 const creativeIdToUse = (userProfile as any).creative_id || (userProfile as any).registered_creative_id || userProfile.id;
                 await supabase.from('creatives').update({ avatar_url: publicUrl }).or(`id.eq.${creativeIdToUse},creator_id.eq.${userProfile.id}`);
+                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
               }
               showLocalToast("Creative logo updated successfully.");
             }
@@ -426,6 +469,7 @@ export default function CreativeSettingsTab({
               if (supabase && userProfile?.id) {
                 const creativeIdToUse = (userProfile as any).creative_id || (userProfile as any).registered_creative_id || userProfile.id;
                 await supabase.from('creatives').update({ banner_url: publicUrl }).or(`id.eq.${creativeIdToUse},creator_id.eq.${userProfile.id}`);
+                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
               }
               showLocalToast("Creative cover banner updated successfully.");
             }
@@ -465,6 +509,8 @@ export default function CreativeSettingsTab({
     const updatedSecCat = overrides?.secondary_category !== undefined ? overrides.secondary_category : secondaryCategory;
     const updatedSecSkill = overrides?.secondary_skill !== undefined ? overrides.secondary_skill : secondarySkill;
     const updatedAvail = overrides?.availability_status !== undefined ? overrides.availability_status : availabilityStatus;
+    const updatedMaxSlots = Math.min(20, Math.max(1, Math.round(Number(overrides?.max_active_slots !== undefined ? overrides.max_active_slots : maxActiveSlots) || 3)));
+    const updatedTurnaround = String(overrides?.turnaround_estimate !== undefined ? overrides.turnaround_estimate : turnaroundEstimate).trim() || '3–7 Days';
     const updatedBcast = overrides?.live_update_ticker !== undefined ? overrides.live_update_ticker : (overrides?.quick_broadcast !== undefined ? overrides.quick_broadcast : quickBroadcast);
     const updatedGear = overrides?.gear_tags !== undefined ? overrides.gear_tags : (overrides?.gear !== undefined ? overrides.gear : gearTags);
     const updatedGenres = overrides?.genre_tags !== undefined ? overrides.genre_tags : (overrides?.genres !== undefined ? overrides.genres : genreTags);
@@ -501,6 +547,8 @@ export default function CreativeSettingsTab({
         secondary_category: updatedSecCat,
         secondary_skill: updatedSecSkill,
         availability_status: updatedAvail,
+        max_active_slots: updatedMaxSlots,
+        turnaround_estimate: updatedTurnaround,
         live_update_ticker: updatedBcast,
         quick_broadcast: updatedBcast,
         broadcast_bulletin: updatedBcast,
@@ -554,7 +602,7 @@ export default function CreativeSettingsTab({
           bio: updatedBio,
           day_rate: updatedRate,
           base_rate_value: Number(updatedRate) || 0,
-          rate_range: updatedRate ? `$${updatedRate} / Day` : '$350 / Day',
+          rate_range: updatedRate ? `$${updatedRate} / Day` : '',
           pricing_notes: updatedNotes,
           city: updatedCity.trim() || undefined,
           state_province: updatedState.trim() || undefined,
@@ -571,6 +619,8 @@ export default function CreativeSettingsTab({
           stripe_account_id: updatedStripe,
           paypal_email: updatedPaypal,
           availability_status: updatedAvail,
+          max_active_slots: updatedMaxSlots,
+          turnaround_estimate: updatedTurnaround,
           live_update_ticker: updatedBcast,
           quick_broadcast: updatedBcast,
           broadcast_bulletin: updatedBcast,
@@ -583,13 +633,13 @@ export default function CreativeSettingsTab({
         if (cErr) {
           console.warn('Notice saving to creatives table:', cErr);
         } else {
-          console.log('✓ Successfully saved creative profile directly to creatives table.');
+          invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
         }
 
         // Brief delay before updating profiles table to ensure PostgREST foreign key cache registers the creative row
-        await new Promise(r => setTimeout(r, 300));
+        await new Promise(r => setTimeout(r, 200));
 
-        // 2. Separate Profile Payload: Update the profiles table with ONLY global user fields
+        // 2. Separate Profile Payload: Update the profiles table with global fields + creative_metadata
         const globalProfilePayload = extractGlobalProfilePayload({
           id: userProfile.id,
           creative_id: creativeIdToUse,
@@ -598,7 +648,43 @@ export default function CreativeSettingsTab({
           state_province: updatedState.trim() || userProfile.state_province,
           country: updatedCountry || userProfile.country || 'USA',
           registered_workspaces: Array.from(new Set([...(userProfile.registered_workspaces || []), 'creative'])),
-          allowed_workspaces: Array.from(new Set([...(userProfile.allowed_workspaces || []), 'creative']))
+          allowed_workspaces: Array.from(new Set([...(userProfile.allowed_workspaces || []), 'creative'])),
+          creative_metadata: {
+            ...(userProfile.creative_metadata || {}),
+            business_name: updatedBizName,
+            city: updatedCity,
+            state_province: updatedState,
+            country: updatedCountry,
+            portfolio_link: updatedLink,
+            bio: updatedBio,
+            day_rate: updatedRate,
+            pricing_notes: updatedNotes,
+            primary_category: normalizeCreativeCategoryEnum(updatedCat),
+            primary_skill: updatedSkill,
+            secondary_category: updatedSecCat ? normalizeCreativeCategoryEnum(updatedSecCat) : '',
+            secondary_skill: updatedSecSkill,
+            availability_status: updatedAvail,
+            max_active_slots: updatedMaxSlots,
+            turnaround_estimate: updatedTurnaround,
+            live_update_ticker: updatedBcast,
+            quick_broadcast: updatedBcast,
+            broadcast_bulletin: updatedBcast,
+            gear_tags: updatedGear,
+            gear: updatedGear,
+            genre_tags: updatedGenres,
+            genres: updatedGenres,
+            selected_skills: updatedSkills,
+            skills: updatedSkills,
+            instagram: updatedInstagram,
+            artstation: updatedArtstation,
+            legal_full_name: updatedLegalFullName,
+            legal_name: updatedLegalFullName,
+            legal_entity_type: updatedLegalEntityType,
+            tax_id: updatedTaxId,
+            payout_method: updatedPayout,
+            stripe_account_id: updatedStripe,
+            paypal_email: updatedPaypal,
+          }
         }, userProfile.id);
 
         await executeWithSchemaResilience(
@@ -699,7 +785,7 @@ export default function CreativeSettingsTab({
     };
     const updatedReviews = [newRev, ...userReviews];
     setUserReviews(updatedReviews);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updatedReviews));
+    localStorage.setItem(reviewsStorageKey, JSON.stringify(updatedReviews));
     setReviewText('');
     setReviewerName('');
     setReviewerGroup('');
@@ -710,7 +796,7 @@ export default function CreativeSettingsTab({
   const deleteReview = (id: string) => {
     const updated = userReviews.filter(r => r.id !== id);
     setUserReviews(updated);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updated));
+    localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
     showLocalToast("Review deleted.");
   };
 
@@ -723,7 +809,7 @@ export default function CreativeSettingsTab({
       return r;
     });
     setUserReviews(updated);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updated));
+    localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
     setRespondingToId(null);
     setResponseText('');
     showLocalToast("✓ Response published to public client review.");
@@ -738,7 +824,7 @@ export default function CreativeSettingsTab({
       return r;
     });
     setUserReviews(updated);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updated));
+    localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
     showLocalToast("Response removed.");
   };
 
@@ -768,7 +854,7 @@ export default function CreativeSettingsTab({
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in pb-16 px-4 max-w-5xl mx-auto">
+    <div className="w-full space-y-6 animate-fade-in pb-6 px-4 max-w-5xl mx-auto">
       
       {/* HEADER CAPTION */}
       <div className="flex items-center justify-between border-b border-zinc-900 pb-4 mb-2">
@@ -847,7 +933,11 @@ export default function CreativeSettingsTab({
                                   }).eq('id', userProfile.id);
                                 } catch (_) {}
                                 const creativeIdToUse = (userProfile as any).creative_id || userProfile.id;
-                                await supabase.from('creatives').update({ avatar_url: null }).eq('id', creativeIdToUse);
+                                await executeWithSchemaResilience(
+                                  async (p) => supabase.from('creatives').update(p).eq('id', creativeIdToUse),
+                                  { avatar_url: null }
+                                );
+                                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
                               }
                             }}
                             className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
@@ -910,7 +1000,11 @@ export default function CreativeSettingsTab({
                                   }).eq('id', userProfile.id);
                                 } catch (_) {}
                                 const creativeIdToUse = (userProfile as any).creative_id || userProfile.id;
-                                await supabase.from('creatives').update({ banner_url: null, cover_url: null }).eq('id', creativeIdToUse);
+                                await executeWithSchemaResilience(
+                                  async (p) => supabase.from('creatives').update(p).eq('id', creativeIdToUse),
+                                  { banner_url: null, cover_url: null }
+                                );
+                                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
                               }
                             }}
                             className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
@@ -1067,6 +1161,29 @@ export default function CreativeSettingsTab({
                     </select>
                   </div>
 
+                  <div className="space-y-1 text-left">
+                    <label className="text-[9px] uppercase tracking-widest text-fuchsia-400 font-bold">Max Active Commission Slots</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
+                      value={maxActiveSlots}
+                      onChange={(e) => setMaxActiveSlots(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
+                    />
+                  </div>
+
+                  <div className="space-y-1 text-left md:col-span-2">
+                    <label className="text-[9px] uppercase tracking-widest text-fuchsia-400 font-bold">Estimated Turnaround Window</label>
+                    <input
+                      type="text"
+                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
+                      value={turnaroundEstimate}
+                      onChange={(e) => setTurnaroundEstimate(e.target.value)}
+                      placeholder="e.g. 3–7 Days, 48 Hours, or 1–2 Weeks"
+                    />
+                  </div>
+
                   <div className="space-y-1 text-left md:col-span-2">
                     <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Quick Broadcast / Live Bulletin</label>
                     <input
@@ -1119,7 +1236,7 @@ export default function CreativeSettingsTab({
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
                         value={primaryCategory}
                         onChange={(e) => {
-                          const newCat = e.target.value;
+                          const newCat = normalizeCreativeCategoryEnum(e.target.value);
                           const defaultSkill = (CREATIVE_CORE_SKILLS[newCat] && CREATIVE_CORE_SKILLS[newCat][0]) || 'MERCH_DESIGN';
                           setPrimaryCategory(newCat);
                           setPrimarySkill(defaultSkill);
@@ -1445,27 +1562,45 @@ export default function CreativeSettingsTab({
                                 Activate
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (confirm('Are you sure you want to disconnect your PayPal email?')) {
-                                  setPaypalEmail('');
-                                  let nextMethod: 'stripe' | 'paypal' | 'none' = 'none';
-                                  if (stripeAccountId && stripeAccountId.startsWith('acct_')) {
-                                    nextMethod = 'stripe';
-                                  }
-                                  setPayoutMethod(nextMethod);
-                                  handleSaveProfile({
-                                    paypal_email: '',
-                                    payout_method: nextMethod
-                                  });
-                                  showLocalToast('PayPal credentials removed.');
-                                }
-                              }}
-                              className="text-[8px] text-zinc-500 hover:text-red-400 font-bold px-1 transition-colors cursor-pointer uppercase"
-                            >
-                              Disconnect
-                            </button>
+                            {confirmDisconnectPaypal ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPaypalEmail('');
+                                    let nextMethod: 'stripe' | 'paypal' | 'none' = 'none';
+                                    if (stripeAccountId && stripeAccountId.startsWith('acct_')) {
+                                      nextMethod = 'stripe';
+                                    }
+                                    setPayoutMethod(nextMethod);
+                                    setConfirmDisconnectPaypal(false);
+                                    handleSaveProfile({
+                                      paypal_email: '',
+                                      payout_method: nextMethod
+                                    });
+                                    showLocalToast('PayPal credentials removed.');
+                                  }}
+                                  className="text-[8px] bg-red-600/20 text-red-400 border border-red-500/40 font-black px-1.5 py-0.5 rounded cursor-pointer uppercase"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDisconnectPaypal(false)}
+                                  className="text-[8px] text-zinc-500 hover:text-zinc-300 font-bold px-1 cursor-pointer uppercase"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDisconnectPaypal(true)}
+                                className="text-[8px] text-zinc-500 hover:text-red-400 font-bold px-1 transition-colors cursor-pointer uppercase"
+                              >
+                                Disconnect
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1573,6 +1708,23 @@ export default function CreativeSettingsTab({
                   </div>
                 </div>
               </div>
+            </div>
+          </V2ExpandableCard>
+
+          {/* 2.5 HUB: Fixed-Scope Service Packages */}
+          <V2ExpandableCard
+            theme="fuchsia"
+            title="Service Packages (Fixed-Scope Gigs)"
+            isExpanded={expandedSection === 'service_packages'}
+            onToggle={() => toggleSection('service_packages')}
+          >
+            <div className="p-4 sm:p-5 text-left">
+              <CreativeServicePackagesView
+                mode="manage"
+                currentUserId={userProfile?.id}
+                isCreativeUser
+                onNotify={showLocalToast}
+              />
             </div>
           </V2ExpandableCard>
 

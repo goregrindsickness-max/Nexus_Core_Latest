@@ -3,6 +3,17 @@ import { compressAndTranscodeImageToWebP, base64ToBlob } from './storageService'
 import { sanitizeInventoryItemForDb, executeWithSchemaResilience, generateUUID } from './schemaResilienceService';
 import { InventoryItem } from '../types';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
+import {
+  GENERAL_IMAGE_MAX_DIMENSION,
+  UploadSizeLimitError,
+  guardAndPrepareUpload,
+  isUploadSizeLimitError,
+} from '../lib/uploadGuard';
+import {
+  cachedSupabaseQuery,
+  DEFAULT_QUERY_TTL_MS,
+  invalidateSupabaseQueryCache,
+} from '../lib/supabaseQueryCache';
 
 export const INVENTORY_STORAGE_BUCKET = 'inventory-items';
 export const DEFAULT_INVENTORY_IMAGE = 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=200&auto=format&fit=crop';
@@ -95,26 +106,33 @@ export async function uploadInventoryItemImage(
     let uploadBlob: Blob;
     let base64DataStr: string | null = null;
 
-    if (typeof fileOrData === 'string') {
-      if (!fileOrData.startsWith('data:')) {
-        // Already a remote URL
-        return {
-          publicUrl: fileOrData,
-          imagePath: fileOrData.includes(INVENTORY_STORAGE_BUCKET) ? fileOrData.split(`${INVENTORY_STORAGE_BUCKET}/`)[1] || storagePath : storagePath
-        };
-      }
-      base64DataStr = fileOrData;
-      const compressedData = await compressAndTranscodeImageToWebP(fileOrData);
-      uploadBlob = base64ToBlob(compressedData);
-    } else {
-      const compressed = await compressAndTranscodeImageToWebP(fileOrData);
-      if (typeof compressed === 'string' && compressed.startsWith('data:')) {
-        base64DataStr = compressed;
-        uploadBlob = base64ToBlob(compressed);
-      } else {
-        uploadBlob = compressed instanceof Blob ? compressed : fileOrData;
-      }
+    if (typeof fileOrData === 'string' && !fileOrData.startsWith('data:')) {
+      // Already a remote URL
+      return {
+        publicUrl: fileOrData,
+        imagePath: fileOrData.includes(INVENTORY_STORAGE_BUCKET) ? fileOrData.split(`${INVENTORY_STORAGE_BUCKET}/`)[1] || storagePath : storagePath
+      };
     }
+
+    const guard = await guardAndPrepareUpload(fileOrData, {
+      bucketName: INVENTORY_STORAGE_BUCKET,
+      pathOrToken: storagePath,
+      maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
+    }
+
+    if (typeof fileOrData === 'string') {
+      base64DataStr = fileOrData;
+    }
+    uploadBlob = guard.payload instanceof Blob ? guard.payload : base64ToBlob(String(fileOrData));
+    const resolvedMime = guard.contentType || uploadBlob.type || 'image/webp';
+    const resolvedExt = resolvedMime === 'image/jpeg' ? 'jpg' : 'webp';
+    const finalStoragePath = `items/${cleanId}_${timestamp}.${resolvedExt}`;
 
     if (supabase) {
       // Ensure active auth session to satisfy Supabase Storage RLS policies
@@ -123,14 +141,18 @@ export async function uploadInventoryItemImage(
       // 1. Upload to Supabase 'inventory-items' storage bucket
       const { data: uploadData, error: uploadError } = await supabase.storage
         .from(INVENTORY_STORAGE_BUCKET)
-        .upload(storagePath, uploadBlob, {
+        .upload(finalStoragePath, uploadBlob, {
           upsert: true,
-          cacheControl: '3600',
-          contentType: 'image/webp'
+          cacheControl: '31536000',
+          contentType: resolvedMime
         });
 
+      if (isUploadSizeLimitError(uploadError)) {
+        throw uploadError;
+      }
+
       if (!uploadError && uploadData) {
-        const finalPath = uploadData.path || storagePath;
+        const finalPath = uploadData.path || finalStoragePath;
         const { data: pubData } = supabase.storage.from(INVENTORY_STORAGE_BUCKET).getPublicUrl(finalPath);
         const publicUrl = pubData?.publicUrl || fallbackResult.publicUrl;
 
@@ -183,77 +205,60 @@ export async function uploadInventoryItemImage(
 }
 
 /**
- * Fetches all inventory items from Supabase 'inventory' table and global server cache,
- * ensuring that the `image_path` database column is retrieved and routed through
- * the 'inventory-items' storage bucket to construct accurate public image URLs.
+ * Fetches inventory items directly from Supabase 'inventory' table with explicit columns
+ * and a 200-row cap (no duplicate /api/inventory cache fan-out).
  */
 export async function fetchInventoryItems(bandId?: string): Promise<InventoryItem[]> {
   const supabase = getSupabase();
-  const itemsMap = new Map<string, InventoryItem>();
+  if (!supabase) return [];
 
-  // 1. Fetch from Supabase 'inventory' table
-  if (supabase) {
-    try {
-      await ensureValidSupabaseAuthSession(supabase).catch(() => {});
-      let query = supabase
-        .from('inventory')
-        .select('id, created_at, name, table_stock, van_stock, low_threshold, status, item_type, price, image_url, image_path, border_color, band_id, is_exclusive, sku, initial_batch_size, cost, barcode, variants')
-        .order('created_at', { ascending: false });
+  const cacheKey = `inventory:list:${bandId || 'all'}`;
+  let querySucceeded = false;
 
-      if (bandId) {
-        query = query.eq('band_id', bandId);
+  return cachedSupabaseQuery(
+    cacheKey,
+    async () => {
+      const itemsMap = new Map<string, InventoryItem>();
+      try {
+        await ensureValidSupabaseAuthSession(supabase).catch(() => {});
+        let query = supabase
+          .from('inventory')
+          .select('id, created_at, name, table_stock, van_stock, low_threshold, status, item_type, price, image_url, image_path, border_color, band_id, is_exclusive, sku, initial_batch_size, cost, barcode, variants')
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        if (bandId) {
+          query = query.eq('band_id', bandId);
+        }
+
+        const { data, error } = await query;
+        if (!error && Array.isArray(data)) {
+          querySucceeded = true;
+          data.forEach((item: any) => {
+            if (item?.id) {
+              const resolvedUrl = resolveInventoryImageUrl(item);
+              itemsMap.set(item.id, {
+                ...item,
+                image_url: resolvedUrl,
+                image_path: item.image_path || undefined
+              } as InventoryItem);
+            }
+          });
+        }
+      } catch (err: any) {
+        console.warn('[INVENTORY SERVICE] Exception retrieving Supabase inventory records:', err?.message || err);
       }
 
-      const { data, error } = await query;
-      if (!error && data) {
-        data.forEach((item: any) => {
-          if (item?.id) {
-            const resolvedUrl = resolveInventoryImageUrl(item);
-            itemsMap.set(item.id, {
-              ...item,
-              image_url: resolvedUrl,
-              image_path: item.image_path || undefined
-            } as InventoryItem);
-          }
-        });
-      }
-    } catch (err: any) {
-      console.warn('[INVENTORY SERVICE] Exception retrieving Supabase inventory records:', err?.message || err);
-    }
-  }
-
-  // 2. Fetch from server API global cache
-  try {
-    const endpoint = bandId ? `/api/inventory?band_id=${encodeURIComponent(bandId)}` : '/api/inventory';
-    const res = await authFetch(endpoint);
-    if (res.ok) {
-      const json = await res.json();
-      if (json?.items && Array.isArray(json.items)) {
-        json.items.forEach((item: any) => {
-          if (item?.id) {
-            const resolvedUrl = resolveInventoryImageUrl(item);
-            const existing = itemsMap.get(item.id) || ({} as Partial<InventoryItem>);
-            itemsMap.set(item.id, {
-              ...existing,
-              ...item,
-              image_url: resolvedUrl,
-              image_path: item.image_path || existing.image_path || undefined
-            } as InventoryItem);
-          }
-        });
-      }
-    }
-  } catch (err) {
-    console.warn('[INVENTORY SERVICE] Server API fetch fallback warning:', err);
-  }
-
-  return Array.from(itemsMap.values());
+      return Array.from(itemsMap.values());
+    },
+    DEFAULT_QUERY_TTL_MS,
+    (rows) => querySucceeded && Array.isArray(rows)
+  );
 }
 
 /**
- * Persists an InventoryItem into the Supabase database and global server API.
- * If an un-uploaded image (data URI / local blob) is detected in image_url, it is
- * automatically routed through the 'inventory-items' bucket before saving.
+ * Persists an InventoryItem directly into Supabase public.inventory.
+ * Uploads data:/blob: images to Storage first and never persists base64 data URIs to Postgres.
  */
 export async function saveInventoryItem(
   item: Partial<InventoryItem>
@@ -261,7 +266,6 @@ export async function saveInventoryItem(
   const supabase = getSupabase();
   let itemId = item.id;
 
-  // Validate RFC4122 v4 UUID format for PostgreSQL compatibility
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!itemId || !uuidRegex.test(itemId)) {
     itemId = generateUUID();
@@ -270,15 +274,23 @@ export async function saveInventoryItem(
   let finalImagePath = item.image_path;
   let finalImageUrl = item.image_url;
 
-  // 1. If image is a local base64 or blob, upload it to the 'inventory-items' bucket first
   if (finalImageUrl && (finalImageUrl.startsWith('data:') || finalImageUrl.startsWith('blob:'))) {
     try {
       const uploadResult = await uploadInventoryItemImage(finalImageUrl, itemId, item.band_id);
-      finalImagePath = uploadResult.imagePath;
-      finalImageUrl = uploadResult.publicUrl;
+      if (uploadResult.publicUrl && !uploadResult.publicUrl.startsWith('data:')) {
+        finalImagePath = uploadResult.imagePath;
+        finalImageUrl = uploadResult.publicUrl;
+      } else {
+        finalImageUrl = '';
+      }
     } catch (e) {
       console.warn('[INVENTORY SERVICE] Could not upload image attachment before save:', e);
+      finalImageUrl = '';
     }
+  }
+
+  if (finalImageUrl && finalImageUrl.startsWith('data:')) {
+    finalImageUrl = '';
   }
 
   const payload: Partial<InventoryItem> = {
@@ -293,12 +305,15 @@ export async function saveInventoryItem(
   let savedRecord: InventoryItem | null = null;
   let saveError: any = null;
 
-  // 2. Persist to Supabase database
   if (supabase) {
     try {
       await ensureValidSupabaseAuthSession(supabase).catch(() => {});
       const { data, error } = await executeWithSchemaResilience(async (cleanPayload) => {
-        return await supabase.from('inventory').upsert([cleanPayload], { onConflict: 'id' }).select('*').single();
+        return await supabase
+          .from('inventory')
+          .upsert([cleanPayload], { onConflict: 'id' })
+          .select('id, created_at, name, table_stock, van_stock, low_threshold, status, item_type, price, image_url, image_path, border_color, band_id, is_exclusive, sku, initial_batch_size, cost, barcode, variants')
+          .single();
       }, dbItem);
 
       if (!error && data) {
@@ -309,7 +324,7 @@ export async function saveInventoryItem(
         } as InventoryItem;
       } else if (error) {
         saveError = error;
-        console.warn('[INVENTORY SERVICE] Supabase direct upsert error (falling back to server API):', error.message);
+        console.warn('[INVENTORY SERVICE] Supabase direct upsert error:', error.message);
       }
     } catch (err: any) {
       saveError = err;
@@ -317,32 +332,7 @@ export async function saveInventoryItem(
     }
   }
 
-  // 3. Persist to server API endpoint (guarantees cross-device persistence globally)
-  try {
-    if (await getSupabaseAccessToken()) {
-      const apiRes = await authFetch('/api/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ item: payload })
-      });
-      if (apiRes.ok) {
-        const apiJson = await apiRes.json();
-        if (apiJson?.items && apiJson.items[0]) {
-          const srvItem = apiJson.items[0];
-          savedRecord = {
-            ...payload,
-            ...srvItem,
-            image_url: resolveInventoryImageUrl(srvItem),
-            image_path: srvItem.image_path || finalImagePath
-          } as InventoryItem;
-          saveError = null; // Cleared error since server persisted successfully
-        }
-      }
-    }
-  } catch (srvErr) {
-    console.warn('[INVENTORY SERVICE] Server API save endpoint exception:', srvErr);
-  }
-
+  invalidateSupabaseQueryCache('inventory:');
   return { data: savedRecord || (payload as InventoryItem), error: saveError };
 }
 
@@ -379,5 +369,6 @@ export async function deleteInventoryItem(itemId: string, imagePath?: string): P
     }
   } catch (_) {}
 
+  invalidateSupabaseQueryCache('inventory:');
   return { error: delError };
 }

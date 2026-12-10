@@ -3364,7 +3364,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'collection' && (
                   <div className="space-y-4 text-left">
-                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-2 gap-1.5 shadow-inner">
+                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-3 gap-1.5 shadow-inner">
                       <button
                         type="button"
                         onClick={() => setCollectionTab('tickets')}
@@ -3402,19 +3402,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       >
                         <Shirt className={collectionTab === 'merch' ? 'text-purple-400' : 'text-zinc-500'} size={14}/>
                         <span>Merch</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCollectionTab('for_sale')}
-                        className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                          collectionTab === 'for_sale'
-                            ? 'bg-red-950/40 text-red-400 border border-red-800/60 shadow-md'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                        }`}
-                      >
-                        <Tag className={collectionTab === 'for_sale' ? 'text-red-400' : 'text-zinc-500'} size={14}/>
-                        <span>For Sale</span>
                       </button>
                     </div>
 
@@ -3475,25 +3462,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         (() => {
                           const filteredItems = myCollections.filter(item => {
                             if (collectionTab === 'tickets') return item.type === 'ticket';
-                            if (collectionTab === 'merch') return item.type === 'merch' && !item.data?.isForSale && !(item as any).forSale;
-                            if (collectionTab === 'for_sale') return (item as any).forSale || item.data?.isForSale || item.data?.forSale;
                             return item.type === 'merch';
                           });
 
                           return (
                             <div className="space-y-4">
-                              {collectionTab === 'for_sale' && (
-                                <button
-                                  onClick={() => setShowAddItemModal?.(true)}
-                                  className="w-full py-3 bg-red-950/20 border border-red-900/50 hover:bg-red-900/40 hover:border-red-500/50 rounded-xl flex flex-col items-center justify-center gap-1 text-red-400 transition-all group shadow-inner"
-                                >
-                                  <div className="bg-red-500/20 p-2 rounded-full group-hover:scale-110 transition-transform">
-                                    <Plus className="w-5 h-5 text-red-400" />
-                                  </div>
-                                  <span className="text-xs font-bold uppercase tracking-widest mt-1">Add New Item</span>
-                                </button>
-                              )}
-
                               {filteredItems.length === 0 ? (
                                 <div className="text-center py-10 bg-zinc-950/40 border border-zinc-900/50 rounded-xl">
                                   <div className="flex justify-center mb-3 opacity-50">
@@ -3503,9 +3476,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                     No {collectionTab.replace('_', ' ')} yet
                                   </div>
                                   <div className="text-zinc-600 text-xs px-6">
-                                    {collectionTab === 'for_sale' 
-                                      ? "List items from your collection to sell to other fans."
-                                      : "Items you collect will appear here."}
+                                    Items you collect will appear here.
                                   </div>
                                 </div>
                               ) : (
@@ -3518,9 +3489,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                         <div className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{item.data.bandName || item.data.band || item.data.venue || 'Nexus HQ'}</div>
                                       </div>
                                       <div className="flex flex-col items-end gap-1">
-                                        {collectionTab === 'for_sale' && item.data.price && (
-                                          <span className="text-xs font-bold text-emerald-400">${item.data.price.toFixed(2)}</span>
-                                        )}
                                         <span className="text-[9px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded shadow-sm">x{item.quantity}</span>
                                       </div>
                                     </div>

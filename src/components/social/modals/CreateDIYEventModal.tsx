@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, Calendar, MapPin, Sparkles, Clock, Users, DollarSign, Image as ImageIcon, Flame, Lock, Check, Upload, Trash2, Ticket, AlertTriangle } from 'lucide-react';
 import { compressImageInSocialFeed } from '../../../utils/socialFeedUtils';
 import { checkDuplicateCommunityEvent } from '../../../utils/communityEventUtils';
+import { uploadBase64ToStorage } from '../../../services/storageService';
 
 export interface CreateDIYEventModalProps {
   isOpen: boolean;
@@ -103,10 +104,14 @@ export const CreateDIYEventModal: React.FC<CreateDIYEventModalProps> = ({
         try {
           const base64 = reader.result as string;
           const compressed = await compressImageInSocialFeed(base64, 1024, 1024, 0.8);
-          setEventFlyerUrl(compressed);
-        } catch (err) {
-          console.error('Flyer compression error:', err);
-          setEventFlyerUrl(reader.result as string);
+          const uploadedUrl = await uploadBase64ToStorage(compressed, 'flyers', 'diy-event', 'flyer');
+          if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
+            throw new Error('Flyer upload did not return a remote storage URL.');
+          }
+          setEventFlyerUrl(uploadedUrl);
+        } catch (err: any) {
+          console.error('Flyer upload error:', err);
+          triggerNotification?.(err?.message || '⚠️ Failed to upload flyer image. Please try again.');
         }
       };
       reader.readAsDataURL(file);

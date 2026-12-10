@@ -86,7 +86,16 @@ export async function queryPaginatedBands(params: {
         return { bands: [], hasMore: false };
       }
 
-      const bands = data.map(mapBandRowToCard);
+      const bands = data
+        .filter((row: any) => {
+          if (!row) return false;
+          const rId = String(row.id || '').toLowerCase().trim();
+          const rName = String(row.band_name || row.name || '').toLowerCase().trim();
+          if (rId === '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda' || rId === 'band-1') return false;
+          if (!rName || rName === 'artist' || rName === 'nexus artist' || rName === 'unnamed band' || rName === 'underground label') return false;
+          return true;
+        })
+        .map(mapBandRowToCard);
       return {
         bands,
         hasMore: data.length >= pageSize,

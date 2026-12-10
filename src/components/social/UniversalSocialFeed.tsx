@@ -15,7 +15,6 @@ import { useSocialClipsState } from "./hooks/useSocialClipsState";
 import { useSocialStoriesState } from "./hooks/useSocialStoriesState";
 import { useSocialFeedSync } from "./hooks/useSocialFeedSync";
 import { filterAndDeduplicateNotifications } from "./utils/notificationUtils";
-import { mockShopItems } from '../../data/shopMockData';
 import { initialForumThreads } from '../../data/forumMockData';
 import { deduplicateStorefrontItems, isPhysicalMediaItem } from '../../services/shopCommerceService';
 import { getAvatarBorderColorClass, getRoleBorderAndGlowClass, compressImage, isValidUUID, isValidUUIDLocal } from './utils/socialUtils';
@@ -87,15 +86,19 @@ import { BAND_PORTAL_BILLING } from '../../config/billingMatrix';
 import { PLATFORM_TRANSACTION_FEES } from '../../constants/fees';
 import { profileStore, socialFeedStore } from '../../utils/indexedDB';
 import { supabase } from '../../lib/supabaseClient';
-import { getSupabase, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, fetchShopMerchItems, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows } from '../../supabase';
+import { getSupabase, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows } from '../../supabase';
 import {
   BAND_CARD_COLUMNS,
   BAND_DETAIL_COLUMNS,
   CREATIVE_CARD_COLUMNS,
   PROFILE_CARD_COLUMNS,
+  VENUE_BASE_COLUMNS,
   VENUE_CARD_COLUMNS,
   fetchCachedShowsList,
   fetchCachedBandsDirectory,
+  fetchCachedFollowCounts,
+  fetchCachedNexusEvents,
+  fetchCachedNexusSetlists,
   hasAuthenticatedSupabaseSession,
   batchResolveBandsAndProfilesByName,
 } from '../../lib/supabaseQueryCache';
@@ -328,7 +331,6 @@ export function UniversalSocialFeed({
   const [selectedGigOnMap, setSelectedGigOnMap] = useState<any>(null);
   const [showMapModal, setShowMapModal] = useState(false);
   const [showPromoterArchivesModal, setShowPromoterArchivesModal] = useState(false);
-  const [showAddItemModal, setShowAddItemModal] = useState(false);
   const [mapRadius, setMapRadius] = useState<number>(25);
   const [isLoading, setIsLoading] = useState(true);
   const [rosterExpanded, setRosterExpanded] = useState(false);
@@ -700,19 +702,6 @@ export function UniversalSocialFeed({
     setSongShareSpotifyUrl,
     songShareCoverUrl,
     setSongShareCoverUrl,
-    itemCategory,
-    setItemCategory,
-    itemTitle,
-    setItemTitle,
-    itemDescription,
-    setItemDescription,
-    itemPrice,
-    setItemPrice,
-    itemLocation,
-    setItemLocation,
-    itemImages,
-    setItemImages,
-    handleSaveItem,
     cartItems,
     setCartItems,
     fulfillmentMap,
@@ -731,7 +720,6 @@ export function UniversalSocialFeed({
     checkoutSuccess,
     setCheckoutSuccess
   } = useSocialMarketplaceState({
-    setShowAddItemModal,
     triggerNotification
   });
 
@@ -1028,6 +1016,21 @@ export function UniversalSocialFeed({
     feed
   });
 
+  const propShowsRef = useRef(propShows);
+  useEffect(() => {
+    propShowsRef.current = propShows;
+  }, [propShows]);
+
+  const showIdsKey = useMemo(
+    () =>
+      Array.isArray(propShows)
+        ? propShows
+            .map((s: any) => `${s?.id ?? ''}:${s?.updated_at ?? s?.date ?? s?.status ?? ''}`)
+            .join('|')
+        : '',
+    [propShows]
+  );
+
   // Fetch events and setlists with followed artist ranking and upcoming date formatting
   const fetchEventsAndSetlists = useCallback(async () => {
       const supabaseClient = getSupabase();
@@ -1064,9 +1067,10 @@ export function UniversalSocialFeed({
         };
 
         const hasAuthSession = await hasAuthenticatedSupabaseSession(supabaseClient);
-        const { data: eventsData, error: eventsError } = hasAuthSession
-          ? await supabaseClient.from('nexus_events').select('*').order('created_at', { ascending: false }).limit(100)
-          : { data: [], error: null };
+        const eventsData = hasAuthSession
+          ? await fetchCachedNexusEvents(supabaseClient, 60)
+          : [];
+        const eventsError = null;
         
         let compiledGigs: any[] = [];
 
@@ -1122,8 +1126,9 @@ export function UniversalSocialFeed({
             allRawShows.push(...showsData);
           } else {
             // Fallback only if no shows in Supabase table
-            if (propShows && Array.isArray(propShows) && propShows.length > 0) {
-              allRawShows.push(...propShows);
+            const currentPropShows = propShowsRef.current;
+            if (currentPropShows && Array.isArray(currentPropShows) && currentPropShows.length > 0) {
+              allRawShows.push(...currentPropShows);
             }
           }
 
@@ -1460,14 +1465,13 @@ export function UniversalSocialFeed({
         }
 
         if (hasAuthSession) {
-          const { data: setlistsData, error: setlistsError } = await supabaseClient
-            .from('nexus_setlists')
-            .select('*')
-            .limit(100);
-          if (!setlistsError && setlistsData && setlistsData.length > 0) {
+          const setlistsData = await fetchCachedNexusSetlists(supabaseClient, 100);
+          if (setlistsData && setlistsData.length > 0) {
             const nextSetlists = { ...bandSetlists };
             setlistsData.forEach(row => {
-              nextSetlists[row.band_name.toUpperCase()] = row.tracks;
+              if (row?.band_name) {
+                nextSetlists[row.band_name.toUpperCase()] = row.tracks;
+              }
             });
             setLiveSetlists(nextSetlists);
           }
@@ -1475,7 +1479,7 @@ export function UniversalSocialFeed({
       } catch (err) {
         console.error("Failed to fetch events and setlists:", err);
       }
-  }, [propShows]);
+  }, [showIdsKey]);
 
   useEffect(() => {
     fetchEventsAndSetlists();
@@ -1527,7 +1531,7 @@ export function UniversalSocialFeed({
   const [attachedSong, setAttachedSong] = useState<{ id: string; band: string; title: string; album: string; duration: string; } | null>(null);
   const [showSongModal, setShowSongModal] = useState(false);
 
-  const [shopItems, setShopItems] = useState<any[]>(mockShopItems);
+  const [shopItems, setShopItems] = useState<any[]>([]);
   const [selectedMerch, setSelectedMerch] = useState<any>(null);
 
   const [notifFilter, setNotifFilter] = useState('all');
@@ -2127,7 +2131,7 @@ export function UniversalSocialFeed({
     
     const handleOffline = () => {
       setIsOnline(false);
-      triggerNotification?.("📶 Signal outage detected. Nexus Terminal has switched to local offline cache mode.");
+      triggerNotification?.("Signal outage detected. Nexus Core has switched to local offline cache mode.");
     };
 
     const handleAvatarUpdateEvent = (e: Event) => {
@@ -2981,20 +2985,10 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         let followingCount = 0;
 
         if (targetId && isValidUUID(targetId)) {
-          // Fetch exact follower / following counts from Supabase follows table
-          const { count: folCount, error: folErr } = await supabase
-            .from('follows')
-            .select('*', { count: 'exact', head: true })
-            .eq('followed_id', targetId);
-
-          if (!folErr) {
-            followerCount = folCount || 0;
-            const { count: followingCnt } = await supabase
-              .from('follows')
-              .select('*', { count: 'exact', head: true })
-              .eq('follower_id', targetId);
-            followingCount = followingCnt || 0;
-          }
+          // Fetch cached follower / following counts from Supabase follows table
+          const counts = await fetchCachedFollowCounts(supabase, targetId);
+          followerCount = counts.followers;
+          followingCount = counts.following;
         }
 
         let isFollowedByMe = false;
@@ -3079,7 +3073,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     return () => {
       active = false;
     };
-  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.name, allProfiles, allFollows]);
+  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.name]);
 
   useEffect(() => {
     let active = true;
@@ -3089,15 +3083,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         const isValidUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
         
         if (currentUserId && isValidUUID(currentUserId)) {
-          const { count: followers } = await supabase
-            .from('follows')
-            .select('*', { count: 'exact', head: true })
-            .eq('followed_id', currentUserId);
-            
-          const { count: following } = await supabase
-            .from('follows')
-            .select('*', { count: 'exact', head: true })
-            .eq('follower_id', currentUserId);
+          const { followers, following } = await fetchCachedFollowCounts(supabase, currentUserId);
             
           if (active) {
             setCurrentUserStats(prev => {
@@ -3124,7 +3110,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
       loadCurrentUserStats();
     }
     return () => { active = false; };
-  }, [supabase, userProfile?.id, userProfile?.email, allProfiles, allFollows]);
+  }, [supabase, userProfile?.id, userProfile?.email]);
 
   const targetProfile = useMemo(() => {
     if (!selectedUserProfile) return null;
@@ -3408,22 +3394,17 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           const localFollows: Record<string, boolean> = getScopedFollowsMap(userProfile?.id);
           const isLocallyFollowed = (activeId && localFollows[String(activeId).toLowerCase()]) === true;
 
-          // Query official records in Supabase 'follows' table where followed_id = activeId or artist_id = activeId
+          // Query official records in Supabase 'follows' table where followed_id = activeId
           let followsData: any[] = [];
           if (activeId && isValidUUID(activeId)) {
             try {
               const { data, error: fErr } = await supabase
                 .from('follows')
-                .select('*')
-                .eq('followed_id', activeId);
+                .select('id, follower_id, followed_id, created_at')
+                .eq('followed_id', activeId)
+                .limit(100);
               if (!fErr && data && data.length > 0) {
                 followsData = data;
-              } else {
-                const { data: d2 } = await supabase
-                  .from('follows')
-                  .select('*')
-                  .eq('followed_id', activeId);
-                if (d2) followsData = d2;
               }
             } catch (e) {}
           }
@@ -3550,16 +3531,11 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
             try {
               const { data, error: fErr } = await supabase
                 .from('follows')
-                .select('*')
-                .eq('follower_id', activeId);
+                .select('id, follower_id, followed_id, created_at')
+                .eq('follower_id', activeId)
+                .limit(100);
               if (!fErr && data && data.length > 0) {
                 followsData = data;
-              } else {
-                const { data: d2 } = await supabase
-                  .from('follows')
-                  .select('*')
-                  .eq('follower_id', activeId);
-                if (d2) followsData = d2;
               }
             } catch (e) {}
           }
@@ -4863,108 +4839,31 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     }
   }, [activeStory, findCurrentStoryIndex, stories]);
 
-  const [shopItemsList, setShopItemsList] = useState<any[]>(mockShopItems);
   const [inAppSongsList, setInAppSongsList] = useState<any[]>(mockInAppSongs);
 
   useEffect(() => {
-    const fetchShopItemsAndTracks = async () => {
+    const fetchTracksOnly = async () => {
       const supabaseClient = getSupabase();
       const hasAuth = await hasAuthenticatedSupabaseSession(supabaseClient);
       try {
-        const [{ data: shopData, error: shopError }, merchDrops] = await Promise.all([
-          supabaseClient && hasAuth
-            ? supabaseClient.from('nexus_shop_items').select('*').order('created_at', { ascending: false }).limit(100)
-            : Promise.resolve({ data: [], error: null } as any),
-          hasAuth ? fetchShopMerchItems().catch(() => []) : Promise.resolve([])
-        ]);
-
-        const fromNexusShop = (!shopError && Array.isArray(shopData))
-          ? shopData.map((d: any) => {
-              const rawCat = String(d.category || '').toLowerCase();
-              const isGear = rawCat === 'gear' || rawCat.includes('gear');
-              const isClass = rawCat === 'classifieds' || rawCat.includes('classified');
-              const isPhys = !isGear && !isClass && (isPhysicalMediaItem({ category: d.category, name: d.name }) || rawCat.includes('media'));
-              const normalizedCat = isGear ? 'gear' : isClass ? 'classifieds' : isPhys ? 'media' : 'apparel';
-              return {
-                id: String(d.id),
-                name: d.name,
-                price: Number(d.price),
-                category: normalizedCat,
-                subcategory: isPhys ? (rawCat.includes('cd') ? 'cds' : rawCat.includes('cassette') ? 'cassettes' : 'vinyl') : (normalizedCat === 'apparel' ? (rawCat.includes('hoodie') ? 'hoodies' : rawCat.includes('longsleeve') ? 'longsleeve' : 't-shirts') : normalizedCat),
-                rawCategory: d.category,
-                description: d.description,
-                thumbnail: d.fallback_thumbnail,
-                fallbackThumbnail: d.fallback_thumbnail,
-                condition: d.condition,
-                year: 'N/A',
-                brand: d.brand_name || d.seller || 'Generic',
-                artist: d.brand_name || d.seller || 'Generic',
-                seller: d.seller,
-                poster: d.seller,
-                location: d.location || 'Local',
-                is_real_account: true
-              };
-            })
-          : [];
-
-        const fromMerchDrops = (Array.isArray(merchDrops) ? merchDrops : []).map((m: any) => {
-          const rawCat = String(m.category || '').toLowerCase();
-          const nameLower = String(m.name || '').toLowerCase();
-          const isPhysical = rawCat.includes('vinyl') || rawCat.includes('cd') || rawCat.includes('cassette') || rawCat.includes('media') || nameLower.includes('vinyl') || nameLower.includes(' lp') || nameLower.includes('cassette') || nameLower.includes('digipak');
-          return {
-            id: String(m.id),
-            name: m.name,
-            price: Number(m.price) || 0,
-            category: isPhysical ? 'media' : 'apparel',
-            subcategory: isPhysical
-              ? (rawCat.includes('cd') || nameLower.includes('cd') ? 'cds' : rawCat.includes('cassette') || nameLower.includes('cassette') ? 'cassettes' : 'vinyl')
-              : (rawCat.includes('hoodie') || nameLower.includes('hoodie') ? 'hoodies' : rawCat.includes('longsleeve') ? 'longsleeve' : 't-shirts'),
-            rawCategory: m.category,
-            condition: m.condition || 'New',
-            description: m.description || '',
-            sizes: Array.isArray(m.sizes) && m.sizes.length > 0 ? m.sizes : ['S', 'M', 'L', 'XL', '2XL'],
-            thumbnail: m.thumbnail,
-            fallbackThumbnail: m.thumbnail,
-            images: Array.isArray(m.images) && m.images.length > 0 ? m.images : (m.thumbnail ? [m.thumbnail] : []),
-            stock: m.stock !== undefined ? Number(m.stock) : 25,
-            isLimited: Boolean(m.is_timed || (m.stock !== undefined && Number(m.stock) <= 25)),
-            is_timed: Boolean(m.is_timed),
-            expires_at: m.expires_at,
-            duration_hours: m.duration_hours,
-            seller_id: m.seller_id,
-            seller: m.seller_name || 'Nexus Merchant',
-            band_id: m.band_id || undefined,
-            bandName: m.band_name || undefined,
-            inventory_id: m.inventory_id || undefined,
-            brand: m.band_name || m.seller_name || 'Nexus Merchant',
-            artist: m.band_name || m.seller_name || 'Nexus Merchant',
-            allow_negotiation: m.allow_negotiation !== false,
-            is_real_account: true,
-            created_at: m.created_at
-          };
-        });
-
-        const merged = deduplicateStorefrontItems([...fromMerchDrops, ...fromNexusShop, ...mockShopItems]);
-
-        setShopItemsList(merged);
-        setShopItems(merged);
-
+        // Shop & Closet listings load lazily inside StorefrontView / ProfileMarketplaceTab
+        // with explicit column projections and pagination (eliminating eager select('*') egress).
         const [releasesResult, bandsDirResult, tracksResult, vaultMastersList] = await Promise.all([
           fetchReleasesFromDatabase().catch(() => []),
           supabaseClient
-            ? fetchCachedBandsDirectory(supabaseClient, { limit: 200 }).catch(() => [])
+            ? fetchCachedBandsDirectory(supabaseClient, { limit: 50 }).catch(() => [])
             : Promise.resolve([]),
           supabaseClient && hasAuth
             ? supabaseClient
                 .from('nexus_tracks')
-                .select('*')
+                .select('id, title, band_id, band_name, artist, album, cover_url, audio_url, duration, genre, created_at')
                 .order('created_at', { ascending: false })
-                .limit(100)
+                .limit(50)
             : Promise.resolve({ data: [], error: null } as any),
-          supabaseClient
+          supabaseClient && hasAuth
             ? supabaseClient.storage
                 .from('audio-vault')
-                .list('masters', { limit: 100 })
+                .list('masters', { limit: 25 })
                 .catch(() => ({ data: [], error: null }))
             : Promise.resolve({ data: [], error: null }),
         ]);
@@ -5007,30 +4906,44 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
           return trimmed.includes('audio-vault') ? trimmed : '';
         };
 
-        // Scan `audio-vault/masters` release subfolders so uploaded masters link directly to releases
-        // (Skip top-level files directly under `masters/` since those include demo/reel attachments)
+        // Scan `audio-vault/masters` release subfolders (capped to 10 folders & cached in sessionStorage for 10m to save egress)
         const vaultFolderFiles = new Map<
           string,
           { folderName: string; files: Array<{ name: string; publicUrl: string }> }
         >();
 
-        if (supabaseClient && Array.isArray(vaultMastersList?.data)) {
+        if (supabaseClient && hasAuth && Array.isArray(vaultMastersList?.data)) {
+          const cacheKey = 'nexus_vault_masters_scan_v1';
+          let usedCachedVault = false;
+          try {
+            const cachedRaw = sessionStorage.getItem(cacheKey);
+            if (cachedRaw) {
+              const parsed = JSON.parse(cachedRaw);
+              if (parsed?.ts && Date.now() - parsed.ts < 10 * 60 * 1000 && Array.isArray(parsed.entries)) {
+                parsed.entries.forEach(([k, v]: [string, any]) => vaultFolderFiles.set(k, v));
+                usedCachedVault = true;
+              }
+            }
+          } catch {}
+
           const subFolders: string[] = [];
-          for (const entry of vaultMastersList.data) {
-            const entryName = String(entry?.name || '').trim();
-            if (!entryName || entryName === '.emptyFolderPlaceholder') continue;
-            if (!isAudioAssetFilename(entryName) && (!entry?.id || !entryName.includes('.'))) {
-              subFolders.push(entryName);
+          if (!usedCachedVault) {
+            for (const entry of vaultMastersList.data) {
+              const entryName = String(entry?.name || '').trim();
+              if (!entryName || entryName === '.emptyFolderPlaceholder') continue;
+              if (!isAudioAssetFilename(entryName) && (!entry?.id || !entryName.includes('.'))) {
+                subFolders.push(entryName);
+              }
             }
           }
 
-          if (subFolders.length > 0) {
+          if (!usedCachedVault && subFolders.length > 0) {
             const folderListings = await Promise.all(
-              subFolders.slice(0, 25).map(async (folderName) => {
+              subFolders.slice(0, 10).map(async (folderName) => {
                 try {
                   const { data: files } = await supabaseClient.storage
                     .from('audio-vault')
-                    .list(`masters/${folderName}`, { limit: 100 });
+                    .list(`masters/${folderName}`, { limit: 30 });
                   return { folderName, files: Array.isArray(files) ? files : [] };
                 } catch {
                   return { folderName, files: [] };
@@ -5057,6 +4970,16 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
                 });
               }
             });
+
+            try {
+              sessionStorage.setItem(
+                cacheKey,
+                JSON.stringify({
+                  ts: Date.now(),
+                  entries: Array.from(vaultFolderFiles.entries()),
+                })
+              );
+            } catch {}
           }
         }
 
@@ -5384,15 +5307,15 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         console.error('Error fetching shop items / tracks:', e);
       }
     };
-    fetchShopItemsAndTracks();
+    fetchTracksOnly();
     const client = getSupabase();
     const sub = client?.auth?.onAuthStateChange?.((event) => {
       if (event === 'SIGNED_IN') {
-        fetchShopItemsAndTracks();
+        fetchTracksOnly();
       }
     });
     const handleTracksUpdated = () => {
-      fetchShopItemsAndTracks();
+      fetchTracksOnly();
     };
     window.addEventListener('nexus_band_tracks_updated', handleTracksUpdated);
     return () => {
@@ -5477,7 +5400,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     }
 
     const realNewListing = { ...newListingItem, is_real_account: true };
-    setShopItemsList(prev => [realNewListing as any, ...prev]);
     setShopItems(prev => [realNewListing as any, ...prev]);
 
     // Also turn this classified/gear item into an active feed post on the timeline
@@ -5578,19 +5500,21 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
 
   useEffect(() => {
     const userUUID = userProfile?.id && extractUUID(userProfile.id);
-    if (!userUUID && !userProfile?.email) return;
+    if (!userUUID) return;
 
     const loadNotificationsFromSupabase = async () => {
       const supabaseClient = getSupabase();
       if (!supabaseClient) return;
 
       try {
-        await supabaseClient.auth.getSession();
+        const { data: sessionData } = await supabaseClient.auth.getSession();
+        if (!sessionData?.session?.user?.id) return;
         const { data } = await supabaseClient
           .from('nexus_notifications')
-          .select('*')
+          .select('id, user_id, actor_id, title, message, content, type, category, is_read, data, created_at')
+          .eq('user_id', userUUID)
           .order('created_at', { ascending: false })
-          .limit(100);
+          .limit(40);
 
         if (data && Array.isArray(data)) {
           const remoteNotifs = filterAndDeduplicateNotifications(data, userProfile, feed);
@@ -5604,7 +5528,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     };
 
     loadNotificationsFromSupabase();
-  }, [userProfile?.id, userProfile?.email]);
+  }, [userProfile?.id]);
   
   // Create Thread states
   const [showCreateThread, setShowCreateThread] = useState(false);
@@ -5752,7 +5676,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         const queryTerm = `%${q}%`;
 
         // 1. Query profiles table using schema-verified column projection
-        const [{ data: profData }, { data: bandsData }, { data: venuesData }] = await Promise.all([
+        const [{ data: profData }, { data: bandsData }, initialVenuesRes] = await Promise.all([
           supabaseClient
             .from('profiles')
             .select(PROFILE_CARD_COLUMNS)
@@ -5768,10 +5692,21 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
           supabaseClient
             .from('venues')
             .select(VENUE_CARD_COLUMNS)
+            .is('deleted_at', null)
             .or(`name.ilike.${queryTerm},city.ilike.${queryTerm},state_province.ilike.${queryTerm}`)
             .order('name', { ascending: true })
             .range(0, 19),
         ]);
+        let venuesData: any[] | null | undefined = initialVenuesRes?.data;
+        if (initialVenuesRes?.error) {
+          const fallbackVenuesRes = await supabaseClient
+            .from('venues')
+            .select(VENUE_BASE_COLUMNS)
+            .or(`name.ilike.${queryTerm},city.ilike.${queryTerm},state_province.ilike.${queryTerm}`)
+            .order('name', { ascending: true })
+            .range(0, 19);
+          venuesData = fallbackVenuesRes?.data;
+        }
 
         const mappedProfiles = (profData || []).map((p: any) => {
           const creativeMeta = p.creative_metadata || {};
@@ -7003,23 +6938,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setSongShareCoverUrl={setSongShareCoverUrl}
         setSongShareSpotifyUrl={setSongShareSpotifyUrl}
 
-        // Add Item
-        showAddItemModal={showAddItemModal}
-        setShowAddItemModal={setShowAddItemModal}
-        itemCategory={itemCategory}
-        setItemCategory={setItemCategory}
-        itemTitle={itemTitle}
-        setItemTitle={setItemTitle}
-        itemDescription={itemDescription}
-        setItemDescription={setItemDescription}
-        itemPrice={itemPrice}
-        setItemPrice={setItemPrice}
-        itemLocation={itemLocation}
-        setItemLocation={setItemLocation}
-        itemImages={itemImages}
-        setItemImages={setItemImages}
-        handleSaveItem={handleSaveItem}
-
         // Map & Events Directory
         showMapModal={showMapModal}
         setShowMapModal={setShowMapModal}
@@ -7251,6 +7169,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setSelectedChatId={setSelectedChatId}
         chats={chats}
         setChats={setChats}
+        handleSendMessage={handleSendMessage}
         showInboxSettings={showInboxSettings}
         setShowInboxSettings={setShowInboxSettings}
         globalReadReceipts={globalReadReceipts}

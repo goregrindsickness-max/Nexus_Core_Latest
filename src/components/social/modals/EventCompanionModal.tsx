@@ -1494,7 +1494,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                               Active
                             </span>
                           </div>
-                          <div className="text-[10px] text-zinc-400 font-mono">Instant In-App QR Delivery • Smart Escrow Protected</div>
+                          <div className="text-[10px] text-zinc-400 font-mono">Instant In-App QR Delivery • Protected Payout</div>
                         </div>
                       </div>
 
@@ -1628,7 +1628,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         {purchasedPass.data?.ticketType || 'Standard Admission Pass'}
                       </h3>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        Present your Digital Escrow pass barcode at the venue gate ({purchasedPass.quantity || 1}x pass)
+                        Present your Digital Pass barcode at the venue gate ({purchasedPass.quantity || 1}x pass)
                       </p>
                     </div>
 

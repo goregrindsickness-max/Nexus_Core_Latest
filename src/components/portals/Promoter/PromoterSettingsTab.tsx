@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../../../types';
+import { resolvePromoterLogo, PROMOTER_DEFAULT_AVATAR } from '../../../utils/bandProfileUtils';
 import { 
   Users, Shield, Zap, X, Trash2, Mail, CheckCircle2, Clock, 
   Globe, Upload, Disc, CreditCard, Banknote, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Lock, Settings,
@@ -98,6 +99,7 @@ interface PromoterSettingsTabProps {
   setLabelOAuthProcessor?: (proc: { id: 'stripe' | 'paypal'; name: string } | null) => void;
   setLabelOAuthStep?: (step: number) => void;
   onLogout?: () => void;
+  initialExpandedSection?: string | null;
 }
 
 export default function PromoterSettingsTab({ 
@@ -107,7 +109,8 @@ export default function PromoterSettingsTab({
   showLocalToast = (msg) => console.log(msg),
   setLabelOAuthProcessor: externalSetLabelOAuthProcessor,
   setLabelOAuthStep: externalSetLabelOAuthStep,
-  onLogout
+  onLogout,
+  initialExpandedSection = null
 }: PromoterSettingsTabProps) {
   
   const setUserProfile = (updatedProfile: any) => {
@@ -129,7 +132,20 @@ export default function PromoterSettingsTab({
   };
 
   // Accordion expansion state
-  const [expandedSection, setExpandedSection] = useState<string | null>(null);
+  const [expandedSection, setExpandedSection] = useState<string | null>(initialExpandedSection);
+
+  useEffect(() => {
+    if (initialExpandedSection) {
+      setExpandedSection(initialExpandedSection);
+      const timer = setTimeout(() => {
+        try {
+          const el = document.getElementById(`promoter-settings-${initialExpandedSection}`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch (_) {}
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+  }, [initialExpandedSection]);
 
   // Local states for System Preferences (SettingsView props)
   const [localShows, setLocalShows] = useState<any[]>([]);
@@ -163,9 +179,10 @@ export default function PromoterSettingsTab({
 
   // Promoter Profile states matching Promoter Onboarding Form
   // 1. Media Assets
-  const [promoterLogo, setPromoterLogo] = useState(
-    userProfile.promoter_logo || (userProfile as any)?.logo_url || userProfile.promoter_metadata?.logo_url || ''
-  );
+  const [promoterLogo, setPromoterLogo] = useState(() => {
+    const resolved = resolvePromoterLogo(userProfile);
+    return resolved === PROMOTER_DEFAULT_AVATAR ? '' : resolved;
+  });
   const [promoterCoverImage, setPromoterCoverImage] = useState(
     userProfile.promoter_cover_image || (userProfile as any)?.banner_url || userProfile.promoter_metadata?.banner_url || userProfile.promoter_metadata?.cover_url || ''
   );
@@ -341,7 +358,8 @@ export default function PromoterSettingsTab({
   useEffect(() => {
     if (userProfile) {
       const meta = userProfile.promoter_metadata || {};
-      setPromoterLogo(userProfile.promoter_logo || (userProfile as any)?.logo_url || meta.logo_url || '');
+      const resolvedLogo = resolvePromoterLogo(userProfile);
+      setPromoterLogo(resolvedLogo === PROMOTER_DEFAULT_AVATAR ? '' : resolvedLogo);
       setPromoterCoverImage(userProfile.promoter_cover_image || (userProfile as any)?.banner_url || meta.banner_url || meta.cover_url || '');
       setPromoterPipeline(meta.pipeline || 'subscription');
       setPromoterAgency(userProfile.promoter_agency || userProfile.promoter_brand || userProfile.promoter_name || meta.agency_name || meta.brand_name || meta.business_name || '');
@@ -835,6 +853,7 @@ export default function PromoterSettingsTab({
 
         <div className="space-y-3">
           {/* 1. ACCORDION TAB: Promoter Profile & Media */}
+          <div id="promoter-settings-profile_ab">
           <V2ExpandableCard 
             theme="yellow" 
             title="Promoter Profile & Media" 
@@ -854,10 +873,10 @@ export default function PromoterSettingsTab({
                   <div className="space-y-3 flex flex-col items-center justify-center">
                     <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Promoter Emblem / Avatar</span>
                     <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-zinc-900 bg-zinc-950 flex items-center justify-center shadow-md">
-                      {promoterLogo || userProfile.promoter_logo || userProfile.avatar_url ? (
+                      {promoterLogo ? (
                         <>
                           <img 
-                            src={promoterLogo || userProfile.promoter_logo || userProfile.avatar_url} 
+                            src={promoterLogo} 
                             alt="Logo" 
                             className="w-full h-full object-cover" 
                             referrerPolicy="no-referrer"
@@ -1188,6 +1207,7 @@ export default function PromoterSettingsTab({
 
             </div>
           </V2ExpandableCard>
+          </div>
 
           {/* 2. ACCORDION TAB: Tax Hygiene & Venue Specifications */}
           <V2ExpandableCard 
@@ -1711,6 +1731,7 @@ export default function PromoterSettingsTab({
           </V2ExpandableCard>
 
           {/* 6. ACCORDION TAB: Payout Accounts */}
+          <div id="promoter-settings-profile_f">
           <V2ExpandableCard 
             theme="yellow" 
             title="Payout Accounts" 
@@ -1832,6 +1853,7 @@ export default function PromoterSettingsTab({
               </div>
             </div>
           </V2ExpandableCard>
+          </div>
 
           {/* 7. ACCORDION TAB: Hardware Workstations & Tablet Setup */}
           <V2ExpandableCard 
@@ -1874,13 +1896,16 @@ export default function PromoterSettingsTab({
               <div className="p-4 border-t border-zinc-900 bg-black/25">
                 <PromoterSettings 
                   ticketingEventId="demo-sandbox" 
-                  triggerNotification={showLocalToast} 
+                  triggerNotification={showLocalToast}
+                  userProfile={userProfile}
+                  setUserProfile={setUserProfile}
                 />
               </div>
             </div>
           </V2ExpandableCard>
 
           {/* 8. ACCORDION TAB: Subscription & Billing */}
+          <div id="promoter-settings-billing">
           <V2ExpandableCard 
             theme="yellow" 
             title="Subscription & Billing" 
@@ -1934,6 +1959,7 @@ export default function PromoterSettingsTab({
               </div>
             )}
           </V2ExpandableCard>
+          </div>
 
           {/* 9. ACCORDION TAB: System Preferences */}
           <V2ExpandableCard 

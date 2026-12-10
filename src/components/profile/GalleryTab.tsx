@@ -599,9 +599,9 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
 
             const { data, error: selectErr } = await supabase
               .from('nexus_posts')
-              .select('*')
+              .select('id, profile_id, content, media_url, reactions, created_at')
               .or(orFilter)
-              .limit(2000)
+              .limit(30)
               .order('created_at', { ascending: false });
 
             if (!selectErr && Array.isArray(data)) {

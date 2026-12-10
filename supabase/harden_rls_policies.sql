@@ -162,10 +162,11 @@ AS $$
 DECLARE
   col_rec RECORD;
   owner_cols TEXT[] := ARRAY[
-    'user_id', 'owner_id', 'creator_id', 'profile_id', 'seller_id',
-    'author_id', 'posted_by', 'talent_id', 'creative_id', 'promoter_id',
-    'follower_id', 'sender_id', 'recipient_id', 'actor_id',
-    'primary_creative_id', 'partner_creative_id', 'host_band_id', 'created_by', 'blocker_id'
+    'user_id', 'owner_id', 'owner_user_id', 'creator_id', 'profile_id', 'seller_id', 'buyer_id', 'buyer_user_id', 'original_buyer_id',
+    'author_id', 'posted_by', 'poster_user_id', 'runner_user_id', 'talent_id', 'creative_id', 'creative_user_id', 'promoter_id',
+    'follower_id', 'sender_id', 'recipient_id', 'receiver_id', 'actor_id',
+    'primary_creative_id', 'partner_creative_id', 'host_band_id', 'created_by', 'blocker_id',
+    'payer_user_id', 'recipient_entity_id', 'affiliate_user_id', 'referrer_user_id', 'claimer_user_id', 'client_id'
   ];
   matched_cols TEXT[] := ARRAY[]::TEXT[];
   has_band_id BOOLEAN := false;
@@ -335,7 +336,9 @@ BEGIN
     'user_reviews',
     'follows',
     'user_follows',
-    'community_printers_v1'
+    'community_printers_v1',
+    'street_team_gigs',
+    'creative_service_packages'
   ] LOOP
     PERFORM public._apply_table_rls(tbl, 'public', 'owner_or_auth', 'owner_strict');
   END LOOP;
@@ -449,16 +452,25 @@ BEGIN
     'staged_tour_bands',
     'staged_tour_nodes',
     'staged_tickets',
-    'band_join_requests_v1'
+    'band_join_requests_v1',
+    'orders',
+    'show_tickets',
+    'affiliate_referrals',
+    'street_team_claims',
+    'creative_package_orders'
   ] LOOP
     PERFORM public._apply_table_rls(tbl, 'owner_only', 'owner_strict', 'owner_strict');
   END LOOP;
+
+  -- Payout ledger: recipients/payers can read their own rows; only server service_role / admins may write
+  PERFORM public._apply_table_rls('payout_ledger_entries', 'owner_only', 'admin_only', 'admin_only');
 
   -- --------------------------------------------------------------------------
   -- C. Admin / Moderation / System Tables
   -- --------------------------------------------------------------------------
   PERFORM public._apply_table_rls('app_blacklist', 'admin_only', 'admin_only', 'admin_only');
   PERFORM public._apply_table_rls('restricted_profiles', 'owner_only', 'admin_only', 'admin_only');
+  PERFORM public._apply_table_rls('stripe_webhook_events', 'admin_only', 'admin_only', 'admin_only');
 
   IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bug_reports') THEN
     PERFORM public._drop_all_policies_on_table('bug_reports');

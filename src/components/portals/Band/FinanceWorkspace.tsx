@@ -15,6 +15,7 @@ export default function FinanceWorkspace(props: any) {
     setShows,
     shows,
     triggerNotification,
+    bandViewMode = 'simple',
   } = props;
 
   return (
@@ -56,7 +57,8 @@ export default function FinanceWorkspace(props: any) {
           triggerNotification={triggerNotification} 
           addLog={addLog} 
           bandName={activeBand?.name || 'Artist'} 
-          isEmbeddedInline={true} 
+          isEmbeddedInline={true}
+          bandViewMode={bandViewMode}
         />
       </div>
     </div>

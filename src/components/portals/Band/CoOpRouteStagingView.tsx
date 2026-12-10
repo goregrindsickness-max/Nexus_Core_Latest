@@ -1,68 +1,25 @@
-import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronDown, Plus, Trash2, Calendar, MapPin, Truck, Settings, Share2, Send, Activity, UserPlus, Clock, Sparkles, Users, Fuel, AlertTriangle, FileText, Check, Copy, TrendingUp, RefreshCw, Sun, CloudSun, Wind, Thermometer, CloudRain, CloudSnow, CloudLightning, Cloud } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ChevronLeft, ChevronDown, Plus, Trash2, Calendar, MapPin, Truck, Settings, Share2, Send, Activity, UserPlus, Clock, Sparkles, Users, Fuel, AlertTriangle, FileText, Check, Copy, TrendingUp, RefreshCw, Sun, CloudSun, Wind, Thermometer, CloudRain, CloudSnow, CloudLightning, Cloud, Upload, Building2, Compass, ShieldAlert, Save } from 'lucide-react';
 import { motion } from 'motion/react';
 import { getShowWeatherAndWarnings } from '../../../utils/weatherUtils';
 import { venuesStore } from '../../../utils/indexedDB';
+import { MustVisitCityPin, OffDayPolicy, Offer, TourRouteConfig, TourShape } from '../../../types';
+import {
+  estimateDriveMetrics,
+  validateTourLeg,
+  autoBuildConstrainedRoute,
+  matchVenuesForStop,
+  buildProposalOfferFromStopAndVenue,
+  MatchedVenueOption,
+} from '../../../lib/tourRoutingEngine';
+import { tourPackageManager } from '../../../lib/tourPackageManager';
+import { useOffersManagement } from '../../../hooks/useOffersManagement';
+import ItineraryImporterDrawer, { DraftImportedStop } from './ItineraryImporterDrawer';
+import { ensureUUID, getSupabase } from '../../../supabase';
 
-// Coordinates registry for major tour nodes to simulate highly realistic routes
-const cityCoords: { [key: string]: { lat: number; lng: number } } = {
-  'AUSTIN, TX': { lat: 30.2672, lng: -97.7431 },
-  'AUSTIN': { lat: 30.2672, lng: -97.7431 },
-  'FORT WORTH, TX': { lat: 32.7555, lng: -97.3308 },
-  'FORT WORTH': { lat: 32.7555, lng: -97.3308 },
-  'CHICAGO, IL': { lat: 41.8781, lng: -87.6298 },
-  'CHICAGO': { lat: 41.8781, lng: -87.6298 },
-  'CUDAHY, WI': { lat: 42.9492, lng: -87.8601 },
-  'CUDAHY': { lat: 42.9492, lng: -87.8601 },
-  'LOS ANGELES, CA': { lat: 34.0522, lng: -118.2437 },
-  'LOS ANGELES': { lat: 34.0522, lng: -118.2437 },
-  'SAN FRANCISCO, CA': { lat: 37.7749, lng: -122.4194 },
-  'SAN FRANCISCO': { lat: 37.7749, lng: -122.4194 },
-  'DENVER, CO': { lat: 39.7392, lng: -104.9903 },
-  'DENVER': { lat: 39.7392, lng: -104.9903 },
-  'SEATTLE, WA': { lat: 47.6062, lng: -122.3321 },
-  'SEATTLE': { lat: 47.6062, lng: -122.3321 },
-};
-
-// Procedural distance calculation mimicking actual road routing curves
 function getTransitMetrics(cityA: string, cityB: string) {
-  if (!cityA || !cityB) return { distance: 0, hours: 0 };
-  
-  const cleanA = cityA.toUpperCase().replace(/[.[\]]/g, '').trim();
-  const cleanB = cityB.toUpperCase().replace(/[.[\]]/g, '').trim();
-  
-  if (cleanA === cleanB) return { distance: 0, hours: 0 };
-  
-  const coordA = cityCoords[cleanA] || cityCoords[cleanA.split(',')[0].trim()] || null;
-  const coordB = cityCoords[cleanB] || cityCoords[cleanB.split(',')[0].trim()] || null;
-  
-  if (coordA && coordB) {
-    const R = 3958.8; // Radius of Earth in miles
-    const dLat = (coordB.lat - coordA.lat) * Math.PI / 180;
-    const dLng = (coordB.lng - coordA.lng) * Math.PI / 180;
-    const a = 
-      Math.sin(dLat/2) * Math.sin(dLat/2) +
-      Math.cos(coordA.lat * Math.PI / 180) * Math.cos(coordB.lat * Math.PI / 180) * 
-      Math.sin(dLng/2) * Math.sin(dLng/2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-    const distanceMiles = Math.round(R * c);
-    
-    // Add 15% winding road extension multiplier for travel accuracy
-    const realisticMiles = Math.round(distanceMiles * 1.15);
-    const drivingHours = Number((realisticMiles / 55).toFixed(1)); // Avg commercial tour vehicle speed is 55mph with stops
-    return { distance: realisticMiles, hours: drivingHours };
-  }
-  
-  // Custom hash fallback so that arbitrary typing yields realistic distance increments
-  let hashA = 0;
-  for (let i = 0; i < cleanA.length; i++) hashA += cleanA.charCodeAt(i) * (i + 1);
-  let hashB = 0;
-  for (let i = 0; i < cleanB.length; i++) hashB += cleanB.charCodeAt(i) * (i + 1);
-  
-  const diff = Math.abs(hashA - hashB);
-  const distanceMiles = (diff % 520) + 95; // Reasonable procedural miles between 95 and 615
-  const drivingHours = Number((distanceMiles / 55).toFixed(1));
-  return { distance: distanceMiles, hours: drivingHours };
+  const m = estimateDriveMetrics(cityA, cityB);
+  return { distance: m.distanceMiles, hours: m.estimatedHours };
 }
 
 // Maps weather conditions to appropriate lucide icons
@@ -172,6 +129,9 @@ interface CoOpRouteStagingViewProps {
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
   activeBandName?: string;
+  activeBandId?: string;
+  onCreateBatchOffers?: (newOffers: Offer[]) => void;
+  onCommitImportedShows?: (selectedStops: DraftImportedStop[]) => void | Promise<void>;
 }
 
 const defaultSchedule = [
@@ -185,10 +145,41 @@ const defaultSchedule = [
   { id: '8', time: '23:00', label: 'Curfew / Outload' }
 ];
 
-export default function CoOpRouteStagingView({ onBack, triggerNotification, addLog, activeBandName }: CoOpRouteStagingViewProps) {
+export default function CoOpRouteStagingView({
+  onBack,
+  triggerNotification,
+  addLog,
+  activeBandName,
+  activeBandId,
+  onCreateBatchOffers,
+  onCommitImportedShows,
+}: CoOpRouteStagingViewProps) {
   const [tourName, setTourName] = useState('');
   const [transportType, setTransportType] = useState('Shared Van & Trailer');
   const [isLive, setIsLive] = useState(false);
+
+  // Constraint-Based Route Config State
+  const [tourShape, setTourShape] = useState<TourShape>('circle');
+  const [startCity, setStartCity] = useState('Chicago, IL');
+  const [flyOutCity, setFlyOutCity] = useState('Los Angeles, CA');
+  const [dateRangeStart, setDateRangeStart] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dateRangeEnd, setDateRangeEnd] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 10);
+    return d.toISOString().split('T')[0];
+  });
+  const [idealMinMiles, setIdealMinMiles] = useState<number>(250);
+  const [idealMaxMiles, setIdealMaxMiles] = useState<number>(310);
+  const [ceilingMiles, setCeilingMiles] = useState<number>(400);
+  const [offDayPolicy, setOffDayPolicy] = useState<OffDayPolicy>('max_1_per_week');
+  const [mustVisitCities, setMustVisitCities] = useState<MustVisitCityPin[]>([]);
+  const [pinCityInput, setPinCityInput] = useState('');
+  const [pinDateInput, setPinDateInput] = useState('');
+  const [venueMatchesByNodeId, setVenueMatchesByNodeId] = useState<Record<string, MatchedVenueOption[]>>({});
+  const [loadingVenuesNodeId, setLoadingVenuesNodeId] = useState<string | null>(null);
+  const [isImporterOpen, setIsImporterOpen] = useState(false);
+  const [isSavingTourPackage, setIsSavingTourPackage] = useState(false);
+  const [stagedTourPackageId] = useState<string>(() => ensureUUID(`tour-${Date.now()}`));
 
   // Time format toggle (12hr vs 24hr)
   const [use24Hour, setUse24Hour] = useState(true);
@@ -354,6 +345,242 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
       localSupports: []
     }
   ]);
+
+  const routeConfig: TourRouteConfig = useMemo(() => ({
+    tourShape,
+    startCity,
+    flyOutCity: tourShape === 'one_way' ? flyOutCity : startCity,
+    startDate: dateRangeStart,
+    endDate: dateRangeEnd,
+    idealMinMiles,
+    idealMaxMiles,
+    ceilingMiles,
+    offDayPolicy,
+    mustVisitCities,
+  }), [tourShape, startCity, flyOutCity, dateRangeStart, dateRangeEnd, idealMinMiles, idealMaxMiles, ceilingMiles, offDayPolicy, mustVisitCities]);
+
+  const handleAddMustVisitPin = () => {
+    if (!pinCityInput.trim()) return;
+    setMustVisitCities(prev => [
+      ...prev,
+      {
+        id: `pin_${Date.now()}`,
+        city: pinCityInput.trim(),
+        date: pinDateInput || undefined,
+      },
+    ]);
+    setPinCityInput('');
+    setPinDateInput('');
+  };
+
+  const handleAutoBuildRoute = (enterPlanner = false) => {
+    if (!startCity.trim()) {
+      triggerNotification('Enter a Start City before auto-building the route.');
+      return;
+    }
+    const generated = autoBuildConstrainedRoute(routeConfig);
+    if (generated.length === 0) {
+      triggerNotification('Could not generate route stops from those parameters.');
+      return;
+    }
+    const builtNodes = generated.map((g, i) => ({
+      id: `auto_${Date.now()}_${i}`,
+      date: g.date,
+      city: g.city,
+      venue: g.isOffDay ? 'OFF DAY / TRAVEL RECOVERY' : '',
+      loadIn: '14:00',
+      setTime: '21:00',
+      backlineNotes: g.notes || '',
+      status: g.isOffDay ? 'OFF_DAY' : 'UNLOCKED',
+      schedule: defaultSchedule,
+      localSupports: [],
+    }));
+    setNodes(builtNodes);
+    setIsRoadMapCollapsed(false);
+    setActiveNodeIndex(0);
+    if (enterPlanner) {
+      if (!tourName.trim()) setTourName(`${startCity.split(',')[0]} Run`);
+      setIsLive(true);
+    }
+    triggerNotification(`Built ${builtNodes.length}-stop ${tourShape === 'circle' ? 'Circle' : 'One-Way'} route with drive guardrails.`);
+    addLog(`Auto-built constrained ${tourShape} route (${builtNodes.length} stops, ceiling ${ceilingMiles} mi).`);
+  };
+
+  const handleMatchVenuesForNode = async (nodeId: string, city: string) => {
+    if (!city || !city.trim()) {
+      triggerNotification('Enter a City, State on this stop first to match venues.');
+      return;
+    }
+    setLoadingVenuesNodeId(nodeId);
+    try {
+      const matches = await matchVenuesForStop(getSupabase(), city);
+      setVenueMatchesByNodeId(prev => ({ ...prev, [nodeId]: matches }));
+      if (matches.length === 0) {
+        triggerNotification(`No directory venues found near ${city}. You can enter a custom venue name.`);
+      } else {
+        triggerNotification(`Matched ${matches.length} venues near ${city} ranked by genre fit & payout rating.`);
+      }
+    } finally {
+      setLoadingVenuesNodeId(null);
+    }
+  };
+
+  const handleDraftProposalsForStop = (node: any) => {
+    if (!node.city && !node.venue) {
+      triggerNotification('Set a city or venue on this stop before drafting a proposal.');
+      return;
+    }
+    const offer = buildProposalOfferFromStopAndVenue({
+      bandId: activeBandId || 'b1',
+      bandName: activeBandName || bands[0]?.name || 'Artist',
+      tourPackageId: stagedTourPackageId,
+      stop: {
+        id: node.id,
+        date: node.date || dateRangeStart,
+        city: node.city,
+        venueName: node.venue || `Target Venue (${node.city})`,
+        venueId: node.venue_id,
+        grossDeal: originalPackagePrice,
+      },
+      guaranteeAmount: originalPackagePrice || 750,
+    });
+    if (onCreateBatchOffers) {
+      onCreateBatchOffers([offer]);
+    } else {
+      const cur = useOffersManagement.getState().offers;
+      useOffersManagement.getState().setOffers([offer, ...cur]);
+    }
+    triggerNotification(`Drafted booking proposal for ${offer.venue_name} (${offer.show_date || offer.date}).`);
+    addLog(`Drafted booking proposal to ${offer.venue_name} in ${offer.city}.`);
+  };
+
+  const handleDraftBatchProposalsAllStops = () => {
+    const validNodes = nodes.filter(n => n.status !== 'OFF_DAY' && (n.city || n.venue));
+    if (validNodes.length === 0) {
+      triggerNotification('Add or auto-build stops with cities/venues before drafting batch proposals.');
+      return;
+    }
+    const batch = validNodes.map(n => {
+      const topMatch = (venueMatchesByNodeId[n.id] || [])[0];
+      return buildProposalOfferFromStopAndVenue({
+        bandId: activeBandId || 'b1',
+        bandName: activeBandName || bands[0]?.name || 'Artist',
+        tourPackageId: stagedTourPackageId,
+        stop: {
+          id: n.id,
+          date: n.date || dateRangeStart,
+          city: n.city || topMatch?.city || '',
+          state: topMatch?.state_province,
+          venueName: n.venue || topMatch?.name || `Target Room (${n.city})`,
+          venueId: n.venue_id || topMatch?.id,
+          grossDeal: originalPackagePrice,
+        },
+        venue: topMatch,
+        guaranteeAmount: originalPackagePrice || 750,
+      });
+    });
+
+    if (onCreateBatchOffers) {
+      onCreateBatchOffers(batch);
+    } else {
+      const cur = useOffersManagement.getState().offers;
+      useOffersManagement.getState().setOffers([...batch, ...cur]);
+    }
+    triggerNotification(`Dispatched ${batch.length} batch booking proposals into your Offers pipeline!`);
+    addLog(`Batch-drafted ${batch.length} booking offers from Co-Op Tour Package Router.`);
+  };
+
+  const handleSaveTourPackageToCloud = async () => {
+    setIsSavingTourPackage(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await tourPackageManager.saveTour({
+        id: stagedTourPackageId,
+        title: tourName.trim() || `${startCity.split(',')[0]} Constrained Tour`,
+        headlinerClientName: activeBandName || bands[0]?.name || 'Artist',
+        publicationStatus: 'embargoed_private',
+        embargoUntilDate: dateRangeStart || nowIso.split('T')[0],
+        bands: bands.map((b, i) => ({
+          id: `pkg-band-${i + 1}`,
+          name: b.name,
+          role: b.role === 'Headliner' ? 'headliner' : b.role === 'Direct Support' ? 'direct_support' : 'opener',
+          setMinutes: 45,
+          guarantee: b.deal || 0,
+          guaranteeType: 'fixed' as const,
+          contactName: '',
+          contactPhone: '',
+          contactEmail: '',
+          sharedGearNotes: b.gear || '',
+          membersCount: 4,
+          avatarColor: '#A855F7',
+        })),
+        vehicles: [],
+        backlineConfig: {
+          drumKitNotes: shareDrums ? 'Shared drum shell pack enabled' : '',
+          bassRigNotes: shareBass ? 'Shared bass rig enabled' : '',
+          trailerNotes: customGearNotes || '',
+        },
+        routeConfig,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        stops: nodes.map((n, idx) => ({
+          id: n.id || `stop_${idx}`,
+          date: n.date || dateRangeStart,
+          venueName: n.venue || (n.status === 'OFF_DAY' ? 'OFF DAY' : `Pending Venue (${n.city})`),
+          city: n.city || '',
+          state: n.state || '',
+          status: 'pending' as const,
+          loadInTime: n.loadIn || '15:00',
+          soundcheckTime: '17:00',
+          doorsTime: '19:00',
+          showStartTime: n.setTime || '20:30',
+          curfewTime: '23:30',
+          venueContactName: '',
+          venueContactPhone: '',
+          venueContactEmail: '',
+          grossDeal: originalPackagePrice,
+          merchCutVenuePct: 10,
+          parkingNotes: n.backlineNotes || '',
+          hospitalityNotes: '',
+          advancingDone: false,
+          advancingStatus: n.status === 'OFF_DAY' ? 'Off Day' : 'Pending',
+        })),
+      });
+      triggerNotification('Tour package & routing constraints saved to cloud.');
+      addLog(`Saved tour package "${tourName || stagedTourPackageId}" with ${nodes.length} stops.`);
+    } catch (e: any) {
+      triggerNotification(`Failed to save tour package: ${e?.message || 'Unknown error'}`);
+    } finally {
+      setIsSavingTourPackage(false);
+    }
+  };
+
+  const handleImportStopsIntoRouter = async (selected: DraftImportedStop[]) => {
+    if (!selected || selected.length === 0) return;
+    const importedNodes = selected.map((s, idx) => ({
+      id: `imp_${Date.now()}_${idx}`,
+      date: s.date,
+      city: [s.city, s.state_province].filter(Boolean).join(', '),
+      venue: s.matchedVenue?.name || s.venue_name || '',
+      venue_id: s.matchedVenue?.id,
+      loadIn: '14:00',
+      setTime: '21:00',
+      backlineNotes: s.notes || '',
+      status: 'UNLOCKED',
+      schedule: defaultSchedule,
+      localSupports: [],
+    }));
+    setNodes(prev => {
+      const hasOnlyBlank = prev.length === 1 && !prev[0].city && !prev[0].venue && !prev[0].date;
+      return hasOnlyBlank ? importedNodes : [...prev, ...importedNodes];
+    });
+    setIsRoadMapCollapsed(false);
+    setIsLive(true);
+    if (onCommitImportedShows) {
+      await onCommitImportedShows(selected);
+    }
+    triggerNotification(`Added ${importedNodes.length} imported dates into Tour Package Router.`);
+  };
 
   const handleInitializeStaging = () => {
     if (!tourName) {
@@ -626,14 +853,233 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
     return alerts;
   };
 
+  const renderRouteConstraintControls = (enterPlannerOnBuild: boolean) => (
+    <div className="bg-[#121216] border border-[#A855F7]/30 rounded-xl p-4 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+        <div>
+          <h4 className="text-xs font-black uppercase tracking-widest text-white flex items-center gap-2">
+            <Compass className="w-4 h-4 text-[#00ffcc]" />
+            Constraint-Based Tour Router &amp; Drive Guardrails
+          </h4>
+          <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+            Enforce daily mileage guardrails, loop vs fly-out geometry, off-day spacing, and pinned cities.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setIsImporterOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-[#09090b] hover:bg-zinc-900 border border-[#00ffcc]/40 text-[#00ffcc] text-[10px] font-mono font-bold uppercase cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5" /> Import Dates
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAutoBuildRoute(enterPlannerOnBuild)}
+            className="px-3 py-1.5 rounded-lg bg-[#00ffcc] hover:brightness-110 text-black text-[10px] font-mono font-black uppercase cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Auto-Build Constrained Route
+          </button>
+        </div>
+      </div>
+
+      {/* Tour Shape */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Tour Shape</label>
+          <div className="grid grid-cols-2 gap-1.5 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setTourShape('circle')}
+              className={`py-2 px-2 rounded text-[10px] font-mono font-bold uppercase cursor-pointer ${
+                tourShape === 'circle' ? 'bg-[#A855F7]/25 text-[#A855F7] border border-[#A855F7]/50' : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              Circle (End at Start)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTourShape('one_way')}
+              className={`py-2 px-2 rounded text-[10px] font-mono font-bold uppercase cursor-pointer ${
+                tourShape === 'one_way' ? 'bg-[#00ffcc]/20 text-[#00ffcc] border border-[#00ffcc]/50' : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              One-Way (Fly-Out End)
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Off-Day Policy</label>
+          <div className="grid grid-cols-2 gap-1.5 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setOffDayPolicy('max_1_per_week')}
+              className={`py-2 px-2 rounded text-[10px] font-mono font-bold uppercase cursor-pointer ${
+                offDayPolicy === 'max_1_per_week' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50' : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              Max 1 Rest Day / Wk
+            </button>
+            <button
+              type="button"
+              onClick={() => setOffDayPolicy('no_off_days')}
+              className={`py-2 px-2 rounded text-[10px] font-mono font-bold uppercase cursor-pointer ${
+                offDayPolicy === 'no_off_days' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/50' : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              No Off Days
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Start / Fly-Out / Date Range */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Start City</label>
+          <input
+            type="text"
+            value={startCity}
+            onChange={(e) => setStartCity(e.target.value)}
+            placeholder="Chicago, IL"
+            className="w-full bg-[#09090b] border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+        </div>
+        {tourShape === 'one_way' && (
+          <div>
+            <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Fly-Out Airport City</label>
+            <input
+              type="text"
+              value={flyOutCity}
+              onChange={(e) => setFlyOutCity(e.target.value)}
+              placeholder="Los Angeles, CA"
+              className="w-full bg-[#09090b] border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+            />
+          </div>
+        )}
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Window Start</label>
+          <input
+            type="date"
+            value={dateRangeStart}
+            onChange={(e) => setDateRangeStart(e.target.value)}
+            className="w-full bg-[#09090b] border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+        </div>
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Window End</label>
+          <input
+            type="date"
+            value={dateRangeEnd}
+            onChange={(e) => setDateRangeEnd(e.target.value)}
+            className="w-full bg-[#09090b] border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+        </div>
+      </div>
+
+      {/* Drive-Distance Guardrails */}
+      <div className="grid grid-cols-3 gap-3">
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Ideal Min Miles</label>
+          <input
+            type="number"
+            value={idealMinMiles}
+            onChange={(e) => setIdealMinMiles(Number(e.target.value) || 0)}
+            className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+        </div>
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Ideal Max Miles</label>
+          <input
+            type="number"
+            value={idealMaxMiles}
+            onChange={(e) => setIdealMaxMiles(Number(e.target.value) || 0)}
+            className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+        </div>
+        <div>
+          <label className="text-[9px] font-mono uppercase font-bold text-zinc-400 block mb-1">Ceiling Miles</label>
+          <input
+            type="number"
+            value={ceilingMiles}
+            onChange={(e) => setCeilingMiles(Number(e.target.value) || 0)}
+            className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-amber-300 font-mono outline-none"
+          />
+        </div>
+      </div>
+
+      {/* Must-Visit Cities Pins */}
+      <div className="bg-[#09090b] border border-zinc-800 rounded-lg p-3 space-y-2">
+        <span className="text-[9px] font-mono uppercase font-bold text-zinc-400 block">
+          Must-Visit Pinned Cities (Fixed Dates Before Auto-Fill)
+        </span>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={pinCityInput}
+            onChange={(e) => setPinCityInput(e.target.value)}
+            placeholder="e.g. Denver, CO"
+            className="flex-1 bg-[#121216] border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+          />
+          <input
+            type="date"
+            value={pinDateInput}
+            onChange={(e) => setPinDateInput(e.target.value)}
+            className="bg-[#121216] border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleAddMustVisitPin}
+            className="px-3 py-1.5 rounded bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/40 text-[#A855F7] text-[10px] font-mono font-bold uppercase cursor-pointer"
+          >
+            + Pin City
+          </button>
+        </div>
+        {mustVisitCities.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {mustVisitCities.map(pin => (
+              <span
+                key={pin.id}
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-mono text-zinc-200"
+              >
+                <MapPin className="w-2.5 h-2.5 text-[#00ffcc]" />
+                {pin.city}{pin.date ? ` • ${pin.date}` : ''}
+                <button
+                  type="button"
+                  onClick={() => setMustVisitCities(prev => prev.filter(p => p.id !== pin.id))}
+                  className="text-zinc-500 hover:text-rose-400 ml-1 cursor-pointer"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex flex-col h-full bg-black text-white p-0 font-mono">
       <div className="w-full space-y-4 mt-2 pb-6">
         
-        {/* NEW HEADER TITLE */}
-        <div className="text-center pt-1 pb-1">
+        {/* NEW HEADER TITLE WITH BACK ACTION */}
+        <div className="flex items-center justify-between px-3 pt-1 pb-1">
+          <button
+            type="button"
+            onClick={onBack}
+            className="px-3 py-1.5 rounded-lg bg-[#121216] hover:bg-[#18181b] border border-zinc-800 text-zinc-300 hover:text-white text-[10px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" /> Back to Shows
+          </button>
+          <span className="text-[10px] font-mono uppercase tracking-widest text-[#A855F7] font-bold">
+            Tour Package Router
+          </span>
+        </div>
+        <div className="text-center pt-1 pb-1 px-3">
           <p className="text-zinc-400 text-[11px] max-w-md mx-auto text-center leading-normal mt-1 mb-3">
-            Team up with other bands to build a shared tour route. Group your logistics, split fuel costs, lock down payouts, and package your package together to pitch directly to promoters.
+            Team up with other bands to build a shared tour route. Group your logistics, split fuel costs, lock down payouts, and package your run together to pitch directly to promoters.
           </p>
         </div>
 
@@ -642,8 +1088,9 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
           <motion.div 
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            className="space-y-4 w-full"
+            className="space-y-4 w-full px-3"
           >
+            {renderRouteConstraintControls(true)}
             {/* Card 1: The Valuation Card */}
             <div className="bg-zinc-950/60 border border-zinc-900 rounded-lg p-5 mb-4 space-y-4">
               <div>
@@ -1642,13 +2089,36 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
               </div>
 
               {!isRoadMapCollapsed && (
-                <div className="mt-4">
-                  {/* Toolbar - Enlarge and move 12/24hr format button next to +add show button */}
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 bg-zinc-900/30 border border-zinc-900 rounded-lg">
-                    <span className="text-xs text-zinc-400 font-medium">
-                      Configure your tour schedule, route stops, and timing logistics below.
-                    </span>
-                    <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                <div className="mt-4 space-y-4">
+                  {renderRouteConstraintControls(false)}
+
+                  {/* Toolbar - Batch Proposal, Save Package, 12/24hr format, Add Show */}
+                  <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 p-4 bg-zinc-900/30 border border-zinc-900 rounded-lg">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSaveTourPackageToCloud();
+                        }}
+                        disabled={isSavingTourPackage}
+                        className="flex items-center justify-center gap-1.5 text-[10px] bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 px-3 py-2 uppercase font-bold rounded-md cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {isSavingTourPackage ? 'Saving...' : 'Save Tour Package'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDraftBatchProposalsAllStops();
+                        }}
+                        className="flex items-center justify-center gap-1.5 text-[10px] bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 text-[#00ffcc] border border-[#00ffcc]/40 px-3 py-2 uppercase font-bold rounded-md cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" /> Draft Batch Proposals
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 justify-end">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1656,7 +2126,7 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
                           setUse24Hour(!use24Hour);
                           triggerNotification(`Time format toggled to ${!use24Hour ? '12-Hour' : '24-Hour'} mode`);
                         }}
-                        className="flex items-center justify-center gap-2 text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-6 py-3 uppercase font-extrabold border border-zinc-700 hover:border-zinc-600 transition-all cursor-pointer rounded-md whitespace-nowrap shadow-lg hover:shadow-[#A855F7]/10"
+                        className="flex items-center justify-center gap-2 text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-4 py-2.5 uppercase font-extrabold border border-zinc-700 hover:border-zinc-600 transition-all cursor-pointer rounded-md whitespace-nowrap"
                       >
                         Format: <span className="text-purple-400">{use24Hour ? '24H' : '12H'}</span>
                       </button>
@@ -1667,7 +2137,7 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
                           e.stopPropagation();
                           handleAddNode();
                         }}
-                        className="flex items-center justify-center gap-2 text-sm bg-purple-500/20 text-purple-300 px-6 py-3 uppercase font-extrabold hover:bg-purple-500/30 transition-all border-2 border-purple-500/50 cursor-pointer rounded-md whitespace-nowrap shadow-lg hover:shadow-purple-500/20"
+                        className="flex items-center justify-center gap-2 text-xs bg-purple-500/20 text-purple-300 px-4 py-2.5 uppercase font-extrabold hover:bg-purple-500/30 transition-all border border-purple-500/50 cursor-pointer rounded-md whitespace-nowrap"
                       >
                         <Plus className="w-4 h-4" /> Add Show
                       </button>
@@ -1715,7 +2185,15 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
                   };
 
                   const prevNode = index > 0 ? nodes[index - 1] : null;
-                  const transitLeg = prevNode ? getTransitMetrics(prevNode.city, node.city) : null;
+                  const legMetrics = prevNode ? estimateDriveMetrics(prevNode.city, node.city) : null;
+                  const legValidation = legMetrics
+                    ? validateTourLeg(
+                        legMetrics.distanceMiles,
+                        routeConfig.idealMinMiles,
+                        routeConfig.idealMaxMiles,
+                        routeConfig.ceilingMiles
+                      )
+                    : null;
 
                   return (
                     <React.Fragment key={`${node.id}-${index}`}>
@@ -1727,22 +2205,33 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
                           </div>
                           
                           <div className="flex flex-wrap items-center gap-2 font-mono">
-                            {transitLeg && transitLeg.distance > 0 ? (
+                            {legValidation && legValidation.distanceMiles > 0 ? (
                               <>
                                 <span className="text-[10px] text-zinc-300 font-bold bg-[#0a0a0a] px-2 py-0.5 border border-[#1e1e1e]">
-                                  📏 {transitLeg.distance} MILES
+                                  📏 {legValidation.distanceMiles} MILES
                                 </span>
                                 <span className="text-[10px] text-zinc-300 font-bold bg-[#0a0a0a] px-2 py-0.5 border border-[#1e1e1e]">
-                                  ⏱️ ~{transitLeg.hours} HOURS DRIVE TIME
+                                  ⏱️ ~{legValidation.estimatedHours} HOURS DRIVE TIME
                                 </span>
-                                
-                                {transitLeg.hours >= 8 ? (
-                                  <span className="text-[9px] text-amber-400 bg-amber-950/45 border border-amber-500/40 px-2 py-0.5 font-bold uppercase flex items-center gap-1.5 animate-pulse">
-                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> FATIGUE RISK WARNING
+
+                                {legValidation.tier === 'violation' && (
+                                  <span className="text-[9px] text-rose-300 bg-rose-950/60 border border-rose-500/50 px-2 py-0.5 font-bold uppercase flex items-center gap-1.5">
+                                    <ShieldAlert className="w-3.5 h-3.5 text-rose-400" /> {legValidation.badgeLabel}
                                   </span>
-                                ) : (
+                                )}
+                                {legValidation.tier === 'warning' && (
+                                  <span className="text-[9px] text-orange-300 bg-orange-950/50 border border-orange-500/50 px-2 py-0.5 font-bold uppercase flex items-center gap-1.5">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-orange-400" /> {legValidation.badgeLabel}
+                                  </span>
+                                )}
+                                {legValidation.tier === 'caution' && (
+                                  <span className="text-[9px] text-amber-300 bg-amber-950/45 border border-amber-500/40 px-2 py-0.5 font-bold uppercase flex items-center gap-1.5">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> {legValidation.badgeLabel}
+                                  </span>
+                                )}
+                                {legValidation.tier === 'optimal' && (
                                   <span className="text-[9px] text-emerald-400 bg-emerald-950/20 border border-emerald-500/30 px-2 py-0.5 font-bold uppercase">
-                                    ✓ OPTIMAL HOP
+                                    ✓ {legValidation.badgeLabel}
                                   </span>
                                 )}
                               </>
@@ -1892,21 +2381,75 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
                               </div>
 
                               {/* Content-Aware Target Venue DB matching */}
-                              <div className="relative">
-                                <input 
-                                  type="text"
-                                  placeholder="Target Venue Name"
-                                  value={node.venue}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    handleUpdateNode(node.id, 'venue', val);
-                                    setShowVenueSuggestions(prev => ({ ...prev, [node.id]: true }));
-                                  }}
-                                  onFocus={() => {
-                                    setShowVenueSuggestions(prev => ({ ...prev, [node.id]: true }));
-                                  }}
-                                  className="w-full bg-[#000000] border border-[#262626] hover:border-[#A855F7]/50 focus:border-[#A855F7] focus:shadow-[0_0_12px_rgba(168,85,247,0.25)] p-2.5 px-3 text-xs uppercase text-white outline-none placeholder-zinc-600 font-mono transition-all duration-300"
-                                />
+                              <div className="relative space-y-1.5">
+                                <div className="flex gap-1.5">
+                                  <input 
+                                    type="text"
+                                    placeholder="Target Venue Name"
+                                    value={node.venue}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      handleUpdateNode(node.id, 'venue', val);
+                                      setShowVenueSuggestions(prev => ({ ...prev, [node.id]: true }));
+                                    }}
+                                    onFocus={() => {
+                                      setShowVenueSuggestions(prev => ({ ...prev, [node.id]: true }));
+                                    }}
+                                    className="w-full bg-[#000000] border border-[#262626] hover:border-[#A855F7]/50 focus:border-[#A855F7] focus:shadow-[0_0_12px_rgba(168,85,247,0.25)] p-2.5 px-3 text-xs uppercase text-white outline-none placeholder-zinc-600 font-mono transition-all duration-300"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMatchVenuesForNode(node.id, node.city)}
+                                    disabled={loadingVenuesNodeId === node.id}
+                                    className="px-2.5 py-2 bg-[#121216] hover:bg-[#18181b] border border-[#00ffcc]/40 text-[#00ffcc] text-[9px] font-mono font-bold uppercase shrink-0 cursor-pointer flex items-center gap-1"
+                                    title="Query Supabase public.venues sorted by genre_fit and payout_rating"
+                                  >
+                                    <Building2 className="w-3.5 h-3.5" />
+                                    {loadingVenuesNodeId === node.id ? '...' : 'Match'}
+                                  </button>
+                                </div>
+
+                                {(venueMatchesByNodeId[node.id] || []).length > 0 && (
+                                  <div className="bg-[#09090b] border border-[#00ffcc]/30 rounded p-2 space-y-1.5">
+                                    <div className="flex items-center justify-between text-[8.5px] font-mono uppercase text-[#00ffcc]">
+                                      <span>Supabase Venue Auto-Match (genre_fit + payout_rating)</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDraftProposalsForStop(node)}
+                                        className="text-emerald-300 hover:underline font-bold cursor-pointer"
+                                      >
+                                        + Draft Offer
+                                      </button>
+                                    </div>
+                                    <div className="space-y-1 max-h-32 overflow-y-auto">
+                                      {(venueMatchesByNodeId[node.id] || []).map(v => (
+                                        <div key={v.id} className="flex items-center justify-between gap-2 bg-[#121216] border border-zinc-800 px-2 py-1 rounded text-[9.5px] font-mono">
+                                          <div className="min-w-0">
+                                            <span className="text-white font-bold truncate block">{v.name}</span>
+                                            <span className="text-zinc-500 text-[8.5px]">
+                                              {v.city}{v.state_province ? `, ${v.state_province}` : ''} • Cap {v.capacity || 'N/A'} • Fit {v.genre_fit ?? 75}% • Payout {v.payout_rating ?? 4.0}★
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleUpdateNode(node.id, 'venue', v.name);
+                                              handleUpdateNode(node.id, 'venue_id', v.id);
+                                              if (v.city) {
+                                                handleUpdateNode(node.id, 'city', [v.city, v.state_province].filter(Boolean).join(', '));
+                                              }
+                                              triggerNotification(`Attached ${v.name} to Stop.`);
+                                            }}
+                                            className="px-2 py-1 rounded bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/40 text-[8.5px] font-bold uppercase shrink-0 cursor-pointer"
+                                          >
+                                            Select
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
                                 {showVenueSuggestions[node.id] && node.venue && (
                                   (() => {
                                     const filtered = venueDatabase.filter(v => 
@@ -2438,6 +2981,13 @@ export default function CoOpRouteStagingView({ onBack, triggerNotification, addL
           </motion.div>
         )}
       </div>
+
+      <ItineraryImporterDrawer
+        isOpen={isImporterOpen}
+        onClose={() => setIsImporterOpen(false)}
+        onCommitStops={handleImportStopsIntoRouter}
+        triggerNotification={triggerNotification}
+      />
     </div>
   );
 }

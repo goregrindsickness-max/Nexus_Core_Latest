@@ -143,7 +143,7 @@ export default function CrewTerminal({
                       <span className="text-xl animate-pulse">📡</span>
                       <div className="text-left">
                         <span className="text-[9px] bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 rounded text-amber-550 font-bold uppercase tracking-widest font-mono">
-                          COMPANION DOOR SCAN TERMINAL
+                          COMPANION DOOR SCANNER
                         </span>
                         <h1 className="text-sm font-black text-white uppercase font-mono tracking-tight mt-1 max-w-sm sm:max-w-md truncate">
                           {eventName}

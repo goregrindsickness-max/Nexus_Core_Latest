@@ -60,10 +60,10 @@ export default function VanToTableTransferModal({
   // Derived variants for an item
   const getVariants = (item: InventoryItem) => {
     if (item.variants && item.variants.length > 0) {
-      return item.variants.map(v => ({
-        name: v.size || 'Base',
-        table: 0,
-        van: parseInt(v.stock) || 0
+      return item.variants.map((v: any) => ({
+        name: v.size || v.name || 'Base',
+        table: Number(v.table_stock ?? 0) || 0,
+        van: Number(v.van_stock ?? v.stock ?? 0) || 0
       }));
     }
 
@@ -95,18 +95,16 @@ export default function VanToTableTransferModal({
         { name: 'Col B', table: tSplit + (item.table_stock % 2), van: vSplit + (item.van_stock % 2) },
       ];
     }
-    return []; // No variants
+    return [];
   };
 
   const handleItemSelect = (item: InventoryItem) => {
     const variants = getVariants(item);
     setSelectedItem(item);
     if (variants.length > 0) {
-      // Show variant selection view first
       setSelectedVariant(null);
       setShowQtyScreen(false);
     } else {
-      // Directly go to quantity input screen for no-variant products
       setSelectedVariant(null);
       setTransferQty(Math.min(5, item.van_stock > 0 ? item.van_stock : 1));
       setShowQtyScreen(true);
@@ -117,6 +115,65 @@ export default function VanToTableTransferModal({
     setSelectedVariant(variant);
     setTransferQty(Math.min(5, variant.van > 0 ? variant.van : 1));
     setShowQtyScreen(true);
+  };
+
+  const computeUpdatedItem = (inv: InventoryItem): InventoryItem => {
+    const nextTable = (Number(inv.table_stock) || 0) + transferQty;
+    const nextVan = Math.max(0, (Number(inv.van_stock) || 0) - transferQty);
+    const lowThreshold = Math.max(1, Number((inv as any).low_threshold) || 10);
+    const warnThreshold = Math.max(lowThreshold + 5, Math.round(lowThreshold * 1.5));
+
+    let nextStatus: 'Critical' | 'Warning' | 'Healthy' = 'Healthy';
+    if (nextTable <= lowThreshold) {
+      nextStatus = 'Critical';
+    } else if (nextTable <= warnThreshold) {
+      nextStatus = 'Warning';
+    }
+
+    let updatedVariants = inv.variants;
+    if (selectedVariant) {
+      if (Array.isArray(inv.variants) && inv.variants.length > 0) {
+        updatedVariants = inv.variants.map((v: any) => {
+          const vName = String(v.size || v.name || 'Base');
+          if (vName.toLowerCase() === selectedVariant.name.toLowerCase()) {
+            const curTable = Number(v.table_stock ?? 0) || 0;
+            const curVan = Number(v.van_stock ?? v.stock ?? 0) || 0;
+            const nextVarTable = curTable + transferQty;
+            const nextVarVan = Math.max(0, curVan - transferQty);
+            return {
+              ...v,
+              table_stock: nextVarTable,
+              van_stock: nextVarVan,
+              stock: String(nextVarVan),
+            };
+          }
+          return v;
+        });
+      } else {
+        const derived = getVariants(inv);
+        if (derived.length > 0) {
+          updatedVariants = derived.map((d) => {
+            const isMatch = d.name.toLowerCase() === selectedVariant.name.toLowerCase();
+            const nextVarTable = isMatch ? d.table + transferQty : d.table;
+            const nextVarVan = isMatch ? Math.max(0, d.van - transferQty) : d.van;
+            return {
+              size: d.name,
+              table_stock: nextVarTable,
+              van_stock: nextVarVan,
+              stock: String(nextVarVan),
+            } as any;
+          });
+        }
+      }
+    }
+
+    return {
+      ...inv,
+      table_stock: nextTable,
+      van_stock: nextVan,
+      status: nextStatus,
+      variants: updatedVariants,
+    };
   };
 
   const handleConfirmTransfer = () => {
@@ -133,45 +190,10 @@ export default function VanToTableTransferModal({
       return;
     }
 
-    // Apply the update to the parent inventory item
     if (commitInventoryMutation) {
-      const nextTable = selectedItem.table_stock + transferQty;
-      const nextVan = selectedItem.van_stock - transferQty;
-      let nextStatus: 'Critical' | 'Warning' | 'Healthy' = 'Healthy';
-      if (nextTable <= 18) {
-        nextStatus = 'Critical';
-      } else if (nextTable <= 25) {
-        nextStatus = 'Warning';
-      }
-
-      commitInventoryMutation([{
-        ...selectedItem,
-        table_stock: nextTable,
-        van_stock: nextVan,
-        status: nextStatus
-      }]);
+      commitInventoryMutation([computeUpdatedItem(selectedItem)]);
     } else {
-      setInventory(prev => prev.map(inv => {
-        if (inv.id === selectedItem.id) {
-          const newTable = inv.table_stock + transferQty;
-          const newVan = inv.van_stock - transferQty;
-          // recalculate item security status alerts
-          let newStatus: 'Critical' | 'Warning' | 'Healthy' = 'Healthy';
-          if (newTable <= 18) {
-            newStatus = 'Critical';
-          } else if (newTable <= 25) {
-            newStatus = 'Warning';
-          }
-
-          return {
-            ...inv,
-            table_stock: newTable,
-            van_stock: newVan,
-            status: newStatus
-          };
-        }
-        return inv;
-      }));
+      setInventory(prev => prev.map(inv => (inv.id === selectedItem.id ? computeUpdatedItem(inv) : inv)));
     }
 
     const friendlyName = selectedVariant 

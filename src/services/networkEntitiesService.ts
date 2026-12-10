@@ -432,9 +432,21 @@ export async function syncNetworkEntitiesFromSupabase(): Promise<{
     }
 
     const [entitiesRes, editionsRes, lineupRes] = await Promise.all([
-      supabase.from('network_entities').select('*').order('created_at', { ascending: false }).limit(100),
-      supabase.from('festival_editions').select('*').order('start_date', { ascending: false }).limit(100),
-      supabase.from('festival_lineup_items').select('*').order('sort_order', { ascending: true }).limit(200),
+      supabase
+        .from('network_entities')
+        .select('id, slug, display_name, category, avatar_url, banner_url, bio, location, external_links, owner_id, created_at')
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('festival_editions')
+        .select('id, entity_id, edition_name, start_date, end_date, venue_name, city, state, ticket_url, flyer_url, status, created_at')
+        .order('start_date', { ascending: false })
+        .limit(50),
+      supabase
+        .from('festival_lineup_items')
+        .select('id, edition_id, band_entity_id, custom_band_name, custom_external_url, billing_tier, sort_order, day_number, stage_name, performance_date, set_time, created_at')
+        .order('sort_order', { ascending: true })
+        .limit(120),
     ]);
 
     if (!entitiesRes.error && Array.isArray(entitiesRes.data) && entitiesRes.data.length > 0) {

@@ -9,6 +9,10 @@ import {
 } from '../lib/supabaseAdmin';
 import {
   uploadsDir,
+  dataDir,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_MEDIA_UPLOAD_BYTES,
+  validateUploadMagicBytes,
 } from '../lib/clients';
 import {
   dispatchPushToUsers,
@@ -26,7 +30,7 @@ export const socialRouter = express.Router();
 // ============================================================
 // AVATAR INTERACTIONS (LIKES & COMMENTS)
 // ============================================================
-const avatarInteractionsFile = path.join(uploadsDir, 'avatar_interactions.json');
+const avatarInteractionsFile = path.join(dataDir, 'avatar_interactions.json');
 
 async function loadAvatarInteractions(): Promise<
   Record<
@@ -225,24 +229,69 @@ const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   'pdf',
 ]);
 
+const ALLOWED_UPLOAD_MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-m4v': 'm4v',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'application/pdf': 'pdf',
+};
+
+const EXT_TO_CANONICAL_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  pdf: 'application/pdf',
+};
+
+const IMAGE_UPLOAD_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif']);
+
 socialRouter.post(
   '/api/upload',
   requireAuth,
   uploadLimiter,
+  express.json({ limit: '70mb' }),
   async (req: express.Request, res: express.Response) => {
     try {
-      const { fileData, fileName, mimeType } = req.body;
+      const { fileData, fileName, mimeType } = req.body || {};
       if (!fileData || typeof fileData !== 'string') {
         return res.status(400).json({ error: 'Missing fileData payload' });
       }
 
       const matches = fileData.match(/^data:([^;]+);base64,([\s\S]+)$/);
       let buffer: Buffer;
-      let resolvedMime = mimeType || 'application/octet-stream';
-      let ext = 'bin';
+      let rawMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
 
       if (matches && matches.length === 3) {
-        resolvedMime = matches[1];
+        rawMime = matches[1].split(';')[0].trim().toLowerCase();
         const cleanBase64 = matches[2].replace(/\s+/g, '');
         buffer = Buffer.from(cleanBase64, 'base64');
       } else {
@@ -250,27 +299,57 @@ socialRouter.post(
         buffer = Buffer.from(cleanBase64, 'base64');
       }
 
-      if (fileName && fileName.includes('.')) {
-        ext =
+      if (
+        rawMime &&
+        (rawMime.includes('svg') || rawMime.includes('html') || rawMime.includes('javascript') || rawMime.includes('xml'))
+      ) {
+        return res.status(400).json({
+          error: 'Unsupported or unsafe MIME type. SVG, HTML, XML, and script uploads are forbidden.',
+        });
+      }
+
+      let ext = rawMime ? ALLOWED_UPLOAD_MIME_TO_EXT[rawMime] || '' : '';
+      if (!ext && fileName && typeof fileName === 'string' && fileName.includes('.')) {
+        const candidateExt =
           fileName
             .split('.')
             .pop()
             ?.toLowerCase()
-            .replace(/[^a-z0-9]/g, '') || 'bin';
-      } else if (resolvedMime.includes('/')) {
-        ext =
-          resolvedMime
-            .split('/')[1]
-            .split(';')[0]
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, '') || 'bin';
-        if (ext === 'quicktime') ext = 'mov';
-        if (ext === 'mpeg') ext = 'mp3';
+            .replace(/[^a-z0-9]/g, '') || '';
+        if (EXT_TO_CANONICAL_MIME[candidateExt]) {
+          ext = candidateExt === 'jpeg' ? 'jpg' : candidateExt;
+        }
       }
 
-      if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+      if (!ext || !ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
         return res.status(400).json({
-          error: `Unsupported file type (.${ext}). Only image, video, audio, and PDF files are permitted.`,
+          error: 'Unsupported file type. Only JPEG, PNG, WebP, GIF, AVIF, MP4, WebM, MOV, audio, and PDF files are permitted.',
+        });
+      }
+
+      if (rawMime && ALLOWED_UPLOAD_MIME_TO_EXT[rawMime] && ALLOWED_UPLOAD_MIME_TO_EXT[rawMime] !== ext) {
+        return res.status(400).json({
+          error: 'File extension does not match declared MIME type.',
+        });
+      }
+
+      const resolvedMime = EXT_TO_CANONICAL_MIME[ext] || 'application/octet-stream';
+      const maxBytes = IMAGE_UPLOAD_EXTENSIONS.has(ext)
+        ? MAX_IMAGE_UPLOAD_BYTES
+        : MAX_MEDIA_UPLOAD_BYTES;
+
+      if (!buffer || buffer.length === 0) {
+        return res.status(400).json({ error: 'Uploaded file payload is empty.' });
+      }
+      if (buffer.length > maxBytes) {
+        return res.status(413).json({
+          error: `Uploaded file exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))}MB).`,
+        });
+      }
+
+      if (!validateUploadMagicBytes(buffer, ext)) {
+        return res.status(400).json({
+          error: `Uploaded file contents do not match the declared .${ext} format.`,
         });
       }
 
@@ -294,6 +373,7 @@ socialRouter.post(
             .from(bucketName)
             .upload(storagePath, buffer, {
               contentType: resolvedMime,
+              cacheControl: '31536000',
               upsert: true,
             });
 
@@ -342,7 +422,7 @@ socialRouter.post(
 // ============================================================
 // STORIES PERSISTENCE & CROSS-DEVICE SYNC APIS
 // ============================================================
-const storiesCacheFile = path.join(uploadsDir, 'stories_cache.json');
+const storiesCacheFile = path.join(dataDir, 'stories_cache.json');
 
 async function loadCachedStories(): Promise<any[]> {
   try {
@@ -392,7 +472,7 @@ socialRouter.get('/api/stories', async (_req: express.Request, res: express.Resp
     if (supabase) {
       const { data: storiesData, error: storiesErr } = await supabase
         .from('nexus_stories')
-        .select('*')
+        .select('id, user_id, media_url, media_type, data, created_at, expires_at')
         .gte('created_at', cutoffIso)
         .order('created_at', { ascending: false })
         .limit(100);
@@ -408,28 +488,37 @@ socialRouter.get('/api/stories', async (_req: express.Request, res: express.Resp
         }));
       }
 
-      const { data: postsData, error: postsErr } = await supabase
+      const { data: storyPostRefs, error: storyRefsErr } = await supabase
         .from('nexus_posts')
-        .select('*')
+        .select('id, profile_id, user_id, created_at')
+        .like('id', 'story_%')
         .gte('created_at', cutoffIso)
         .order('created_at', { ascending: false })
         .limit(100);
 
-      if (!postsErr && postsData && postsData.length > 0) {
-        const storyPosts = postsData
-          .filter(
-            (row: any) =>
-              String(row.id).startsWith('story_') || row.data?.is_story === true
-          )
-          .map((row: any) => ({
+      const storyPostIds = (!storyRefsErr && Array.isArray(storyPostRefs))
+        ? storyPostRefs
+            .filter((row: any) => String(row?.id || '').startsWith('story_'))
+            .map((row: any) => row.id)
+        : [];
+
+      if (storyPostIds.length > 0) {
+        const { data: postsData, error: postsErr } = await supabase
+          .from('nexus_posts')
+          .select('id, user_id, profile_id, media_url, data, created_at')
+          .in('id', storyPostIds);
+
+        if (!postsErr && postsData && postsData.length > 0) {
+          const storyPosts = postsData.map((row: any) => ({
             ...(typeof row.data === 'object' && row.data !== null ? row.data : {}),
             id: row.id,
-            user_id: row.user_id || row.data?.user_id,
+            user_id: row.user_id || row.profile_id || row.data?.user_id,
             media_url: row.data?.media_url || row.media_url,
             media_type: row.data?.media_type || 'image',
             created_at: row.created_at || row.data?.created_at,
           }));
-        dbStories = [...dbStories, ...storyPosts];
+          dbStories = [...dbStories, ...storyPosts];
+        }
       }
     }
 
@@ -562,31 +651,90 @@ socialRouter.post(
   apiMutationLimiter,
   async (req: express.Request, res: express.Response) => {
     try {
-      const { storyId, story } = req.body;
-      if (!storyId || !story) {
+      const { storyId, story } = req.body || {};
+      if (!storyId || !story || typeof story !== 'object') {
         return res.status(400).json({ error: 'Missing storyId or story data' });
       }
 
+      const authUser = req.authUser!;
+      const supabase = getSupabaseService();
+      const ownedIds = await getUserOwnedEntityIds(supabase, authUser);
+
+      const cleanId = String(storyId).replace(/^story_/, '');
+      const prefixedId = String(storyId).startsWith('story_') ? String(storyId) : `story_${storyId}`;
       const existing = await loadCachedStories();
-      const idx = existing.findIndex((s: any) => s.id === storyId);
-      const mergedStory = idx !== -1 ? { ...existing[idx], ...story } : story;
+      const idx = existing.findIndex(
+        (s: any) => s.id === storyId || s.id === cleanId || `story_${s.id}` === prefixedId
+      );
+      const cachedTarget = idx !== -1 ? existing[idx] : null;
+
+      if (cachedTarget) {
+        const canModify =
+          cachedTarget.auth_user_id === authUser.id ||
+          hasAnyOwnershipMatch(authUser, ownedIds, [cachedTarget.user_id]);
+        if (!canModify) {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot overwrite another user story.',
+          });
+        }
+      } else if (supabase && !authUser.isAdmin) {
+        const { data: storyRows } = await supabase
+          .from('nexus_stories')
+          .select('id, user_id')
+          .in('id', [storyId, cleanId, prefixedId])
+          .limit(5);
+        const existingDbStory = Array.isArray(storyRows) ? storyRows[0] : null;
+        if (existingDbStory && !hasAnyOwnershipMatch(authUser, ownedIds, [existingDbStory.user_id])) {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot overwrite another user story.',
+          });
+        }
+        const { data: postRows } = await supabase
+          .from('nexus_posts')
+          .select('id, user_id, profile_id')
+          .in('id', [storyId, cleanId, prefixedId])
+          .limit(5);
+        const existingDbPost = Array.isArray(postRows) ? postRows[0] : null;
+        if (
+          existingDbPost &&
+          !hasAnyOwnershipMatch(authUser, ownedIds, [existingDbPost.user_id, existingDbPost.profile_id])
+        ) {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot overwrite another user story.',
+          });
+        }
+      }
+
+      const requestedOwner = cachedTarget?.user_id || story.user_id || authUser.id;
+      const verifiedOwner = hasAnyOwnershipMatch(authUser, ownedIds, [requestedOwner])
+        ? requestedOwner
+        : authUser.id;
+
+      const mergedStory = {
+        ...(cachedTarget || {}),
+        ...story,
+        id: storyId,
+        user_id: verifiedOwner,
+        auth_user_id: cachedTarget?.auth_user_id || authUser.id,
+        created_at: cachedTarget?.created_at || story.created_at || new Date().toISOString(),
+      };
+
       const nextList = [
         mergedStory,
-        ...existing.filter((s: any) => s.id !== storyId),
+        ...existing.filter((s: any) => s.id !== storyId && s.id !== cleanId),
       ];
       await saveCachedStories(nextList);
 
-      const supabase = getSupabaseService();
       if (supabase) {
         await supabase
           .from('nexus_stories')
           .upsert(
             {
               id: storyId,
-              user_id: mergedStory.user_id || 'anonymous',
+              user_id: verifiedOwner,
               media_url: mergedStory.media_url,
               media_type: mergedStory.media_type || 'image',
-              created_at: mergedStory.created_at || new Date().toISOString(),
+              created_at: mergedStory.created_at,
               data: mergedStory,
             },
             { onConflict: 'id' }
@@ -597,9 +745,9 @@ socialRouter.post(
           .from('nexus_posts')
           .upsert(
             {
-              id: String(storyId).startsWith('story_') ? storyId : `story_${storyId}`,
-              user_id: mergedStory.user_id || 'anonymous',
-              created_at: mergedStory.created_at || new Date().toISOString(),
+              id: prefixedId,
+              user_id: verifiedOwner,
+              created_at: mergedStory.created_at,
               data: { ...mergedStory, is_story: true },
             },
             { onConflict: 'id' }
@@ -629,12 +777,14 @@ socialRouter.delete(
       const sb = getSupabaseService();
       const ownedIds = await getUserOwnedEntityIds(sb, authUser);
 
+      const cleanId = storyId.replace(/^story_/, '');
+      const prefixedId = storyId.startsWith('story_') ? storyId : `story_${storyId}`;
       const existing = await loadCachedStories();
       const target = existing.find(
         (s: any) =>
           s.id === storyId ||
           `story_${s.id}` === storyId ||
-          s.id === storyId.replace(/^story_/, '')
+          s.id === cleanId
       );
 
       if (target) {
@@ -647,13 +797,27 @@ socialRouter.delete(
           });
         }
       } else if (sb && !authUser.isAdmin) {
-        const cleanId = storyId.replace(/^story_/, '');
-        const { data: row } = await sb
+        const { data: storyRows } = await sb
           .from('nexus_stories')
-          .select('user_id')
-          .eq('id', cleanId)
-          .maybeSingle();
-        if (row && !hasAnyOwnershipMatch(authUser, ownedIds, [row.user_id])) {
+          .select('id, user_id')
+          .in('id', [storyId, cleanId, prefixedId])
+          .limit(5);
+        const matchedStory = Array.isArray(storyRows) ? storyRows[0] : null;
+        if (matchedStory && !hasAnyOwnershipMatch(authUser, ownedIds, [matchedStory.user_id])) {
+          return res.status(403).json({
+            error: 'Forbidden: Only the story creator or admin may delete this story.',
+          });
+        }
+        const { data: postRows } = await sb
+          .from('nexus_posts')
+          .select('id, user_id, profile_id')
+          .in('id', [storyId, cleanId, prefixedId])
+          .limit(5);
+        const matchedPost = Array.isArray(postRows) ? postRows[0] : null;
+        if (
+          matchedPost &&
+          !hasAnyOwnershipMatch(authUser, ownedIds, [matchedPost.user_id, matchedPost.profile_id])
+        ) {
           return res.status(403).json({
             error: 'Forbidden: Only the story creator or admin may delete this story.',
           });
@@ -686,7 +850,7 @@ socialRouter.delete(
 // ============================================================
 // CLIPS PERSISTENCE & CROSS-DEVICE SYNC APIS
 // ============================================================
-const clipsCacheFile = path.join(uploadsDir, 'clips_cache.json');
+const clipsCacheFile = path.join(dataDir, 'clips_cache.json');
 
 async function loadCachedClips(): Promise<any[]> {
   try {
@@ -742,26 +906,35 @@ socialRouter.get('/api/clips', async (_req: express.Request, res: express.Respon
         }));
       }
 
-      const { data: postsData, error: postsErr } = await supabase
+      const { data: clipPostRefs, error: clipRefsErr } = await supabase
         .from('nexus_posts')
-        .select('*')
+        .select('id, profile_id, user_id, created_at')
+        .like('id', 'clip_%')
         .order('created_at', { ascending: false })
         .limit(150);
 
-      if (!postsErr && postsData && postsData.length > 0) {
-        const clipPosts = postsData
-          .filter(
-            (row: any) =>
-              String(row.id).startsWith('clip_') || row.data?.is_clip === true
-          )
-          .map((row: any) => ({
+      const clipPostIds = (!clipRefsErr && Array.isArray(clipPostRefs))
+        ? clipPostRefs
+            .filter((row: any) => String(row?.id || '').startsWith('clip_'))
+            .map((row: any) => row.id)
+        : [];
+
+      if (clipPostIds.length > 0) {
+        const { data: postsData, error: postsErr } = await supabase
+          .from('nexus_posts')
+          .select('id, user_id, profile_id, media_url, data, created_at')
+          .in('id', clipPostIds);
+
+        if (!postsErr && postsData && postsData.length > 0) {
+          const clipPosts = postsData.map((row: any) => ({
             ...(typeof row.data === 'object' && row.data !== null ? row.data : {}),
             id: String(row.id).replace(/^clip_post_/, ''),
-            user_id: row.user_id || row.data?.user_id,
+            user_id: row.user_id || row.profile_id || row.data?.user_id,
             video_url: row.data?.video_url || row.media_url,
             created_at: row.created_at || row.data?.created_at,
           }));
-        dbClips = [...dbClips, ...clipPosts];
+          dbClips = [...dbClips, ...clipPosts];
+        }
       }
     }
 
@@ -903,48 +1076,105 @@ socialRouter.post(
   apiMutationLimiter,
   async (req: express.Request, res: express.Response) => {
     try {
-      const { clipId, clip } = req.body;
-      if (!clipId || !clip) {
+      const { clipId, clip } = req.body || {};
+      if (!clipId || !clip || typeof clip !== 'object') {
         return res.status(400).json({ error: 'Missing clipId or clip data' });
       }
 
+      const authUser = req.authUser!;
+      const supabase = getSupabaseService();
+      const ownedIds = await getUserOwnedEntityIds(supabase, authUser);
+
+      const cleanId = String(clipId).replace(/^clip_/, '');
+      const backupPostId = String(clipId).startsWith('clip_') ? String(clipId) : `clip_${clipId}`;
+
       const existing = await loadCachedClips();
-      const idx = existing.findIndex((c: any) => c.id === clipId);
-      const mergedClip = idx !== -1 ? { ...existing[idx], ...clip } : clip;
+      const idx = existing.findIndex(
+        (c: any) => c.id === clipId || c.id === cleanId || `clip_${c.id}` === backupPostId
+      );
+      const cachedTarget = idx !== -1 ? existing[idx] : null;
+
+      if (cachedTarget) {
+        const canModify =
+          cachedTarget.auth_user_id === authUser.id ||
+          hasAnyOwnershipMatch(authUser, ownedIds, [cachedTarget.user_id]);
+        if (!canModify) {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot overwrite another user clip.',
+          });
+        }
+      } else if (supabase && !authUser.isAdmin) {
+        const { data: clipRows } = await supabase
+          .from('clips')
+          .select('id, user_id')
+          .in('id', [clipId, cleanId, backupPostId])
+          .limit(5);
+        const existingDbClip = Array.isArray(clipRows) ? clipRows[0] : null;
+        if (existingDbClip && !hasAnyOwnershipMatch(authUser, ownedIds, [existingDbClip.user_id])) {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot overwrite another user clip.',
+          });
+        }
+        const { data: postRows } = await supabase
+          .from('nexus_posts')
+          .select('id, user_id, profile_id')
+          .in('id', [clipId, cleanId, backupPostId])
+          .limit(5);
+        const existingDbPost = Array.isArray(postRows) ? postRows[0] : null;
+        if (
+          existingDbPost &&
+          !hasAnyOwnershipMatch(authUser, ownedIds, [existingDbPost.user_id, existingDbPost.profile_id])
+        ) {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot overwrite another user clip.',
+          });
+        }
+      }
+
+      const requestedOwner = cachedTarget?.user_id || clip.user_id || authUser.id;
+      const verifiedOwner = hasAnyOwnershipMatch(authUser, ownedIds, [requestedOwner])
+        ? requestedOwner
+        : authUser.id;
+
+      const mergedClip = {
+        ...(cachedTarget || {}),
+        ...clip,
+        id: clipId,
+        user_id: verifiedOwner,
+        auth_user_id: cachedTarget?.auth_user_id || authUser.id,
+        created_at: cachedTarget?.created_at || clip.created_at || new Date().toISOString(),
+      };
+
       const nextList = [
         mergedClip,
-        ...existing.filter((c: any) => c.id !== clipId),
+        ...existing.filter((c: any) => c.id !== clipId && c.id !== cleanId),
       ];
       await saveCachedClips(nextList);
 
-      const supabase = getSupabaseService();
       if (supabase) {
         await supabase
           .from('clips')
           .upsert(
             {
               id: clipId,
-              user_id: mergedClip.user_id || null,
+              user_id: verifiedOwner,
               band_name: mergedClip.band_name || null,
               video_url: mergedClip.video_url,
               caption: mergedClip.caption || '',
               song_title: mergedClip.song_title || 'Original Sound',
-              created_at: mergedClip.created_at || new Date().toISOString(),
+              created_at: mergedClip.created_at,
             },
             { onConflict: 'id' }
           )
           .then(() => {}, () => {});
 
-        const backupPostId = String(clipId).startsWith('clip_')
-          ? clipId
-          : `clip_${clipId}`;
         await supabase
           .from('nexus_posts')
           .upsert(
             {
               id: backupPostId,
-              user_id: mergedClip.user_id || 'anonymous',
-              created_at: mergedClip.created_at || new Date().toISOString(),
+              user_id: verifiedOwner,
+              created_at: mergedClip.created_at,
               data: { ...mergedClip, is_clip: true },
             },
             { onConflict: 'id' }
@@ -974,12 +1204,14 @@ socialRouter.delete(
       const sb = getSupabaseService();
       const ownedIds = await getUserOwnedEntityIds(sb, authUser);
 
+      const cleanId = clipId.replace(/^clip_/, '');
+      const prefixedId = clipId.startsWith('clip_') ? clipId : `clip_${clipId}`;
       const existing = await loadCachedClips();
       const target = existing.find(
         (c: any) =>
           c.id === clipId ||
           `clip_${c.id}` === clipId ||
-          c.id === clipId.replace(/^clip_/, '')
+          c.id === cleanId
       );
 
       if (target) {
@@ -992,13 +1224,27 @@ socialRouter.delete(
           });
         }
       } else if (sb && !authUser.isAdmin) {
-        const cleanId = clipId.replace(/^clip_/, '');
-        const { data: row } = await sb
+        const { data: clipRows } = await sb
           .from('clips')
-          .select('user_id')
-          .eq('id', cleanId)
-          .maybeSingle();
-        if (row && !hasAnyOwnershipMatch(authUser, ownedIds, [row.user_id])) {
+          .select('id, user_id')
+          .in('id', [clipId, cleanId, prefixedId])
+          .limit(5);
+        const matchedClip = Array.isArray(clipRows) ? clipRows[0] : null;
+        if (matchedClip && !hasAnyOwnershipMatch(authUser, ownedIds, [matchedClip.user_id])) {
+          return res.status(403).json({
+            error: 'Forbidden: Only the clip creator or admin may delete this clip.',
+          });
+        }
+        const { data: postRows } = await sb
+          .from('nexus_posts')
+          .select('id, user_id, profile_id')
+          .in('id', [clipId, cleanId, prefixedId])
+          .limit(5);
+        const matchedPost = Array.isArray(postRows) ? postRows[0] : null;
+        if (
+          matchedPost &&
+          !hasAnyOwnershipMatch(authUser, ownedIds, [matchedPost.user_id, matchedPost.profile_id])
+        ) {
           return res.status(403).json({
             error: 'Forbidden: Only the clip creator or admin may delete this clip.',
           });
@@ -1031,15 +1277,7 @@ socialRouter.delete(
 // ============================================================
 // SOCIAL FEED POST INTERACTIONS (COMMENTS & REACTIONS)
 // ============================================================
-const primaryInteractionsFile = path.join(
-  process.cwd(),
-  'data',
-  'post_interactions_cache.json'
-);
-const uploadsInteractionsFile = path.join(
-  uploadsDir,
-  'post_interactions_cache.json'
-);
+const primaryInteractionsFile = path.join(dataDir, 'post_interactions_cache.json');
 
 async function loadCachedInteractions(): Promise<{
   comments: Record<string, any[]>;
@@ -1050,22 +1288,20 @@ async function loadCachedInteractions(): Promise<{
     reactions: {},
   };
 
-  for (const file of [primaryInteractionsFile, uploadsInteractionsFile]) {
-    if (fs.existsSync(file)) {
-      try {
-        const content = await fs.promises.readFile(file, 'utf8');
-        if (content && content.trim()) {
-          const parsed = JSON.parse(content);
-          if (parsed && typeof parsed === 'object') {
-            result = {
-              comments: { ...result.comments, ...(parsed.comments || {}) },
-              reactions: { ...result.reactions, ...(parsed.reactions || {}) },
-            };
-          }
+  if (fs.existsSync(primaryInteractionsFile)) {
+    try {
+      const content = await fs.promises.readFile(primaryInteractionsFile, 'utf8');
+      if (content && content.trim()) {
+        const parsed = JSON.parse(content);
+        if (parsed && typeof parsed === 'object') {
+          result = {
+            comments: { ...(parsed.comments || {}) },
+            reactions: { ...(parsed.reactions || {}) },
+          };
         }
-      } catch (err) {
-        console.warn('[POST INTERACTIONS CACHE] Read warning:', err);
       }
+    } catch (err) {
+      console.warn('[POST INTERACTIONS CACHE] Read warning:', err);
     }
   }
 
@@ -1123,13 +1359,10 @@ async function saveCachedInteractions(data: {
 }) {
   try {
     const serialized = JSON.stringify(data, null, 2);
-    const dataDir = path.dirname(primaryInteractionsFile);
-    if (!fs.existsSync(dataDir))
+    if (!fs.existsSync(dataDir)) {
       await fs.promises.mkdir(dataDir, { recursive: true });
-    await fs.promises.writeFile(primaryInteractionsFile, serialized, 'utf8');
-    if (fs.existsSync(uploadsDir)) {
-      await fs.promises.writeFile(uploadsInteractionsFile, serialized, 'utf8');
     }
+    await fs.promises.writeFile(primaryInteractionsFile, serialized, 'utf8');
   } catch (err) {
     console.warn('[POST INTERACTIONS CACHE] Write error:', err);
   }
@@ -2018,6 +2251,42 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       'Nexus Member';
 
     const cleanTargets = targets.filter((id) => id !== verifiedSenderId && id !== authUser.id);
+    if (cleanTargets.length === 0) {
+      return res.status(400).json({ error: 'At least one other valid recipient is required.' });
+    }
+    if (cleanTargets.length > 25) {
+      return res.status(400).json({
+        error: 'Group messages are limited to a maximum of 25 recipients per dispatch.',
+      });
+    }
+
+    const cleanGroupId = String(groupId).trim().slice(0, 128);
+    if (sb && !authUser.isAdmin) {
+      try {
+        const escapedGroupNeedle = cleanGroupId.replace(/[%_\\]/g, '\\$&');
+        const { data: existingGroupRows } = await sb
+          .from('nexus_chats')
+          .select('sender_id, receiver_id, recipient_id')
+          .ilike('message', `%"groupId":"${escapedGroupNeedle}"%`)
+          .limit(30);
+        if (Array.isArray(existingGroupRows) && existingGroupRows.length > 0) {
+          const participantIds = new Set<string>();
+          existingGroupRows.forEach((row: any) => {
+            if (row?.sender_id) participantIds.add(String(row.sender_id));
+            if (row?.receiver_id) participantIds.add(String(row.receiver_id));
+            if (row?.recipient_id) participantIds.add(String(row.recipient_id));
+          });
+          const isMember =
+            hasAnyOwnershipMatch(authUser, ownedIds, Array.from(participantIds));
+          if (!isMember) {
+            return res.status(403).json({
+              error: 'Forbidden: You are not a member of this group chat thread.',
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
     const nowIso = new Date().toISOString();
     let insertedRows: any[] = [];
 

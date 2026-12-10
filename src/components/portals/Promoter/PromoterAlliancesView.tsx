@@ -72,8 +72,9 @@ export default function PromoterAlliancesView({
         if (supabase) {
           const { data, error } = await supabase
             .from('promoter_alliances')
-            .select('*')
-            .order('id', { ascending: false });
+            .select('id, project_name, band_id, total_budget, primary_promoter_id, partner_promoter_id, primary_payout_percentage, partner_payout_percentage, alliance_status, contract_specs')
+            .order('id', { ascending: false })
+            .limit(100);
 
           if (!error && data && data.length > 0) {
             const mapped = data.map((item: any) => ({

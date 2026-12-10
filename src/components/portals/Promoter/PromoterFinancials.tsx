@@ -10,8 +10,11 @@ interface CostItem {
 
 interface LineupItem {
   id: string;
-  custom_name: string;
+  custom_name?: string;
+  band_name?: string;
+  name?: string;
   guarantee?: string | number;
+  guarantee_amount?: string | number;
 }
 
 interface PromoterFinancialsProps {
@@ -33,15 +36,19 @@ export default function PromoterFinancials({
       
       <div id="settlement-checklist" className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
         {/* Implicit Costs (Lineup) */}
-        {plannerLineup && plannerLineup.length > 0 && plannerLineup.map((act, idx) => (
-          <div key={`implicit-${act.id}-${idx}`} className="flex justify-between items-center bg-zinc-950 border border-zinc-800/50 p-2 rounded text-[10px] font-mono">
-            <div className="flex items-center gap-2">
-              <span className="text-zinc-600">🎸</span>
-              <span className="text-zinc-400">{act.custom_name}</span>
+        {plannerLineup && plannerLineup.length > 0 && plannerLineup.map((act, idx) => {
+          const actLabel = act.band_name || act.custom_name || act.name || 'Unnamed Act';
+          const actFee = Number(act.guarantee_amount ?? act.guarantee ?? 0) || 0;
+          return (
+            <div key={`implicit-${act.id}-${idx}`} className="flex justify-between items-center bg-zinc-950 border border-zinc-800/50 p-2 rounded text-[10px] font-mono">
+              <div className="flex items-center gap-2">
+                <span className="text-zinc-600">🎸</span>
+                <span className="text-zinc-400">{actLabel}</span>
+              </div>
+              <div className="text-zinc-500">${actFee.toLocaleString()}</div>
             </div>
-            <div className="text-zinc-500">${act.guarantee || 0}</div>
-          </div>
-        ))}
+          );
+        })}
 
         {/* Standardized Empty State Check for Explicit Items */}
         {items.length === 0 ? (

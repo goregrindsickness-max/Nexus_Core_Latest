@@ -264,24 +264,28 @@ pushRouter.post('/api/push/send', requireAuth, pushLimiter, express.json(), asyn
     const ownedIds = await getUserOwnedEntityIds(sb, authUser);
 
     if (!authUser.isAdmin) {
+      if (targetSubscription) {
+        return res.status(403).json({
+          error: 'Forbidden: Only administrators can dispatch push notifications to arbitrary subscription endpoints.',
+        });
+      }
       const requestedTarget = targetUserId || targetEmail;
-      if (requestedTarget) {
-        const isSelfTarget =
-          hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedTarget)]) ||
-          (authUser.email && String(requestedTarget).toLowerCase() === authUser.email);
-        if (!isSelfTarget) {
-          return res.status(403).json({
-            error: 'Forbidden: Only administrators can dispatch push notifications to other users.',
-          });
-        }
-      } else if (!targetSubscription) {
+      if (!requestedTarget) {
         return res.status(403).json({
           error: 'Forbidden: Global broadcast push notifications require administrator privileges.',
         });
       }
+      const isSelfTarget =
+        hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedTarget)]) ||
+        (authUser.email && String(requestedTarget).toLowerCase() === authUser.email);
+      if (!isSelfTarget) {
+        return res.status(403).json({
+          error: 'Forbidden: Only administrators can dispatch push notifications to other users.',
+        });
+      }
     }
 
-    if (targetSubscription?.endpoint) {
+    if (authUser.isAdmin && targetSubscription?.endpoint) {
       await registerPushSubscription({
         userId: authUser.id,
         userEmail: authUser.email,
@@ -308,7 +312,7 @@ pushRouter.post('/api/push/send', requireAuth, pushLimiter, express.json(), asyn
       userEmails: targetEmail ? [String(targetEmail)] : [],
       excludeUserId: excludeUserId ? String(excludeUserId) : undefined,
       excludeUserEmail: excludeUserEmail ? String(excludeUserEmail) : undefined,
-      directSubscriptions: targetSubscription?.endpoint ? [targetSubscription] : undefined,
+      directSubscriptions: authUser.isAdmin && targetSubscription?.endpoint ? [targetSubscription] : undefined,
       broadcastAll: Boolean(authUser.isAdmin && !targetUserId && !targetEmail && !targetSubscription),
       title: String(title),
       body: String(body),

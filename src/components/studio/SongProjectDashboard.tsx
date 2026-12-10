@@ -106,7 +106,7 @@ export const SongProjectDashboard: React.FC<SongProjectDashboardProps> = ({
               className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-mono font-bold uppercase tracking-wider shadow-lg transition-colors inline-flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Create First Project</span>
+              <span>New Song Transmission</span>
             </button>
           </div>
         ) : (

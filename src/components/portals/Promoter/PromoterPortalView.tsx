@@ -1,11 +1,12 @@
 import { PROMOTER_BILLING_MATRIX } from '../../../config/promoterBilling';
 import React, { useState, useEffect, useRef } from 'react';
-import { getSupabase, executeWithSchemaResilience } from '../../../supabase';
+import { getSupabase, executeWithSchemaResilience, ensureUUID, sanitizeShowForDb } from '../../../supabase';
 import { motion, AnimatePresence } from 'motion/react';
 import { hasRegisteredWorkspace } from '../../../types';
+import { resolvePromoterLogo } from '../../../utils/bandProfileUtils';
 const venueBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 import BillingSettingsView from '../../BillingSettingsView';
-import EventWorkspaceView from './EventWorkspaceView';
+import EventWorkspaceView, { WorkspaceSubmitPayload } from './EventWorkspaceView';
 import { 
   Radio, 
   Mail, 
@@ -48,15 +49,23 @@ import {
   MessageSquare,
   ArrowLeft,
   Pin,
-  Activity
+  Activity,
+  MoreHorizontal,
+  Archive,
+  Megaphone,
+  CalendarClock,
+  Receipt
 } from 'lucide-react';
 import { UserProfile, Band, Offer, EventLineup, Show, TicketTier } from '../../../types';
+import PromoterDaySheetModal, { CompiledDaySheet } from './PromoterDaySheetModal';
+import PromoterSettlementModal, { ShowSettlementRecord } from './PromoterSettlementModal';
+import { syncPostToSupabase } from '../../social/utils/postSyncUtils';
 
 import CrewTerminal from '../../sales/CrewTerminal';
 import PacingTracker from '../../sales/PacingTracker';
 import BandAffiliateMetrics from '../../sales/BandAffiliateMetrics';
 import BreakevenIntelligence from '../../sales/BreakevenIntelligence';
-import PublicStorefront from '../../sales/PublicStorefront';
+import PublicStorefront, { StorefrontSelectableEvent } from '../../sales/PublicStorefront';
 import { MASTER_GENRES, MICRO_GENRES_MAP } from '../../../constants/genres';
 
 export const genreClusters = MASTER_GENRES.map(g => {
@@ -91,8 +100,27 @@ interface PromoterPortalViewProps { isolatedTab?: string;
   isOnline?: boolean;
   showOnlyCalendar?: boolean;
   showOnlyRoutingAndAvailability?: boolean;
+  showOnlyShowsDrafts?: boolean;
+  promoterViewMode?: 'simple' | 'full';
+  openCrewTerminalInitially?: boolean;
+  onCrewTerminalClose?: () => void;
+  onNavigateParentTab?: (tab: 'ROUTING' | 'WORKSPACE' | 'OFFERS' | 'STREET_TEAM' | 'SALES' | 'SOCIAL' | 'SETTINGS') => void;
   onUpgradeToPro?: () => void;
   setActiveTab?: (tab: string) => void;
+  pendingOfferPrefill?: any | null;
+  onClearPendingOfferPrefill?: () => void;
+  onFormulateOfferPrefill?: (prefill: any) => void;
+  pendingWorkspaceEvent?: any | null;
+  onClearPendingWorkspaceEvent?: () => void;
+  onOpenWorkspaceEvent?: (ev: any) => void;
+  onLaunchStreetTeamRun?: (prefill: {
+    showId?: string;
+    title?: string;
+    city?: string;
+    stateProvince?: string;
+    pickupAddress?: string;
+    targetZone?: string;
+  }) => void;
 }
 
 export interface RoutingBeacon {
@@ -254,7 +282,19 @@ export default function PromoterPortalView({
   isOnline,
   showOnlyCalendar,
   showOnlyRoutingAndAvailability,
-  setActiveTab: setPortalActiveTab
+  showOnlyShowsDrafts = false,
+  promoterViewMode = 'full',
+  openCrewTerminalInitially = false,
+  onCrewTerminalClose,
+  onNavigateParentTab,
+  setActiveTab: setPortalActiveTab,
+  pendingOfferPrefill,
+  onClearPendingOfferPrefill,
+  onFormulateOfferPrefill,
+  pendingWorkspaceEvent,
+  onClearPendingWorkspaceEvent,
+  onOpenWorkspaceEvent,
+  onLaunchStreetTeamRun
 }: PromoterPortalViewProps) {
   const isBandAllowed = hasRegisteredWorkspace(userProfile, 'band');
   const isCreativeAllowed = hasRegisteredWorkspace(userProfile, 'creative');
@@ -303,10 +343,57 @@ export default function PromoterPortalView({
   const [currentStep, setCurrentStep] = useState(1);
   const [activePortalTab, setActivePortalTab] = useState<'routing' | 'workspace' | 'offers' | 'sales'>(isolatedTab as any || 'routing');
 
-  // Memoized list of promoter-specific offers
+  // Track deleted & archived shows across all tabs/instances
+  const [hiddenShowIds, setHiddenShowIds] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_promoter_deleted_shows');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? new Set(parsed) : new Set();
+    } catch (_) {
+      return new Set();
+    }
+  });
+  const [archivedShowIds, setArchivedShowIds] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_promoter_archived_shows');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? new Set(parsed) : new Set();
+    } catch (_) {
+      return new Set();
+    }
+  });
+
+  useEffect(() => {
+    const syncShowFlags = () => {
+      try {
+        const savedDeleted = localStorage.getItem('nexus_promoter_deleted_shows');
+        const deletedArr = savedDeleted ? JSON.parse(savedDeleted) : [];
+        if (Array.isArray(deletedArr)) setHiddenShowIds(new Set(deletedArr));
+      } catch (_) {}
+      try {
+        const savedArchived = localStorage.getItem('nexus_promoter_archived_shows');
+        const archivedArr = savedArchived ? JSON.parse(savedArchived) : [];
+        if (Array.isArray(archivedArr)) setArchivedShowIds(new Set(archivedArr));
+      } catch (_) {}
+    };
+    window.addEventListener('nexus_promoter_shows_changed', syncShowFlags);
+    window.addEventListener('storage', syncShowFlags);
+    return () => {
+      window.removeEventListener('nexus_promoter_shows_changed', syncShowFlags);
+      window.removeEventListener('storage', syncShowFlags);
+    };
+  }, []);
+
+  // Memoized list of promoter-specific offers (excluding deleted/archived records)
   const promoterOffers = React.useMemo(() => {
-    return offers.filter(o => o.promoter_email === userProfile?.email || o.promoter_id === userProfile?.id);
-  }, [offers, userProfile?.email, userProfile?.id]);
+    return offers.filter(o => {
+      const isMine = o.promoter_email === userProfile?.email || o.promoter_id === userProfile?.id;
+      if (!isMine) return false;
+      if (hiddenShowIds.has(o.id) || archivedShowIds.has(o.id)) return false;
+      if (o.event_id && (hiddenShowIds.has(o.event_id) || archivedShowIds.has(o.event_id))) return false;
+      return true;
+    });
+  }, [offers, userProfile?.email, userProfile?.id, hiddenShowIds, archivedShowIds]);
 
   // Track unread offers count for dynamic Contracts Hub badge
   const [unreadOffersCount, setUnreadOffersCount] = useState<number>(0);
@@ -504,13 +591,19 @@ export default function PromoterPortalView({
     };
 
     loadInboxMessages();
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'nexus_promoter_chat_messages') loadInboxMessages();
+    };
+    window.addEventListener('storage', handleStorage);
 
-    // Poll for changes when inbox is open
     let interval: any;
     if (isInboxOpen) {
-      interval = setInterval(loadInboxMessages, 3000);
+      interval = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) loadInboxMessages();
+      }, 15000);
     }
     return () => {
+      window.removeEventListener('storage', handleStorage);
       if (interval) clearInterval(interval);
     };
   }, [isInboxOpen, userProfile?.id]);
@@ -535,8 +628,17 @@ export default function PromoterPortalView({
       } catch (_) {}
     };
     syncContracts();
-    const intv = setInterval(syncContracts, 3000);
-    return () => clearInterval(intv);
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'nexus_core_creative_contracts_v1') syncContracts();
+    };
+    window.addEventListener('storage', handleStorage);
+    const intv = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) syncContracts();
+    }, 15000);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(intv);
+    };
   }, []);
 
   const handlePromoterReleaseEscrow = (contractId: string) => {
@@ -560,10 +662,10 @@ export default function PromoterPortalView({
         setCreativeContracts(updatedContracts);
 
         const target = savedContracts.find((c: any) => c.id === contractId);
-        triggerNotification(`⚡ ESCROW RELEASED SUCCESSFULLY: Hired Specialist "${target?.creative_name || 'Creative'}" has been paid $${target?.fee || 200}!`);
+        triggerNotification(`⚡ PAYOUT RELEASED SUCCESSFULLY: Hired Specialist "${target?.creative_name || 'Creative'}" has been paid $${target?.fee || 200}!`);
         
         if (addLog) {
-          addLog(`Promoter authorized release of escrow flat-rate funding of $${target?.fee || 200} to "${target?.creative_name || 'Specialist'}" from desk.`);
+          addLog(`Promoter authorized release of protected payout flat-rate funding of $${target?.fee || 200} to "${target?.creative_name || 'Specialist'}" from desk.`);
         }
 
         const supabase = getSupabase();
@@ -677,6 +779,10 @@ export default function PromoterPortalView({
   const [formTravelArrangements, setFormTravelArrangements] = useState('');
   const [showQuickTemplates, setShowQuickTemplates] = useState(false);
   const [showDispatchedCollapse, setShowDispatchedCollapse] = useState(true);
+  const [showCustomContractWizard, setShowCustomContractWizard] = useState<boolean>(promoterViewMode !== 'simple');
+  useEffect(() => {
+    setShowCustomContractWizard(promoterViewMode !== 'simple');
+  }, [promoterViewMode]);
   const [formEventId, setFormEventId] = useState('');
   const [formStageName, setFormStageName] = useState('');
   const [selectedVenueStages, setSelectedVenueStages] = useState<string[]>([]);
@@ -692,50 +798,141 @@ export default function PromoterPortalView({
   const [newLineupStage, setNewLineupStage] = useState('Main Stage');
   const [newLineupTimeSlot, setNewLineupTimeSlot] = useState<string>('all-day');
   const [showSearchQuery, setShowSearchQuery] = useState('');
-  const [hiddenShowIds, setHiddenShowIds] = useState<Set<string>>(new Set());
+  const [openShowMenuId, setOpenShowMenuId] = useState<string | null>(null);
   const [showShowDeleteConfirm, setShowShowDeleteConfirm] = useState<any | null>(null);
 
-  // Load deleted shows on mount
-  React.useEffect(() => {
+  // Sync local lineups when userProfile.creative_metadata.events updates externally
+  useEffect(() => {
+    if (Array.isArray(userProfile?.creative_metadata?.events)) {
+      setLineups(userProfile.creative_metadata.events);
+    }
+  }, [userProfile?.creative_metadata?.events]);
+
+  // Persist promoter lineups array cleanly into Supabase profiles.creative_metadata.events
+  const persistLineupsToSupabase = React.useCallback(async (updatedLineups: EventLineup[]) => {
+    const currentMeta = userProfile?.creative_metadata || {};
+    const nextMeta = { ...currentMeta, events: updatedLineups };
+
+    setUserProfile(prev => ({
+      ...prev,
+      creative_metadata: nextMeta
+    }));
+
     try {
-      const savedDeleted = localStorage.getItem('nexus_promoter_deleted_shows');
-      if (savedDeleted) {
-        const parsed = JSON.parse(savedDeleted);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setHiddenShowIds(new Set(parsed));
+      const saved = localStorage.getItem('nexus_core_user_profile');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        localStorage.setItem('nexus_core_user_profile', JSON.stringify({
+          ...parsed,
+          creative_metadata: nextMeta
+        }));
+      }
+    } catch (_) {}
+
+    if (userProfile?.id) {
+      const supabase = getSupabase();
+      if (supabase) {
+        try {
+          await executeWithSchemaResilience(
+            (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+            { creative_metadata: nextMeta }
+          );
+        } catch (err) {
+          console.error('[Promoter] Failed to persist lineups to Supabase profiles:', err);
         }
       }
-    } catch (e) {
-      console.error("Failed to parse deleted shows:", e);
     }
-  }, []);
+  }, [userProfile, setUserProfile]);
 
-  const handleDeleteShowPermanently = (ev: any) => {
+  const handleToggleArchiveShow = async (ev: any) => {
+    if (!ev?.id) return;
+    const isArchiving = !archivedShowIds.has(ev.id);
+    const nextArchived = new Set(archivedShowIds);
+    if (isArchiving) nextArchived.add(ev.id);
+    else nextArchived.delete(ev.id);
+
+    setArchivedShowIds(nextArchived);
+    try {
+      localStorage.setItem('nexus_promoter_archived_shows', JSON.stringify(Array.from(nextArchived)));
+    } catch (_) {}
+
+    // 1. Update local lineup metadata & persist to Supabase profiles
+    if (ev.eventType === 'local_lineup' || lineups.some(l => l.id === ev.id)) {
+      const updatedLineups = lineups.map(l =>
+        l.id === ev.id ? { ...l, status: (isArchiving ? 'archived' : 'active') as EventLineup['status'] } : l
+      );
+      setLineups(updatedLineups);
+      await persistLineupsToSupabase(updatedLineups);
+    }
+
+    // 2. Persist status transition to Supabase `shows` table
+    const supabase = getSupabase();
+    if (supabase) {
+      const showUuid = ensureUUID(ev.id);
+      const nextStatus = isArchiving ? 'archived' : 'Active';
+      try {
+        await executeWithSchemaResilience(
+          (payload) => supabase.from('shows').update(payload).eq('id', showUuid),
+          { status: nextStatus }
+        );
+      } catch (err) {
+        console.warn('[Promoter] Supabase archive update warning:', err);
+      }
+    }
+
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    triggerNotification?.(isArchiving ? `"${ev.name}" cancelled & archived.` : `"${ev.name}" restored from archive.`);
+    setOpenShowMenuId(null);
+  };
+
+  const handleDeleteShowPermanently = async (ev: any) => {
     if (!ev) return;
-    
-    // 1. If it is a local lineup, remove it from the lineups array and userProfile
-    if (ev.eventType === 'local_lineup') {
+
+    // 1. Remove from lineups array and persist to Supabase profiles.creative_metadata.events
+    if (ev.eventType === 'local_lineup' || lineups.some(l => l.id === ev.id)) {
       const updatedLineups = lineups.filter(l => l.id !== ev.id);
       setLineups(updatedLineups);
-      
-      const currentMeta = userProfile?.creative_metadata || {};
-      setUserProfile(prev => ({
-        ...prev,
-        creative_metadata: {
-          ...currentMeta,
-          events: updatedLineups
-        }
-      }));
+      await persistLineupsToSupabase(updatedLineups);
     }
 
-    // 2. Hide out of sight permanently
+    // 2. Delete (or soft-delete fallback) in Supabase shows / booking_offers
+    const supabase = getSupabase();
+    if (supabase && ev.id) {
+      const recordUuid = ensureUUID(ev.id);
+      if (ev.eventType === 'offer') {
+        try {
+          const { error } = await supabase.from('booking_offers').delete().eq('id', recordUuid);
+          if (error) {
+            await executeWithSchemaResilience(
+              (payload) => supabase.from('booking_offers').update(payload).eq('id', recordUuid),
+              { status: 'declined' }
+            );
+          }
+        } catch (err) {
+          console.warn('[Promoter] Failed to delete booking offer from Supabase:', err);
+        }
+      } else {
+        try {
+          const { error } = await supabase.from('shows').delete().eq('id', recordUuid);
+          if (error) {
+            await executeWithSchemaResilience(
+              (payload) => supabase.from('shows').update(payload).eq('id', recordUuid),
+              { status: 'deleted' }
+            );
+          }
+        } catch (err) {
+          console.warn('[Promoter] Failed to delete show from Supabase:', err);
+        }
+      }
+    }
+
+    // 3. Hide out of sight permanently and sync across workspace tabs
     setHiddenShowIds(prev => {
       const next = new Set(prev);
       next.add(ev.id);
       return next;
     });
 
-    // 3. Persist deletion key to localStorage so it stays deleted permanently
     try {
       const savedDeleted = localStorage.getItem('nexus_promoter_deleted_shows');
       const deletedList = savedDeleted ? JSON.parse(savedDeleted) : [];
@@ -747,6 +944,8 @@ export default function PromoterPortalView({
       console.error("Local storage delete write error:", err);
     }
 
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+
     if (typeof playLocalBeep === 'function') {
       playLocalBeep(180, 'sawtooth', 0.12);
     }
@@ -756,7 +955,7 @@ export default function PromoterPortalView({
 
   // Breakeven states
   const [breakevenTicketPrice, setBreakevenTicketPrice] = useState<number>(25);
-  const [estExpenses, setEstExpenses] = useState<number>(3500);
+  const [estExpenses, setEstExpenses] = useState<number>(0);
 
   // Promoter Details state for Accepted Shows
   const [submittingDetailsId, setSubmittingDetailsId] = useState<string | null>(null);
@@ -964,39 +1163,484 @@ export default function PromoterPortalView({
 
   // Expanded enhancements states
   const [showStagingTemplatesCollapse, setShowStagingTemplatesCollapse] = useState(false);
-  const [ticketingEventId, setTicketingEventId] = useState<string>('demo-sandbox');
-  const [sandboxTiers, setSandboxTiers] = useState<TicketTier[]>([
-    { id: 'sb-early', name: 'Early Bird GA', price: 19, capacity: 150, sold: 120 },
-    { id: 'sb-ga', name: 'General Admission', price: 29, capacity: 600, sold: 345 },
-    { id: 'sb-vip', name: 'VIP Meet & Greet', price: 85, capacity: 75, sold: 42 },
-    { id: 'sb-late', name: 'Late Entry Package', price: 40, capacity: 100, sold: 15 }
-  ]);
+  const [ticketingEventId, setTicketingEventId] = useState<string>('');
+  const [sandboxTiers, setSandboxTiers] = useState<TicketTier[]>([]);
   const [tierLineupId, setTierLineupId] = useState<string | null>(null);
   const [newTierName, setNewTierName] = useState('');
   const [newTierPrice, setNewTierPrice] = useState('');
   const [newTierCapacity, setNewTierCapacity] = useState('');
   const [newTierSold, setNewTierSold] = useState('');
 
-  const handleCalendarPlannerSubmit = (e: React.FormEvent) => {
+  // Workspace editing / handoff hydration state
+  const [editingWorkspaceEventId, setEditingWorkspaceEventId] = useState<string | null>(null);
+  const [workspaceInitialVenueIndex, setWorkspaceInitialVenueIndex] = useState<number>(-1);
+  const [workspaceInitialDoors, setWorkspaceInitialDoors] = useState<string>('19:00');
+  const [workspaceInitialShowStart, setWorkspaceInitialShowStart] = useState<string>('20:00');
+  const [workspaceInitialCurfew, setWorkspaceInitialCurfew] = useState<string>('23:30');
+  const [workspaceInitialCapacity, setWorkspaceInitialCapacity] = useState<number>(0);
+  const [workspaceInitialTicketPrice, setWorkspaceInitialTicketPrice] = useState<number>(25);
+  const [workspaceInitialBudget, setWorkspaceInitialBudget] = useState<number>(0);
+
+  // Feature 1: Date Hold System state
+  const [showDateHoldModal, setShowDateHoldModal] = useState<boolean>(false);
+  const [holdTier, setHoldTier] = useState<'1st Hold' | '2nd Hold' | 'Challenge Hold'>('1st Hold');
+  const [holdBandAgent, setHoldBandAgent] = useState<string>('');
+  const [holdExpiresAt, setHoldExpiresAt] = useState<string>('');
+  const [holdNotes, setHoldNotes] = useState<string>('');
+  const [isSavingHold, setIsSavingHold] = useState<boolean>(false);
+
+  // Feature 3 & 5: Day Sheet & Night-of-Show Settlement modals
+  const [daySheetEvent, setDaySheetEvent] = useState<any | null>(null);
+  const [settlementEvent, setSettlementEvent] = useState<any | null>(null);
+
+  // Feature 4: Embargoed / Scheduled Promo Bridge state
+  const [schedulePromoEvent, setSchedulePromoEvent] = useState<any | null>(null);
+  const [scheduleAnnounceAt, setScheduleAnnounceAt] = useState<string>(() => {
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}T10:00`;
+  });
+  const [isPublishingPromo, setIsPublishingPromo] = useState<boolean>(false);
+  const [promoOverrides, setPromoOverrides] = useState<
+    Record<string, { visibility: 'private' | 'scheduled' | 'announced'; announce_at?: string | null; announced_post_id?: string | null }>
+  >({});
+
+  const getEffectivePromoState = (ev: any): {
+    visibility: 'private' | 'scheduled' | 'announced';
+    announceAt: string | null;
+    isEmbargoedNow: boolean;
+  } => {
+    const ov = promoOverrides[ev.id];
+    const rawVis = ov?.visibility || ev.original?.visibility;
+    const rawAnnounce = ov !== undefined ? (ov.announce_at ?? null) : (ev.original?.announce_at || null);
+    if (rawVis === 'announced') {
+      return { visibility: 'announced', announceAt: null, isEmbargoedNow: false };
+    }
+    if (rawVis === 'scheduled' && rawAnnounce) {
+      const releaseMs = Date.parse(rawAnnounce);
+      if (Number.isFinite(releaseMs) && Date.now() >= releaseMs) {
+        return { visibility: 'announced', announceAt: rawAnnounce, isEmbargoedNow: false };
+      }
+      return { visibility: 'scheduled', announceAt: rawAnnounce, isEmbargoedNow: true };
+    }
+    if (rawVis === 'private') {
+      return { visibility: 'private', announceAt: null, isEmbargoedNow: true };
+    }
+    if (ev.original?.is_published === true || ev.original?.publication_status === 'public_announced') {
+      return { visibility: 'announced', announceAt: null, isEmbargoedNow: false };
+    }
+    return { visibility: 'private', announceAt: null, isEmbargoedNow: true };
+  };
+
+  const handleSaveDateHold = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingHold) return;
+    setIsSavingHold(true);
+    try {
+      const activeVenue = activeAllVenues[selectedVenueIndex] || activeAllVenues[0] || {
+        name: 'Default Venue / Stage',
+        address: '',
+        city: 'Global',
+        state: '',
+        load_in_time: '16:00',
+        doors_time: '19:00',
+        set_time: '20:00',
+        curfew_time: '23:30',
+      };
+      const isoDate = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
+      const holdId = `hold-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const displayAgent = holdBandAgent.trim() || 'TBA Band / Agent';
+      const holdTitle = `[${holdTier.toUpperCase()}] ${displayAgent}`;
+
+      const newHold: EventLineup = {
+        id: holdId,
+        name: holdTitle,
+        date: isoDate,
+        venue_name: activeVenue.name,
+        venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+        promoter_id: userProfile?.id || userProfile?.promoter_id,
+        status: 'hold',
+        hold_tier: holdTier,
+        hold_agent_band: displayAgent,
+        hold_expires_at: holdExpiresAt || undefined,
+        visibility: 'private',
+        is_published: false,
+        publication_status: 'embargoed_private',
+        doors_time: activeVenue.doors_time || '19:00',
+        show_start: activeVenue.set_time || '20:00',
+        curfew_time: activeVenue.curfew_time || '23:30',
+        notes: holdNotes.trim() || `${holdTier} placed for ${displayAgent}.`,
+        show_type: 'standard',
+        lineup: [],
+      };
+
+      const updatedLineups = [...lineups, newHold];
+      setLineups(updatedLineups);
+      await persistLineupsToSupabase(updatedLineups);
+
+      const supabase = getSupabase();
+      if (supabase) {
+        const showPayload = sanitizeShowForDb({
+          id: ensureUUID(holdId),
+          name: holdTitle,
+          venue: activeVenue.name,
+          venue_name: activeVenue.name,
+          venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+          city: activeVenue.city || 'Global',
+          state: activeVenue.state || '',
+          date: isoDate,
+          status: 'hold',
+          hold_tier: holdTier,
+          hold_agent_band: displayAgent,
+          hold_expires_at: holdExpiresAt || null,
+          visibility: 'private',
+          is_published: false,
+          publication_status: 'embargoed_private',
+          notes: holdNotes.trim() || `${holdTier} placed for ${displayAgent}.`,
+          promoter_id: userProfile?.id || userProfile?.promoter_id,
+          promoter_email: userProfile?.email,
+          created_by: userProfile?.id,
+          is_community_flyer: false,
+        });
+        await executeWithSchemaResilience(
+          (payloadToSave) => supabase.from('shows').upsert(payloadToSave, { onConflict: 'id' }),
+          showPayload
+        );
+      }
+
+      window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+      playLocalBeep(760, 'sine', 0.04);
+      triggerNotification?.(`🔒 ${holdTier} placed on ${isoDate} for ${displayAgent}.`);
+      setHoldBandAgent('');
+      setHoldExpiresAt('');
+      setHoldNotes('');
+      setShowDateHoldModal(false);
+    } catch (err) {
+      console.warn('[Promoter] Save Date Hold error:', err);
+      triggerNotification?.('Could not persist date hold — saved locally.');
+    } finally {
+      setIsSavingHold(false);
+    }
+  };
+
+  const handlePromoteHoldToShow = (ev: any) => {
+    const heldBand = ev.original?.hold_agent_band || String(ev.name || '').replace(/^\[[^\]]+\]\s*/, '').trim();
+    const promotedEvent = {
+      ...ev,
+      name: heldBand && heldBand !== 'TBA Band / Agent' ? `${heldBand} at ${ev.venueName || 'Venue'}` : 'New Confirmed Showcase',
+      status: 'draft',
+      original: {
+        ...(ev.original || {}),
+        id: ev.id,
+        name: heldBand && heldBand !== 'TBA Band / Agent' ? `${heldBand} at ${ev.venueName || 'Venue'}` : 'New Confirmed Showcase',
+        status: 'draft',
+        hold_agent_band: heldBand,
+        lineup: heldBand && heldBand !== 'TBA Band / Agent'
+          ? [
+              {
+                id: String(Date.now()),
+                band_id: (bands || []).find((b) => b.name.toLowerCase() === heldBand.toLowerCase())?.id || `external_${Date.now()}`,
+                band_name: heldBand,
+                day: 1,
+                status: 'pending',
+                guarantee_amount: 0,
+                set_time: '22:45 - 23:30',
+                load_in_time: ev.times?.load_in || '17:00',
+                stage: 'Main Stage',
+              },
+            ]
+          : [],
+      },
+    };
+    triggerNotification?.(`⚡ Promoting ${ev.original?.hold_tier || 'Date Hold'} → Event Workspace...`);
+    handleOpenShowInWorkspace(promotedEvent);
+  };
+
+  const handleReleaseHold = async (ev: any) => {
+    const targetId = ev.id;
+    const updatedLineups = lineups.filter((l) => l.id !== targetId);
+    setLineups(updatedLineups);
+    await persistLineupsToSupabase(updatedLineups);
+
+    setHiddenShowIds((prev) => {
+      const next = new Set(prev);
+      next.add(targetId);
+      try {
+        localStorage.setItem('nexus_promoter_hidden_shows', JSON.stringify(Array.from(next)));
+      } catch {}
+      return next;
+    });
+
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await supabase.from('shows').delete().eq('id', ensureUUID(targetId));
+      } catch {}
+      try {
+        await supabase.from('shows').delete().eq('id', targetId);
+      } catch {}
+    }
+
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    playLocalBeep(360, 'square', 0.04);
+    triggerNotification?.(`🔓 Hold released for ${ev.dateString || 'selected date'}.`);
+  };
+
+  const buildShowSocialPostPayload = (
+    ev: any,
+    visibility: 'announced' | 'scheduled',
+    announceAtIso: string | null
+  ) => {
+    const orig = ev.original || {};
+    const lineupNames = Array.isArray(orig.lineup)
+      ? orig.lineup.map((a: any) => a.band_name || a.custom_name || a.name).filter(Boolean)
+      : [];
+    const activeVenue = activeAllVenues.find((v) => !v.isFallback && v.name?.toLowerCase() === String(ev.venueName || '').toLowerCase()) || activeAllVenues[selectedVenueIndex];
+    const cityState = [orig.city || activeVenue?.city, orig.state_province || orig.state || activeVenue?.state]
+      .filter(Boolean)
+      .join(', ');
+    const ticketUrl = `${window.location.origin}/?event=${encodeURIComponent(ev.id)}`;
+    const promoterName =
+      userProfile?.promoter_metadata?.brand_name ||
+      userProfile?.promoter_metadata?.agency_name ||
+      userProfile?.promoter_agency ||
+      userProfile?.name ||
+      'Nexus Live Productions';
+
+    const contentLines = [
+      `🔥 SHOW ANNOUNCEMENT: ${ev.name}`,
+      `📅 ${ev.dateString || orig.date || 'TBA'} • 🏟️ ${ev.venueName || orig.venue_name || 'Venue TBA'}${cityState ? ` (${cityState})` : ''}`,
+      lineupNames.length > 0 ? `🎸 Lineup: ${lineupNames.join(' / ')}` : null,
+      `🚪 Doors ${ev.times?.doors || orig.doors_time || '19:00'} • 🎟️ Tickets: ${ticketUrl}`,
+    ].filter(Boolean);
+
+    return {
+      id: orig.announced_post_id || undefined,
+      type: 'event',
+      content: contentLines.join('\n'),
+      mediaUrl: orig.flyer_url || orig.flyerUrl || orig.poster_url || '',
+      workspace_type: 'promoter',
+      visibility,
+      announce_at: announceAtIso,
+      linked_event_id: ev.id,
+      created_at: announceAtIso || new Date().toISOString(),
+      author: {
+        id: userProfile?.id,
+        name: promoterName,
+        handle: userProfile?.console_handle || promoterName.toLowerCase().replace(/[^a-z0-9]/g, ''),
+        avatar: resolvePromoterLogo(userProfile),
+        role: 'Promoter',
+        workspace_type: 'promoter',
+      },
+      eventData: {
+        id: ev.id,
+        title: ev.name,
+        date: ev.dateString || orig.date || '',
+        venue: ev.venueName || orig.venue_name || '',
+        city: cityState,
+        lineup: lineupNames,
+        ticketPrice: orig.ticket_price ? `$${orig.ticket_price}` : undefined,
+        ticketUrl,
+        flyerUrl: orig.flyer_url || orig.flyerUrl || orig.poster_url || '',
+      },
+    };
+  };
+
+  const persistShowVisibility = async (
+    ev: any,
+    nextVisibility: 'private' | 'scheduled' | 'announced',
+    announceAtIso: string | null,
+    postId: string | null
+  ) => {
+    const isPub = nextVisibility === 'announced';
+    const pubStatus = isPub ? 'public_announced' : 'embargoed_private';
+
+    setPromoOverrides((prev) => ({
+      ...prev,
+      [ev.id]: { visibility: nextVisibility, announce_at: announceAtIso, announced_post_id: postId },
+    }));
+
+    const hasLineup = lineups.some((l) => l.id === ev.id);
+    if (hasLineup) {
+      const updated = lineups.map((l) =>
+        l.id === ev.id
+          ? {
+              ...l,
+              visibility: nextVisibility,
+              announce_at: announceAtIso,
+              announced_post_id: postId || l.announced_post_id,
+              is_published: isPub,
+              publication_status: pubStatus,
+            }
+          : l
+      );
+      setLineups(updated);
+      await persistLineupsToSupabase(updated);
+    }
+
+    const supabase = getSupabase();
+    if (supabase) {
+      const updatePayload = sanitizeShowForDb({
+        visibility: nextVisibility,
+        announce_at: announceAtIso,
+        announced_post_id: postId || undefined,
+        is_published: isPub,
+        publication_status: pubStatus,
+      });
+      try {
+        await executeWithSchemaResilience(
+          (payloadToSave) => supabase.from('shows').update(payloadToSave).eq('id', ensureUUID(ev.id)),
+          updatePayload
+        );
+      } catch {}
+      if (ensureUUID(ev.id) !== ev.id) {
+        try {
+          await executeWithSchemaResilience(
+            (payloadToSave) => supabase.from('shows').update(payloadToSave).eq('id', ev.id),
+            updatePayload
+          );
+        } catch {}
+      }
+    }
+
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+  };
+
+  const handlePublishShowNow = async (ev: any) => {
+    if (isPublishingPromo) return;
+    setIsPublishingPromo(true);
+    try {
+      const postPayload = buildShowSocialPostPayload(ev, 'announced', null);
+      const postId = await syncPostToSupabase(postPayload, userProfile?.id);
+      await persistShowVisibility(ev, 'announced', null, postId);
+      playLocalBeep(920, 'sine', 0.05);
+      triggerNotification?.(`📣 "${ev.name}" published live to the Social Feed & Public Directory!`);
+    } catch (err) {
+      console.warn('[Promoter] Publish Now error:', err);
+      triggerNotification?.('Show marked announced; social feed sync will retry online.');
+    } finally {
+      setIsPublishingPromo(false);
+    }
+  };
+
+  const handleScheduleShowAnnounce = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!schedulePromoEvent || !scheduleAnnounceAt || isPublishingPromo) return;
+    const parsedMs = Date.parse(scheduleAnnounceAt);
+    if (!Number.isFinite(parsedMs)) {
+      triggerNotification?.('Please pick a valid announce date & time.');
+      return;
+    }
+    const isoTimestamp = new Date(parsedMs).toISOString();
+    setIsPublishingPromo(true);
+    try {
+      const postPayload = buildShowSocialPostPayload(schedulePromoEvent, 'scheduled', isoTimestamp);
+      const postId = await syncPostToSupabase(postPayload, userProfile?.id);
+      await persistShowVisibility(schedulePromoEvent, 'scheduled', isoTimestamp, postId);
+      playLocalBeep(740, 'sine', 0.04);
+      triggerNotification?.(
+        `⏳ "${schedulePromoEvent.name}" embargoed until ${new Date(parsedMs).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.`
+      );
+      setSchedulePromoEvent(null);
+    } catch (err) {
+      console.warn('[Promoter] Schedule Announce error:', err);
+      triggerNotification?.('Embargo timestamp saved.');
+    } finally {
+      setIsPublishingPromo(false);
+    }
+  };
+
+  const handleKeepShowPrivate = async (ev: any) => {
+    await persistShowVisibility(ev, 'private', null, null);
+    playLocalBeep(480, 'sine', 0.03);
+    triggerNotification?.(`🔒 "${ev.name}" locked as Private / Embargoed.`);
+  };
+
+  const handleTriggerStreetTeamForShow = (ev: any) => {
+    const orig = ev.original || {};
+    const matchedVenue =
+      activeAllVenues.find((v) => !v.isFallback && v.name?.toLowerCase() === String(ev.venueName || '').toLowerCase()) ||
+      activeAllVenues[selectedVenueIndex];
+    const city = orig.city || matchedVenue?.city || userProfile?.promoter_metadata?.home_venue?.city || userProfile?.city || '';
+    const stateProvince = orig.state_province || orig.state || matchedVenue?.state || '';
+    const pickupAddress = [
+      ev.venueName || matchedVenue?.name,
+      orig.venue_address || matchedVenue?.address,
+      city,
+      stateProvince,
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    const prefill = {
+      showId: ev.id,
+      title: `Flyer Run: ${ev.name}`,
+      city,
+      stateProvince,
+      pickupAddress,
+      targetZone: city ? `Downtown ${city} & Venue Corridor` : '',
+    };
+
+    playLocalBeep(780, 'sine', 0.03);
+    if (onLaunchStreetTeamRun) {
+      onLaunchStreetTeamRun(prefill);
+    } else if (onNavigateParentTab) {
+      onNavigateParentTab('STREET_TEAM');
+    } else {
+      triggerNotification?.('Open the Street Team tab to dispatch flyers for this show.');
+    }
+  };
+
+  const handleDaySheetSaved = async (eventId: string, daySheet: CompiledDaySheet) => {
+    const hasLineup = lineups.some((l) => l.id === eventId);
+    if (hasLineup) {
+      const updated = lineups.map((l) =>
+        l.id === eventId
+          ? { ...l, day_sheet: daySheet, day_sheet_pushed_at: daySheet.compiled_at }
+          : l
+      );
+      setLineups(updated);
+      await persistLineupsToSupabase(updated);
+    }
+  };
+
+  const handleSettlementSaved = async (eventId: string, record: ShowSettlementRecord) => {
+    const hasLineup = lineups.some((l) => l.id === eventId);
+    if (hasLineup) {
+      const updated = lineups.map((l) =>
+        l.id === eventId ? { ...l, settlement_data: record } : l
+      );
+      setLineups(updated);
+      await persistLineupsToSupabase(updated);
+    }
+  };
+
+  const handleCalendarPlannerSubmit = async (e: React.FormEvent, payload?: WorkspaceSubmitPayload) => {
     e.preventDefault();
 
     const activeTier = userProfile?.sub_tier || 'local_booking_agent';
-    const rollingActiveShowLimit = 
-      activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit' ? PROMOTER_BILLING_MATRIX.tiers.enterprise_network.rollingActiveShowLimit :
-      activeTier === 'regional_talent_buyer' ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit :
-      activeTier === 'local_booking_agent' ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit :
-      1; // single_festival_pass or fallback
-    
-    const nowStr = new Date().toISOString().split('T')[0];
-    const activeLineupsCount = lineups.filter(l => (l.date || '') >= nowStr).length;
+    const rollingActiveShowLimit =
+      activeTier === 'free_for_life' || activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit'
+        ? Infinity
+        : activeTier === 'regional_talent_buyer'
+          ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit
+          : activeTier === 'local_booking_agent'
+            ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit
+            : 1; // single_festival_pass or fallback
 
-    if (activeLineupsCount >= rollingActiveShowLimit) {
+    const nowStr = new Date().toISOString().split('T')[0];
+    const activeLineupsCount = lineups.filter(l => (l.date || '') >= nowStr && l.status !== 'archived' && l.status !== 'deleted' && l.status !== 'hold' && !hiddenShowIds.has(l.id) && !archivedShowIds.has(l.id)).length;
+
+    if (!editingWorkspaceEventId && activeLineupsCount >= rollingActiveShowLimit) {
       triggerNotification?.(`LIMIT REACHED: You can only have ${rollingActiveShowLimit} active concurrent events on your current tier.`);
       return;
     }
 
-    
-    const activeVenue = activeAllVenues[selectedVenueIndex] || {
+    const resolvedVenueIndex =
+      payload && typeof payload.selectedVenueIndex === 'number' && payload.selectedVenueIndex >= 0 && payload.selectedVenueIndex < activeAllVenues.length
+        ? payload.selectedVenueIndex
+        : selectedVenueIndex;
+
+    const activeVenue = activeAllVenues[resolvedVenueIndex] || {
       name: 'Default Venue / Stage',
       address: 'No Address Specified',
       city: 'Global',
@@ -1009,47 +1653,40 @@ export default function PromoterPortalView({
       curfew_time: '23:30'
     };
 
-    const isoSelectedStr = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
+    const fallbackIsoStr = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
+    const isoSelectedStr = payload?.sessionDate && /^\d{4}-\d{2}-\d{2}$/.test(payload.sessionDate)
+      ? payload.sessionDate
+      : fallbackIsoStr;
 
-    // 1. Create a parent EventLineup so that this full lineup setup has its own Workspace
-    const eventId = 'event-' + Math.random().toString(36).substr(2, 9);
+    const [sy, sm, sd] = isoSelectedStr.split('-').map(Number);
+    const resolvedBaseDate = (sy && sm && sd) ? new Date(sy, sm - 1, sd) : calendarSelectedDate;
+
+    const isDraft = payload?.status === 'draft';
+    const isEditing = Boolean(editingWorkspaceEventId);
+    const eventId = editingWorkspaceEventId || ('event-' + Math.random().toString(36).substr(2, 9));
     const eventName = plannerEventName || `${activeVenue.name} Showcase`;
-    
+
+    const resolvedDoors = payload?.doorsOpen || activeVenue.doors_time || '19:00';
+    const resolvedShowStart = payload?.showStart || activeVenue.set_time || '20:00';
+    const resolvedCurfew = payload?.curfewTime || activeVenue.curfew_time || '23:30';
+    const resolvedCapacity = payload?.manualCapacity && payload.manualCapacity > 0
+      ? payload.manualCapacity
+      : (parseInt(String(activeVenue.capacity || '0'), 10) || 0);
+    const resolvedTicketPrice = payload?.ticketPrice && payload.ticketPrice > 0 ? payload.ticketPrice : 25;
+    const resolvedBudget = payload?.proposedBudget && payload.proposedBudget > 0 ? payload.proposedBudget : 0;
+
     // Support festival multi-days list
     const festivalDatesArray: string[] = [isoSelectedStr];
     if (plannerShowType === 'festival') {
       for (let i = 1; i < plannerFestivalDuration; i++) {
-        const nextD = new Date(calendarSelectedDate);
-        nextD.setDate(calendarSelectedDate.getDate() + i);
+        const nextD = new Date(resolvedBaseDate);
+        nextD.setDate(resolvedBaseDate.getDate() + i);
         const nextIso = `${nextD.getFullYear()}-${String(nextD.getMonth() + 1).padStart(2, '0')}-${String(nextD.getDate()).padStart(2, '0')}`;
         festivalDatesArray.push(nextIso);
       }
     }
 
-    const newEvent: EventLineup = {
-      id: eventId,
-      name: eventName,
-      date: isoSelectedStr,
-      venue_name: activeVenue.name,
-      dates: festivalDatesArray,
-      duration_days: plannerShowType === 'festival' ? plannerFestivalDuration : 1,
-    };
-
-    // Append to list of lineups
-    const updatedLineups = [...lineups, newEvent];
-    setLineups(updatedLineups);
-    
-    // Update user profile metadata
-    const currentMeta = userProfile?.creative_metadata || {};
-    setUserProfile(prev => ({
-      ...prev,
-      creative_metadata: {
-        ...currentMeta,
-        events: updatedLineups
-      }
-    }));
-
-    // 2. Add offers for all lineup items, or if empty, create a single headline offer
+    // 2. Build lineup items (or fallback single headline slot if empty)
     const finalLineupItems = plannerLineup.length > 0 ? plannerLineup : [
       {
         id: 'item-' + Math.random().toString(36).substr(2, 9),
@@ -1058,61 +1695,170 @@ export default function PromoterPortalView({
         status: 'pending' as const,
         guarantee_amount: parseFloat(plannerGuarantee) || 2000,
         day: 1,
-        set_time: activeVenue.set_time || '21:00',
+        set_time: resolvedShowStart,
         load_in_time: activeVenue.load_in_time || '16:00',
+        stage: 'Main Stage',
         travel: 'Ground Travel / Regional Shuttle Required',
         rider: 'Standard Tech Backline Requirements',
-        notes: plannerNotes || `Planned Show/Festival via Interactive Calendar.`
+        notes: plannerNotes || `Planned Show/Festival via Event Builder.`
       }
     ];
 
-    finalLineupItems.forEach((item) => {
+    const existingLineup = lineups.find(l => l.id === eventId);
+    const preservedVisibility: 'private' | 'scheduled' | 'announced' =
+      existingLineup?.visibility || 'private';
+    const isAlreadyPublic = preservedVisibility === 'announced';
+
+    const newEvent: EventLineup = {
+      ...(existingLineup || {}),
+      id: eventId,
+      name: eventName,
+      date: isoSelectedStr,
+      venue_name: activeVenue.name,
+      venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+      promoter_id: userProfile?.id || userProfile?.promoter_id,
+      status: isDraft ? 'draft' : 'active',
+      hold_tier: undefined,
+      hold_expires_at: undefined,
+      visibility: preservedVisibility,
+      is_published: isAlreadyPublic,
+      publication_status: isAlreadyPublic ? 'public_announced' : 'embargoed_private',
+      dates: festivalDatesArray,
+      duration_days: plannerShowType === 'festival' ? plannerFestivalDuration : 1,
+      doors_time: resolvedDoors,
+      show_start: resolvedShowStart,
+      curfew_time: resolvedCurfew,
+      capacity: resolvedCapacity || undefined,
+      ticket_price: resolvedTicketPrice,
+      proposed_budget: resolvedBudget || undefined,
+      notes: plannerNotes || undefined,
+      show_type: plannerShowType,
+      lineup: finalLineupItems,
+      cost_ledger: plannerCostLedger,
+    };
+
+    // Update existing lineup in-place when editing, otherwise append
+    const updatedLineups = existingLineup
+      ? lineups.map(l => (l.id === eventId ? newEvent : l))
+      : [...lineups, newEvent];
+    setLineups(updatedLineups);
+
+    // Persist to Supabase profiles.creative_metadata.events
+    await persistLineupsToSupabase(updatedLineups);
+
+    // Upsert into Supabase `shows` table so event persists across reloads & feeds Calendar/Sales/Street Team
+    const supabase = getSupabase();
+    if (supabase) {
+      const totalTalentGuarantees = finalLineupItems.reduce((sum: number, item: any) => sum + (Number(item.guarantee_amount ?? item.guarantee ?? 0) || 0), 0);
+      const totalLedgerCosts = plannerCostLedger.reduce((sum: number, item: any) => sum + (Number(item.estimated_cost ?? item.amount ?? 0) || 0), 0);
+      const showPayload = sanitizeShowForDb({
+        id: ensureUUID(eventId),
+        name: eventName,
+        venue: activeVenue.name,
+        venue_name: activeVenue.name,
+        venue_address: activeVenue.address || undefined,
+        venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+        city: activeVenue.city || 'Global',
+        state: activeVenue.state || '',
+        date: isoSelectedStr,
+        status: isDraft ? 'draft' : 'Active',
+        hold_tier: null,
+        visibility: preservedVisibility,
+        is_published: isAlreadyPublic,
+        publication_status: isAlreadyPublic ? 'public_announced' : 'embargoed_private',
+        doors_time: resolvedDoors,
+        set_time: resolvedShowStart,
+        load_in_time: activeVenue.load_in_time || '16:00',
+        curfew_time: resolvedCurfew,
+        capacity: resolvedCapacity || undefined,
+        ticket_price: resolvedTicketPrice,
+        breakeven_expenses: resolvedBudget > 0 ? resolvedBudget : (totalTalentGuarantees + totalLedgerCosts),
+        notes: plannerNotes || undefined,
+        promoter_id: userProfile?.id || userProfile?.promoter_id,
+        promoter_email: userProfile?.email,
+        created_by: userProfile?.id,
+        is_community_flyer: false,
+        show_type: plannerShowType,
+        lineup: finalLineupItems,
+      });
+
+      try {
+        await executeWithSchemaResilience(
+          (payloadToSave) => supabase.from('shows').upsert(payloadToSave, { onConflict: 'id' }),
+          showPayload
+        );
+      } catch (err) {
+        console.warn('[Promoter] Supabase shows upsert warning:', err);
+      }
+    }
+
+    // 3. Dispatch offers for lineup acts (respecting draft mode & auto_contract flag)
+    let dispatchedOfferCount = 0;
+    finalLineupItems.forEach((item: any) => {
+      if (!isDraft && item.auto_contract === false) return;
+      const numericGuarantee = Number(item.guarantee_amount ?? item.guarantee ?? 0) || 0;
+      const rawStatus = item.status === 'interested' ? 'draft' : (item.status || 'pending');
       const bandOffer: Offer = {
         id: 'offer-' + Math.random().toString(36).substr(2, 9),
         promoter_id: userProfile?.id || 'promoter-direct',
         promoter_name: userProfile?.name,
         promoter_email: userProfile?.email,
-        band_id: item.band_id,
-        band_name: item.band_name,
+        band_id: item.band_id || 'external_artist',
+        band_name: item.band_name || item.custom_name || 'Headline Artist',
         venue_name: activeVenue.name,
         venue_address: activeVenue.address || undefined,
         city: activeVenue.city || 'Global',
         state_province: activeVenue.state || undefined,
         country: 'USA',
         date: isoSelectedStr,
-        guarantee_amount: item.guarantee_amount,
-        status: item.status === 'interested' ? 'pending' : item.status, // Normalize
+        guarantee_amount: numericGuarantee,
+        status: isDraft ? 'draft' : (rawStatus as Offer['status']),
         created_at: new Date().toISOString(),
-        notes: item.notes || `Day ${item.day} Show Slot`,
+        notes: item.notes || `Day ${item.day || 1} Show Slot`,
         last_action_by: 'promoter',
         show_type: plannerShowType,
-        deposit_amount: item.guarantee_amount ? Math.floor(item.guarantee_amount * 0.1) : undefined,
+        deposit_amount: numericGuarantee ? Math.floor(numericGuarantee * 0.1) : undefined,
         deposit_due_date: isoSelectedStr,
         currency: 'USD',
         age_restriction: activeVenue.age_restriction || 'All Ages',
         load_in_time: item.load_in_time || activeVenue.load_in_time || '16:00',
-        doors_time: activeVenue.doors_time || '19:00',
-        set_time: item.set_time || activeVenue.set_time || '21:00',
+        doors_time: resolvedDoors,
+        set_time: item.set_time || resolvedShowStart,
         curfew_time: activeVenue.curfew_time || '23:30',
         expected_attendance: activeVenue.expected_attendance || '300-700',
         details_completed: true,
         event_name: eventName,
-        event_id: eventId // Links to the Workspace!
+        event_id: eventId
       };
       onCreateOffer(bandOffer);
+      dispatchedOfferCount += 1;
     });
 
-    setActivePortalTab('routing');
-    
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+
     // Clear states
+    setEditingWorkspaceEventId(null);
+    setWorkspaceInitialVenueIndex(-1);
     setPlannerEventName('');
     setPlannerBandId('');
     setPlannerGuarantee('2000');
     setPlannerNotes('');
     setPlannerLineup([]);
 
-    triggerNotification?.(`⚡ Event created! ${finalLineupItems.length} show draft offers added to calendar.`);
-    addLog?.(`Interactive Calendar Plan created on ${isoSelectedStr}: ${eventName} with ${finalLineupItems.length} acts.`);
+    if (isolatedTab && onNavigateParentTab) {
+      onNavigateParentTab('ROUTING');
+    } else {
+      setActivePortalTab('routing');
+    }
+
+    triggerNotification?.(
+      isDraft
+        ? `💾 "${eventName}" saved as a draft!`
+        : isEditing
+          ? `✅ "${eventName}" updated and synced!`
+          : `⚡ Event created! ${dispatchedOfferCount} contract offer${dispatchedOfferCount === 1 ? '' : 's'} dispatched.`
+    );
+    addLog?.(`Event ${isDraft ? 'draft saved' : isEditing ? 'updated' : 'created'} on ${isoSelectedStr}: ${eventName} (${finalLineupItems.length} acts).`);
   };
 
   // Local premium synthesizer beep for high-end micro-interactions
@@ -1217,6 +1963,45 @@ export default function PromoterPortalView({
     return list;
   }, [homeVenueName, homeVenueCity, homeVenueState, homeVenueAddress, homeVenueCapacity, homeVenueAttendance, homeVenueAgeRestriction, homeVenueNotes, homeVenueLoadIn, homeVenueDoors, homeVenueSetTime, homeVenueCurfew, savedVenuesList]);
 
+  const isPromoterOwnedShow = React.useCallback((s: any) => {
+    if (!s) return false;
+    if (s.is_community_flyer === true || s.is_community_submitted === true || s.is_community === true || s.source === 'community' || s.source === 'events_directory') return false;
+    const statusLower = String(s.status || '').toLowerCase();
+    if (statusLower === 'deleted') return false;
+    if (typeof s.id === 'string' && (s.id.startsWith('sh_comm_') || s.id.startsWith('evt_'))) return false;
+    if (s.band_id && (s.band_id === 'community_hub' || String(s.band_id).startsWith('community'))) return false;
+
+    const activePromoterIds = new Set([userProfile?.id, userProfile?.promoter_id].filter(Boolean).map(String));
+    const activeVenueIds = new Set(
+      [
+        ...(savedVenuesList || []).map((v: any) => v?.id),
+        userProfile?.promoter_metadata?.home_venue?.id,
+        (userProfile as any)?.venue_id
+      ]
+        .filter((id) => id && id !== 'home' && id !== 'saved' && id !== 'no-stages-placeholder')
+        .map(String)
+    );
+    const userEmail = (userProfile?.email || '').toLowerCase();
+
+    const matchesPromoter = Boolean(s.promoter_id && activePromoterIds.has(String(s.promoter_id)));
+    const matchesVenue = Boolean(s.venue_id && activeVenueIds.has(String(s.venue_id)));
+    const matchesCreator = Boolean(
+      userProfile?.id && (
+        String(s.created_by || '') === String(userProfile.id) ||
+        String(s.user_id || '') === String(userProfile.id) ||
+        String(s.owner_id || '') === String(userProfile.id)
+      )
+    );
+    const matchesEmail = Boolean(
+      userEmail && (
+        (s.promoter_email && String(s.promoter_email).toLowerCase() === userEmail) ||
+        (s.created_by_email && String(s.created_by_email).toLowerCase() === userEmail)
+      )
+    );
+
+    return matchesPromoter || matchesVenue || matchesCreator || matchesEmail;
+  }, [userProfile, savedVenuesList]);
+
   const activeCalendarDays = React.useMemo(() => {
     if (activeAllVenues.length === 0) return [];
     
@@ -1232,42 +2017,29 @@ export default function PromoterPortalView({
       daysArr.push({ date: null, isCurrentMonth: false, hasShow: false, events: [] });
     }
 
-    // Helper to identify purely community-submitted shows that should not appear in promoter's active portfolio
-    const isCommunityOnlyShow = (s: any) => {
-      if (!s) return false;
-      if (s.is_community_submitted === true || s.is_community === true || s.source === 'community' || s.source === 'events_directory') return true;
-      if (typeof s.id === 'string' && (s.id.startsWith('sh_comm_') || s.id.startsWith('evt_'))) return true;
-      if (s.band_id && (s.band_id === 'community_hub' || s.band_id.startsWith('community'))) return true;
-      
-      const nameUpper = String(s.festival_name || s.name || s.headliner || '').toUpperCase();
-      if (nameUpper.includes('DYING FETUS') || nameUpper.includes('NEKROGOBLIKON') || nameUpper.includes('20 YEARS OF NEKROGOBLIKON')) {
-        const isExplicitlyMyPromoterShow = (userProfile?.email && s.promoter_email === userProfile.email) || 
-                                           (userProfile?.id && s.promoter_id === userProfile.id) || 
-                                           (userProfile?.id && s.created_by === userProfile.id);
-        if (!isExplicitlyMyPromoterShow) {
-          return true;
-        }
-      }
-      return false;
-    };
-
     // Populate actual month days
     for (let d = 1; d <= totalDays; d++) {
       const dayDate = new Date(calendarCurrentDate.getFullYear(), calendarCurrentDate.getMonth(), d);
       const isoStr = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, '0')}-${String(dayDate.getDate()).padStart(2, '0')}`;
       
-      // Match 1: Global shows matching our venue name or city (excluding community-only shows)
+      // Match 1: Strictly owned promoter/venue shows matching date (excluding community, archived, and deleted shows)
       const matchedGlobalShows = (shows || []).filter(s => {
         if (s.date !== isoStr) return false;
-        if (isCommunityOnlyShow(s)) return false;
-        const sName = (s.name || '').toLowerCase();
+        if (!isPromoterOwnedShow(s)) return false;
+        if (hiddenShowIds.has(s.id) || archivedShowIds.has(s.id)) return false;
+        const st = String(s.status || '').toLowerCase();
+        if (st === 'archived' || st === 'deleted') return false;
+        if (activeVenue.isFallback) return true;
+        const sVenue = (s.venue_name || s.venue || s.name || '').toLowerCase();
         const vName = activeVenue.name.toLowerCase();
-        const matchesName = sName.includes(vName) || vName.includes(sName);
-        const matchesAddress = s.venue_address && s.venue_address.toLowerCase().includes(activeVenue.address.toLowerCase());
+        const matchesName = !sVenue || sVenue.includes(vName) || vName.includes(sVenue);
+        const matchesAddress = Boolean(s.venue_address && activeVenue.address && s.venue_address.toLowerCase().includes(activeVenue.address.toLowerCase()));
         return matchesName || matchesAddress;
       }).map(s => ({ 
         id: s.id, 
         name: s.festival_name || s.name, 
+        dateString: s.date || isoStr,
+        venueName: s.venue_name || s.venue || activeVenue.name,
         eventType: 'global_show', 
         guarantee: s.guarantee_amount || 0,
         status: s.status || 'Active',
@@ -1282,22 +2054,25 @@ export default function PromoterPortalView({
         }
       }));
 
-      // Match 2: Offers made by this promoter for this venue name
+      // Match 2: Offers made by this promoter (excluding archived/deleted)
       const matchedOffers = (offers || []).filter(o => {
         if (o.date !== isoStr) return false;
-        // Check if from this promoter
-        const isMyOffer = o.promoter_email === userProfile?.email || o.promoter_id === userProfile?.id;
+        if (hiddenShowIds.has(o.id) || archivedShowIds.has(o.id)) return false;
+        if (o.event_id && (hiddenShowIds.has(o.event_id) || archivedShowIds.has(o.event_id))) return false;
+        const isMyOffer = (userProfile?.email && o.promoter_email === userProfile.email) || (userProfile?.id && o.promoter_id === userProfile.id);
         if (!isMyOffer) return false;
-        
+        if (activeVenue.isFallback) return true;
         const oVenue = (o.venue_name || '').toLowerCase();
         const vName = activeVenue.name.toLowerCase();
-        return oVenue.includes(vName) || vName.includes(oVenue);
+        return !oVenue || oVenue.includes(vName) || vName.includes(oVenue);
       }).map(o => ({
         id: o.id,
-        name: `${o.band_name} at ${o.venue_name}`,
+        name: o.event_name || `${o.band_name} at ${o.venue_name}`,
+        dateString: o.date || isoStr,
+        venueName: o.venue_name || activeVenue.name,
         eventType: 'offer',
         guarantee: o.guarantee_amount || 0,
-        status: o.status, // e.g. 'pending' | 'accepted' | 'declined' | 'renegotiating'
+        status: o.status,
         original: o,
         stage_name: o.stage_name,
         time_slot: o.time_slot,
@@ -1309,27 +2084,37 @@ export default function PromoterPortalView({
         }
       }));
 
-      // Match 3: Local promoter lineups
-      const matchedLineups = (lineups || []).filter(l => {
+      // Match 3: Local promoter lineups (excluding archived/deleted)
+      const matchedLineups = (lineups || []).filter((l: any) => {
         const matchesDate = l.date === isoStr || (l.dates && l.dates.includes(isoStr));
         if (!matchesDate) return false;
+        if (hiddenShowIds.has(l.id) || archivedShowIds.has(l.id)) return false;
+        const st = String(l.status || '').toLowerCase();
+        if (st === 'archived' || st === 'deleted') return false;
+        if (l.promoter_id && userProfile?.id && l.promoter_id !== userProfile.id && l.promoter_id !== userProfile?.promoter_id) return false;
+        if (activeVenue.isFallback) return true;
         const lVenue = (l.venue_name || '').toLowerCase();
         const vName = activeVenue.name.toLowerCase();
-        return lVenue.includes(vName) || vName.includes(lVenue);
+        return !lVenue || lVenue.includes(vName) || vName.includes(lVenue);
       }).map(l => ({
         id: l.id,
         name: l.name || 'Custom Lineup',
+        dateString: l.date || isoStr,
+        venueName: l.venue_name || activeVenue.name,
         eventType: 'local_lineup',
         guarantee: 0,
-        status: 'Built / Local Draft',
+        status: l.status === 'hold' ? 'hold' : l.status === 'active' ? 'Active' : l.status === 'draft' ? 'Draft' : 'Built / Local Draft',
+        hold_tier: l.hold_tier,
+        hold_expires_at: l.hold_expires_at,
+        hold_agent_band: l.hold_agent_band,
         original: l,
         stage_name: l.stage_name,
         time_slot: l.time_slot,
         times: {
           load_in: activeVenue.load_in_time,
-          doors: activeVenue.doors_time,
-          set_time: activeVenue.set_time,
-          curfew: activeVenue.curfew_time
+          doors: l.doors_time || activeVenue.doors_time,
+          set_time: l.show_start || activeVenue.set_time,
+          curfew: l.curfew_time || activeVenue.curfew_time
         }
       }));
 
@@ -1338,14 +2123,14 @@ export default function PromoterPortalView({
       
       let finalOffers = matchedOffers;
       if (hasDefinedShowOrLineup) {
-         // Hide raw offers because they are likely already folded into the Show/Lineup
          finalOffers = [];
       } else if (matchedOffers.length > 1) {
-         // Combine them into a single "Pending Draft" card if multiple
          const sumGuarantee = matchedOffers.reduce((acc, curr) => acc + curr.guarantee, 0);
          finalOffers = [{
            id: matchedOffers[0].id + '_grouped',
            name: `Show Draft (${matchedOffers.length} Bands)`,
+           dateString: isoStr,
+           venueName: matchedOffers[0].venueName || activeVenue.name,
            eventType: 'offer',
            guarantee: sumGuarantee,
            status: 'draft',
@@ -1374,85 +2159,71 @@ export default function PromoterPortalView({
     }
 
     return daysArr;
-  }, [calendarCurrentDate, activeAllVenues, selectedVenueIndex, shows, offers, lineups, userProfile]);
+  }, [calendarCurrentDate, activeAllVenues, selectedVenueIndex, shows, offers, lineups, userProfile, isPromoterOwnedShow, hiddenShowIds, archivedShowIds]);
 
   const unifiedPromoterShows = React.useMemo(() => {
     const list: any[] = [];
     const activeVenue = activeAllVenues[selectedVenueIndex] || activeAllVenues[0];
 
-    const isCommunityOnlyShow = (s: any) => {
-      if (!s) return false;
-      if (s.is_community_submitted === true || s.is_community === true || s.source === 'community' || s.source === 'events_directory') return true;
-      if (typeof s.id === 'string' && (s.id.startsWith('sh_comm_') || s.id.startsWith('evt_'))) return true;
-      if (s.band_id && (s.band_id === 'community_hub' || s.band_id.startsWith('community'))) return true;
-      
-      const nameUpper = String(s.festival_name || s.name || s.headliner || '').toUpperCase();
-      if (nameUpper.includes('DYING FETUS') || nameUpper.includes('NEKROGOBLIKON') || nameUpper.includes('20 YEARS OF NEKROGOBLIKON')) {
-        const isExplicitlyMyPromoterShow = (userProfile?.email && s.promoter_email === userProfile.email) || 
-                                           (userProfile?.id && s.promoter_id === userProfile.id) || 
-                                           (userProfile?.id && s.created_by === userProfile.id);
-        if (!isExplicitlyMyPromoterShow) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    // 1. Add other venues or specifically matched global shows (excluding community-only shows)
+    // 1. Add strictly owned promoter/venue shows (excluding community/external directory shows)
     if (shows) {
-      shows.forEach(s => {
-        if (isCommunityOnlyShow(s)) return;
+      shows.forEach((s: any) => {
+        if (!isPromoterOwnedShow(s)) return;
         const matchedVenue = activeAllVenues.find(v => {
-          const sName = (s.name || '').toLowerCase();
+          if (v.isFallback) return false;
+          const sName = (s.venue_name || s.venue || s.name || '').toLowerCase();
           const sFest = (s.festival_name || '').toLowerCase();
           const vName = v.name.toLowerCase();
-          return sName.includes(vName) || vName.includes(sName) || sFest.includes(vName) || vName.includes(sFest);
+          return (sName && (sName.includes(vName) || vName.includes(sName))) || (sFest && (sFest.includes(vName) || vName.includes(sFest)));
         });
 
-        if (matchedVenue) {
-          list.push({
-            id: s.id,
-            name: s.festival_name || s.name || 'Unnamed Show',
-            dateString: s.date,
-            venueName: matchedVenue.name,
-            eventType: 'global_show',
-            status: s.status || 'Active',
-            guarantee: s.guarantee_amount || 0,
-            original: s,
-            times: {
-              load_in: s.load_in_time || matchedVenue.load_in_time,
-              doors: s.doors_time || matchedVenue.doors_time,
-              set_time: s.set_time || matchedVenue.set_time,
-              curfew: s.curfew_time || matchedVenue.curfew_time
-            }
-          });
-        }
+        list.push({
+          id: s.id,
+          name: s.festival_name || s.name || 'Unnamed Show',
+          dateString: s.date || '',
+          venueName: matchedVenue?.name || s.venue_name || s.venue || (activeVenue && !activeVenue.isFallback ? activeVenue.name : 'Unassigned Venue'),
+          eventType: 'global_show',
+          status: s.status || 'Active',
+          guarantee: s.guarantee_amount || 0,
+          original: s,
+          times: {
+            load_in: s.load_in_time || matchedVenue?.load_in_time || '16:00',
+            doors: s.doors_time || matchedVenue?.doors_time || '19:00',
+            set_time: s.set_time || matchedVenue?.set_time || '21:00',
+            curfew: s.curfew_time || matchedVenue?.curfew_time || '23:30'
+          }
+        });
       });
     }
 
     // 2. Add local promoter lineups (Drafts)
     if (lineups) {
-      lineups.forEach(l => {
+      lineups.forEach((l: any) => {
+        if (l.promoter_id && userProfile?.id && l.promoter_id !== userProfile.id && l.promoter_id !== userProfile?.promoter_id) return;
         const matchedVenue = activeAllVenues.find(v => {
+          if (v.isFallback) return false;
           const lVenue = (l.venue_name || '').toLowerCase();
           const vName = v.name.toLowerCase();
           return lVenue.includes(vName) || vName.includes(lVenue);
-        }) || activeVenue;
+        });
 
         list.push({
           id: l.id,
           name: l.name || 'Custom Lineup',
-          dateString: l.date,
-          venueName: matchedVenue?.name || l.venue_name || 'Active Venue',
+          dateString: l.date || '',
+          venueName: matchedVenue?.name || l.venue_name || (activeVenue && !activeVenue.isFallback ? activeVenue.name : 'Active Venue'),
           eventType: 'local_lineup',
-          status: 'Built / Local Draft',
+          status: l.status === 'hold' ? 'hold' : l.status === 'active' ? 'Active' : l.status === 'draft' ? 'Draft' : 'Built / Local Draft',
+          hold_tier: l.hold_tier,
+          hold_expires_at: l.hold_expires_at,
+          hold_agent_band: l.hold_agent_band,
           guarantee: 0,
           original: l,
           times: {
             load_in: matchedVenue?.load_in_time || '16:00',
-            doors: matchedVenue?.doors_time || '19:00',
-            set_time: matchedVenue?.set_time || '21:00',
-            curfew: matchedVenue?.curfew_time || '23:30'
+            doors: l.doors_time || matchedVenue?.doors_time || '19:00',
+            set_time: l.show_start || matchedVenue?.set_time || '21:00',
+            curfew: l.curfew_time || matchedVenue?.curfew_time || '23:30'
           }
         });
       });
@@ -1460,18 +2231,19 @@ export default function PromoterPortalView({
 
     // 3. Add promoter offers (Pending or Booked Contracts)
     if (offers) {
-      const myOffers = offers.filter(o => o.promoter_email === userProfile?.email || o.promoter_id === userProfile?.id);
+      const myOffers = offers.filter(o => (userProfile?.email && o.promoter_email === userProfile.email) || (userProfile?.id && o.promoter_id === userProfile.id));
       myOffers.forEach(o => {
         const matchedVenue = activeAllVenues.find(v => {
+          if (v.isFallback) return false;
           const oVenue = (o.venue_name || '').toLowerCase();
           const vName = v.name.toLowerCase();
           return oVenue.includes(vName) || vName.includes(oVenue);
-        }) || activeVenue;
+        });
 
         list.push({
           id: o.id,
           name: o.event_name || `${o.band_name} at ${o.venue_name}`,
-          dateString: o.date,
+          dateString: o.date || '',
           venueName: o.venue_name || matchedVenue?.name || 'Active Venue',
           eventType: 'offer',
           status: o.status,
@@ -1504,15 +2276,94 @@ export default function PromoterPortalView({
 
     // Sort by Date string
     finalFiltered.sort((a, b) => {
-      return a.dateString.localeCompare(b.dateString);
+      return String(a?.dateString || '').localeCompare(String(b?.dateString || ''));
     });
 
     return finalFiltered;
-  }, [shows, lineups, offers, activeAllVenues, userProfile, selectedVenueIndex]);
+  }, [shows, lineups, offers, activeAllVenues, userProfile, selectedVenueIndex, isPromoterOwnedShow]);
 
-  const handleOpenShowInWorkspace = (ev: any) => {
-    if (ev.dateString) {
-      const parts = ev.dateString.split('-');
+  // Real owned, non-archived/non-deleted events powering the SALES Active Event Selector
+  const availableSalesEvents = React.useMemo<StorefrontSelectableEvent[]>(() => {
+    const map = new Map<string, StorefrontSelectableEvent>();
+    const addEntry = (entry: StorefrontSelectableEvent) => {
+      const key = ensureUUID(entry.id);
+      if (!map.has(key)) {
+        map.set(key, entry);
+      }
+    };
+
+    (shows || []).forEach((s: any) => {
+      if (!isPromoterOwnedShow(s)) return;
+      if (hiddenShowIds.has(s.id) || archivedShowIds.has(s.id)) return;
+      const st = String(s.status || '').toLowerCase();
+      if (st === 'archived' || st === 'deleted') return;
+      addEntry({
+        id: s.id,
+        name: s.festival_name || s.name || 'Unnamed Show',
+        date: s.date || '',
+        venue_name: s.venue_name || s.venue || '',
+        capacity: Number(s.capacity || 0) || undefined,
+        breakeven_expenses: Number(s.breakeven_expenses || 0) || undefined,
+        ticket_tiers: Array.isArray(s.ticket_tiers) ? s.ticket_tiers : undefined,
+      });
+    });
+
+    (lineups || []).forEach((l: any) => {
+      if (hiddenShowIds.has(l.id) || archivedShowIds.has(l.id)) return;
+      const st = String(l.status || '').toLowerCase();
+      if (st === 'archived' || st === 'deleted') return;
+      if (l.promoter_id && userProfile?.id && l.promoter_id !== userProfile.id && l.promoter_id !== userProfile?.promoter_id) return;
+      addEntry({
+        id: l.id,
+        name: l.name || 'Custom Lineup',
+        date: l.date || '',
+        venue_name: l.venue_name || '',
+        capacity: Number(l.capacity || 0) || undefined,
+        breakeven_expenses: Number(l.proposed_budget || 0) || undefined,
+        ticket_tiers: Array.isArray(l.ticket_tiers) ? l.ticket_tiers : undefined,
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  }, [shows, lineups, isPromoterOwnedShow, hiddenShowIds, archivedShowIds, userProfile]);
+
+  // Default Active Sales Event to the promoter's next upcoming owned show (or '' when none)
+  useEffect(() => {
+    if (availableSalesEvents.length === 0) {
+      if (ticketingEventId !== '') setTicketingEventId('');
+      return;
+    }
+    const stillValid = availableSalesEvents.some(ev => ev.id === ticketingEventId);
+    if (!ticketingEventId || !stillValid) {
+      const todayIso = new Date().toISOString().split('T')[0];
+      const nextUpcoming = availableSalesEvents.find(ev => (ev.date || '') >= todayIso) || availableSalesEvents[0];
+      setTicketingEventId(nextUpcoming.id);
+    }
+  }, [availableSalesEvents, ticketingEventId]);
+
+  const handleCreateFirstShow = () => {
+    setEditingWorkspaceEventId(null);
+    setWorkspaceInitialVenueIndex(-1);
+    setCalendarSelectedDate(new Date());
+    setPlannerEventName('');
+    setPlannerShowType('standard');
+    setPlannerLineup([]);
+    setPlannerNotes('');
+    playLocalBeep(650, 'sine', 0.03);
+    if (isolatedTab && onNavigateParentTab) {
+      onNavigateParentTab('WORKSPACE');
+    } else {
+      setActivePortalTab('workspace');
+    }
+  };
+
+  const hydrateWorkspaceFromEvent = React.useCallback((ev: any) => {
+    if (!ev) return;
+    setEditingWorkspaceEventId(ev.id || null);
+
+    const dateStr = ev.dateString || ev.original?.date || ev.date || '';
+    if (dateStr) {
+      const parts = String(dateStr).split('-');
       const y = parseInt(parts[0], 10);
       const m = parseInt(parts[1], 10);
       const d = parseInt(parts[2], 10);
@@ -1521,16 +2372,46 @@ export default function PromoterPortalView({
       }
     }
 
-    setPlannerEventName(ev.name || 'Unnamed Showcase');
+    // Match venue index from saved venues / home venue
+    const targetVenueId = ev.original?.venue_id || ev.venue_id;
+    const targetVenueName = String(ev.venueName || ev.original?.venue_name || ev.original?.venue || '').toLowerCase();
+    const matchedVenueIdx = activeAllVenues.findIndex((v: any) => {
+      if (v.isFallback) return false;
+      if (targetVenueId && v.id && String(v.id) === String(targetVenueId)) return true;
+      const vName = String(v.name || '').toLowerCase();
+      return Boolean(targetVenueName && vName && (vName.includes(targetVenueName) || targetVenueName.includes(vName)));
+    });
+
+    if (matchedVenueIdx >= 0) {
+      setSelectedVenueIndex(matchedVenueIdx);
+      setWorkspaceInitialVenueIndex(matchedVenueIdx);
+    } else if (activeAllVenues.length > 0 && !activeAllVenues[0].isFallback) {
+      setSelectedVenueIndex(0);
+      setWorkspaceInitialVenueIndex(0);
+    } else {
+      setWorkspaceInitialVenueIndex(-1);
+    }
+
+    setPlannerEventName(ev.name || ev.original?.name || 'Unnamed Showcase');
     const showType = ev.original?.show_type || 'standard';
     setPlannerShowType(showType);
+    if (ev.original?.duration_days && Number(ev.original.duration_days) > 1) {
+      setPlannerFestivalDuration(Number(ev.original.duration_days));
+    }
+
+    setWorkspaceInitialDoors(ev.times?.doors || ev.original?.doors_time || '19:00');
+    setWorkspaceInitialShowStart(ev.times?.set_time || ev.original?.show_start || ev.original?.set_time || '20:00');
+    setWorkspaceInitialCurfew(ev.times?.curfew || ev.original?.curfew_time || '23:30');
+    setWorkspaceInitialCapacity(Number(ev.original?.capacity || 0) || 0);
+    setWorkspaceInitialTicketPrice(Number(ev.original?.ticket_price || 25) || 25);
+    setWorkspaceInitialBudget(Number(ev.original?.proposed_budget || ev.original?.breakeven_expenses || 0) || 0);
 
     let lineupItems = ev.original?.lineup || ev.original?.stages;
     if (!lineupItems || lineupItems.length === 0) {
       lineupItems = [{
         id: String(Date.now()),
         band_id: ev.original?.band_id || `external_${Date.now()}`,
-        band_name: ev.original?.band_name || ev.name,
+        band_name: ev.original?.band_name || ev.name || 'Target Band',
         day: 1,
         status: ev.status === 'Active' ? 'accepted' : 'pending',
         guarantee_amount: ev.guarantee ? Number(ev.guarantee) : 0,
@@ -1543,11 +2424,10 @@ export default function PromoterPortalView({
         rider: ''
       }];
     } else {
-      // Normalize existing objects
       lineupItems = lineupItems.map((item: any) => ({
         id: item.id || String(Date.now() + Math.random()),
         band_id: item.band_id || `external_${Date.now()}`,
-        band_name: item.band_name || item?.name || 'Unknown Band',
+        band_name: item.band_name || item.custom_name || item?.name || 'Unknown Band',
         day: item.day || 1,
         status: item.status || 'pending',
         guarantee_amount: typeof item.guarantee_amount === 'number' ? item.guarantee_amount : (Number(item.guarantee) || 0),
@@ -1561,10 +2441,34 @@ export default function PromoterPortalView({
       }));
     }
     setPlannerLineup(lineupItems);
+    if (Array.isArray(ev.original?.cost_ledger) && ev.original.cost_ledger.length > 0) {
+      setPlannerCostLedger(ev.original.cost_ledger);
+    }
 
     setPlannerNotes(ev.original?.notes || ev.original?.additional_notes || '');
+  }, [activeAllVenues]);
+
+  // Consume cross-tab workspace event handoff from PromoterDashboardViewV2
+  useEffect(() => {
+    if (pendingWorkspaceEvent) {
+      hydrateWorkspaceFromEvent(pendingWorkspaceEvent);
+      onClearPendingWorkspaceEvent?.();
+    }
+  }, [pendingWorkspaceEvent, hydrateWorkspaceFromEvent, onClearPendingWorkspaceEvent]);
+
+  const handleOpenShowInWorkspace = (ev: any) => {
+    setOpenShowMenuId(null);
     playLocalBeep(650, 'sine', 0.03);
-    setActivePortalTab('workspace');
+    if (isolatedTab && onOpenWorkspaceEvent) {
+      onOpenWorkspaceEvent(ev);
+      return;
+    }
+    hydrateWorkspaceFromEvent(ev);
+    if (isolatedTab && onNavigateParentTab) {
+      onNavigateParentTab('WORKSPACE');
+    } else {
+      setActivePortalTab('workspace');
+    }
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -1620,7 +2524,7 @@ export default function PromoterPortalView({
       'Nexus Live Productions'
     );
     setProfileFormRegion(userProfile?.target_region || userProfile?.promoter_metadata?.region || userProfile?.promoter_region || 'Texas');
-    setProfileFormAvatar(userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url || userProfile?.avatar_url || '');
+    setProfileFormAvatar(resolvePromoterLogo(userProfile));
     setProfileFormRole(userProfile?.promoter_metadata?.title || userProfile?.role || 'Lead Talent Buyer & Production Director');
     setProfileGenreTags(userProfile?.promoter_metadata?.genres || userProfile?.genre_tags || []);
     setProfileFormBookingEmail(userProfile?.promoter_metadata?.booking_email || userProfile?.promoter_booking_email || userProfile?.email || '');
@@ -2109,11 +3013,13 @@ export default function PromoterPortalView({
       let cloudBeacons: any[] = [];
       const supabase = getSupabase();
       if (supabase) {
-        let query = supabase.from('routing_beacons_v1').select('*');
+        let query = supabase
+          .from('routing_beacons_v1')
+          .select('id, band_id, band_name, city, state, country, target_date, start_date, end_date, guarantee_ask, genre_tags, draw_estimate, notes, status, created_at');
         if (userProfile?.genre_tags && userProfile?.genre_tags.length > 0) {
           query = query.filter('genre_tags', 'ov', userProfile?.genre_tags);
         }
-        const { data, error } = await query.order('created_at', { ascending: false });
+        const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
         if (!error && data) {
           cloudBeacons = data;
         }
@@ -2305,29 +3211,76 @@ export default function PromoterPortalView({
   // Launch In-App Proposal setup pre-populated from matched signal beacon
   const handleFormulateOfferFromBeacon = (beacon: RoutingBeacon) => {
     const matchedBand = bands.find(b => b.name.toLowerCase() === beacon.band_name.toLowerCase());
-    setFormBandId(matchedBand ? matchedBand.id : bands[0]?.id || '');
-    setFormVenue('Custom Club Room');
-    setFormCity(beacon.target_region);
-    setFormState(beacon.target_region === 'Texas' ? 'TX' : beacon.target_region === 'California' ? 'CA' : '');
-    setFormDate(beacon.start_date);
-    setFormGuarantee('1500');
-    setFormNotes(`In-App booking proposal submitted in reference to routing signal beacon (Dates: ${beacon.start_date} -> ${beacon.end_date}). Flat guarantee proposal.`);
-    
-    setActivePortalTab('offers');
+    const prefill = {
+      bandId: matchedBand ? matchedBand.id : bands[0]?.id || '',
+      bandName: beacon.band_name,
+      venue: (activeAllVenues[selectedVenueIndex] && !activeAllVenues[selectedVenueIndex].isFallback) ? activeAllVenues[selectedVenueIndex].name : 'Custom Club Room',
+      city: beacon.target_region,
+      state: beacon.target_region === 'Texas' ? 'TX' : beacon.target_region === 'California' ? 'CA' : '',
+      date: beacon.start_date,
+      guarantee: '1500',
+      notes: `In-App booking proposal submitted in reference to routing signal beacon (Dates: ${beacon.start_date} -> ${beacon.end_date}). Flat guarantee proposal.`
+    };
+
+    if (onFormulateOfferPrefill) {
+      onFormulateOfferPrefill(prefill);
+      return;
+    }
+
+    setFormBandId(prefill.bandId);
+    setFormVenue(prefill.venue);
+    setFormCity(prefill.city);
+    setFormState(prefill.state);
+    setFormDate(prefill.date);
+    setFormGuarantee(prefill.guarantee);
+    setFormNotes(prefill.notes);
+    setShowCustomContractWizard(true);
+    setCurrentStep(1);
+
+    if (isolatedTab && onNavigateParentTab) {
+      onNavigateParentTab('OFFERS');
+    } else {
+      setActivePortalTab('offers');
+    }
   };
 
-  const handleCreateLineup = (e: React.FormEvent) => {
+  // Consume cross-tab offer prefill handoff from PromoterDashboardViewV2
+  useEffect(() => {
+    if (pendingOfferPrefill) {
+      if (pendingOfferPrefill.bandId) {
+        setFormBandId(pendingOfferPrefill.bandId);
+        setIsExternalArtist(false);
+      } else if (pendingOfferPrefill.bandName) {
+        setIsExternalArtist(true);
+        setExternalArtistName(pendingOfferPrefill.bandName);
+      }
+      if (pendingOfferPrefill.venue) setFormVenue(pendingOfferPrefill.venue);
+      if (pendingOfferPrefill.city) setFormCity(pendingOfferPrefill.city);
+      if (pendingOfferPrefill.state) setFormState(pendingOfferPrefill.state);
+      if (pendingOfferPrefill.date) setFormDate(pendingOfferPrefill.date);
+      if (pendingOfferPrefill.guarantee) setFormGuarantee(String(pendingOfferPrefill.guarantee));
+      if (pendingOfferPrefill.notes) setFormNotes(pendingOfferPrefill.notes);
+      setShowCustomContractWizard(true);
+      setCurrentStep(1);
+      onClearPendingOfferPrefill?.();
+    }
+  }, [pendingOfferPrefill, onClearPendingOfferPrefill]);
+
+  const handleCreateLineup = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const activeTier = userProfile?.sub_tier || 'local_booking_agent';
-    const rollingActiveShowLimit = 
-      activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit' ? PROMOTER_BILLING_MATRIX.tiers.enterprise_network.rollingActiveShowLimit :
-      activeTier === 'regional_talent_buyer' ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit :
-      activeTier === 'local_booking_agent' ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit :
-      1; // single_festival_pass or fallback
+    const rollingActiveShowLimit =
+      activeTier === 'free_for_life' || activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit'
+        ? Infinity
+        : activeTier === 'regional_talent_buyer'
+          ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit
+          : activeTier === 'local_booking_agent'
+            ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit
+            : 1; // single_festival_pass or fallback
     
     const nowStr = new Date().toISOString().split('T')[0];
-    const activeLineupsCount = lineups.filter(l => (l.date || '') >= nowStr).length;
+    const activeLineupsCount = lineups.filter(l => (l.date || '') >= nowStr && l.status !== 'archived' && l.status !== 'deleted').length;
 
     if (activeLineupsCount >= rollingActiveShowLimit) {
       triggerNotification?.(`LIMIT REACHED: You can only have ${rollingActiveShowLimit} active concurrent events on your current tier.`);
@@ -2346,20 +3299,14 @@ export default function PromoterPortalView({
       venue_name: newLineupVenue,
       stage_name: newLineupStage,
       time_slot: newLineupTimeSlot,
+      promoter_id: userProfile?.id || userProfile?.promoter_id,
+      status: 'active',
     };
 
     const updatedLineups = [...lineups, newEvent];
     setLineups(updatedLineups);
-    
-    // Update user profile metadata
-    const currentMeta = userProfile?.creative_metadata || {};
-    setUserProfile(prev => ({
-      ...prev,
-      creative_metadata: {
-        ...currentMeta,
-        events: updatedLineups
-      }
-    }));
+    await persistLineupsToSupabase(updatedLineups);
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
 
     setNewLineupName('');
     setNewLineupDate('');
@@ -2470,15 +3417,7 @@ export default function PromoterPortalView({
       });
 
       setLineups(updatedLineups);
-
-      const currentMeta = userProfile?.creative_metadata || {};
-      setUserProfile(prev => ({
-        ...prev,
-        creative_metadata: {
-          ...currentMeta,
-          events: updatedLineups
-        }
-      }));
+      void persistLineupsToSupabase(updatedLineups);
     }
   };
 
@@ -2496,15 +3435,7 @@ export default function PromoterPortalView({
       });
 
       setLineups(updatedLineups);
-
-      const currentMeta = userProfile?.creative_metadata || {};
-      setUserProfile(prev => ({
-        ...prev,
-        creative_metadata: {
-          ...currentMeta,
-          events: updatedLineups
-        }
-      }));
+      void persistLineupsToSupabase(updatedLineups);
       triggerNotification?.("Ticket tier deleted.");
     }
   };
@@ -2536,6 +3467,65 @@ export default function PromoterPortalView({
       setFormCurfewTime('23:30');
       setFormNotes("Festival Headline Docket: Premium guarantee. Co-headline billing placement, private dressing suite, 60-slot guest list allocation, production team contact mandatory.");
     }
+  };
+
+  const handleSaveContractDraft = () => {
+    const matchedBand = bands.find(b => b.id === formBandId);
+    const finalBandId = isExternalArtist ? 'external_artist' : (formBandId || 'draft_tbd');
+    const bandName = isExternalArtist
+      ? (externalArtistName.trim() || 'Draft External Artist')
+      : (matchedBand ? matchedBand.name : 'Draft Artist (TBD)');
+
+    const selectedLineup = lineups.find(l => l.id === formEventId);
+    const activeVenueFallback = activeAllVenues[selectedVenueIndex];
+
+    const draftOffer: Offer = {
+      id: 'offer-' + Math.random().toString(36).substr(2, 9),
+      promoter_id: userProfile?.id || 'promoter-direct',
+      promoter_name: userProfile?.name,
+      promoter_email: userProfile?.email,
+      band_id: finalBandId,
+      band_name: bandName,
+      venue_name: formVenue || activeVenueFallback?.name || 'Draft Venue (TBD)',
+      venue_address: formAddress || activeVenueFallback?.address || undefined,
+      city: formCity || activeVenueFallback?.city || 'TBD',
+      state_province: formState || activeVenueFallback?.state || undefined,
+      country: formCountry || 'USA',
+      date: formDate || new Date().toISOString().split('T')[0],
+      guarantee_amount: parseFloat(formGuarantee) || 0,
+      status: 'draft',
+      created_at: new Date().toISOString(),
+      notes: formNotes || undefined,
+      last_action_by: 'promoter',
+      show_type: formShowType,
+      deposit_amount: formDeposit ? parseFloat(formDeposit) : undefined,
+      deposit_due_date: formDepositDate || undefined,
+      currency: formCurrency,
+      age_restriction: formAgeLimit,
+      load_in_time: formLoadIn || undefined,
+      doors_time: formDoorTime || undefined,
+      set_time: formSetTime || undefined,
+      curfew_time: formCurfewTime || undefined,
+      soundcheck_time: formSoundcheck || undefined,
+      merch_call_time: formMerchCall || undefined,
+      dinner_arrangements: formDinnerArrangements || undefined,
+      travel_arrangements: formTravelArrangements || undefined,
+      expected_attendance: formExpectedAttendance || undefined,
+      radius_clause: formRadiusClause || undefined,
+      offer_expiration: formExpiration || undefined,
+      details_completed: false,
+      event_id: formEventId || undefined,
+      event_name: selectedLineup ? selectedLineup.name : undefined,
+      stage_name: formStageName || undefined,
+      venue_cut_percentage: formVenueCut ? parseFloat(formVenueCut) : undefined,
+      merch_cut_percentage: formMerchCut ? parseFloat(formMerchCut) : undefined,
+      show_lineup: formShowLineup || undefined,
+    };
+
+    onCreateOffer(draftOffer);
+    setShowDispatchedCollapse(false);
+    playLocalBeep(560, 'sine', 0.04);
+    triggerNotification?.(`💾 Contract draft saved for ${bandName}!`);
   };
 
   const handleSubmitOfferForm = (e: React.FormEvent) => {
@@ -2699,7 +3689,7 @@ export default function PromoterPortalView({
 
   const handleOpenCounterForm = (offer: Offer) => {
     setRenegotiatingId(offer.id);
-    setCounterProposalAmount(offer.guarantee_amount.toString());
+    setCounterProposalAmount(String(offer.guarantee_amount ?? 0));
     setCounterProposalNotes('');
   };
 
@@ -2784,8 +3774,8 @@ export default function PromoterPortalView({
             className="w-10 h-10 rounded-full bg-yellow-950/40 border border-yellow-500/50 flex items-center justify-center font-black text-yellow-400 focus:outline-none focus:ring-2 focus:ring-yellow-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-yellow-400 shrink-0"
             title="Switch Workspace or active profile context"
           >
-            {userProfile?.promoter_logo || userProfile?.avatar_url ? (
-              <img src={userProfile?.promoter_logo || userProfile?.avatar_url} className="w-full h-full object-cover animate-in fade-in" alt="" referrerPolicy="no-referrer" />
+            {resolvePromoterLogo(userProfile) ? (
+              <img src={resolvePromoterLogo(userProfile)} className="w-full h-full object-cover animate-in fade-in" alt="" referrerPolicy="no-referrer" />
             ) : (
               userProfile?.name?.charAt(0).toUpperCase() || 'U'
             )}
@@ -2801,8 +3791,8 @@ export default function PromoterPortalView({
                 {/* Switcher Dropdown popup */}
                 <div className="fixed top-[92px] right-4 sm:right-6 w-80 bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
                   <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
-                    {userProfile?.promoter_logo || userProfile?.avatar_url ? (
-                      <img src={userProfile?.promoter_logo || userProfile?.avatar_url} className="w-10 h-10 rounded-full object-cover border border-yellow-500/40 shrink-0" alt="" referrerPolicy="no-referrer" />
+                    {resolvePromoterLogo(userProfile) ? (
+                      <img src={resolvePromoterLogo(userProfile)} className="w-10 h-10 rounded-full object-cover border border-yellow-500/40 shrink-0" alt="" referrerPolicy="no-referrer" />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-yellow-950/40 border border-yellow-500/40 flex items-center justify-center font-black text-yellow-400 shrink-0">
                         {userProfile?.name?.charAt(0).toUpperCase() || 'U'}
@@ -3052,7 +4042,276 @@ export default function PromoterPortalView({
     );
   }
 
+  // Shared Production Modals (Date Hold, Day Sheet, Night-of-Show Settlement, Schedule Announce)
+  const promoterOpsModals = (
+    <>
+      <PromoterDaySheetModal
+        isOpen={Boolean(daySheetEvent)}
+        onClose={() => setDaySheetEvent(null)}
+        eventData={daySheetEvent}
+        activeVenue={
+          daySheetEvent
+            ? activeAllVenues.find(
+                (v) =>
+                  !v.isFallback &&
+                  v.name?.toLowerCase() === String(daySheetEvent.venueName || daySheetEvent.venue_name || '').toLowerCase()
+              ) || activeAllVenues[selectedVenueIndex]
+            : activeAllVenues[selectedVenueIndex]
+        }
+        userProfile={userProfile}
+        offers={offers}
+        bands={bands}
+        onDaySheetPushed={handleDaySheetSaved}
+        triggerNotification={triggerNotification}
+      />
+
+      <PromoterSettlementModal
+        isOpen={Boolean(settlementEvent)}
+        onClose={() => setSettlementEvent(null)}
+        eventData={settlementEvent}
+        userProfile={userProfile}
+        offers={offers}
+        localSalesList={localSalesList}
+        bands={bands}
+        onSettlementSaved={handleSettlementSaved}
+        triggerNotification={triggerNotification}
+      />
+
+      {/* Place Date Hold Modal (Full Command Calendar) */}
+      {showDateHoldModal && (
+        <div
+          className="fixed inset-0 bg-black/85 backdrop-blur-md z-[85] flex items-center justify-center p-4 font-mono"
+          onClick={() => setShowDateHoldModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#0b0d11] border border-amber-500/40 rounded-2xl overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-950">
+              <div>
+                <div className="text-xs font-black uppercase tracking-widest text-amber-400">
+                  🔒 PLACE DATE HOLD
+                </div>
+                <div className="text-[10px] text-zinc-400 mt-0.5">
+                  {calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} • {activeAllVenues[selectedVenueIndex]?.name || 'Active Stage'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDateHoldModal(false)}
+                className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDateHold} className="p-4 space-y-3.5">
+              <div>
+                <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1.5 font-bold">
+                  Hold Tier
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['1st Hold', '2nd Hold', 'Challenge Hold'] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => setHoldTier(tier)}
+                      className={`py-2 px-2 rounded-lg border text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                        holdTier === tier
+                          ? tier === '1st Hold'
+                            ? 'bg-orange-500 text-black border-orange-400'
+                            : tier === '2nd Hold'
+                              ? 'bg-cyan-500 text-black border-cyan-400'
+                              : 'bg-rose-500 text-white border-rose-400'
+                          : 'bg-black text-zinc-400 border-zinc-800 hover:border-zinc-700'
+                      }`}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                  Band / Booking Agent (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={holdBandAgent}
+                  onChange={(e) => setHoldBandAgent(e.target.value)}
+                  placeholder="e.g. Necrosynth Cult / CAA Agent"
+                  className="w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-yellow-200 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                  Hold Expiration Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  value={holdExpiresAt}
+                  onChange={(e) => setHoldExpiresAt(e.target.value)}
+                  className="w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-yellow-200 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                  Internal Routing Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={holdNotes}
+                  onChange={(e) => setHoldNotes(e.target.value)}
+                  placeholder="Awaiting routing confirmation / challenge window..."
+                  className="w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none resize-none"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDateHoldModal(false)}
+                  className="flex-1 py-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white text-[10px] font-bold uppercase tracking-widest cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingHold}
+                  className="flex-[2] py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-widest cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingHold ? 'Saving Hold...' : `Lock ${holdTier}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Schedule Announce / Embargo Picker Modal */}
+      {schedulePromoEvent && (
+        <div
+          className="fixed inset-0 bg-black/85 backdrop-blur-md z-[85] flex items-center justify-center p-4 font-mono"
+          onClick={() => setSchedulePromoEvent(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#0b0d11] border border-amber-500/40 rounded-2xl overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-950">
+              <div>
+                <div className="text-xs font-black uppercase tracking-widest text-amber-400 flex items-center gap-1.5">
+                  <CalendarClock className="w-4 h-4" /> SCHEDULE PUBLIC ANNOUNCE
+                </div>
+                <div className="text-[10px] text-zinc-400 mt-0.5 truncate max-w-[280px]">
+                  {schedulePromoEvent.name}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSchedulePromoEvent(null)}
+                className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleScheduleShowAnnounce} className="p-4 space-y-4">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                This show stays <strong className="text-amber-300">EMBARGOED / PRIVATE</strong> on the Social Feed and Public Show Directory until the exact release date &amp; time below, then surfaces automatically.
+              </p>
+
+              <div>
+                <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1.5 font-bold">
+                  Embargo Lift Date &amp; Time
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={scheduleAnnounceAt}
+                  onChange={(e) => setScheduleAnnounceAt(e.target.value)}
+                  className="w-full bg-black border border-amber-500/40 focus:border-amber-400 rounded-lg px-3 py-2.5 text-xs text-yellow-200 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSchedulePromoEvent(null)}
+                  className="flex-1 py-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white text-[10px] font-bold uppercase tracking-widest cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPublishingPromo}
+                  className="flex-[2] py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-widest cursor-pointer disabled:opacity-50"
+                >
+                  {isPublishingPromo ? 'Scheduling...' : 'Lock Embargo & Schedule'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   if (activePortalTab === 'workspace') {
+    const buildWorkspaceSnapshotEvent = (snap: {
+      sessionDate: string;
+      doorsOpen: string;
+      showStart: string;
+      curfewTime: string;
+      capacity: number;
+      ticketPrice?: number;
+      proposedBudget?: number;
+      selectedVenueIndex: number;
+    }) => {
+      const vObj =
+        snap.selectedVenueIndex >= 0 && activeAllVenues[snap.selectedVenueIndex]
+          ? activeAllVenues[snap.selectedVenueIndex]
+          : activeAllVenues[selectedVenueIndex];
+      const existing = editingWorkspaceEventId
+        ? unifiedPromoterShows.find((u) => u.id === editingWorkspaceEventId)
+        : null;
+      return {
+        id: editingWorkspaceEventId || `draft-${Date.now()}`,
+        name: plannerEventName || existing?.name || 'Untitled Gig',
+        dateString: snap.sessionDate,
+        venueName: vObj?.name || existing?.venueName || 'Venue TBA',
+        status: existing?.status || 'Active',
+        times: {
+          load_in: vObj?.load_in_time || '16:00',
+          doors: snap.doorsOpen,
+          set_time: snap.showStart,
+          curfew: snap.curfewTime,
+        },
+        original: {
+          ...(existing?.original || {}),
+          id: editingWorkspaceEventId || `draft-${Date.now()}`,
+          name: plannerEventName || existing?.name || 'Untitled Gig',
+          date: snap.sessionDate,
+          venue_name: vObj?.name || existing?.venueName || 'Venue TBA',
+          venue_address: vObj?.address || existing?.original?.venue_address || '',
+          city: vObj?.city || existing?.original?.city || '',
+          state: vObj?.state || existing?.original?.state || '',
+          capacity: snap.capacity || vObj?.capacity || 0,
+          doors_time: snap.doorsOpen,
+          show_start: snap.showStart,
+          curfew_time: snap.curfewTime,
+          ticket_price: snap.ticketPrice ?? workspaceInitialTicketPrice,
+          proposed_budget: snap.proposedBudget ?? workspaceInitialBudget,
+          lineup: plannerLineup,
+          cost_ledger: plannerCostLedger,
+          notes: plannerNotes,
+        },
+      };
+    };
+
     return (
       <div className={isolatedTab ? "w-full flex flex-col" : "w-full min-h-screen bg-[#0c0e12] flex flex-col"}>
         {!isolatedTab && portalHeader}
@@ -3074,7 +4333,11 @@ export default function PromoterPortalView({
             setPlannerLineup={setPlannerLineup}
             bands={bands}
             onClose={() => {
-              setActivePortalTab('routing');
+              if (isolatedTab && onNavigateParentTab) {
+                onNavigateParentTab('ROUTING');
+              } else {
+                setActivePortalTab('routing');
+              }
               playLocalBeep(450, 'sine', 0.015);
             }}
             triggerNotification={triggerNotification}
@@ -3084,23 +4347,39 @@ export default function PromoterPortalView({
             setPlannerCostLedger={setPlannerCostLedger}
             festivalDuration={plannerFestivalDuration}
             setFestivalDuration={setPlannerFestivalDuration}
+            promoterViewMode={promoterViewMode}
+            initialVenueIndex={workspaceInitialVenueIndex}
+            initialDoorsOpen={workspaceInitialDoors}
+            initialShowStart={workspaceInitialShowStart}
+            initialCurfew={workspaceInitialCurfew}
+            initialCapacity={workspaceInitialCapacity}
+            initialTicketPrice={workspaceInitialTicketPrice}
+            initialBudget={workspaceInitialBudget}
+            editingEventId={editingWorkspaceEventId}
+            onOpenDaySheet={(snap) => setDaySheetEvent(buildWorkspaceSnapshotEvent(snap))}
+            onOpenSettlement={(snap) => setSettlementEvent(buildWorkspaceSnapshotEvent(snap))}
             onNavigateToTab={(tab) => {
-              setActivePortalTab(tab);
+              if (isolatedTab && onNavigateParentTab) {
+                onNavigateParentTab(tab.toUpperCase() as any);
+              } else {
+                setActivePortalTab(tab);
+              }
               playLocalBeep(580, 'sine', 0.015);
             }}
           />
         </div>
+        {promoterOpsModals}
       </div>
     );
   }
 
   return (
-    <div className={(isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability) ? "w-full flex flex-col" : "w-full min-h-screen bg-[#0c0e12] flex flex-col"}>
-      {!isolatedTab && !showOnlyCalendar && !showOnlyRoutingAndAvailability && portalHeader}
+    <div className={(isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability || showOnlyShowsDrafts) ? "w-full flex flex-col" : "w-full min-h-screen bg-[#0c0e12] flex flex-col"}>
+      {!isolatedTab && !showOnlyCalendar && !showOnlyRoutingAndAvailability && !showOnlyShowsDrafts && portalHeader}
       <div 
         id="promoter-portal" 
-        className={`w-full min-w-0 text-[#fef08a] font-mono pb-1 flex flex-col space-y-2 relative overflow-x-hidden flex-1 ${
-          (isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability) ? 'p-0' : 'p-1.5 sm:p-3.5'
+        className={`w-full min-w-0 text-[#fef08a] font-mono flex flex-col space-y-2 relative overflow-x-hidden flex-1 ${
+          (isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability || showOnlyShowsDrafts) ? 'p-0 pb-0' : 'p-1.5 sm:p-3.5 pb-6'
         }`}
       >
       {/* High-End Venue background image with fine overlays */}
@@ -3181,9 +4460,9 @@ export default function PromoterPortalView({
               >
                 <div className="absolute -inset-0.5 bg-gradient-to-r from-[#eab308] via-[#facc15] to-[#fef08a] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 yellow-pulse-glow" />
                 <div id="promoter-avatar-frame-mob" className="relative w-32 h-32 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/80 flex items-center justify-center shadow-lg group-hover:border-[#eab308] transition-colors yellow-pulse-glow">
-                  {userProfile?.promoter_logo || userProfile?.avatar_url ? (
+                  {resolvePromoterLogo(userProfile) ? (
                     <img 
-                      src={userProfile?.promoter_logo || userProfile?.avatar_url} 
+                      src={resolvePromoterLogo(userProfile)} 
                       alt={userProfile?.name} 
                       className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300" 
                       referrerPolicy="no-referrer" 
@@ -3270,8 +4549,8 @@ export default function PromoterPortalView({
               <div className="flex items-center gap-2.5">
                 <MessageSquare className="w-4 h-4 text-yellow-400 group-hover:scale-110 group-hover:rotate-12 transition-transform duration-250 animate-pulse" />
                 <div>
-                  <span className="block font-black text-white text-[10px] tracking-wider uppercase">MESSAGE CENTER</span>
-                  <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 Access direct messages and promoter inbox channels</span>
+                  <span className="block font-black text-white text-[10px] tracking-wider uppercase">BOOKING MESSAGE CENTER</span>
+                  <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 Access direct booking inquiries with bands &amp; talent</span>
                 </div>
               </div>
               <span className="px-2.5 py-1 rounded text-[9px] uppercase font-black tracking-wider transition-all shadow-md bg-zinc-900/95 text-yellow-400 border border-yellow-950">
@@ -3322,7 +4601,7 @@ export default function PromoterPortalView({
                       window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'band' } }));
                       return;
                     }
-                    const updated = { ...userProfile, active_workspace: 'band', account_type: 'industry pro' };
+                    const updated = { ...userProfile, active_workspace: 'band', account_type: 'industry_pro' };
                     if (setUserProfile) setUserProfile(updated);
                     localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
                     window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
@@ -3350,7 +4629,7 @@ export default function PromoterPortalView({
                     const updated = { 
                       ...userProfile, 
                       active_workspace: 'creative',
-                      account_type: 'industry pro',
+                      account_type: 'industry_pro',
                       creative_metadata: userProfile?.creative_metadata || {
                         business_name: (userProfile?.name || 'Pro') + ' Studio',
                         booking_email: userProfile?.email,
@@ -3398,7 +4677,7 @@ export default function PromoterPortalView({
                       window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'label' } }));
                       return;
                     }
-                    const updated = { ...userProfile, active_workspace: 'label', account_type: 'industry pro' };
+                    const updated = { ...userProfile, active_workspace: 'label', account_type: 'industry_pro' };
                     if (setUserProfile) setUserProfile(updated);
                     localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
                     window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
@@ -3414,19 +4693,18 @@ export default function PromoterPortalView({
                   <span>LABEL {!isLabelAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
                 </button>
 
-                {/* FAN PORTAL */}
+                {/* FAN PORTAL (Locked for Industry Pro) */}
                 <button
                   type="button"
+                  disabled
                   onClick={() => {
-                    if (setUserProfile) {
-                      setUserProfile(prev => ({ ...prev, active_workspace: 'fan_only', account_type: 'fan' }));
-                    }
+                    triggerNotification?.('⚡ Downgrade not possible for Industry Pro accounts.');
                   }}
-                  className="col-span-2 text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg border border-rose-500/35 hover:border-rose-500/60 bg-rose-955/10 hover:bg-rose-950/25 text-rose-300 hover:text-white transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
-                  title="Switch to active Fan & Listener Portal"
+                  className="col-span-2 text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg border border-zinc-900/40 bg-zinc-950/20 text-zinc-500 opacity-40 select-none cursor-not-allowed flex items-center justify-center gap-1.5"
+                  title="Downgrade not possible for Industry Pro accounts"
                 >
-                  <User className="w-3.5 h-3.5 text-rose-400" />
-                  <span>FAN PORTAL 🎟️</span>
+                  <Lock className="w-3 h-3 text-zinc-600" />
+                  <span>FAN ONLY • LOCKED</span>
                 </button>
               </div>
 
@@ -3502,9 +4780,9 @@ export default function PromoterPortalView({
               >
                 <div className="absolute -inset-0.5 bg-gradient-to-r from-[#eab308] via-[#facc15] to-[#fef08a] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 yellow-pulse-glow" />
                 <div className="relative w-48 h-48 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#eab308] transition-colors yellow-pulse-glow">
-                  {userProfile?.promoter_logo || userProfile?.avatar_url ? (
+                  {resolvePromoterLogo(userProfile) ? (
                     <img 
-                      src={userProfile?.promoter_logo || userProfile?.avatar_url} 
+                      src={resolvePromoterLogo(userProfile)} 
                       alt={userProfile?.name} 
                       className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-350" 
                       referrerPolicy="no-referrer" 
@@ -3609,8 +4887,8 @@ export default function PromoterPortalView({
               <div className="flex items-center gap-3.5">
                 <MessageSquare className="w-5 h-5 text-yellow-400 group-hover:scale-110 group-hover:rotate-12 transition-transform duration-250 animate-pulse" />
                 <div>
-                  <span className="block font-black text-white text-[11px] tracking-wider uppercase">MESSAGE CENTER SYSTEM LINK</span>
-                  <span className="text-[9px] text-[#eab308] block uppercase font-bold mt-0.5">💬 Access direct messages and promoter inbox channels</span>
+                  <span className="block font-black text-white text-[11px] tracking-wider uppercase">BOOKING MESSAGE CENTER</span>
+                  <span className="text-[9px] text-[#eab308] block uppercase font-bold mt-0.5">💬 Access direct booking inquiries with bands &amp; talent</span>
                 </div>
               </div>
               <span className="px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-zinc-900/95 text-yellow-400 border border-yellow-950">
@@ -3658,7 +4936,7 @@ export default function PromoterPortalView({
                   type="button"
                   disabled={!isBandAllowed}
                   onClick={() => {
-                    setUserProfile(prev => ({ ...prev, active_workspace: 'band', account_type: 'industry pro' }));
+                    setUserProfile(prev => ({ ...prev, active_workspace: 'band', account_type: 'industry_pro' }));
                   }}
                   className={`text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                     isBandAllowed 
@@ -3679,7 +4957,7 @@ export default function PromoterPortalView({
                     setUserProfile(prev => ({ 
                       ...prev, 
                       active_workspace: 'creative',
-                      account_type: 'industry pro',
+                      account_type: 'industry_pro',
                       creative_metadata: prev.creative_metadata || {
                         business_name: prev.name + ' Studio',
                         booking_email: prev.email,
@@ -3718,32 +4996,41 @@ export default function PromoterPortalView({
                 {/* RECORD LABEL PORTAL */}
                 <button
                   type="button"
-                  disabled={!isLabelAllowed}
                   onClick={() => {
-                    setUserProfile(prev => ({ ...prev, active_workspace: 'label', account_type: 'industry pro' }));
+                    if (!isLabelAllowed) {
+                      triggerNotification?.('Record Label Terminal is locked. Please register to unlock.');
+                      try { localStorage.setItem('nexus_target_register_workspace', 'LABEL'); } catch {}
+                      window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'label' } }));
+                      return;
+                    }
+                    const updated = { ...userProfile, active_workspace: 'label', account_type: 'industry_pro' };
+                    setUserProfile(updated as any);
+                    try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch {}
+                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
                   }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                     isLabelAllowed
-                      ? 'hover:bg-amber-955/35 border border-transparent hover:border-amber-500/30 text-amber-500 hover:text-white cursor-pointer active:scale-95'
-                      : 'opacity-40 border border-transparent text-zinc-650 cursor-not-allowed'
+                      ? 'hover:bg-amber-955/35 border border-transparent hover:border-amber-500/30 text-amber-500 hover:text-white active:scale-95'
+                      : 'bg-amber-950/20 border border-amber-500/30 text-amber-300 hover:border-amber-500/60'
                   }`}
-                  title={isLabelAllowed ? "Switch to Record Label Headquarters" : "Access Restricted: Register multi-role clearance to unlock"}
+                  title={isLabelAllowed ? "Switch to Record Label Headquarters" : "Locked • Tap to Register Record Label"}
                 >
                   <Globe className="w-3.5 h-3.5 text-amber-500" />
                   <span>LABEL {!isLabelAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
                 </button>
 
-                {/* FAN PORTAL */}
+                {/* FAN PORTAL (Locked for Industry Pro) */}
                 <button
                   type="button"
+                  disabled
                   onClick={() => {
-                    setUserProfile(prev => ({ ...prev, active_workspace: 'fan_only', account_type: 'fan' }));
+                    triggerNotification?.('⚡ Downgrade not possible for Industry Pro accounts.');
                   }}
-                  className="col-span-2 text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl border border-rose-500/35 hover:border-rose-500/60 bg-rose-955/10 hover:bg-rose-950/25 text-rose-300 hover:text-white transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
-                  title="Switch to active Fan & Listener Portal"
+                  className="col-span-2 text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl border border-zinc-900/40 bg-zinc-950/20 text-zinc-500 opacity-40 select-none cursor-not-allowed flex items-center justify-center gap-1.5"
+                  title="Downgrade not possible for Industry Pro accounts"
                 >
-                  <User className="w-3.5 h-3.5 text-rose-400" />
-                  <span>FAN PORTAL 🎟️</span>
+                  <Lock className="w-3 h-3 text-zinc-600" />
+                  <span>FAN ONLY • LOCKED</span>
                 </button>
               </div>
 
@@ -3854,14 +5141,16 @@ export default function PromoterPortalView({
         {/* ========================================================================= */}
         {/* INTERACTIVE MULTI-VENUE CALENDAR SYSTEM FOR PROMOTERS                     */}
         {/* ========================================================================= */}
-        {(activePortalTab === 'routing' || showOnlyCalendar) && !showOnlyRoutingAndAvailability && (
+        {(activePortalTab === 'routing' || showOnlyCalendar || showOnlyShowsDrafts) && !showOnlyRoutingAndAvailability && (
           <div 
             id="promoter-interactive-calendar-section"
-            className="w-full bg-[#090b0e]/95 border-2 border-yellow-500/30 rounded-2xl p-4 sm:p-6 backdrop-blur-sm relative overflow-hidden flex flex-col gap-6 yellow-pulse-glow hover:shadow-[0_0_40px_rgba(234,179,8,0.3)] transition-all duration-300"
+            className={showOnlyShowsDrafts ? "w-full relative" : "w-full bg-[#090b0e]/95 border-2 border-yellow-500/30 rounded-2xl p-4 sm:p-6 backdrop-blur-sm relative overflow-hidden flex flex-col gap-6 yellow-pulse-glow hover:shadow-[0_0_40px_rgba(234,179,8,0.3)] transition-all duration-300"}
           >
-            {/* Subtle Ambient Radial Highlight */}
-            <div className="absolute inset-0 bg-[radial-gradient(#a855f705_1px,transparent_1px)] [background-size:16px_16px] opacity-60 pointer-events-none" />
-          <div className="absolute top-0 right-10 w-[200px] h-[200px] rounded-full bg-purple-500/5 blur-[80px] pointer-events-none" />
+            {!showOnlyShowsDrafts && (
+              <>
+                {/* Subtle Ambient Radial Highlight */}
+                <div className="absolute inset-0 bg-[radial-gradient(#a855f705_1px,transparent_1px)] [background-size:16px_16px] opacity-60 pointer-events-none" />
+                <div className="absolute top-0 right-10 w-[200px] h-[200px] rounded-full bg-purple-500/5 blur-[80px] pointer-events-none" />
 
           {/* Header Bar: Status & Venue Selector */}
           <div className="flex flex-col items-center justify-center gap-3 border-b border-zinc-900 pb-4 relative z-10 w-full text-center">
@@ -3975,45 +5264,63 @@ export default function PromoterPortalView({
                     const hasShowValue = day.hasShow;
                     const eventCount = day.events.length;
 
-                    // Compute styling based on statuses
-                    // Any date that has show fully confirmed should be filled in green, 
-                    // if a show has been started but still being built/modified that date should be filled in amber. 
-                    // Festival dates can be purple and in progress festival dates red.
+                    // Compute styling based on statuses (including Date Holds)
                     let statusClasses = 'border-zinc-900 text-zinc-400 hover:bg-zinc-900/60 bg-zinc-950/40';
                     let labelIndicator = '';
+                    let holdBadgeCode = '';
 
                     if (hasShowValue && eventCount > 0) {
-                      const festivalEvents = day.events.filter(e => {
-                        return (
-                          e.original?.show_type === 'festival' || 
-                          e.original?.festival_name || 
-                          (e.name && e.name.toLowerCase().includes('fest'))
-                        );
-                      });
+                      const holdEvents = day.events.filter(
+                        (e) => String(e.status || '').toLowerCase() === 'hold' || Boolean(e.original?.hold_tier)
+                      );
+                      const nonHoldEvents = day.events.filter(
+                        (e) => String(e.status || '').toLowerCase() !== 'hold' && !e.original?.hold_tier
+                      );
 
-                      if (festivalEvents.length > 0) {
-                        // It is a festival day
-                        const inProgressFestival = (festivalEvents || []).some(e => e.status !== 'accepted' && e.status !== 'Active');
-                        if (inProgressFestival) {
-                          // In progress festival dates: red
-                          statusClasses = 'bg-red-950/80 border-red-500/85 text-red-350 font-extrabold shadow-[0_0_12px_rgba(239,68,68,0.2)] hover:bg-red-900/80';
-                          labelIndicator = '🎪';
+                      if (nonHoldEvents.length === 0 && holdEvents.length > 0) {
+                        const topHoldTier =
+                          holdEvents.find((h) => (h.original?.hold_tier || h.hold_tier) === 'Challenge Hold')?.original?.hold_tier ||
+                          holdEvents.find((h) => (h.original?.hold_tier || h.hold_tier) === '1st Hold')?.original?.hold_tier ||
+                          holdEvents[0]?.original?.hold_tier ||
+                          holdEvents[0]?.hold_tier ||
+                          '1st Hold';
+                        if (topHoldTier === 'Challenge Hold') {
+                          statusClasses = 'bg-rose-950/70 border-rose-500/80 border-dashed text-rose-200 font-bold hover:bg-rose-900/70';
+                          holdBadgeCode = 'CH';
+                        } else if (topHoldTier === '2nd Hold') {
+                          statusClasses = 'bg-cyan-950/70 border-cyan-500/80 border-dashed text-cyan-200 font-bold hover:bg-cyan-900/70';
+                          holdBadgeCode = '2H';
                         } else {
-                          // Confirmed festival dates: purple
-                          statusClasses = 'bg-purple-950/80 border-purple-500/85 text-purple-200 font-extrabold shadow-[0_0_12px_rgba(168,85,247,0.2)] hover:bg-purple-900/80';
-                          labelIndicator = '💜';
+                          statusClasses = 'bg-orange-950/70 border-orange-500/80 border-dashed text-orange-200 font-bold hover:bg-orange-900/70';
+                          holdBadgeCode = '1H';
                         }
                       } else {
-                        // Standard show day
-                        const hasConfirmedShow = (day.events || []).some(e => e.status === 'accepted' || e.status === 'Active');
-                        if (hasConfirmedShow) {
-                          // fully confirmed: green
-                          statusClasses = 'bg-emerald-950/80 border-emerald-500/85 text-emerald-300 font-extrabold shadow-[0_0_12px_rgba(16,185,129,0.2)] hover:bg-[#064e3b]/80';
-                          labelIndicator = '💚';
+                        const festivalEvents = nonHoldEvents.filter(e => {
+                          return (
+                            e.original?.show_type === 'festival' || 
+                            e.original?.festival_name || 
+                            (e.name && e.name.toLowerCase().includes('fest'))
+                          );
+                        });
+
+                        if (festivalEvents.length > 0) {
+                          const inProgressFestival = (festivalEvents || []).some(e => e.status !== 'accepted' && e.status !== 'Active');
+                          if (inProgressFestival) {
+                            statusClasses = 'bg-red-950/80 border-red-500/85 text-red-350 font-extrabold shadow-[0_0_12px_rgba(239,68,68,0.2)] hover:bg-red-900/80';
+                            labelIndicator = '🎪';
+                          } else {
+                            statusClasses = 'bg-purple-950/80 border-purple-500/85 text-purple-200 font-extrabold shadow-[0_0_12px_rgba(168,85,247,0.2)] hover:bg-purple-900/80';
+                            labelIndicator = '💜';
+                          }
                         } else {
-                          // started but still being built (or in build/draft/pending/local_lineup/renegotiating): amber/gold
-                          statusClasses = 'bg-amber-950/80 border-amber-500/80 text-amber-300 font-bold shadow-[0_0_12px_rgba(245,158,11,0.15)] hover:bg-amber-900/80';
-                          labelIndicator = '⏳';
+                          const hasConfirmedShow = (nonHoldEvents || []).some(e => e.status === 'accepted' || e.status === 'Active');
+                          if (hasConfirmedShow) {
+                            statusClasses = 'bg-emerald-950/80 border-emerald-500/85 text-emerald-300 font-extrabold shadow-[0_0_12px_rgba(16,185,129,0.2)] hover:bg-[#064e3b]/80';
+                            labelIndicator = '💚';
+                          } else {
+                            statusClasses = 'bg-amber-950/80 border-amber-500/80 text-amber-300 font-bold shadow-[0_0_12px_rgba(245,158,11,0.15)] hover:bg-amber-900/80';
+                            labelIndicator = '⏳';
+                          }
                         }
                       }
                     }
@@ -4042,8 +5349,8 @@ export default function PromoterPortalView({
                         
                         {eventCount > 0 && (
                           <div className="flex items-center justify-between w-full mt-1">
-                            <span className="text-[7.5px] font-black uppercase text-zinc-400 leading-none shrink-0 border border-zinc-800 bg-black/60 px-1 py-0.5 rounded scale-90">
-                              {eventCount}x
+                            <span className="text-[7.5px] font-black uppercase text-zinc-200 leading-none shrink-0 border border-zinc-700/80 bg-black/70 px-1 py-0.5 rounded scale-90">
+                              {holdBadgeCode ? holdBadgeCode : `${eventCount}x`}
                             </span>
                             <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse opacity-80" />
                           </div>
@@ -4051,6 +5358,11 @@ export default function PromoterPortalView({
                         
                         {labelIndicator && (
                           <span className="absolute top-0.5 right-0.5 text-[8px] opacity-75">{labelIndicator}</span>
+                        )}
+                        {holdBadgeCode && !labelIndicator && (
+                          <span className="absolute top-0.5 right-0.5 text-[7px] font-black uppercase px-1 rounded bg-black/70 text-current">
+                            HOLD
+                          </span>
                         )}
                       </button>
                     );
@@ -4080,6 +5392,22 @@ export default function PromoterPortalView({
                     <span className="w-3 h-3 rounded bg-red-950/80 border border-red-500 shadow-[0_0_6px_rgba(239,68,68,0.3)] shrink-0" />
                     <span className="text-red-300">Festival = Draft/ In-Progress</span>
                   </div>
+                  {promoterViewMode !== 'simple' && (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded bg-orange-950/80 border border-dashed border-orange-400 shrink-0" />
+                        <span className="text-orange-300">1H = 1st Hold</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded bg-cyan-950/80 border border-dashed border-cyan-400 shrink-0" />
+                        <span className="text-cyan-300">2H = 2nd Hold</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded bg-rose-950/80 border border-dashed border-rose-400 shrink-0" />
+                        <span className="text-rose-300">CH = Challenge Hold</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -4114,54 +5442,79 @@ export default function PromoterPortalView({
                     <div className="space-y-3 flex-grow flex flex-col gap-3 animate-slide-down">
                       {/* Filtered events list on selected date */}
                       {(() => {
-                        const isoSelectedStr = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
                         const targetEvents = activeCalendarDays.find(d => d.date && d.date.toDateString() === calendarSelectedDate.toDateString())?.events || [];
 
                         if (targetEvents.length === 0) {
                           return (
-                            <div className="py-8 flex flex-col items-center justify-center text-center space-y-2 flex-grow">
+                            <div className="py-6 flex flex-col items-center justify-center text-center space-y-2.5 flex-grow">
                               <span className="text-2xl opacity-60">💤</span>
-                              <div>
+                              <div className="flex flex-col items-center">
                                 <h4 className="text-[10px] font-black text-zinc-500 uppercase font-mono">Stage is Vacant</h4>
-                                <p style={{ marginLeft: '31px', fontSize: '10px' }} className="text-[9px] text-zinc-650 font-mono mt-1 max-w-[200px]">
-                                  Excellent day to schedule routing beacons or send band contracts!
+                                <p className="text-[10px] text-zinc-500 font-mono mt-1 max-w-[240px]">
+                                  Open date — build a confirmed show or lock a date hold for touring agents.
                                 </p>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPlannerEventName('');
-                                    setPlannerBandId(bands[0]?.id || 'void_walkers');
-                                    setPlannerGuarantee('2000');
-                                    setPlannerNotes('');
-                                    setPlannerShowType('standard');
-                                    setActivePortalTab('workspace');
-                                    playLocalBeep(650, 'sine', 0.03);
-                                  }}
-                                  style={{ width: '269.626px', fontSize: '11.5px', backgroundColor: '#facc15', color: '#000000' }}
-                                  className="mt-3.5 px-3.5 py-2 border border-yellow-500/40 hover:border-yellow-400 text-black font-black rounded-xl uppercase font-mono tracking-widest transition-all cursor-pointer shadow-md inline-flex items-center justify-center gap-1.5"
-                                >
-                                  + Add or Edit show/ fest on the calendar
-                                </button>
+                                <div className="flex flex-wrap items-center justify-center gap-2 mt-3.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingWorkspaceEventId(null);
+                                      setPlannerEventName('');
+                                      setPlannerBandId(bands[0]?.id || '');
+                                      setPlannerGuarantee('');
+                                      setPlannerNotes('');
+                                      setPlannerShowType('standard');
+                                      playLocalBeep(650, 'sine', 0.03);
+                                      if (isolatedTab && onNavigateParentTab) {
+                                        onNavigateParentTab('WORKSPACE');
+                                      } else {
+                                        setActivePortalTab('workspace');
+                                      }
+                                    }}
+                                    className="px-3.5 py-2 bg-yellow-400 hover:bg-yellow-300 border border-yellow-500/40 text-black font-black text-[11px] rounded-xl uppercase font-mono tracking-wider transition-all cursor-pointer shadow-md inline-flex items-center justify-center gap-1.5"
+                                  >
+                                    + Add Show / Fest
+                                  </button>
+                                  {promoterViewMode !== 'simple' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setHoldTier('1st Hold');
+                                        setShowDateHoldModal(true);
+                                        playLocalBeep(620, 'sine', 0.02);
+                                      }}
+                                      className="px-3.5 py-2 bg-orange-950/60 hover:bg-orange-500 hover:text-black border border-dashed border-orange-500/70 text-orange-300 font-black text-[11px] rounded-xl uppercase font-mono tracking-wider transition-all cursor-pointer inline-flex items-center justify-center gap-1.5"
+                                    >
+                                      🔒 Place Date Hold
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );
                         }
 
                         return (
-                          <div className="space-y-3 flex-grow overflow-y-auto max-h-[260px] pr-1">
+                          <div className="space-y-3 flex-grow overflow-y-auto max-h-[320px] pr-1">
                             {targetEvents.map((ev, idx) => {
-                              const isBooked = ev.status === 'accepted' || ev.eventType === 'global_show';
-                              
-                              // Look up band specific notes/guarantees
+                              const isHold = String(ev.status || '').toLowerCase() === 'hold' || Boolean(ev.original?.hold_tier);
+                              const isBooked = !isHold && (ev.status === 'accepted' || ev.status === 'Active' || ev.eventType === 'global_show');
+                              const tierLabel = ev.original?.hold_tier || ev.hold_tier || '1st Hold';
                               const guaranteeAmount = ev.guarantee || 0;
-                              const showNotes = ev.original?.notes || ev.original?.additional_notes || ev.original?.renegotiation_notes || 'No custom riders attached';
                               
                               // Determine brand label
                               let brandingLabel = 'Draft Event';
                               let brandingColor = 'bg-zinc-900 text-zinc-450 border-zinc-850';
-                              if (ev.eventType === 'global_show') {
-                                brandingLabel = 'Sync Show';
-                                brandingColor = 'bg-sky-950 text-sky-400 border-sky-500/30';
+                              if (isHold) {
+                                brandingLabel = `🔒 ${tierLabel.toUpperCase()}`;
+                                brandingColor =
+                                  tierLabel === 'Challenge Hold'
+                                    ? 'bg-rose-950/70 text-rose-300 border-rose-500/50'
+                                    : tierLabel === '2nd Hold'
+                                      ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50'
+                                      : 'bg-orange-950/70 text-orange-300 border-orange-500/50';
+                              } else if (ev.eventType === 'global_show' || ev.status === 'Active') {
+                                brandingLabel = 'Confirmed Show';
+                                brandingColor = 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40';
                               } else if (ev.eventType === 'offer') {
                                 brandingLabel = isBooked ? 'Booked Contract' : `Contract: ${ev.original?.status?.toUpperCase()}`;
                                 brandingColor = isBooked ? 'bg-emerald-950 text-emerald-400 border-emerald-500/30' : 'bg-amber-950/60 text-amber-555 border-amber-500/30';
@@ -4171,29 +5524,37 @@ export default function PromoterPortalView({
                                 <div 
                                   key={`${ev.eventType}-${ev.id}-${idx}`}
                                   onClick={() => {
-                                    setSelectedCalendarShow(ev);
-                                    playLocalBeep(700, 'sine', 0.04);
+                                    if (!isHold) {
+                                      setSelectedCalendarShow(ev);
+                                      playLocalBeep(700, 'sine', 0.04);
+                                    }
                                   }}
-                                  className="group p-3 border border-zinc-90 w-full rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 hover:border-zinc-700 transition-all cursor-pointer text-left flex flex-col gap-2 relative overflow-hidden"
+                                  className={`group p-3 w-full rounded-xl bg-zinc-950 hover:bg-zinc-900 border transition-all cursor-pointer text-left flex flex-col gap-2 relative overflow-hidden ${
+                                    isHold ? 'border-dashed border-orange-500/50' : 'border-zinc-900 hover:border-zinc-700'
+                                  }`}
                                 >
-                                  <div className="flex items-center justify-between border-b border-zinc-900/60 pb-1.5">
+                                  <div className="flex items-center justify-between border-b border-zinc-900/60 pb-1.5 gap-2">
                                     <span className={`text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded border ${brandingColor}`}>
                                       {brandingLabel}
                                     </span>
-                                    {guaranteeAmount > 0 && (
+                                    {isHold && (ev.original?.hold_expires_at || ev.hold_expires_at) ? (
+                                      <span className="text-[9px] font-mono text-zinc-400">
+                                        Exp: {ev.original?.hold_expires_at || ev.hold_expires_at}
+                                      </span>
+                                    ) : guaranteeAmount > 0 ? (
                                       <span className="text-[10px] font-bold text-white font-mono bg-[#111] border border-zinc-850 px-1.5 py-0.5 rounded">
                                         💰 ${guaranteeAmount.toLocaleString()} Base
                                       </span>
-                                    )}
+                                    ) : null}
                                   </div>
 
                                   <div className="flex flex-col">
                                     <span className="text-[11px] font-extrabold text-white uppercase font-mono tracking-tight group-hover:text-yellow-400 transition-colors truncate font-sans">
                                       {ev.name}
                                     </span>
-                                    {ev.original?.band_name && (
+                                    {(ev.original?.band_name || ev.original?.hold_agent_band) && (
                                       <span className="text-[9px] text-zinc-400 font-mono mt-0.5 uppercase">
-                                        🎸 artist: <strong className="text-zinc-200">{ev.original.band_name}</strong>
+                                        🎸 {isHold ? 'Band / Agent:' : 'Artist:'} <strong className="text-zinc-200">{ev.original?.hold_agent_band || ev.original?.band_name}</strong>
                                       </span>
                                     )}
                                     {(ev.stage_name || ev.time_slot) && (
@@ -4204,18 +5565,79 @@ export default function PromoterPortalView({
                                     )}
                                   </div>
 
-                                  {/* Times Row & Swipe Click hint */}
-                                  <div className="flex justify-between items-center text-[8.5px] font-mono text-zinc-500 pt-1 border-t border-zinc-915">
-                                    <span>
-                                      🚪 doors: {ev.times?.doors} • 🎸 set: {ev.times?.set_time}
-                                    </span>
-                                    <span className="text-yellow-400 opacity-0 group-hover:opacity-100 transition-opacity font-bold uppercase tracking-wider text-[8px]">
-                                      READ SPEC 🔍
-                                    </span>
-                                  </div>
+                                  {isHold ? (
+                                    <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-zinc-900">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handlePromoteHoldToShow(ev);
+                                        }}
+                                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer"
+                                      >
+                                        ⚡ Promote → Confirmed Show
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleReleaseHold(ev);
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950/60 border border-zinc-800 hover:border-rose-500/50 text-zinc-400 hover:text-rose-300 text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                                      >
+                                        Release Hold
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap justify-between items-center gap-1.5 text-[8.5px] font-mono text-zinc-500 pt-1.5 border-t border-zinc-900">
+                                      <span>
+                                        🚪 doors: {ev.times?.doors} • 🎸 set: {ev.times?.set_time}
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        {isBooked && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setDaySheetEvent(ev);
+                                            }}
+                                            className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                                          >
+                                            📋 Day Sheet
+                                          </button>
+                                        )}
+                                        {isBooked && promoterViewMode !== 'simple' && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setSettlementEvent(ev);
+                                            }}
+                                            className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                          >
+                                            🧾 Settle
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
+
+                            {promoterViewMode !== 'simple' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const hasFirst = targetEvents.some((e) => (e.original?.hold_tier || e.hold_tier) === '1st Hold');
+                                  setHoldTier(hasFirst ? '2nd Hold' : 'Challenge Hold');
+                                  setShowDateHoldModal(true);
+                                }}
+                                className="w-full py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-900 border border-dashed border-zinc-700 text-zinc-400 hover:text-amber-300 text-[9px] font-mono font-bold uppercase tracking-widest transition-all cursor-pointer"
+                              >
+                                + Stack 2nd / Challenge Hold on Date
+                              </button>
+                            )}
                           </div>
                         );
                       })()}
@@ -4238,8 +5660,9 @@ export default function PromoterPortalView({
                 </div>
 
               </div>
-              
-            </div>
+              </div>
+              </>
+            )}
 
             {/* SEPARATE MASTER MODAL FOR MASTER ALL SHOWS & DRAFTS */}
             {showAllShowsDraftsModal && (
@@ -4328,14 +5751,25 @@ export default function PromoterPortalView({
 
                         if (filtered.length === 0) {
                           return (
-                            <div className="p-12 border-2 border-dashed border-zinc-900 rounded-2xl text-center space-y-3 font-mono">
+                            <div className="p-10 border-2 border-dashed border-zinc-900 rounded-2xl text-center space-y-3 font-mono">
                               <span className="text-3xl opacity-40">📂</span>
                               <div>
-                                <h4 className="text-xs font-black text-zinc-400 uppercase tracking-wider">No matching records</h4>
-                                <p className="text-[10px] text-zinc-650 mt-1 max-w-xs mx-auto">
-                                  Adjust your search query or generate new scheduled events inside your calendar staging lanes.
+                                <h4 className="text-xs font-black text-zinc-300 uppercase tracking-wider">No shows or drafts yet</h4>
+                                <p className="text-[10px] text-zinc-500 mt-1 max-w-xs mx-auto">
+                                  Create your first show or festival booking to start tracking lineups, offers, and door sales.
                                 </p>
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowAllShowsDraftsModal(false);
+                                  handleCreateFirstShow();
+                                }}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-black font-black text-[10px] uppercase tracking-wider cursor-pointer transition-all shadow-[0_0_12px_rgba(234,179,8,0.25)]"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Create First Show
+                              </button>
                             </div>
                           );
                         }
@@ -4348,16 +5782,23 @@ export default function PromoterPortalView({
                              year: 'numeric'
                           }).toUpperCase();
 
-                          const isFestival = ev.original?.show_type === 'festival' || 
+                          const isHold = String(ev.status || '').toLowerCase() === 'hold' || Boolean(ev.original?.hold_tier);
+                          const isFestival = !isHold && (ev.original?.show_type === 'festival' || 
                                              ev.original?.festival_name || 
-                                             (ev.name && ev.name.toLowerCase().includes('fest'));
-                          const isConfirmed = ev.status === 'Active' || ev.status === 'accepted';
+                                             (ev.name && ev.name.toLowerCase().includes('fest')));
+                          const isConfirmed = !isHold && (ev.status === 'Active' || ev.status === 'accepted');
+                          const promoState = getEffectivePromoState(ev);
 
                           let cardBorderClass = 'border-zinc-800 hover:border-zinc-700 bg-zinc-950';
                           let statusBadge = 'bg-zinc-900 text-zinc-400 border-zinc-800';
                           let statusText = ev.status;
 
-                          if (isFestival) {
+                          if (isHold) {
+                            const tier = ev.original?.hold_tier || ev.hold_tier || '1st Hold';
+                            cardBorderClass = 'border-dashed border-orange-500/45 hover:border-orange-400 bg-[#1d120a]';
+                            statusBadge = 'bg-orange-950/60 text-orange-300 border-orange-500/35';
+                            statusText = `🔒 ${tier.toUpperCase()}`;
+                          } else if (isFestival) {
                             if (isConfirmed) {
                               cardBorderClass = 'border-purple-500/35 hover:border-purple-500/70 bg-[#160e24] shadow-[0_0_8px_rgba(168,85,247,0.05)]';
                               statusBadge = 'bg-purple-950/45 text-purple-300 border-purple-500/20';
@@ -4439,21 +5880,80 @@ export default function PromoterPortalView({
                                 }}
                               >
                                 <div className="flex items-center justify-between gap-2 relative z-10">
-                                  <span className={`text-[8px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded border ${statusBadge}`}>
-                                    {statusText}
-                                  </span>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className={`text-[8px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded border ${statusBadge}`}>
+                                      {statusText}
+                                    </span>
+                                    {archivedShowIds.has(ev.id) && (
+                                      <span className="text-[8px] font-extrabold uppercase tracking-widest px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-400">
+                                        ARCHIVED
+                                      </span>
+                                    )}
+                                  </div>
                                   
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenShowInWorkspace(ev);
-                                      setShowAllShowsDraftsModal(false);
-                                    }}
-                                    className="px-2 py-0.5 bg-emerald-950/45 hover:bg-emerald-500 text-emerald-400 hover:text-black border border-emerald-500/25 hover:border-emerald-500 text-[8px] font-extrabold uppercase rounded-md font-mono tracking-widest transition-all cursor-pointer shadow-sm shadow-black/10 z-20"
-                                  >
-                                    OPEN WORKSPACE ⚙️
-                                  </button>
+                                  <div className="flex items-center gap-1.5 shrink-0 relative z-20">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpenShowInWorkspace(ev);
+                                        setShowAllShowsDraftsModal(false);
+                                      }}
+                                      className="px-2 py-0.5 bg-emerald-950/45 hover:bg-emerald-500 text-emerald-400 hover:text-black border border-emerald-500/25 hover:border-emerald-500 text-[8px] font-extrabold uppercase rounded-md font-mono tracking-widest transition-all cursor-pointer shadow-sm shadow-black/10"
+                                    >
+                                      OPEN WORKSPACE ⚙️
+                                    </button>
+                                    <div className="relative">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenShowMenuId(openShowMenuId === `modal-${ev.id}` ? null : `modal-${ev.id}`);
+                                        }}
+                                        aria-label="Show actions"
+                                        className="p-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-yellow-400 rounded-md cursor-pointer transition-colors"
+                                      >
+                                        <MoreHorizontal className="w-3.5 h-3.5" />
+                                      </button>
+                                      {openShowMenuId === `modal-${ev.id}` && (
+                                        <div
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="absolute right-0 mt-1 w-40 bg-[#090b0e] border border-zinc-700 rounded-xl shadow-2xl py-1 z-50 font-mono text-[10px]"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleOpenShowInWorkspace(ev);
+                                              setShowAllShowsDraftsModal(false);
+                                            }}
+                                            className="w-full px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800 hover:text-yellow-400 flex items-center gap-2 cursor-pointer"
+                                          >
+                                            <Pencil className="w-3 h-3" />
+                                            <span>Edit</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleToggleArchiveShow(ev)}
+                                            className="w-full px-3 py-1.5 text-left text-amber-300 hover:bg-zinc-800 flex items-center gap-2 cursor-pointer"
+                                          >
+                                            <Archive className="w-3 h-3" />
+                                            <span>{archivedShowIds.has(ev.id) ? 'Restore Show' : 'Cancel & Archive'}</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenShowMenuId(null);
+                                              setShowShowDeleteConfirm(ev);
+                                            }}
+                                            className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                            <span>Delete</span>
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
 
                                 <div className="flex items-start justify-between gap-4 min-w-0 relative z-10">
@@ -4469,6 +5969,106 @@ export default function PromoterPortalView({
                                     {dateFormatted}
                                   </span>
                                 </div>
+
+                                {isHold && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="flex flex-wrap items-center gap-1.5 pt-2 mt-1 border-t border-zinc-800/70 relative z-10"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handlePromoteHoldToShow(ev);
+                                        setShowAllShowsDraftsModal(false);
+                                      }}
+                                      className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                    >
+                                      ⚡ Promote → Show
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleReleaseHold(ev)}
+                                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-rose-950/60 border border-zinc-800 text-zinc-400 hover:text-rose-300 text-[8px] font-bold uppercase cursor-pointer"
+                                    >
+                                      Release Hold
+                                    </button>
+                                  </div>
+                                )}
+
+                                {isConfirmed && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="pt-2 mt-1 border-t border-zinc-800/70 space-y-1.5 relative z-10"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded border ${
+                                        promoState.visibility === 'announced'
+                                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                          : promoState.visibility === 'scheduled' && promoState.announceAt
+                                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                            : 'bg-zinc-900 text-zinc-400 border-zinc-700'
+                                      }`}>
+                                        {promoState.visibility === 'announced'
+                                          ? '📣 ANNOUNCED LIVE'
+                                          : promoState.visibility === 'scheduled' && promoState.announceAt
+                                            ? `⏳ EMBARGOED UNTIL ${new Date(promoState.announceAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).toUpperCase()}`
+                                            : '🔒 PRIVATE / EMBARGOED'}
+                                      </span>
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => setDaySheetEvent(ev)}
+                                          className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                                        >
+                                          📋 Day Sheet
+                                        </button>
+                                        {promoterViewMode !== 'simple' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setSettlementEvent(ev)}
+                                            className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                          >
+                                            🧾 Settlement
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePublishShowNow(ev)}
+                                        disabled={isPublishingPromo}
+                                        className="px-2 py-1 rounded bg-yellow-500/15 hover:bg-yellow-400 hover:text-black border border-yellow-500/40 text-yellow-300 text-[8px] font-black uppercase cursor-pointer"
+                                      >
+                                        Publish Now
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSchedulePromoEvent(ev)}
+                                        className="px-2 py-1 rounded bg-zinc-900 hover:bg-amber-500/20 border border-zinc-700 hover:border-amber-500/50 text-zinc-300 hover:text-amber-300 text-[8px] font-bold uppercase cursor-pointer"
+                                      >
+                                        Schedule Announce
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleKeepShowPrivate(ev)}
+                                        className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white text-[8px] font-bold uppercase cursor-pointer"
+                                      >
+                                        Keep Private
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setShowAllShowsDraftsModal(false);
+                                          handleTriggerStreetTeamForShow(ev);
+                                        }}
+                                        className="px-2 py-1 rounded bg-cyan-950/60 hover:bg-cyan-400 hover:text-black border border-cyan-500/40 text-cyan-300 text-[8px] font-black uppercase cursor-pointer"
+                                      >
+                                        🚀 Street Team Run
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </motion.div>
                             </div>
                           );
@@ -4508,54 +6108,9 @@ export default function PromoterPortalView({
                     <button
                       type="button"
                       onClick={() => {
+                        const targetShow = selectedCalendarShow;
                         setSelectedCalendarShow(null);
-                        
-                        // Populate planner fields
-                        setPlannerEventName(selectedCalendarShow.name || `${activeAllVenues[selectedVenueIndex]?.name || 'Venue'} Showcase`);
-                        
-                        // Construct planner lineup from the show
-                        if (selectedCalendarShow.eventType === 'lineup' || selectedCalendarShow.eventType === 'global_show') {
-                           // Try to restore lineup items if any exist
-                           const items = selectedCalendarShow.original?.stages || []; // or however they are stored
-                           // For now, let's just make sure there is at least one entry for the main bill
-                           const lineupItems = selectedCalendarShow.original?.lineup ? selectedCalendarShow.original.lineup : [{
-                               id: String(Date.now()),
-                               band_id: selectedCalendarShow.original?.band_id || '',
-                               band_name: selectedCalendarShow.original?.band_name || selectedCalendarShow.name || 'Target Band',
-                               day: 1,
-                               status: selectedCalendarShow.status || 'pending',
-                               guarantee_amount: Number(selectedCalendarShow.guarantee || 0),
-                               set_time: selectedCalendarShow.times?.set_time || '21:00',
-                               load_in_time: selectedCalendarShow.times?.load_in || '16:00',
-                               primary_contact_method: 'email' as const,
-                               contact_details: '',
-                               travel: '',
-                               rider: '',
-                               notes: ''
-                           }];
-                           setPlannerLineup(lineupItems);
-                        } else if (selectedCalendarShow.eventType === 'offer') {
-                           setPlannerLineup([{
-                               id: String(Date.now()),
-                               band_id: selectedCalendarShow.original?.band_id || '',
-                               band_name: selectedCalendarShow.original?.band_name || 'Target Band',
-                               day: 1,
-                               status: selectedCalendarShow.status || 'pending',
-                               guarantee_amount: Number(selectedCalendarShow.guarantee || 0),
-                               set_time: selectedCalendarShow.times?.set_time || '21:00',
-                               load_in_time: selectedCalendarShow.times?.load_in || '16:00',
-                               primary_contact_method: 'email' as const,
-                               contact_details: '',
-                               travel: '',
-                               rider: '',
-                               notes: ''
-                           }]);
-                           setPlannerShowType('standard');
-                        }
-                        
-                        setPlannerNotes(selectedCalendarShow.original?.notes || selectedCalendarShow.original?.additional_notes || '');
-                        playLocalBeep(650, 'sine', 0.03);
-                        setActivePortalTab('workspace');
+                        handleOpenShowInWorkspace(targetShow);
                       }}
                       className="p-1 px-3 text-emerald-400 hover:text-white border border-emerald-500/30 hover:border-emerald-500/60 bg-emerald-950/20 hover:bg-emerald-900/40 rounded-lg font-black text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
                     >
@@ -5227,7 +6782,7 @@ export default function PromoterPortalView({
                                   </div>
                                   <div className="flex flex-col text-right">
                                     <span className="text-[8px] text-zinc-500 block uppercase leading-none">GUARANTEE</span>
-                                    <span className="text-emerald-400 text-[10px] font-black mt-0.5">${item.guarantee_amount.toLocaleString()}</span>
+                                    <span className="text-emerald-400 text-[10px] font-black mt-0.5">${Number(item.guarantee_amount || 0).toLocaleString()}</span>
                                   </div>
                                   <div className="flex items-center gap-2 select-none border-l border-zinc-900 pl-3">
                                     <span className={`px-2 py-1 rounded text-[8px] font-black uppercase tracking-wider border border-zinc-850 ${targetTagColor}`}>
@@ -5473,10 +7028,10 @@ export default function PromoterPortalView({
       {/* ========================================================================= */}
       {/* MASTER REGISTRY FOR ALL SHOWS & DRAFTS (FLAT & DECOUPLED OUTSIDE CALENDAR) */}
       {/* ========================================================================= */}
-      {(activePortalTab === 'routing' || showOnlyCalendar) && !showOnlyRoutingAndAvailability && (
+      {(activePortalTab === 'routing' || showOnlyCalendar || showOnlyShowsDrafts) && !showOnlyRoutingAndAvailability && (
         <div 
           id="promoter-all-shows-drafts-master-registry"
-          className="w-full mt-6 bg-[#090b0e]/95 border-2 border-yellow-500/30 rounded-2xl p-5 sm:p-6 backdrop-blur-sm flex flex-col gap-5 relative overflow-hidden yellow-pulse-glow hover:shadow-[0_0_40px_rgba(234,179,8,0.3)] transition-all duration-300"
+          className={`w-full ${showOnlyShowsDrafts ? '' : 'mt-6'} bg-[#090b0e]/95 border-2 border-yellow-500/30 rounded-2xl p-5 sm:p-6 backdrop-blur-sm flex flex-col gap-5 relative overflow-hidden yellow-pulse-glow hover:shadow-[0_0_40px_rgba(234,179,8,0.3)] transition-all duration-300`}
         >
           {/* Subtle Ambient Radial Highlight */}
           <div className="absolute inset-0 bg-[radial-gradient(#a855f705_1px,transparent_1px)] [background-size:16px_16px] opacity-60 pointer-events-none" />
@@ -5539,11 +7094,24 @@ export default function PromoterPortalView({
 
               if (filtered.length === 0) {
                 return (
-                  <div className="h-full flex flex-col items-center justify-center text-center py-12 text-zinc-500 space-y-2">
-                    <span className="text-xl">📭</span>
-                    <span className="text-[9px] font-black font-mono tracking-widest uppercase">
-                      No matching shows or drafts found
-                    </span>
+                  <div className="h-full flex flex-col items-center justify-center text-center py-10 text-zinc-400 space-y-3 border-2 border-dashed border-zinc-900 rounded-2xl px-4">
+                    <span className="text-2xl">📭</span>
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-black font-mono tracking-widest uppercase block text-zinc-300">
+                        {showSearchQuery ? 'No matching shows or drafts found' : 'No shows or drafts yet'}
+                      </span>
+                      <span className="text-[10px] font-sans text-zinc-500 block">
+                        Launch your first event workspace to schedule dates, artists, and ticket tiers.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCreateFirstShow}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-black font-black text-[10px] uppercase tracking-wider cursor-pointer transition-all shadow-[0_0_12px_rgba(234,179,8,0.25)]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create First Show
+                    </button>
                   </div>
                 );
               }
@@ -5556,16 +7124,23 @@ export default function PromoterPortalView({
                    year: 'numeric'
                 }).toUpperCase();
 
-                const isFestival = ev.original?.show_type === 'festival' || 
+                const isHold = String(ev.status || '').toLowerCase() === 'hold' || Boolean(ev.original?.hold_tier);
+                const isFestival = !isHold && (ev.original?.show_type === 'festival' || 
                                    ev.original?.festival_name || 
-                                   (ev.name && ev.name.toLowerCase().includes('fest'));
-                const isConfirmed = ev.status === 'Active' || ev.status === 'accepted';
+                                   (ev.name && ev.name.toLowerCase().includes('fest')));
+                const isConfirmed = !isHold && (ev.status === 'Active' || ev.status === 'accepted');
+                const promoState = getEffectivePromoState(ev);
 
                 let cardBorderClass = 'border-zinc-800 hover:border-zinc-700 bg-zinc-950';
                 let statusBadge = 'bg-zinc-900 text-zinc-400 border-zinc-800';
                 let statusText = ev.status;
 
-                if (isFestival) {
+                if (isHold) {
+                  const tier = ev.original?.hold_tier || ev.hold_tier || '1st Hold';
+                  cardBorderClass = 'border-dashed border-orange-500/45 hover:border-orange-400 bg-[#1d120a]';
+                  statusBadge = 'bg-orange-950/60 text-orange-300 border-orange-500/35';
+                  statusText = `🔒 ${tier.toUpperCase()}`;
+                } else if (isFestival) {
                   if (isConfirmed) {
                     cardBorderClass = 'border-purple-500/35 hover:border-purple-500/70 bg-[#160e24] shadow-[0_0_8px_rgba(168,85,247,0.05)]';
                     statusBadge = 'bg-purple-950/45 text-purple-300 border-purple-500/20';
@@ -5622,7 +7197,7 @@ export default function PromoterPortalView({
                     <motion.div
                       key={`upcoming-show-flat-${ev.eventType}-${ev.id}-${index}`}
                       onClick={() => handleOpenShowInWorkspace(ev)}
-                      className={`p-3 border w-full rounded-xl transition-colors text-left flex flex-col gap-1.5 relative overflow-hidden group ${cardBorderClass} cursor-pointer active:cursor-grabbing z-10`}
+                      className={`p-3 border w-full rounded-xl transition-colors text-left flex flex-col gap-1.5 relative ${openShowMenuId === `flat-${ev.id}` ? 'overflow-visible z-30' : 'overflow-hidden z-10'} group ${cardBorderClass} cursor-pointer active:cursor-grabbing ${archivedShowIds.has(ev.id) ? 'opacity-70' : ''}`}
                       drag="x"
                       dragConstraints={{ left: 0, right: 0 }}
                       dragElastic={0.7}
@@ -5643,17 +7218,76 @@ export default function PromoterPortalView({
                       }}
                     >
                       <div className="flex items-center justify-between gap-2 relative z-10">
-                        <span className={`text-[8px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded border ${statusBadge}`}>
-                          {statusText}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`text-[8px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded border ${statusBadge}`}>
+                            {statusText}
+                          </span>
+                          {archivedShowIds.has(ev.id) && (
+                            <span className="text-[8px] font-extrabold uppercase tracking-widest px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-400">
+                              ARCHIVED
+                            </span>
+                          )}
+                        </div>
                         
-                        <button
-                          type="button"
-                          onClick={() => handleOpenShowInWorkspace(ev)}
-                          className="px-2 py-0.5 bg-emerald-950/45 hover:bg-emerald-500 text-emerald-400 hover:text-black border border-emerald-500/25 hover:border-emerald-500 text-[8px] font-extrabold uppercase rounded-md font-mono tracking-widest transition-all cursor-pointer shadow-sm shadow-black/10 z-20"
-                        >
-                          OPEN WORKSPACE ⚙️
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0 relative z-20">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenShowInWorkspace(ev);
+                            }}
+                            className="px-2 py-0.5 bg-emerald-950/45 hover:bg-emerald-500 text-emerald-400 hover:text-black border border-emerald-500/25 hover:border-emerald-500 text-[8px] font-extrabold uppercase rounded-md font-mono tracking-widest transition-all cursor-pointer shadow-sm shadow-black/10"
+                          >
+                            OPEN WORKSPACE ⚙️
+                          </button>
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenShowMenuId(openShowMenuId === `flat-${ev.id}` ? null : `flat-${ev.id}`);
+                              }}
+                              aria-label="Show actions"
+                              className="p-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-yellow-400 rounded-md cursor-pointer transition-colors"
+                            >
+                              <MoreHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                            {openShowMenuId === `flat-${ev.id}` && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 mt-1 w-40 bg-[#090b0e] border border-zinc-700 rounded-xl shadow-2xl py-1 z-50 font-mono text-[10px]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenShowInWorkspace(ev)}
+                                  className="w-full px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800 hover:text-yellow-400 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleArchiveShow(ev)}
+                                  className="w-full px-3 py-1.5 text-left text-amber-300 hover:bg-zinc-800 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Archive className="w-3 h-3" />
+                                  <span>{archivedShowIds.has(ev.id) ? 'Restore Show' : 'Cancel & Archive'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenShowMenuId(null);
+                                    setShowShowDeleteConfirm(ev);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
 
                       <div className="flex items-start justify-between gap-4 min-w-0 relative z-10">
@@ -5669,6 +7303,109 @@ export default function PromoterPortalView({
                           {dateFormatted}
                         </span>
                       </div>
+
+                      {isHold && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex flex-wrap items-center gap-1.5 pt-2 mt-1 border-t border-zinc-800/70 relative z-10"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handlePromoteHoldToShow(ev)}
+                            className="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                          >
+                            ⚡ Promote → Confirmed Show
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReleaseHold(ev)}
+                            className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-rose-950/60 border border-zinc-800 text-zinc-400 hover:text-rose-300 text-[8px] font-bold uppercase cursor-pointer"
+                          >
+                            Release Hold
+                          </button>
+                        </div>
+                      )}
+
+                      {isConfirmed && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="pt-2 mt-1 border-t border-zinc-800/70 space-y-2 relative z-10"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className={`text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded border ${
+                              promoState.visibility === 'announced'
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : promoState.visibility === 'scheduled' && promoState.announceAt
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                  : 'bg-zinc-900 text-zinc-400 border-zinc-700'
+                            }`}>
+                              {promoState.visibility === 'announced'
+                                ? '📣 ANNOUNCED LIVE'
+                                : promoState.visibility === 'scheduled' && promoState.announceAt
+                                  ? `⏳ EMBARGOED UNTIL ${new Date(promoState.announceAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).toUpperCase()}`
+                                  : '🔒 PRIVATE / EMBARGOED'}
+                            </span>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDaySheetEvent(ev)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                              >
+                                <FileText className="w-2.5 h-2.5" />
+                                Day Sheet
+                              </button>
+                              {promoterViewMode !== 'simple' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSettlementEvent(ev)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                >
+                                  <Receipt className="w-2.5 h-2.5" />
+                                  Settlement
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Promote This Show Strip */}
+                          <div className="flex flex-wrap items-center gap-1.5 bg-black/40 border border-zinc-800/80 rounded-lg p-1.5">
+                            <span className="text-[8px] font-mono font-bold text-zinc-500 uppercase tracking-wider px-1 flex items-center gap-1">
+                              <Megaphone className="w-2.5 h-2.5 text-yellow-500" />
+                              Promote:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handlePublishShowNow(ev)}
+                              disabled={isPublishingPromo}
+                              className="px-2 py-1 rounded bg-yellow-500/15 hover:bg-yellow-400 hover:text-black border border-yellow-500/40 text-yellow-300 text-[8px] font-black uppercase tracking-wider transition-all cursor-pointer"
+                            >
+                              Publish Now
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSchedulePromoEvent(ev)}
+                              className="px-2 py-1 rounded bg-zinc-900 hover:bg-amber-500/20 border border-zinc-700 hover:border-amber-500/50 text-zinc-300 hover:text-amber-300 text-[8px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                            >
+                              Schedule Announce
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleKeepShowPrivate(ev)}
+                              className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white text-[8px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                            >
+                              Keep Private
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleTriggerStreetTeamForShow(ev)}
+                              className="px-2 py-1 rounded bg-cyan-950/60 hover:bg-cyan-400 hover:text-black border border-cyan-500/40 text-cyan-300 text-[8px] font-black uppercase tracking-wider transition-all cursor-pointer ml-auto"
+                            >
+                              🚀 Launch Street Team Run
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </motion.div>
                   </div>
                 );
@@ -6278,7 +8015,7 @@ export default function PromoterPortalView({
                                         {o.status}
                                       </span>
                                     </td>
-                                    <td className="py-3 text-xs text-zinc-400 font-mono">${o.guarantee_amount.toLocaleString()}</td>
+                                    <td className="py-3 text-xs text-zinc-400 font-mono">${Number(o.guarantee_amount || 0).toLocaleString()}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -6300,7 +8037,7 @@ export default function PromoterPortalView({
               <h4 className="text-xs font-black uppercase text-white tracking-widest" style={{ fontSize: '15px' }}>Contract Statuses</h4>
             </div>
             <p className="text-[10px] text-zinc-400 font-sans leading-relaxed">
-              Visual queue indicating active contract statuses throughout the regional regional booking cycle. System tracks state transitions from drafting to live show specs file confirmations.
+              Visual queue indicating active contract statuses throughout the regional booking cycle. System tracks state transitions from drafting to live show specs file confirmations.
             </p>
 
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono">
@@ -6311,7 +8048,7 @@ export default function PromoterPortalView({
                   <span className="text-[9px] font-bold text-amber-400 uppercase tracking-wider">Drafting</span>
                 </div>
                 <span className="text-[9px] bg-amber-955/40 text-amber-400 border border-amber-900/30 px-1.5 py-0.5 rounded font-bold">
-                  {promoterOffers.filter(o => o.status === 'interested').length}
+                  {promoterOffers.filter(o => o.status === 'draft' || o.status === 'interested').length}
                 </span>
               </div>
 
@@ -6373,8 +8110,8 @@ export default function PromoterPortalView({
                 <span className="uppercase tracking-wider">Quick-Offer Booking Templates</span>
               </div>
               <span 
-                className="text-[10px] text-[#00ffcc] uppercase font-black tracking-widest font-mono"
-                style={{ fontSize: '9px', width: '84.5174px' }}
+                className="text-[10px] text-[#00ffcc] uppercase font-black tracking-widest font-mono whitespace-nowrap shrink-0"
+                style={{ fontSize: '9px' }}
               >
                 {showQuickTemplates ? "[ ▲ COLLAPSE ]" : "[ ▼ EXPAND ]"}
               </span>
@@ -6391,6 +8128,7 @@ export default function PromoterPortalView({
                     type="button"
                     onClick={() => {
                       applyBookingTemplate('standard');
+                      setShowCustomContractWizard(true);
                     }}
                     className="p-3 text-left border border-zinc-900 hover:border-purple-500 hover:bg-purple-950/15 rounded-xl transition-all cursor-pointer group"
                   >
@@ -6405,6 +8143,7 @@ export default function PromoterPortalView({
                     type="button"
                     onClick={() => {
                       applyBookingTemplate('metal');
+                      setShowCustomContractWizard(true);
                     }}
                     className="p-3 text-left border border-zinc-900 hover:border-purple-500 hover:bg-purple-950/15 rounded-xl transition-all cursor-pointer group"
                   >
@@ -6419,6 +8158,7 @@ export default function PromoterPortalView({
                     type="button"
                     onClick={() => {
                       applyBookingTemplate('festival_headline');
+                      setShowCustomContractWizard(true);
                     }}
                     className="p-3 text-left border border-zinc-900 hover:border-purple-505 hover:bg-purple-950/15 rounded-xl transition-all cursor-pointer group"
                   >
@@ -6433,54 +8173,112 @@ export default function PromoterPortalView({
             )}
           </div>
 
+          {promoterViewMode === 'simple' && (
+            <div className="w-full flex items-center justify-between gap-3 bg-black/60 border border-orange-900/35 px-4 py-3 rounded-2xl">
+              <div className="text-left">
+                <span className="text-xs font-black uppercase tracking-wider text-white block">Custom Contract Builder</span>
+                <span className="text-[10px] font-sans text-zinc-400">Draft a bespoke guarantee, rider, and day sheet offer.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomContractWizard(prev => !prev)}
+                className="px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-black font-mono font-black text-[10px] uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap shrink-0"
+              >
+                {showCustomContractWizard ? '✕ Hide Builder' : '+ Custom Contract'}
+              </button>
+            </div>
+          )}
+
           {/* 4-Step Contract Creation Wizard */}
+          {(promoterViewMode !== 'simple' || showCustomContractWizard) && (
           <form onSubmit={handleSubmitOfferForm} className="space-y-4 flex flex-col items-start w-full" id="offers-formulator-grid">
             
             {/* Title Card */}
-            <div className="w-[343px] bg-black/65 backdrop-blur-md border border-orange-900/40 p-4 rounded-xl text-left flex items-center gap-2 shadow-lg">
+            <div className="w-full max-w-[420px] bg-black/65 backdrop-blur-md border border-orange-900/40 p-4 rounded-xl text-left flex items-center gap-2 shadow-lg">
               <span className="text-orange-400 text-sm animate-pulse">📜</span>
               <h4 className="text-xs font-black uppercase text-white tracking-widest" style={{ fontSize: '15px' }}>4-Step Contract Creation Wizard</h4>
             </div>
 
             {/* Step 1: Talent & Logistics */}
-            <div className="w-[343px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 1 ? 0 : 1)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 1
                     ? 'bg-zinc-900/50 text-yellow-400 border-b border-zinc-900/80'
                     : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[10px] bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 px-2 py-0.5 rounded font-mono font-bold">STEP 01</span>
-                  <span className="text-xs font-black uppercase tracking-wider">Talent & Logistics</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-[10px] bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 01</span>
+                  <span className="text-xs font-black uppercase tracking-wider truncate">Talent & Logistics</span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500">{currentStep === 1 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 1 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
               </button>
 
-              {currentStep === 1 && (
-                <div className="p-4 space-y-4">
+              <div className={currentStep === 1 ? 'p-4 space-y-4' : 'hidden'}>
                   <div className="flex flex-col gap-2.5 items-stretch">
                     <div className="flex-1">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Artist Targeting Module</label>
                       <input type="text" value={bandSearchQuery} onChange={(e) => setBandSearchQuery(e.target.value)} placeholder="Search Artist locator bar..." className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" />
                     </div>
                     <div className="flex gap-2">
-                      <button type="button" className="text-[9px] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-3 py-2.5 rounded text-zinc-300 font-mono flex-1 transition-all">Global Search</button>
-                      <button type="button" className="text-[9px] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-3 py-2.5 rounded text-zinc-300 font-mono flex-1 transition-all">Active Locals</button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterByActiveBeacons(false)}
+                        className={`text-[9px] border px-3 py-2.5 rounded font-mono flex-1 transition-all cursor-pointer ${
+                          !filterByActiveBeacons
+                            ? 'bg-yellow-500/15 border-yellow-500/50 text-yellow-300 font-bold'
+                            : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        Global Search
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterByActiveBeacons(true)}
+                        className={`text-[9px] border px-3 py-2.5 rounded font-mono flex-1 transition-all cursor-pointer ${
+                          filterByActiveBeacons
+                            ? 'bg-yellow-500/15 border-yellow-500/50 text-yellow-300 font-bold'
+                            : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        Active Locals
+                      </button>
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Select Found Artist</label>
-                    <select value={formBandId} onChange={(e) => setFormBandId(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required>
-                      <option value="" className="bg-zinc-950 text-zinc-500">-- Select Found Artist --</option>
-                      {filteredFormBands.map((b, bIdx) => (
-                        <option key={`${b.id}-${bIdx}`} value={b.id} className="bg-zinc-950 text-white">{b.name}</option>
-                      ))}
-                    </select>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">
+                        {isExternalArtist ? 'External Artist Name' : 'Select Found Artist'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setIsExternalArtist(prev => !prev)}
+                        className="text-[9px] font-mono uppercase text-yellow-400 hover:text-yellow-300 cursor-pointer"
+                      >
+                        {isExternalArtist ? '[ Use Registered Artist ]' : '[ + External Artist ]'}
+                      </button>
+                    </div>
+                    {isExternalArtist ? (
+                      <input
+                        type="text"
+                        value={externalArtistName}
+                        onChange={(e) => setExternalArtistName(e.target.value)}
+                        placeholder="Enter external artist / band name..."
+                        className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono"
+                        required={isExternalArtist}
+                      />
+                    ) : (
+                      <select value={formBandId} onChange={(e) => setFormBandId(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required={!isExternalArtist}>
+                        <option value="" className="bg-zinc-950 text-zinc-500">-- Select Found Artist --</option>
+                        {filteredFormBands.map((b, bIdx) => (
+                          <option key={`${b.id}-${bIdx}`} value={b.id} className="bg-zinc-950 text-white">{b.name}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   <div className="w-full bg-orange-950/20 border border-orange-500/25 p-3 rounded-xl flex flex-col gap-2 items-start justify-between">
@@ -6495,6 +8293,7 @@ export default function PromoterPortalView({
                         setFormAddress(v.address || '');
                         setFormCity(v.city || '');
                         setFormState(v.state || '');
+                        setFormCountry(v.country || 'USA');
                       } else {
                         triggerNotification?.("No active venue coordinates loaded.");
                       }
@@ -6514,30 +8313,28 @@ export default function PromoterPortalView({
                       <input type="date" value={formDate} onChange={(e) => setFormDate(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono [color-scheme:dark]" required />
                     </div>
                   </div>
-                </div>
-              )}
+              </div>
             </div>
 
             {/* Step 2: Financials & Venue Specs */}
-            <div className="w-[343px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 2 ? 0 : 2)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 2
                     ? 'bg-zinc-900/50 text-emerald-400 border-b border-zinc-900/80'
                     : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold">STEP 02</span>
-                  <span className="text-xs font-black uppercase tracking-wider">Financials & Venue Specs</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 02</span>
+                  <span className="text-xs font-black uppercase tracking-wider truncate">Financials & Venue Specs</span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500">{currentStep === 2 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 2 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
               </button>
 
-              {currentStep === 2 && (
-                <div className="p-4 space-y-4">
+              <div className={currentStep === 2 ? 'p-4 space-y-4' : 'hidden'}>
                   <div className="space-y-1.5 bg-zinc-950/40 p-4 border border-emerald-900/30 rounded-xl">
                     <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block text-center">Guarantee Fee ($)</label>
                     <input type="number" value={formGuarantee} onChange={(e) => setFormGuarantee(e.target.value)} placeholder="0.00" className="w-full bg-black/50 border border-emerald-900/30 p-3 rounded-lg text-xl text-center text-emerald-400 font-black uppercase font-mono tracking-wider" required />
@@ -6564,30 +8361,33 @@ export default function PromoterPortalView({
                       <input type="text" value={formState} onChange={(e) => setFormState(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
                     </div>
                   </div>
-                </div>
-              )}
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Country</label>
+                    <input type="text" value={formCountry} onChange={(e) => setFormCountry(e.target.value)} placeholder="USA" className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
+                  </div>
+              </div>
             </div>
 
             {/* Step 3: Deal Clauses & Exclusivity */}
-            <div className="w-[343px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 3 ? 0 : 3)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 3
                     ? 'bg-zinc-900/50 text-purple-400 border-b border-zinc-900/80'
                     : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/30 px-2 py-0.5 rounded font-mono font-bold">STEP 03</span>
-                  <span className="text-xs font-black uppercase tracking-wider">Deal Clauses & Exclusivity</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 03</span>
+                  <span className="text-xs font-black uppercase tracking-wider truncate">Deal Clauses & Exclusivity</span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500">{currentStep === 3 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 3 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
               </button>
 
-              {currentStep === 3 && (
-                <div className="p-4 space-y-4">
+              <div className={currentStep === 3 ? 'p-4 space-y-4' : 'hidden'}>
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">Deposit Amount ($)</label>
@@ -6648,30 +8448,28 @@ export default function PromoterPortalView({
                       <input type="datetime-local" value={formExpiration} onChange={(e) => setFormExpiration(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono [color-scheme:dark]" />
                     </div>
                   </div>
-                </div>
-              )}
+              </div>
             </div>
 
             {/* Step 4: Day Sheet & Itinerary */}
-            <div className="w-[343px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 4 ? 0 : 4)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 4
                     ? 'bg-zinc-900/50 text-blue-400 border-b border-zinc-900/80'
                     : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/30 px-2 py-0.5 rounded font-mono font-bold">STEP 04</span>
-                  <span className="text-xs font-black uppercase tracking-wider">Day Sheet & Itinerary</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 04</span>
+                  <span className="text-xs font-black uppercase tracking-wider truncate">Day Sheet & Itinerary</span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500">{currentStep === 4 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 4 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
               </button>
 
-              {currentStep === 4 && (
-                <div className="p-4 space-y-4">
+              <div className={currentStep === 4 ? 'p-4 space-y-4' : 'hidden'}>
                   <div className="p-3 bg-zinc-950/40 border border-zinc-900 rounded-xl">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-3 text-left">Itinerary Timeline</label>
                     <div className="grid grid-cols-2 gap-3">
@@ -6712,13 +8510,12 @@ export default function PromoterPortalView({
                       <input type="text" value={formTravelArrangements} onChange={(e) => setFormTravelArrangements(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" placeholder="e.g., booked under TM." />
                     </div>
                   </div>
-                </div>
-              )}
+              </div>
             </div>
 
             {/* Action Buttons */}
-            <div className="w-[343px] flex flex-col gap-2.5 pt-2">
-              <button type="button" onClick={() => {}} className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-mono text-xs py-3.5 rounded-lg cursor-pointer text-center transition-all">
+            <div className="w-full max-w-[420px] flex flex-col gap-2.5 pt-2">
+              <button type="button" onClick={handleSaveContractDraft} className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-mono text-xs py-3.5 rounded-lg cursor-pointer text-center transition-all">
                 [ 💾 SAVE CONTRACT DRAFT ]
               </button>
               <button type="submit" className="w-full bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-mono font-bold text-xs py-3.5 rounded-lg uppercase tracking-widest transition-all cursor-pointer text-center">
@@ -6726,6 +8523,7 @@ export default function PromoterPortalView({
               </button>
             </div>
           </form>
+          )}
 
           {/* Direct Contracts & Dispatched Proposals Log */}
           <div className="w-full border border-purple-500/20 bg-black/65 backdrop-blur-md p-5 rounded-2xl space-y-5 shadow-2xl hover:border-purple-500/40 transition-all duration-300 text-left w-full min-w-0 overflow-hidden">
@@ -6770,6 +8568,9 @@ export default function PromoterPortalView({
                     {/* Header line: Band Info & proposed details */}
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 min-w-0">
                       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 min-w-0 w-full sm:w-auto">
+                        {(offer.status === 'draft' || offer.status === 'interested') && (
+                          <span className="text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">[ DRAFT ]</span>
+                        )}
                         {offer.status === 'pending' && (
                           <span className="text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shadow-[0_0_10px_rgba(0,255,204,0.1)] shrink-0">[ PENDING ]</span>
                         )}
@@ -6804,9 +8605,21 @@ export default function PromoterPortalView({
                         </div>
                       </div>
                       
-                      <div className="text-left sm:text-right flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-center w-full sm:w-auto border-t border-purple-950/40 sm:border-t-0 pt-2 sm:pt-0 shrink-0">
+                      <div className="text-left sm:text-right flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-center w-full sm:w-auto border-t border-purple-950/40 sm:border-t-0 pt-2 sm:pt-0 shrink-0 gap-1">
                         <p className="text-[8px] text-zinc-600 font-bold uppercase tracking-widest sm:mb-0.5">GUARANTEE</p>
-                        <p className="text-green-400 font-black text-xs tracking-wider">${offer.guarantee_amount}</p>
+                        <p className="text-green-400 font-black text-xs tracking-wider">${Number(offer.guarantee_amount || 0).toLocaleString()}</p>
+                        {(offer.status === 'draft' || offer.status === 'interested') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateOffer({ ...offer, status: 'pending', last_action_by: 'promoter' });
+                              triggerNotification?.(`🚀 Proposal dispatched to ${offer.band_name}!`);
+                            }}
+                            className="mt-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-black border border-emerald-500/40 text-[9px] font-black uppercase tracking-wider cursor-pointer transition-all"
+                          >
+                            Dispatch
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -7076,6 +8889,8 @@ export default function PromoterPortalView({
         >
           <PublicStorefront
             ticketingEventId={ticketingEventId}
+            availableEvents={availableSalesEvents}
+            onSelectEventId={setTicketingEventId}
             sandboxTiers={sandboxTiers}
             setSandboxTiers={setSandboxTiers}
             lineups={lineups}
@@ -7085,6 +8900,14 @@ export default function PromoterPortalView({
             handleUpdateTicketTierSold={handleUpdateTicketTierSold}
             triggerNotification={triggerNotification}
             playLocalBeep={playLocalBeep}
+            promoterViewMode={promoterViewMode}
+            openCrewTerminalInitially={openCrewTerminalInitially}
+            onCrewTerminalClose={onCrewTerminalClose}
+            venueCapacity={
+              activeAllVenues[selectedVenueIndex] && !activeAllVenues[selectedVenueIndex].isFallback
+                ? (parseInt(activeAllVenues[selectedVenueIndex].capacity || '0', 10) || 0)
+                : 0
+            }
           />
         </motion.div>
       ) : null}
@@ -8407,6 +10230,7 @@ export default function PromoterPortalView({
           </motion.div>
         )}
       </AnimatePresence>
+      {promoterOpsModals}
       </div>
     </div>
         </div>

@@ -49,13 +49,20 @@ import {
   Building2,
   BookOpen,
   Lock,
-  Megaphone
+  Megaphone,
+  SlidersHorizontal,
+  Upload,
+  ShoppingCart,
+  Users,
+  QrCode,
+  RotateCw
 } from 'lucide-react';
+import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
 
 import { getShowWeatherAndWarnings } from '../../../utils/weatherUtils';
 export type { ShowWeatherWarning, ShowWeather } from '../../../utils/weatherUtils';
 export { getShowWeatherAndWarnings };
-import { Show, Sale } from '../../../types';
+import { Offer, Show, Sale } from '../../../types';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { getSupabase, sanitizeShowForDb, ensureValidSupabaseAuthSession, executeWithSchemaResilience, enqueueOfflineAction, generateUUID, ensureUUID } from '../../../supabase';
@@ -66,6 +73,20 @@ import DaySheetPrintView from './DaySheetPrintView';
 import { FieldIntel } from './FieldIntel';
 import CoOpRouteStagingView from './CoOpRouteStagingView';
 import PostShowReview from './PostShowReview';
+import ShowRadarBanner from './ShowRadarBanner';
+import AdvanceSheetDrawer from './AdvanceSheetDrawer';
+import ItineraryImporterDrawer, { DraftImportedStop } from './ItineraryImporterDrawer';
+import {
+  DealPipelineStage,
+  buildShowRadarItems,
+  filterShowsByPipelineStage,
+  getLocalIsoDate,
+  getMissingAdvanceCheckpoints,
+  getNormalizedShowDate,
+  getPipelineCounts,
+  isShowSettled,
+} from './showsPipelineUtils';
+type PipelineStage = DealPipelineStage;
 import { tourPackageManager, TourPackageRecord, TourPackageStop, isCommunityTourPackage } from '../../../lib/tourPackageManager';
 import { saveVenueToBlackBook, isVenueInBlackBook } from '../../../services/venueSearchService';
 import { resolveLocationCoordinates, getProceduralLatLng } from '../../../lib/geoResolution';
@@ -120,6 +141,10 @@ interface ShowsViewProps {
   hideMap?: boolean;
   disableScrollToTop?: boolean;
   activeClearanceLevel?: number;
+  onOpenPosForShow?: (showId: string) => void;
+  onOpenGuestlistForShow?: (showId: string) => void;
+  onCreateBatchOffers?: (newOffers: Offer[]) => void;
+  activeBand?: any;
 }
 
 // Tour layer palette for distinguishing individual tours on Mapbox
@@ -262,7 +287,11 @@ export default function ShowsView({
   onlyMap = false,
   hideMap = false,
   disableScrollToTop = false,
-  activeClearanceLevel = 5
+  activeClearanceLevel = 5,
+  onOpenPosForShow,
+  onOpenGuestlistForShow,
+  onCreateBatchOffers,
+  activeBand
 }: ShowsViewProps) {
   // Direct Offers local panel toggle & renegotiation states
   const [localRenegotiateId, setLocalRenegotiateId] = useState<string | null>(null);
@@ -272,10 +301,15 @@ export default function ShowsView({
   const [expandedOffers, setExpandedOffers] = useState<Record<string, boolean>>({});
   const [offerFilter, setOfferFilter] = useState<'all' | 'pending' | 'accepted' | 'renegotiating'>('all');
   const [reRequestPanel, setReRequestPanel] = useState<Record<string, boolean>>({});
+  const [pipelineStage, setPipelineStage] = useState<'all' | PipelineStage>('all');
+  const [advanceSheetShow, setAdvanceSheetShow] = useState<Show | null>(null);
+  const [isImporterOpen, setIsImporterOpen] = useState(false);
+  const [itineraryCountsByShowId, setItineraryCountsByShowId] = useState<Record<string, number>>({});
 
   // Navigation & Filtering State
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<'upcoming' | 'past' | 'embargoed' | 'all'>('upcoming');
+  const [filterTab, setFilterTab] = useState<'upcoming' | 'past' | 'embargoed' | 'all' | 'discovery'>('upcoming');
+  const [doorTokenBusyShowId, setDoorTokenBusyShowId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'date' | 'revenue'>('date');
   
   // Interactive Map and Calendar selections
@@ -537,6 +571,111 @@ export default function ShowsView({
       return true;
     });
   }, [shows, allTourPackages, bandName, activeBandId]);
+
+  useEffect(() => {
+    const nearShowIds = personalShows
+      .slice(0, 40)
+      .map(s => ensureUUID(s.id))
+      .filter(Boolean);
+    if (nearShowIds.length === 0) return;
+
+    const sb = getSupabase();
+    if (!sb) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error } = await sb
+          .from('itineraries')
+          .select('id, show_id')
+          .in('show_id', nearShowIds);
+        if (cancelled || error || !Array.isArray(data)) return;
+        const counts: Record<string, number> = {};
+        data.forEach((row: any) => {
+          const sid = String(row.show_id || '');
+          if (sid) counts[sid] = (counts[sid] || 0) + 1;
+        });
+        personalShows.forEach(s => {
+          const u = ensureUUID(s.id);
+          if (counts[u] && s.id !== u) counts[s.id] = counts[u];
+        });
+        setItineraryCountsByShowId(counts);
+      } catch {}
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [personalShows]);
+
+  const pipelineCounts = useMemo(() => {
+    return getPipelineCounts(personalShows, offers || []);
+  }, [personalShows, offers]);
+
+  const radarEntries = useMemo(() => {
+    return buildShowRadarItems(personalShows, offers || [], itineraryCountsByShowId);
+  }, [personalShows, offers, itineraryCountsByShowId]);
+
+  const handleBatchCommitImportedStops = async (selectedStops: DraftImportedStop[]) => {
+    if (!selectedStops || selectedStops.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const createdShows: Show[] = selectedStops.map((stop, idx) => {
+      const id = ensureUUID(`imported-${Date.now()}-${idx}-${stop.date}-${stop.city}`);
+      const venueDisplay = (stop.matchedVenue?.name || stop.venue_name || stop.city || 'Imported Tour Stop').trim();
+      return {
+        id,
+        created_at: nowIso,
+        name: venueDisplay,
+        venue: venueDisplay,
+        venue_id: stop.matchedVenue?.id,
+        date: stop.date || new Date().toISOString().split('T')[0],
+        city: stop.city || '',
+        state_province: stop.state_province || '',
+        country: stop.country || 'United States',
+        status: 'Active',
+        show_type: 'tour date',
+        band_id: activeBandId || 'b1',
+        venue_lat: stop.matchedVenue?.lat,
+        venue_lng: stop.matchedVenue?.lng,
+        additional_notes: stop.notes || '',
+        is_published: true,
+        publication_status: 'public_published',
+      };
+    });
+
+    setShows(prev => [...createdShows, ...prev]);
+    triggerNotification(`Imported ${createdShows.length} ${createdShows.length === 1 ? 'show' : 'shows'} into schedule.`);
+    addLog(`Batch imported ${createdShows.length} shows via Smart Importer.`);
+
+    const sb = getSupabase();
+    if (sb) {
+      const session = await ensureValidSupabaseAuthSession(sb);
+      for (const sh of createdShows) {
+        const dbPayload = sanitizeShowForDb({
+          ...sh,
+          creator_id: session?.user?.id || ensureUUID(sh.band_id || activeBandId || '00000000-0000-4000-a000-000000000000'),
+        });
+        if (session) {
+          await executeWithSchemaResilience(
+            async (p) => await sb.from('shows').upsert([p], { onConflict: 'id' }),
+            dbPayload
+          );
+        } else {
+          enqueueOfflineAction({
+            id: generateUUID(),
+            table: 'shows',
+            action: 'upsert',
+            payload: dbPayload,
+            eqFilters: [{ column: 'id', value: dbPayload.id }],
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+      try {
+        const { invalidateSupabaseQueryCache } = await import('../../../lib/supabaseQueryCache');
+        invalidateSupabaseQueryCache('shows:');
+      } catch (_) {}
+    }
+  };
 
   // Dynamic Tour Progression Metrics Dashboard calculation
   const tourProgression = useMemo(() => {
@@ -1410,7 +1549,13 @@ export default function ShowsView({
       audio_production_requirements: payload.audio_production_requirements,
       stage_backline_requirements: payload.stage_backline_requirements,
       support_lineup: payload.support_lineup,
-    };
+      ...(payload.genre ? { genre: payload.genre } : {}),
+      ...(payload.tour_group_slug ? { tour_group_slug: payload.tour_group_slug } : {}),
+      share_earn_enabled: Boolean(payload.share_earn_enabled),
+      share_earn_commission_pct: Number(payload.share_earn_commission_pct) || 5,
+    } as Show;
+
+    // Helper for tokenized Door Crew Scanner link generation/rotation kept in component scope below
 
     // Update state
     if (payload.id) {
@@ -1617,24 +1762,29 @@ export default function ShowsView({
       );
     }
 
-    // Tab Filter
-    const todayStr = new Date().toISOString().split('T')[0];
-    if (filterTab === 'upcoming') {
-      // Strictly public/announced upcoming dates (retroactively hides embargoed tour dates and past/archived dates)
-      result = result.filter(s => {
-        const isPast = s.date && String(s.date).split('T')[0] < todayStr;
-        const isArchived = s.additional_notes && String(s.additional_notes).includes('"archived":true');
-        return !isPast && !isArchived && !isShowEmbargoed(s);
-      });
-    } else if (filterTab === 'past') {
-      result = result.filter(s => {
-        const isPast = s.date && String(s.date).split('T')[0] < todayStr;
-        const isArchived = s.additional_notes && String(s.additional_notes).includes('"archived":true');
-        return isPast || isArchived;
-      });
-    } else if (filterTab === 'embargoed') {
-      // Embargoed & confidential routing only
-      result = result.filter(s => isShowEmbargoed(s));
+    // Pipeline stage override takes precedence when specific show stage is selected
+    if (pipelineStage === 'confirmed' || pipelineStage === 'show_day' || pipelineStage === 'settled') {
+      result = filterShowsByPipelineStage(pipelineStage, result);
+    } else {
+      // Tab Filter
+      const todayStr = new Date().toISOString().split('T')[0];
+      if (filterTab === 'upcoming') {
+        // Strictly public/announced upcoming dates (retroactively hides embargoed tour dates and past/archived dates)
+        result = result.filter(s => {
+          const isPast = s.date && String(s.date).split('T')[0] < todayStr;
+          const isArchived = s.additional_notes && String(s.additional_notes).includes('"archived":true');
+          return !isPast && !isArchived && !isShowEmbargoed(s);
+        });
+      } else if (filterTab === 'past') {
+        result = result.filter(s => {
+          const isPast = s.date && String(s.date).split('T')[0] < todayStr;
+          const isArchived = s.additional_notes && String(s.additional_notes).includes('"archived":true');
+          return isPast || isArchived;
+        });
+      } else if (filterTab === 'embargoed') {
+        // Embargoed & confidential routing only
+        result = result.filter(s => isShowEmbargoed(s));
+      }
     }
 
     // Sort options
@@ -1645,7 +1795,7 @@ export default function ShowsView({
     }
 
     return result;
-  }, [personalShows, searchQuery, filterTab, sortBy, allTourPackages]);
+  }, [personalShows, searchQuery, filterTab, sortBy, allTourPackages, pipelineStage]);
 
   const activeSelectedTour = useMemo(() => {
     if (selectedTourId) {
@@ -1787,7 +1937,7 @@ export default function ShowsView({
                 Personal Shows
               </span>
               <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950 px-1.5 py-0.2 rounded border border-cyan-800">
-                {personalShows.length} stops
+                {personalShows.length} {personalShows.length === 1 ? 'stop' : 'stops'}
               </span>
             </div>
           </div>
@@ -1847,7 +1997,7 @@ export default function ShowsView({
                       border: `1px solid ${tourColor.hex}44`
                     }}
                   >
-                    {tour.stops?.length || 0} stops
+                    {tour.stops?.length || 0} {(tour.stops?.length || 0) === 1 ? 'stop' : 'stops'}
                   </span>
                 </div>
               </div>
@@ -1985,6 +2135,10 @@ export default function ShowsView({
         onBack={() => setIsCoOpStagingActive(false)}
         addLog={addLog}
         triggerNotification={triggerNotification}
+        activeBandName={bandName}
+        activeBandId={activeBandId}
+        onCreateBatchOffers={onCreateBatchOffers}
+        onCommitImportedShows={handleBatchCommitImportedStops}
       />
     );
   }
@@ -2220,6 +2374,26 @@ export default function ShowsView({
   return (
     <div id="shows-view-container" className="flex flex-col bg-black text-[#c5c6c7] p-4 space-y-4 max-w-7xl mx-auto pb-3 font-sans">
       
+      {/* 10-DAY SHOW RADAR COMMAND HEADER */}
+      {!onlyMap && (
+        <ShowRadarBanner
+          entries={radarEntries}
+          onOpenAdvanceSheet={(showId) => {
+            const target = personalShows.find(s => s.id === showId);
+            if (target) setAdvanceSheetShow(target);
+          }}
+          onSelectOfferStage={(stage) => {
+            setPipelineStage(stage);
+            setIsOffersPanelExpanded(true);
+            setOfferFilter(stage === 'offers' ? 'pending' : 'renegotiating');
+          }}
+          onOpenShowDay={(showId) => {
+            handleSelectShow(showId);
+            setExpandedShowCards(prev => ({ ...prev, [showId]: true }));
+          }}
+        />
+      )}
+
       {/* DIRECT BOOKING PROPOSALS & OFFERS BANNER */}
       {offers && offers.length > 0 && (
         <div className="border border-purple-500/50 rounded-xl bg-purple-950/5 overflow-hidden shadow-lg shadow-purple-950/10" id="band-direct-proposals-widget">
@@ -2373,9 +2547,40 @@ export default function ShowsView({
                               </p>
                             )}
                             {offer.status === 'renegotiating' && (
-                              <div className="bg-amber-950/20 border border-amber-900/30 p-2 rounded text-[10px] text-amber-300 mt-2 mb-3">
-                                <span className="font-extrabold uppercase text-[9px] block mb-0.5">Renegotiation Info:</span>
-                                "{offer.renegotiation_notes || 'Counter-proposal under review.'}"
+                              <div className="bg-amber-950/20 border border-amber-500/30 p-3 rounded-lg text-[10px] text-amber-200 mt-2 mb-3 space-y-2">
+                                <div className="flex items-center justify-between border-b border-amber-500/20 pb-1.5">
+                                  <span className="font-extrabold uppercase text-[9px] text-amber-400 tracking-wider">
+                                    Side-by-Side Counter-Offer History
+                                  </span>
+                                  <span className="text-[9px] font-mono text-zinc-400">
+                                    Current Guarantee: <strong className="text-white">${(offer.guarantee_amount || 0).toLocaleString()}</strong>
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div className="bg-black/60 border border-zinc-800 rounded p-2">
+                                    <span className="text-[8px] font-mono uppercase text-zinc-500 block">Promoter / Active Offer</span>
+                                    <div className="text-white font-bold mt-0.5">${(offer.guarantee_amount || 0).toLocaleString()}</div>
+                                    {offer.notes && <p className="text-[9px] text-zinc-400 mt-1 line-clamp-2">{offer.notes}</p>}
+                                  </div>
+                                  <div className="bg-amber-950/30 border border-amber-500/30 rounded p-2">
+                                    <span className="text-[8px] font-mono uppercase text-amber-400 block">Latest Counter Terms</span>
+                                    <p className="text-[9.5px] text-amber-200 mt-0.5">
+                                      {offer.renegotiation_notes || 'Counter-proposal under review.'}
+                                    </p>
+                                  </div>
+                                </div>
+                                {Array.isArray(offer.counter_history) && offer.counter_history.length > 0 && (
+                                  <div className="space-y-1 pt-1 border-t border-amber-500/15">
+                                    {offer.counter_history.map((entry: any, cIdx: number) => (
+                                      <div key={`${offer.id}-hist-${cIdx}`} className="flex items-center justify-between text-[9px] text-zinc-400 font-mono">
+                                        <span>
+                                          <strong className="text-amber-300 uppercase">{entry.actor || 'party'}</strong>: {entry.notes || 'Proposed counter'}
+                                        </span>
+                                        <span className="text-white font-bold shrink-0 ml-2">${Number(entry.guarantee || 0).toLocaleString()}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             )}
 
@@ -2883,6 +3088,23 @@ export default function ShowsView({
             </span>
             <Plus className="w-4.5 h-4.5 stroke-[3] text-black" /> ADD NEW ONE-OFF OR FESTIVAL DATE
           </motion.button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setIsImporterOpen(true)}
+              className="w-full py-3 bg-[#121216] hover:bg-[#18181b] text-[#00ffcc] border border-[#00ffcc]/40 hover:border-[#00ffcc] font-mono font-extrabold text-[11px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" /> Import Dates from Text or Flyer
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCoOpStagingActive(true)}
+              className="w-full py-3 bg-[#121216] hover:bg-[#18181b] text-[#A855F7] border border-[#A855F7]/40 hover:border-[#A855F7] font-mono font-extrabold text-[11px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Route className="w-4 h-4" /> Tour Package Router &amp; Co-Op Staging
+            </button>
+          </div>
         </div>
         
         {/* Core Calendar grid component - Full Width breakout with Pulsing Border */}
@@ -3129,6 +3351,170 @@ export default function ShowsView({
         </div>
       </div>
 
+      {/* 5-STAGE BOOKING-TO-SETTLEMENT PIPELINE TABS */}
+      <div className="bg-[#121216] border border-zinc-800 rounded-xl p-3 space-y-2.5" id="booking-pipeline-tabs">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400">
+            5-Stage Booking-to-Settlement Pipeline
+          </span>
+          {pipelineStage !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setPipelineStage('all')}
+              className="text-[9px] font-mono font-bold uppercase text-[#00ffcc] hover:underline cursor-pointer"
+            >
+              Reset Filter
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 font-mono text-[10px] font-black uppercase tracking-wider">
+          {[
+            { id: 'all', label: 'All Dates', count: personalShows.length, accent: 'border-[#00ffcc] bg-[#00ffcc]/15 text-[#00ffcc]' },
+            { id: 'offers', label: '1. Offers', count: pipelineCounts.offers, accent: 'border-purple-500 bg-purple-500/20 text-purple-300' },
+            { id: 'counter', label: '2. Counter', count: pipelineCounts.counter, accent: 'border-amber-500 bg-amber-500/20 text-amber-300' },
+            { id: 'confirmed', label: '3. Confirmed', count: pipelineCounts.confirmed, accent: 'border-[#00ffcc] bg-[#00ffcc]/15 text-[#00ffcc]' },
+            { id: 'show_day', label: '4. Show Day', count: pipelineCounts.show_day, accent: 'border-rose-500 bg-rose-500/20 text-rose-300' },
+            { id: 'settled', label: '5. Settled', count: pipelineCounts.settled, accent: 'border-emerald-500 bg-emerald-500/20 text-emerald-300' },
+          ].map(tab => {
+            const isActive = pipelineStage === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  const next = tab.id as 'all' | PipelineStage;
+                  setPipelineStage(next);
+                  if (next === 'offers' || next === 'counter') {
+                    setIsOffersPanelExpanded(true);
+                    setOfferFilter(next === 'offers' ? 'pending' : 'renegotiating');
+                  }
+                }}
+                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                  isActive
+                    ? tab.accent
+                    : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                }`}
+              >
+                <span className="truncate">{tab.label}</span>
+                <span className="px-1.5 py-0.5 rounded bg-black/70 border border-zinc-800 text-[9px] font-black">
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* INLINE PIPELINE OFFERS / COUNTER WORKSPACE WHEN STAGE 1 OR 2 IS ACTIVE */}
+      {(pipelineStage === 'offers' || pipelineStage === 'counter') && (
+        <div className="bg-[#121216] border border-zinc-800 rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+            <h3 className="text-xs font-mono font-black uppercase tracking-wider text-white">
+              {pipelineStage === 'offers' ? 'Stage 1: Inbound & Outbound Pending Offers' : 'Stage 2: Active Counter-Offers & Renegotiations'}
+            </h3>
+            <span className="text-[10px] font-mono text-zinc-400">
+              {(offers || []).filter(o => o.status === (pipelineStage === 'offers' ? 'pending' : 'renegotiating')).length} items
+            </span>
+          </div>
+          {(() => {
+            const stageOffers = (offers || []).filter(o =>
+              pipelineStage === 'offers' ? o.status === 'pending' : o.status === 'renegotiating'
+            );
+            if (stageOffers.length === 0) {
+              return (
+                <div className="py-5 text-center text-xs font-mono text-zinc-500">
+                  No {pipelineStage === 'offers' ? 'pending offers' : 'active counter-offers'} in this pipeline stage.
+                </div>
+              );
+            }
+            return (
+              <div className="space-y-3">
+                {stageOffers.map((offer: Offer) => (
+                  <div key={`pipe-offer-${offer.id}`} className="bg-[#09090b] border border-zinc-800 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[#00ffcc] font-bold">
+                            {offer.show_date || offer.date || 'TBD'}
+                          </span>
+                          <span className="text-xs font-black uppercase text-white">
+                            {offer.venue_name}
+                          </span>
+                          <span className="text-[10px] font-mono text-zinc-400">
+                            {offer.city}{offer.state_province ? `, ${offer.state_province}` : ''}
+                          </span>
+                        </div>
+                        <p className="text-[10px] font-mono text-zinc-500 mt-1">
+                          Promoter: <span className="text-zinc-300">{offer.promoter_name}</span>
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right">
+                        <span className="text-[9px] font-mono uppercase text-zinc-500 block">Guarantee</span>
+                        <span className="text-sm font-black font-mono text-emerald-400">
+                          ${(offer.guarantee_amount || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+
+                    {pipelineStage === 'counter' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-mono">
+                        <div className="bg-[#121216] border border-zinc-800 rounded p-2">
+                          <span className="text-[8px] uppercase text-zinc-500 block">Original / Promoter Note</span>
+                          <p className="text-zinc-300 mt-0.5">{offer.notes || 'Standard offer terms.'}</p>
+                        </div>
+                        <div className="bg-amber-950/20 border border-amber-500/30 rounded p-2 space-y-1">
+                          <span className="text-[8px] uppercase text-amber-400 block">Counter Terms History</span>
+                          {Array.isArray(offer.counter_history) && offer.counter_history.length > 0 ? (
+                            <div className="space-y-1">
+                              {offer.counter_history.map((entry, hIdx) => (
+                                <p key={entry.id || `ch-${hIdx}`} className="text-amber-200">
+                                  <span className="uppercase text-amber-400 font-bold">[{entry.actor}]</span> ${entry.guarantee_amount}: {entry.notes}
+                                </p>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-amber-200 mt-0.5">{offer.renegotiation_notes || 'Counter-offer pending review.'}</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onAcceptOffer?.(offer.id)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-mono font-bold text-[10px] uppercase cursor-pointer"
+                      >
+                        Accept &amp; Hand Off to Shows
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsOffersPanelExpanded(true);
+                          setLocalRenegotiateId(offer.id);
+                          setCounterGuarantee(String(offer.guarantee_amount || 0));
+                          setCounterNotes('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-mono font-bold text-[10px] uppercase cursor-pointer"
+                      >
+                        Send Counter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeclineOffer?.(offer.id)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 font-mono font-bold text-[10px] uppercase cursor-pointer"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* FILTER SEARCH MODULE AND LISTING DETAILS */}
       <div className="bg-[#13161d] border border-zinc-800 rounded-xl p-4 space-y-3" id="filters-and-lists">
         <div className="flex flex-col gap-3">
@@ -3157,25 +3543,25 @@ export default function ShowsView({
             {/* Filter Tab buttons stretched evenly */}
             <div className="flex bg-[#1c1f26] border border-zinc-800 rounded p-0.5 gap-0.5 text-[9px] font-mono font-bold uppercase tracking-wider flex-grow justify-between md:justify-start">
               <button
-                onClick={() => setFilterTab('upcoming')}
+                onClick={() => { setPipelineStage('all'); setFilterTab('upcoming'); }}
                 className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  filterTab === 'upcoming' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
+                  pipelineStage === 'all' && filterTab === 'upcoming' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
                 }`}
               >
                 Upcoming
               </button>
               <button
-                onClick={() => setFilterTab('past')}
+                onClick={() => { setPipelineStage('all'); setFilterTab('past'); }}
                 className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  filterTab === 'past' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
+                  pipelineStage === 'all' && filterTab === 'past' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
                 }`}
               >
                 Past / Archives
               </button>
               <button
-                onClick={() => setFilterTab('embargoed')}
+                onClick={() => { setPipelineStage('all'); setFilterTab('embargoed'); }}
                 className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center flex items-center justify-center gap-1 ${
-                  filterTab === 'embargoed' 
+                  pipelineStage === 'all' && filterTab === 'embargoed' 
                     ? 'bg-rose-500 text-black font-extrabold shadow-sm' 
                     : embargoedCount > 0 
                     ? 'text-rose-400 hover:text-rose-300' 
@@ -3186,18 +3572,26 @@ export default function ShowsView({
                 <Lock className="w-2.5 h-2.5" />
                 <span>Embargoed</span>
                 {embargoedCount > 0 && (
-                  <span className={`text-[8px] px-1 py-0.2 rounded font-black ${filterTab === 'embargoed' ? 'bg-black text-rose-400' : 'bg-rose-950 text-rose-300 border border-rose-800/60'}`}>
+                  <span className={`text-[8px] px-1 py-0.2 rounded font-black ${pipelineStage === 'all' && filterTab === 'embargoed' ? 'bg-black text-rose-400' : 'bg-rose-950 text-rose-300 border border-rose-800/60'}`}>
                     {embargoedCount}
                   </span>
                 )}
               </button>
               <button
-                onClick={() => setFilterTab('all')}
+                onClick={() => { setPipelineStage('all'); setFilterTab('all'); }}
                 className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  filterTab === 'all' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
+                  pipelineStage === 'all' && filterTab === 'all' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
                 }`}
               >
                 All Stops
+              </button>
+              <button
+                onClick={() => { setPipelineStage('all'); setFilterTab('discovery'); }}
+                className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
+                  filterTab === 'discovery' ? 'bg-[#A855F7] text-white font-extrabold' : 'text-purple-300 hover:text-white'
+                }`}
+              >
+                Discovery
               </button>
             </div>
 
@@ -3237,7 +3631,21 @@ export default function ShowsView({
         </div>
       </div>
 
-      {/* SHOW CARDS LIST */}
+      {/* SHOW CARDS LIST OR EXTREME METAL DISCOVERY FEED */}
+      {filterTab === 'discovery' ? (
+        <div className="pb-6 animate-fadeIn">
+          <ExtremeMetalDiscoveryFeed
+            shows={shows}
+            onNotify={triggerNotification}
+            onSelectShowForTickets={(show) => {
+              if (show?.id) {
+                setSelectedShowId(show.id);
+                setFilterTab('all');
+              }
+            }}
+          />
+        </div>
+      ) : (
       <div className="grid grid-cols-1 gap-4 pb-6 animate-fadeIn" id="shows-listing-flow">
         {personalShows.length === 0 ? (
           <div 
@@ -3456,6 +3864,71 @@ export default function ShowsView({
                     </div>
                   </div>
 
+                  {/* PIPELINE QUICK-ACTION & ADVANCING STRIP */}
+                  {(() => {
+                    const missingAdv = !isClosed ? getMissingAdvanceCheckpoints(stop, itineraryCountsByShowId[stop.id] || 0) : [];
+                    const isTodayShow = getNormalizedShowDate(stop) === getLocalIsoDate();
+                    if (!isTodayShow && missingAdv.length === 0 && !pipelineStage) return null;
+                    return (
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 pt-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!isClosed && (
+                          <button
+                            type="button"
+                            onClick={() => setAdvanceSheetShow(stop)}
+                            className={`px-2 py-1 rounded-md border text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 ${
+                              missingAdv.length > 0
+                                ? 'bg-rose-950/30 border-rose-500/40 text-rose-300 hover:border-rose-400'
+                                : 'bg-amber-950/20 border-amber-500/30 text-amber-300 hover:border-amber-400'
+                            }`}
+                          >
+                            <SlidersHorizontal className="w-2.5 h-2.5" />
+                            <span>Advance Sheet</span>
+                            {missingAdv.length > 0 && (
+                              <span className="px-1 rounded bg-rose-500/20 text-rose-200 font-black">
+                                {missingAdv.length} missing
+                              </span>
+                            )}
+                          </button>
+                        )}
+                        {isTodayShow && !isClosed && (
+                          <>
+                            {onOpenPosForShow && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPosForShow(stop.id)}
+                                className="px-2 py-1 rounded-md border border-[#00ffcc]/40 bg-[#00ffcc]/10 text-[#00ffcc] text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-[#00ffcc]/20"
+                              >
+                                <ShoppingCart className="w-2.5 h-2.5" /> POS Merch
+                              </button>
+                            )}
+                            {onOpenGuestlistForShow && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenGuestlistForShow(stop.id)}
+                                className="px-2 py-1 rounded-md border border-purple-500/40 bg-purple-500/10 text-purple-300 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-purple-500/20"
+                              >
+                                <Users className="w-2.5 h-2.5" /> Guestlist
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettlementShow(stop);
+                                setSettlementMode('final');
+                              }}
+                              className="px-2 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-emerald-500/20"
+                            >
+                              <CheckCircle className="w-2.5 h-2.5" /> Settle Night
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* BOTTOM METRICS MINI-BAR (Perfect horizontal strip with dividers) */}
                   <div className="mt-0.5 pt-2 border-t border-zinc-900/60 flex items-center justify-between text-[11px] font-mono select-none">
                     {/* Gross */}
@@ -3545,7 +4018,144 @@ export default function ShowsView({
                           <FileText className="w-3.5 h-3.5 text-purple-450" /> Open Day Sheet
                         </button>
                         
-                        {/* Row 2: Duplicate, Delete */}
+                        {/* Row 2: Advance Sheet, POS Merch / Guestlist, Duplicate, Delete */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAdvanceSheetShow(stop);
+                          }}
+                          className="py-2.5 rounded-lg border border-amber-500/40 text-amber-300 bg-amber-500/10 flex items-center justify-center gap-1.5 hover:bg-amber-500/20 transition-colors cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" /> Advance Sheet
+                        </button>
+
+                        {onOpenPosForShow && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenPosForShow(stop.id);
+                            }}
+                            className="py-2.5 rounded-lg border border-[#00ffcc]/40 text-[#00ffcc] bg-[#00ffcc]/10 flex items-center justify-center gap-1.5 hover:bg-[#00ffcc]/20 transition-colors cursor-pointer"
+                          >
+                            <ShoppingCart className="w-3.5 h-3.5" /> POS Merch
+                          </button>
+                        )}
+
+                        {onOpenGuestlistForShow && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenGuestlistForShow(stop.id);
+                            }}
+                            className="py-2.5 rounded-lg border border-purple-500/40 text-purple-300 bg-purple-500/10 flex items-center justify-center gap-1.5 hover:bg-purple-500/20 transition-colors cursor-pointer"
+                          >
+                            <Users className="w-3.5 h-3.5" /> Guestlist
+                          </button>
+                        )}
+
+                        {/* Zero-Friction Door Crew Scanner Link Controls */}
+                        <div className="col-span-2 bg-[#121216] border border-zinc-800 rounded-xl p-2.5 space-y-2">
+                          <div className="flex items-center justify-between text-[9px] font-mono uppercase tracking-wider text-zinc-400">
+                            <span className="flex items-center gap-1.5 text-[#00ffcc] font-bold">
+                              <QrCode className="w-3.5 h-3.5" /> Door Crew Scanner (No Login Required)
+                            </span>
+                            {(stop as any).share_earn_enabled && (
+                              <span className="text-purple-300 font-bold">
+                                Share & Earn: {Number((stop as any).share_earn_commission_pct) || 5}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={doorTokenBusyShowId === stop.id}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                setDoorTokenBusyShowId(stop.id);
+                                try {
+                                  const res = await authFetch(`/api/shows/${encodeURIComponent(stop.id)}/door-token`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ rotate: false }),
+                                  });
+                                  const data = await res.json().catch(() => ({}));
+                                  if (!res.ok || !data.token) {
+                                    triggerNotification(data.error || 'Unable to generate Door Crew Scanner link.');
+                                    return;
+                                  }
+                                  const fullUrl = `${window.location.origin}/door-scan/${encodeURIComponent(stop.id)}/${encodeURIComponent(data.token)}`;
+                                  await navigator.clipboard.writeText(fullUrl).catch(() => {});
+                                  triggerNotification('Copied Door Crew Scanner Link (active within 24h of show date).');
+                                } finally {
+                                  setDoorTokenBusyShowId(null);
+                                }
+                              }}
+                              className="py-2 px-2 rounded-lg border border-[#00ffcc]/40 bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 text-[#00ffcc] text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <Copy className="w-3 h-3" /> Copy Link
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={doorTokenBusyShowId === stop.id}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                setDoorTokenBusyShowId(stop.id);
+                                try {
+                                  const res = await authFetch(`/api/shows/${encodeURIComponent(stop.id)}/door-token`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ rotate: false }),
+                                  });
+                                  const data = await res.json().catch(() => ({}));
+                                  if (!res.ok || !data.token) {
+                                    triggerNotification(data.error || 'Unable to open Door Scanner.');
+                                    return;
+                                  }
+                                  window.location.href = `/door-scan/${encodeURIComponent(stop.id)}/${encodeURIComponent(data.token)}`;
+                                } finally {
+                                  setDoorTokenBusyShowId(null);
+                                }
+                              }}
+                              className="py-2 px-2 rounded-lg border border-[#A855F7]/50 bg-[#A855F7]/15 hover:bg-[#A855F7]/25 text-purple-200 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <QrCode className="w-3 h-3" /> Open Scanner
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={doorTokenBusyShowId === stop.id}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                setDoorTokenBusyShowId(stop.id);
+                                try {
+                                  const res = await authFetch(`/api/shows/${encodeURIComponent(stop.id)}/door-token`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ rotate: true }),
+                                  });
+                                  const data = await res.json().catch(() => ({}));
+                                  if (!res.ok || !data.token) {
+                                    triggerNotification(data.error || 'Failed to rotate door scanner link.');
+                                    return;
+                                  }
+                                  const fullUrl = `${window.location.origin}/door-scan/${encodeURIComponent(stop.id)}/${encodeURIComponent(data.token)}`;
+                                  await navigator.clipboard.writeText(fullUrl).catch(() => {});
+                                  triggerNotification('Door Scanner Link rotated & new URL copied. Old link invalidated.');
+                                } finally {
+                                  setDoorTokenBusyShowId(null);
+                                }
+                              }}
+                              className="py-2 px-2 rounded-lg border border-[#E11D48]/40 bg-[#E11D48]/10 hover:bg-[#E11D48]/20 text-rose-300 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCw className="w-3 h-3" /> Rotate Link
+                            </button>
+                          </div>
+                        </div>
+
                         <button 
                           onClick={(e) => {
                             e.stopPropagation();
@@ -3718,6 +4328,7 @@ export default function ShowsView({
         })
         )}
       </div>
+      )}
 
       {/* IDEA 1: Dynamic Tour Progress Metrics & Countdown Header (MOVED UNDER SHOW CARDS) */}
       <div className="bg-[#13161d]/85 border border-[#2e3444] rounded-xl p-4 space-y-3 shadow-lg backdrop-blur-sm select-none my-2">
@@ -3835,6 +4446,7 @@ export default function ShowsView({
         editingShow={editingFormShow}
         onDuplicate={handleDuplicateShow}
         onSubmit={handleSaveFormShow}
+        onBatchImportShows={handleBatchCommitImportedStops}
         initialShowType={formInitialType}
       />
 
@@ -4029,7 +4641,7 @@ export default function ShowsView({
       )}
 
       {settlementShow && (
-        <SettlementTerminal
+        <SettlementWorkbench
           show={settlementShow}
           mode={settlementMode || 'final'}
           sales={sales}
@@ -4040,6 +4652,28 @@ export default function ShowsView({
           addLog={addLog}
         />
       )}
+
+      {advanceSheetShow && (
+        <AdvanceSheetDrawer
+          show={advanceSheetShow}
+          onClose={() => setAdvanceSheetShow(null)}
+          onSaveShow={(updatedShow) => {
+            setShows(prev => prev.map(s => s.id === updatedShow.id ? updatedShow : s));
+            setAdvanceSheetShow(updatedShow);
+          }}
+          onItinerariesUpdated={(sid, count) => {
+            setItineraryCountsByShowId(prev => ({ ...prev, [sid]: count }));
+          }}
+          triggerNotification={triggerNotification}
+        />
+      )}
+
+      <ItineraryImporterDrawer
+        isOpen={isImporterOpen}
+        onClose={() => setIsImporterOpen(false)}
+        onCommitStops={handleBatchCommitImportedStops}
+        triggerNotification={triggerNotification}
+      />
 
       {daySheetShow && (
         <DaySheetPrintView
@@ -4183,7 +4817,7 @@ export default function ShowsView({
 }
 
 // ==========================================
-// END-OF-NIGHT SETTLEMENT ASSISTANT TERMINAL
+// END-OF-NIGHT SETTLEMENT WORKBENCH
 // ==========================================
 
 interface SignaturePadProps {
@@ -4313,7 +4947,7 @@ const SignaturePad: React.FC<SignaturePadProps> = ({ label, onClear, canvasRef }
   );
 };
 
-interface SettlementTerminalProps {
+interface SettlementWorkbenchProps {
   show: Show;
   mode: 'audit' | 'final';
   sales: Sale[];
@@ -4324,7 +4958,7 @@ interface SettlementTerminalProps {
   addLog: (msg: string) => void;
 }
 
-const SettlementTerminal: React.FC<SettlementTerminalProps> = ({
+const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
   show,
   mode,
   sales,
@@ -4627,7 +5261,7 @@ const SettlementTerminal: React.FC<SettlementTerminalProps> = ({
             <div className="space-y-2.5 overflow-y-auto max-h-[380px] pr-1.5 scrollbar-thin scrollbar-thumb-zinc-800">
               {gridData.length === 0 ? (
                 <div className="p-5 text-left border-2 border-dashed border-zinc-800 bg-black/40 rounded-xl font-mono text-zinc-400 space-y-3">
-                  <p className="text-[10px] uppercase font-bold text-[#8b5cf6]">● RECONCILIATION PROCEDURES: SETTLEMENT TERMINAL</p>
+                  <p className="text-[10px] uppercase font-bold text-[#8b5cf6]">● RECONCILIATION PROCEDURES: SETTLEMENT WORKBENCH</p>
                   <ul className="space-y-2 text-[9.5px] leading-relaxed tracking-wide uppercase">
                     <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
                       <span className="text-[#8b5cf6] font-bold">1.</span>
@@ -4895,7 +5529,7 @@ const SettlementTerminal: React.FC<SettlementTerminalProps> = ({
               ) : (
                 <div className="p-3 text-center bg-amber-500/5 border border-amber-500/15 rounded-xl">
                   <p className="text-[9px] text-amber-500 font-mono tracking-wide leading-relaxed uppercase">
-                    Audit (Spot Check) Mode Active. Exit or Save Draft counts above. Sign-off signatures and full terminal close requires entering closing mode.
+                    Audit (Spot Check) Mode Active. Exit or Save Draft counts above. Sign-off signatures and full end-of-night close require entering closing mode.
                   </p>
                 </div>
               )}

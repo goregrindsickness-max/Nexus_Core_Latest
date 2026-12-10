@@ -377,7 +377,22 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
     ...localCustomEvents,
     ...DEFAULT_NEXUS_UPCOMING_EVENTS,
     ...(mergedLiveShows || []).filter(s => {
-      if (s.is_published === false || s.publication_status === 'embargoed_private' || s.publication_status === 'draft' || s.status === 'Draft' || s.status === 'Embargoed') {
+      if (s.status === 'hold' || s.status === 'Hold' || s.status === 'Draft' || s.status === 'draft' || s.publication_status === 'draft') {
+        return false;
+      }
+      if (s.visibility === 'private') {
+        return false;
+      }
+      if (s.announce_at) {
+        const announceMs = Date.parse(s.announce_at);
+        if (Number.isFinite(announceMs)) {
+          return Date.now() >= announceMs;
+        }
+      }
+      if (s.visibility === 'announced') {
+        return true;
+      }
+      if (s.is_published === false || s.publication_status === 'embargoed_private' || s.status === 'Embargoed') {
         return false;
       }
       return true;

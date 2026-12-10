@@ -1,4 +1,5 @@
 import { syncPromoterProfileToSupabase } from './services/promoterService';
+import { hydrateLabelOwnershipForProfile } from './services/labelService';
 import { cacheProfileMetadata, cacheProfileImage, hydrateProfileWithCache } from './services/profileImageCacheService';
 import { usePromoterOffers } from './hooks/usePromoterOffers';
 import { useTourNotes } from './hooks/useTourNotes';
@@ -27,6 +28,12 @@ import {
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect, Suspense } from 'react';
 import { inventoryStore, posSalesStore, itinerariesStore, socialFeedStore, reviewsStore, showsStore, registrationStagingStore, venuesStore, offersStore, routingBeaconsStore, creativeNodesStore, expensesStore, profileStore } from './utils/indexedDB';
 import { safeSetLocalStorageItem } from './utils/safeStorage';
+import { authFetch, getApiEndpoint, isClientAdmin } from './utils/apiConfig';
+import {
+  parseDoorScanRouteFromLocation,
+  parseShareLinkFromLocation,
+  saveAffiliateRef,
+} from './utils/eventDiscoveryUtils';
 import { initPushClient, handleInitialDeepLinkFromUrl } from './lib/pushClient';
 import { pushManager } from './lib/pushNotifications';
 import { initializeSonicActivityListeners } from './services/sonicFootprintService';
@@ -34,9 +41,12 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { useSwipeBackGesture } from './hooks/useSwipeBackGesture';
 import { SwipeBackEdgeIndicator } from './components/common/SwipeBackEdgeIndicator';
+import { EgressWarningBanner } from './components/common/EgressWarningBanner';
 import { registerBackHandler, triggerTopBackHandler } from './utils/swipeBackRegistry';
 import { formatTimeAgo, extractUUID } from './utils/socialFeedUtils';
 import { isShowEmbargoedOrDraft } from './utils/showDisplayUtils';
+import { issueTicketPassesForOrder } from './services/ticketPassService';
+import MyTicketsModal from './components/sales/MyTicketsModal';
 import { 
   Menu, 
   ChevronDown, 
@@ -165,6 +175,7 @@ const CustomerPayView = React.lazy(() => import('./components/sales/CustomerPayV
 const PublicVIPKioskView = React.lazy(() => import('./components/portals/Band/PublicVIPKioskView'));
 const LandingView = React.lazy(() => import('./components/LandingView'));
 const GuestPassConfirmView = React.lazy(() => import('./components/GuestPassConfirmView'));
+const DoorScannerView = React.lazy(() => import('./components/boxoffice/DoorScannerView'));
 const AppNavigationBar = React.lazy(() =>
   import('./components/navigation/AppNavigationBar').then((m) => ({ default: m.AppNavigationBar }))
 );
@@ -875,6 +886,30 @@ export default function App() {
   }, []);
 
 
+  const [isMyTicketsOpen, setIsMyTicketsOpen] = useState(false);
+
+  useEffect(() => {
+    const handleOpenMyTickets = () => setIsMyTicketsOpen(true);
+    window.addEventListener('nexus_open_my_tickets', handleOpenMyTickets);
+    return () => window.removeEventListener('nexus_open_my_tickets', handleOpenMyTickets);
+  }, []);
+
+  useEffect(() => {
+    const isPromoter = Boolean(
+      !isLoggedOut &&
+      FLAGS.ENABLE_PROMOTER_PORTAL &&
+      (userProfile?.account_type === 'promoter' || userProfile?.active_workspace === 'promoter' || (activeTab as string) === 'promoter')
+    );
+    const isCreative = Boolean(
+      !isLoggedOut &&
+      (userProfile?.account_type === 'creative' || userProfile?.active_workspace === 'creative' || (activeTab as string) === 'creative')
+    );
+    document.body.style.backgroundColor = (isPromoter || isCreative) ? '#000000' : '#030406';
+    return () => {
+      document.body.style.backgroundColor = '#030406';
+    };
+  }, [isLoggedOut, userProfile?.account_type, userProfile?.active_workspace, activeTab]);
+
   // Seamless sign-up on page load for team invitations
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -961,13 +996,83 @@ export default function App() {
           const existing = JSON.parse(localStorage.getItem('nexus_my_collections_v1') || '[]');
           localStorage.setItem('nexus_my_collections_v1', JSON.stringify([newRecord, ...existing]));
           localStorage.removeItem('nexus_pending_single_order');
-          triggerNotification?.(`⚡ Ticket Confirmed! Stripe verified your booking. Digital pass added to My Collections.`);
+
+          if (pending.isTicket) {
+            const ticketShowId = String(pending.rawItem?.showId || pending.rawItem?.show_id || pending.rawItem?.id || 'unlinked');
+            issueTicketPassesForOrder({
+              showId: ticketShowId,
+              showName: pending.rawItem?.headliner || pending.rawItem?.name || 'Live Concert',
+              showDate: pending.rawItem?.rawDate || pending.rawItem?.date || undefined,
+              venueName: pending.rawItem?.venue || pending.rawItem?.venue_name || undefined,
+              buyerUserId: userProfile?.id || null,
+              buyerEmail: userProfile?.email || undefined,
+              buyerName: pending.shippingName || userProfile?.full_name || userProfile?.username || 'Ticket Holder',
+              orderId,
+              items: [{
+                tier_id: pending.selectedTier || pending.activeTierConfig?.id,
+                tier_name: pending.activeTierConfig?.name || 'General Admission',
+                quantity: pending.quantity || 1,
+                price: pending.unitPrice || pending.grandTotal || 25,
+              }],
+            }).catch(() => {});
+          }
+
+          triggerNotification?.(`⚡ Ticket Confirmed! Stripe verified your booking. Scannable QR pass added to My Tickets.`);
         } catch (e) {
           console.warn('Failed parsing pending single order:', e);
         }
       }
 
       // Clean query parameter from URL
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    // Handle Stripe Connect Onboarding Return Handshake
+    if (params.get('stripe_connect') === 'return') {
+      const returnedAccountId = params.get('account_id');
+      if (returnedAccountId) {
+        authFetch(`/api/stripe/connect/account-status/${encodeURIComponent(returnedAccountId)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((statusData) => {
+            if (statusData?.accountId) {
+              setUserProfile((prev: any) =>
+                prev
+                  ? {
+                      ...prev,
+                      stripe_account_id: statusData.accountId,
+                      stripe_charges_enabled: Boolean(statusData.chargesEnabled),
+                      stripe_payouts_enabled: Boolean(statusData.payoutsEnabled),
+                      stripe_details_submitted: Boolean(statusData.detailsSubmitted),
+                    }
+                  : prev
+              );
+              triggerNotification?.(
+                statusData.payoutsEnabled
+                  ? '⚡ Stripe Connect Verified: Payout transfers are now active.'
+                  : '⏳ Stripe Connect Saved: Account details submitted for review.'
+              );
+            }
+          })
+          .catch(() => {});
+      }
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    // Handle Subscription Billing Checkout Return Handshake
+    if (params.get('billing_success') === '1') {
+      const tier = params.get('tier');
+      if (tier) {
+        setUserProfile((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                subscription_tier: tier,
+                subscription_status: 'active',
+              }
+            : prev
+        );
+      }
+      triggerNotification?.('⚡ Subscription Activated: Your workspace tier has been upgraded.');
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
@@ -1025,15 +1130,52 @@ export default function App() {
 
   useEffect(() => {
     const handleRegisterWorkspace = (e: any) => {
-      const target = e.detail?.target;
+      const target = String(e.detail?.target || '').toUpperCase();
       if (target && typeof window !== 'undefined') {
-        localStorage.setItem('nexus_target_register_workspace', target.toUpperCase());
+        localStorage.setItem('nexus_target_register_workspace', target);
+      }
+      if (target === 'LABEL' && userProfile?.id && !hasRegisteredWorkspace(userProfile, 'label')) {
+        window.dispatchEvent(new CustomEvent('nexus_open_label_registration'));
+        return;
       }
       setShowWorkspaceRegistration(true);
     };
     window.addEventListener('nexus_target_register_workspace', handleRegisterWorkspace);
     return () => window.removeEventListener('nexus_target_register_workspace', handleRegisterWorkspace);
-  }, []);
+  }, [userProfile]);
+
+  // Hydrate Label ownership once per authenticated user session (cached)
+  useEffect(() => {
+    if (!userProfile?.id || isLoggedOut) return;
+    let cancelled = false;
+    hydrateLabelOwnershipForProfile(userProfile)
+      .then((hydrated) => {
+        if (cancelled || !hydrated) return;
+        const needsUpdate =
+          (hydrated.label_id && hydrated.label_id !== userProfile.label_id) ||
+          (hydrated.label_company_name && hydrated.label_company_name !== userProfile.label_company_name);
+        if (!needsUpdate) return;
+        setUserProfile((prev) => {
+          if (!prev) return prev;
+          const nextRegistered = normalizeRegisteredWorkspaces(prev.registered_workspaces, [
+            { type: 'label', id: hydrated.label_id || prev.label_id || '', name: hydrated.label_company_name || prev.label_company_name || '' },
+          ]);
+          const merged = {
+            ...prev,
+            ...hydrated,
+            registered_workspaces: nextRegistered,
+          };
+          try {
+            localStorage.setItem('nexus_core_user_profile', JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile?.id, isLoggedOut]);
 
   useEffect(() => {
     const handleNavigate = (e: any) => {
@@ -1500,11 +1642,12 @@ export default function App() {
 
 
   const [showNotification, setShowNotification] = useState<string | null>(null);
+  const [notificationType, setNotificationType] = useState<'info' | 'error'>('info');
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastToastRef = useRef<{ msg: string; time: number }>({ msg: '', time: 0 });
 
   // Trigger temporary floating in-app toast notification (never spams OS/Android push notifications)
-  const triggerNotification = React.useCallback((msg: string) => {
+  const triggerNotification = React.useCallback((msg: string, type: 'info' | 'error' = 'info') => {
     if (!msg) return;
     const now = Date.now();
     // Suppress duplicate identical toasts within a 4-second window
@@ -1516,12 +1659,24 @@ export default function App() {
     if (toastTimeoutRef.current) {
       clearTimeout(toastTimeoutRef.current);
     }
+    setNotificationType(type);
     setShowNotification(msg);
     toastTimeoutRef.current = setTimeout(() => {
       setShowNotification(null);
       toastTimeoutRef.current = null;
-    }, 2200);
+    }, type === 'error' ? 4200 : 2200);
   }, []);
+
+  useEffect(() => {
+    const handleToastEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string; type?: 'info' | 'error' }>)?.detail;
+      if (detail?.message) {
+        triggerNotification(String(detail.message), detail.type === 'error' ? 'error' : 'info');
+      }
+    };
+    window.addEventListener('nexus_core_toast', handleToastEvent);
+    return () => window.removeEventListener('nexus_core_toast', handleToastEvent);
+  }, [triggerNotification]);
 
 
 
@@ -1530,6 +1685,8 @@ export default function App() {
     isHydrated,
     bands,
     activeBandId,
+    userProfile,
+    activeTab,
     setShows,
     triggerNotification,
     addLog
@@ -1537,7 +1694,7 @@ export default function App() {
   const {
     offers, setOffers,
     blockedPromoters, setBlockedPromoters,
-    handleCreateOffer, handleUpdateOffer,
+    handleCreateOffer, handleCreateBatchOffers, handleUpdateOffer,
     handleAcceptOffer, handleDeclineOffer,
     handleBlockPromoter, handleRenegotiateOffer
   } = promoterOffers;
@@ -1855,7 +2012,15 @@ export default function App() {
             normalized.promoter_name = promoterRecord.entity_name || promoterRecord.brand_name || promoterRecord.name || normalized.promoter_name;
             normalized.promoter_agency = promoterRecord.entity_name || promoterRecord.agency_name || normalized.promoter_agency;
             normalized.promoter_brand = promoterRecord.entity_name || promoterRecord.brand_name || normalized.promoter_brand;
-            normalized.promoter_logo = promoterRecord.promoter_logo || normalized.promoter_logo;
+            normalized.promoter_logo = resolvePromoterLogo({
+              ...normalized,
+              promoter_logo: promoterRecord.promoter_logo || normalized.promoter_logo,
+              promoter_metadata: {
+                ...(normalized.promoter_metadata || {}),
+                ...promoterRecord,
+                logo_url: promoterRecord.promoter_logo || promoterRecord.logo_url || normalized.promoter_metadata?.logo_url,
+              },
+            });
             normalized.promoter_cover_image = promoterRecord.promoter_cover_image || normalized.promoter_cover_image;
             normalized.promoter_bio = promoterRecord.bio || normalized.promoter_bio;
             normalized.promoter_metadata = {
@@ -2109,7 +2274,7 @@ export default function App() {
               band_name: isOwnerMiguel ? 'Virulent Excision' : (userProfile.band_name || userProfile.bandName || primaryBand.band_name || primaryBand.name),
               bandName: isOwnerMiguel ? 'Virulent Excision' : (userProfile.bandName || userProfile.band_name || primaryBand.band_name || primaryBand.name),
               active_workspace: userProfile.active_workspace || ((userProfile.account_type === 'fan' || userProfile.account_type === 'fan_only') ? 'fan_only' : 'industry_pro'),
-              account_type: (userProfile.account_type === 'fan' || userProfile.account_type === 'fan_only') ? 'fan' : 'industry pro'
+              account_type: (userProfile.account_type === 'fan' || userProfile.account_type === 'fan_only') ? 'fan' : 'industry_pro'
             };
             setUserProfile(updatedProfile);
             try {
@@ -2146,7 +2311,7 @@ export default function App() {
                 const cBio = synced.bio || resolveCreativeBio(prev);
                 const healedProfile = {
                   ...prev,
-                  creative_id: synced.id || prev.creative_id || (isOwnerMiguel ? 'c-vortex' : generateUUID()),
+                  creative_id: synced.id || prev.creative_id || generateUUID(),
                   creative_name: cName,
                   creative_business_name: cName,
                   creative_handle: cHandle,
@@ -2189,24 +2354,34 @@ export default function App() {
             if (synced) {
               setUserProfile((prev: any) => {
                 if (!prev) return prev;
+                const healedPromoterLogo = resolvePromoterLogo({
+                  ...prev,
+                  promoter_logo: synced.promoter_logo || synced.logo_url || prev.promoter_logo,
+                  promoter_metadata: {
+                    ...(prev.promoter_metadata || {}),
+                    ...synced,
+                  },
+                });
                 const healedProfile = {
                   ...prev,
                   promoter_id: synced.id || prev.promoter_id,
                   promoter_name: synced.brand_name || synced.name || prev.promoter_name,
                   promoter_agency: synced.agency_name || synced.brand_name || prev.promoter_agency,
                   promoter_brand: synced.brand_name || prev.promoter_brand,
-                  promoter_logo: synced.promoter_logo || synced.logo_url || prev.promoter_logo,
+                  promoter_logo: healedPromoterLogo,
                   promoter_cover_image: synced.promoter_cover_image || synced.banner_url || prev.promoter_cover_image,
                   promoter_bio: synced.bio || prev.promoter_bio,
                   promoter_metadata: {
                     ...(prev.promoter_metadata || {}),
-                    ...synced
+                    ...synced,
+                    logo_url: healedPromoterLogo,
+                    promoter_logo: healedPromoterLogo,
                   }
                 };
                 try {
                   safeSetLocalStorageItem('nexus_core_user_profile', healedProfile);
                   if (synced.bio) localStorage.setItem('nexus_promoter_bio', synced.bio);
-                  if (synced.promoter_logo || synced.logo_url) localStorage.setItem('nexus_promoter_logo', synced.promoter_logo || synced.logo_url);
+                  if (healedPromoterLogo) localStorage.setItem('nexus_promoter_logo', healedPromoterLogo);
                   if (synced.promoter_cover_image || synced.banner_url) localStorage.setItem('nexus_promoter_cover', synced.promoter_cover_image || synced.banner_url);
                 } catch (_) {}
                 return healedProfile;
@@ -2287,6 +2462,87 @@ export default function App() {
     
     loadCaches();
   }, [activeBandId, userProfile?.id]);
+
+  const lazyLoadedSalesAuditRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const client = getSupabase();
+    if (!client || !activeBandId) return;
+
+    const isSalesTabActive =
+      activeTab === 'sales' ||
+      activeTab === 'new-sale' ||
+      (activeTab === 'home-v2' && (dashboardV2ActiveNav === 'SALES' || dashboardV2ActiveNav === 'FINANCE'));
+
+    const isInventoryTabActive =
+      activeTab === 'inventory' ||
+      (activeTab === 'home-v2' && dashboardV2ActiveNav === 'MERCH');
+
+    let cancelled = false;
+
+    if (isSalesTabActive) {
+      const salesKey = `sales:${activeBandId}`;
+      if (!lazyLoadedSalesAuditRef.current.has(salesKey)) {
+        lazyLoadedSalesAuditRef.current.add(salesKey);
+        (async () => {
+          try {
+            const { data, error } = await client
+              .from('sales')
+              .select('id, created_at, item_name, quantity, item_type, amount, payment_method, band_id')
+              .eq('band_id', activeBandId)
+              .order('created_at', { ascending: false })
+              .limit(50);
+            if (cancelled || error || !Array.isArray(data)) return;
+            setSales((prev) => {
+              const byId = new Map<string, any>();
+              data.forEach((row: any) => {
+                if (row?.id) byId.set(String(row.id), row);
+              });
+              prev.forEach((row: any) => {
+                if (row?.id && !byId.has(String(row.id))) byId.set(String(row.id), row);
+              });
+              return Array.from(byId.values());
+            });
+          } catch {
+            lazyLoadedSalesAuditRef.current.delete(salesKey);
+          }
+        })();
+      }
+    }
+
+    if (isInventoryTabActive) {
+      const auditsKey = `audits:${activeBandId}`;
+      if (!lazyLoadedSalesAuditRef.current.has(auditsKey)) {
+        lazyLoadedSalesAuditRef.current.add(auditsKey);
+        (async () => {
+          try {
+            const { data, error } = await client
+              .from('inventory_audits')
+              .select('id, created_at, item_id, item_name, expected_table, actual_table, expected_van, actual_van, variance_table, variance_van, band_id, notes, auditor_name')
+              .eq('band_id', activeBandId)
+              .order('created_at', { ascending: false })
+              .limit(50);
+            if (cancelled || error || !Array.isArray(data)) return;
+            setInventoryAudits((prev) => {
+              const byId = new Map<string, any>();
+              data.forEach((row: any) => {
+                if (row?.id) byId.set(String(row.id), row);
+              });
+              prev.forEach((row: any) => {
+                if (row?.id && !byId.has(String(row.id))) byId.set(String(row.id), row);
+              });
+              return Array.from(byId.values());
+            });
+          } catch {
+            lazyLoadedSalesAuditRef.current.delete(auditsKey);
+          }
+        })();
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, dashboardV2ActiveNav, activeBandId]);
 
   // Sync core collections with localStorage to maintain offline durability namespaced by current profile suffix
   useEffect(() => {
@@ -2715,6 +2971,7 @@ export default function App() {
       const updatedProfile = {
         ...userProfile,
         active_workspace: 'band',
+        band_view_mode: 'simple' as const,
         allowed_workspaces: allowed,
         registered_workspaces: registered,
         band_id: newBand.id,
@@ -2723,6 +2980,7 @@ export default function App() {
       };
       setUserProfile(updatedProfile);
       try {
+        localStorage.setItem('nexus_band_view_mode', 'simple');
         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
       } catch (_) {}
     }
@@ -3381,38 +3639,11 @@ export default function App() {
           console.error('IDB Hydration Error:', err);
         }
 
-        // Try load sales
-        try {
-          const { data: salesDb, error: salesErr } = await supabase
-            .from('sales')
-            .select('*')
-            .order('created_at', { ascending: false });
-          if (!salesErr && salesDb) {
-            if (salesDb.length > 0) {
-              const mockSaleIds = new Set([].map(s => s.id));
-              const realSales = salesDb.filter((s: any) => !mockSaleIds.has(s.id));
-
-              if (salesDb.length > realSales.length) {
-                // Clean up mock sales from DB
-                supabase.from('sales').delete().in('id', Array.from(mockSaleIds)).then();
-              }
-
-              setSales(realSales);
-              posSalesStore.setItem('nexus_master_pos_sales', JSON.stringify(realSales)).catch(console.warn);
-              addLog(`Synchronized ${realSales.length} sales from database table.`);
-            } else {
-              addLog(`Sales table is empty in live database.`);
-            }
-          } else if (salesErr) {
-            // Silently catch egress block, preserving UI state!
-          }
-        } catch (err: any) {
-          // Silently catch egress block, preserving UI state!
-        }
+        // Sales are loaded lazily when the user opens Sales/Finance views (eliminating mount-time egress)
 
         // Try load shows (shared 60s cached query)
         try {
-          const showsDb = await fetchCachedShowsList(supabase, { limit: 200, ascending: true });
+          const showsDb = await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
           const showsErr = null;
           if (!showsErr && showsDb) {
             if (showsDb.length > 0) {
@@ -3493,24 +3724,22 @@ export default function App() {
            // Silently catch egress block, preserving UI state!
         }
 
-        // Try load notes
+        // Try load notes (scoped with explicit columns & row cap)
         try {
-          const { data: notesDb, error: notesErr } = await supabase
+          let notesQuery = supabase
             .from('notes')
-            .select('*')
-            .order('created_at', { ascending: false });
+            .select('id, created_at, content, text, title, category, band_id, show_id, author_name, pinned')
+            .order('created_at', { ascending: false })
+            .limit(50);
+          if (activeBandIdRef.current) {
+            notesQuery = notesQuery.eq('band_id', activeBandIdRef.current);
+          }
+          const { data: notesDb, error: notesErr } = await notesQuery;
           if (!notesErr && notesDb) {
             if (notesDb.length > 0) {
-              const mockNoteIds = new Set([].map(n => n.id));
-              const realNotes = notesDb.filter((n: any) => !mockNoteIds.has(n.id));
-
-              if (notesDb.length > realNotes.length) {
-                supabase.from('notes').delete().in('id', Array.from(mockNoteIds)).then();
-              }
-
-              setNotes(realNotes);
-              saveToFailoverCache('notes', realNotes);
-              addLog(`Synchronized ${realNotes.length} tour notes.`);
+              setNotes(notesDb);
+              saveToFailoverCache('notes', notesDb);
+              addLog(`Synchronized ${notesDb.length} tour notes.`);
             } else {
               addLog(`Notes table is empty in live database.`);
               setNotes([]);
@@ -3576,37 +3805,19 @@ export default function App() {
           console.warn('Inventory loading warning:', e);
         }
 
-        // Try load inventory audits
-        try {
-          const { data: auditsDb, error: auditsErr } = await supabase
-            .from('inventory_audits')
-            .select('*');
-          if (!auditsErr && auditsDb && auditsDb.length > 0) {
-            setInventoryAudits(auditsDb as any[]);
-            saveToFailoverCache('inventory_audits', auditsDb as any[]);
-            addLog(`Synchronized ${auditsDb.length} inventory audits from Supabase.`);
-          } else if (auditsErr) {
-            if (isBypassRequiredError(auditsErr)) {
-              addLog(`⚡ [EGRESS LOCK] Blocked 'inventory_audits' API gateway. Failover active.`);
-              const localAudits = handleDatabaseFailover('inventory_audits', []);
-              setInventoryAudits(localAudits);
-            }
-          }
-        } catch (e: any) {
-          if (isBypassRequiredError(e)) {
-            addLog(`⚡ [EGRESS LOCK] Blocked 'inventory_audits' network. Failover active.`);
-            const localAudits = handleDatabaseFailover('inventory_audits', []);
-            setInventoryAudits(localAudits);
-          } else {
-            console.error('Error loading audits from Supabase:', e);
-          }
-        }
+        // Inventory audits are loaded lazily when the user opens Inventory/Merch views (eliminating mount-time egress)
 
-        // Try load flights
+        // Try load flights (explicit columns & row cap)
         try {
-          const { data: flightsDb, error: flightsErr } = await supabase
+          let flightsQuery = supabase
             .from('flights')
-            .select('*');
+            .select('id, traveler_name, airline, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, status, gate, notes, band_id')
+            .order('departure_time', { ascending: false })
+            .limit(40);
+          if (activeBandIdRef.current) {
+            flightsQuery = flightsQuery.eq('band_id', activeBandIdRef.current);
+          }
+          const { data: flightsDb, error: flightsErr } = await flightsQuery;
           if (!flightsErr && flightsDb) {
             if (flightsDb.length > 0) {
               const formattedFlights: Flight[] = flightsDb.map((f: any) => ({
@@ -3628,8 +3839,6 @@ export default function App() {
             } else {
               addLog(`Flights table is empty in live database.`);
             }
-          } else if (flightsErr) {
-             // Silently catch egress block, preserving UI state!
           }
         } catch (e: any) {
            // Silently catch egress block, preserving UI state!
@@ -3640,7 +3849,7 @@ export default function App() {
           if (activeBandId && activeBandId.trim() !== '') {
             const { count, error: mCountErr } = await supabase
               .from('music_tracks')
-              .select('*', { count: 'exact', head: true })
+              .select('id', { count: 'exact', head: true })
               .eq('band_id', activeBandId);
             if (!mCountErr && count !== null) {
               setMusicTrackCount(count);
@@ -3648,40 +3857,44 @@ export default function App() {
               setMusicTrackCount(0);
             }
           } else {
-            console.warn('[Tracks] Skipped fetch: activeBandId is missing or empty.');
             setMusicTrackCount(0);
           }
         } catch (e: any) {
           setMusicTrackCount(0);
         }
 
-        // Try load user reviews
+        // Try load user reviews (scoped & capped)
         try {
           const { data: reviewsDb, error: reviewsErr } = await supabase
             .from('user_reviews')
-            .select('*');
+            .select('id, rating, text, name, group, created_at, client_id')
+            .order('created_at', { ascending: false })
+            .limit(40);
           if (!reviewsErr && reviewsDb && reviewsDb.length > 0) {
             setUserReviews(reviewsDb as UserReview[]);
             reviewsStore.setItem('nexus_master_reviews', JSON.stringify(reviewsDb)).catch(console.warn);
             addLog(`Synchronized ${reviewsDb.length} user reviews from Supabase.`);
-          } else if (reviewsErr) {
-             // Silently catch egress block, preserving UI state!
           }
         } catch (e: any) {
            // Silently catch egress block, preserving UI state!
         }
 
-        // Try load loyalty members
+        // Try load loyalty members (scoped to active band & capped)
         try {
-          const { data: loyaltyDb, error: loyaltyErr } = await supabase
+          let loyaltyQuery = supabase
             .from('loyalty_members')
-            .select('*')
-            .order('created_at', { ascending: false });
+            .select('id, created_at, name, city, state, country, email, phone, pin, opt_in_promotions, lifetime_discount_uses, scans_count, points, scanned_shows')
+            .order('created_at', { ascending: false })
+            .limit(50);
+          if (activeBandIdRef.current) {
+            loyaltyQuery = loyaltyQuery.eq('band_id', activeBandIdRef.current);
+          }
+          const { data: loyaltyDb, error: loyaltyErr } = await loyaltyQuery;
           if (!loyaltyErr && loyaltyDb) {
             if (loyaltyDb.length > 0) {
               setLoyaltyMembers(loyaltyDb as LoyaltyMember[]);
               saveToFailoverCache('loyalty_members', loyaltyDb as LoyaltyMember[]);
-              addLog(`Synchronized ${loyaltyDb.length} legacy loyalty program members from Supabase.`);
+              addLog(`Synchronized ${loyaltyDb.length} loyalty program members from Supabase.`);
             } else {
               addLog(`Loyalty members table is clean in live database.`);
             }
@@ -3702,22 +3915,31 @@ export default function App() {
           }
         }
 
-        // Try load asset_revenue_splits
+        // Try load asset_revenue_splits (scoped to active band & capped)
         try {
-          const { data: splitsDb, error: splitsErr } = await supabase
-            .from('asset_revenue_splits')
-            .select('*');
-          if (!splitsErr && splitsDb) {
-             setRevenueSplits(splitsDb as AssetRevenueSplit[]);
+          if (activeBandIdRef.current) {
+            const { data: splitsDb, error: splitsErr } = await supabase
+              .from('asset_revenue_splits')
+              .select('id, item_id, band_id, label_id, label_percentage, artist_percentage, created_at')
+              .eq('band_id', activeBandIdRef.current)
+              .limit(50);
+            if (!splitsErr && splitsDb) {
+              setRevenueSplits(splitsDb as AssetRevenueSplit[]);
+            }
           }
         } catch (e: any) {}
 
-        // Try load band_join_requests_v1
+        // Try load band_join_requests_v1 (scoped & capped)
         try {
-          const { data: bjrDb, error: bjrErr } = await supabase
+          let bjrQuery = supabase
             .from('band_join_requests_v1')
-            .select('*')
-            .order('created_at', { ascending: false });
+            .select('id, band_id, band_name, user_id, user_name, user_email, role_requested, status, created_at')
+            .order('created_at', { ascending: false })
+            .limit(40);
+          if (activeBandIdRef.current) {
+            bjrQuery = bjrQuery.eq('band_id', activeBandIdRef.current);
+          }
+          const { data: bjrDb, error: bjrErr } = await bjrQuery;
           if (!bjrErr && bjrDb) {
              setBandJoinRequests(bjrDb as BandJoinRequest[]);
              saveToFailoverCache('band_join_requests_v1', bjrDb as BandJoinRequest[]);
@@ -3736,24 +3958,27 @@ export default function App() {
           }
         }
 
-        // Try load nexus_notifications
+        // Try load nexus_notifications (strictly scoped to signed-in user + explicit columns + cap)
         try {
-          const { data: notificationsDb, error: notifErr } = await supabase
-            .from('nexus_notifications')
-            .select('*')
-            .order('created_at', { ascending: false });
-          if (!notifErr && notificationsDb && notificationsDb.length > 0) {
-            // Deduplicate loaded notifications to guarantee no duplicates reach the state
-            const seenIds = new Set<string>();
-            const seenMessages = new Map<string, number>();
-            const myId = userProfile?.id;
-            const myEmail = userProfile?.email;
+          const myId = userProfileRef.current?.id || userProfile?.id;
+          const myEmail = userProfileRef.current?.email || userProfile?.email;
+          if (myId) {
+            const { data: notificationsDb, error: notifErr } = await supabase
+              .from('nexus_notifications')
+              .select('id, user_id, actor_id, actor_email, type, category, title, message, content, body, is_read, created_at, data')
+              .eq('user_id', myId)
+              .order('created_at', { ascending: false })
+              .limit(40);
+            if (!notifErr && notificationsDb && notificationsDb.length > 0) {
+              // Deduplicate loaded notifications to guarantee no duplicates reach the state
+              const seenIds = new Set<string>();
+              const seenMessages = new Map<string, number>();
 
-            const cleanNotifs = (notificationsDb as any[]).map(row => ({
-              ...row,
-              message: row.message || row.content || row.title || row.body || '',
-              category: row.category || row.type || 'SYSTEM'
-            })).filter(notif => {
+              const cleanNotifs = (notificationsDb as any[]).map(row => ({
+                ...row,
+                message: row.message || row.content || row.title || row.body || '',
+                category: row.category || row.type || 'SYSTEM'
+              })).filter(notif => {
               if (!notif || !notif.id) return false;
               if (seenIds.has(notif.id)) return false;
 
@@ -3792,11 +4017,12 @@ export default function App() {
             setNotifications(cleanNotifs);
             saveToFailoverCache('nexus_notifications', cleanNotifs);
             addLog(`Synchronized ${cleanNotifs.length} security broadcast alerts from Supabase (deduplicated).`);
-          } else if (notifErr) {
-            if (isBypassRequiredError(notifErr)) {
-              addLog(`⚡ [EGRESS LOCK] Blocked 'nexus_notifications' API gateway. Failover active.`);
-              const localNotif = handleDatabaseFailover('nexus_notifications', []);
-              setNotifications(localNotif);
+            } else if (notifErr) {
+              if (isBypassRequiredError(notifErr)) {
+                addLog(`⚡ [EGRESS LOCK] Blocked 'nexus_notifications' API gateway. Failover active.`);
+                const localNotif = handleDatabaseFailover('nexus_notifications', []);
+                setNotifications(localNotif);
+              }
             }
           }
         } catch (e: any) {
@@ -4206,11 +4432,11 @@ export default function App() {
 
   const activeShowDisplay = currentOrNextShow 
     ? (currentOrNextShow.festival_name || currentOrNextShow.name)
-    : "No Shows or Tours Currently booked";
+    : "No Shows or Tours Currently Booked";
 
   // Countdown calculations
   const countdownString = useMemo(() => {
-    if (!currentOrNextShow) return "No Shows or Tours Currently booked";
+    if (!currentOrNextShow) return "No Shows or Tours Currently Booked";
     
     const [year, month, day] = currentOrNextShow.date.split('-').map(Number);
     const targetDate = new Date(year, month - 1, day, 20, 0, 0); // 8:00 PM local time
@@ -4574,6 +4800,40 @@ list.push({
 
 
 
+  // Track Fan Share & Earn referral links (/s/:showId?ref=handle) and store ref for checkout
+  useEffect(() => {
+    const shareParsed = parseShareLinkFromLocation(window.location.pathname, window.location.search);
+    if (shareParsed?.showId && shareParsed.refHandle) {
+      saveAffiliateRef(shareParsed.showId, shareParsed.refHandle);
+      fetch(getApiEndpoint('/api/affiliates/track-click'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          showId: shareParsed.showId,
+          refHandle: shareParsed.refHandle,
+        }),
+      }).catch(() => {});
+      // Clean URL back to root while keeping ref stored in sessionStorage for checkout
+      window.history.replaceState({}, '', `/?shared_show=${encodeURIComponent(shareParsed.showId)}&ref=${encodeURIComponent(shareParsed.refHandle)}`);
+    }
+  }, []);
+
+  const doorScanRoute = parseDoorScanRouteFromLocation(window.location.pathname);
+  if (doorScanRoute) {
+    return (
+      <Suspense fallback={null}>
+        <DoorScannerView
+          showId={doorScanRoute.showId}
+          token={doorScanRoute.token}
+          onExit={() => {
+            window.history.pushState(null, '', '/');
+            setActiveTab('home-v2');
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   if (window.location.search.includes('guest_confirm=1')) {
     return (
       <Suspense fallback={null}>
@@ -4649,21 +4909,36 @@ list.push({
     );
   }
 
+  const isPromoterWorkspaceActive = Boolean(
+    !isLoggedOut &&
+    FLAGS.ENABLE_PROMOTER_PORTAL &&
+    (userProfile?.account_type === 'promoter' || userProfile?.active_workspace === 'promoter' || (activeTab as string) === 'promoter')
+  );
+  const isCreativeWorkspaceActive = Boolean(
+    !isLoggedOut &&
+    (userProfile?.account_type === 'creative' || userProfile?.active_workspace === 'creative' || (activeTab as string) === 'creative')
+  );
+  const isLabelWorkspaceActive = Boolean(
+    !isLoggedOut &&
+    (userProfile?.account_type === 'label' || userProfile?.active_workspace === 'label' || (activeTab as string) === 'label')
+  );
+
   return (
     <div className={`w-full min-h-screen text-[#f3f4f6] font-sans flex flex-col justify-start relative overflow-x-hidden ${
-      (isLoggedOut && loginInitialTab === 'signup') || userProfile?.account_type === 'label' || (!isLoggedOut && (userProfile?.account_type === 'promoter' || userProfile?.account_type === 'creative'))
-        ? `${(!isLoggedOut && (userProfile?.account_type === 'promoter' || userProfile?.account_type === 'creative')) ? 'bg-[#07080a]' : 'bg-[#0c0e12]'} pb-0`
-        : `sm:max-w-[620px] sm:mx-auto sm:border-x sm:border-zinc-800 ${
-            (showSplash || isLoggedOut) 
-              ? 'bg-[#0c0e12] pb-0' 
-              : (userProfile?.account_type === 'creative' || userProfile?.account_type === 'promoter') 
-                ? 'bg-[#07080a] pb-0' 
+      (isPromoterWorkspaceActive || isCreativeWorkspaceActive || isLabelWorkspaceActive)
+        ? 'bg-black pb-0'
+        : (isLoggedOut && loginInitialTab === 'signup')
+          ? 'bg-[#0c0e12] pb-0'
+          : `sm:max-w-[620px] sm:mx-auto sm:border-x sm:border-zinc-800 ${
+              (showSplash || isLoggedOut) 
+                ? 'bg-[#0c0e12] pb-0' 
                 : (userProfile?.account_type === 'industry_pro' || userProfile?.account_type === 'fan_only')
                   ? 'bg-black pb-0'
                   : 'bg-[#0c0e12] pb-20'
-          }`
+            }`
     }`} style={{ fontSize: '16px' }}>
       <SwipeBackEdgeIndicator state={swipeBackState} />
+      {isClientAdmin(userProfile) && <EgressWarningBanner userProfile={userProfile} />}
       
       {/* Dynamic Alert Banner */}
       <AnimatePresence>
@@ -4673,9 +4948,13 @@ list.push({
             initial={{ opacity: 1, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 1, y: -20 }}
-            className="fixed top-[calc(1rem+env(safe-area-inset-top))] left-4 right-4 sm:max-w-sm sm:left-auto sm:right-4 z-[9999] bg-[#12b295] text-black px-4 py-3 rounded-lg shadow-2xl font-mono text-xs font-bold uppercase tracking-wider flex items-center gap-2 border border-black/20"
+            className={`fixed top-[calc(1rem+env(safe-area-inset-top))] left-4 right-4 sm:max-w-sm sm:left-auto sm:right-4 z-[9999] px-4 py-3 rounded-lg shadow-2xl font-mono text-xs font-bold uppercase tracking-wider flex items-center gap-2 border ${
+              notificationType === 'error'
+                ? 'bg-red-600 text-white border-red-300/40'
+                : 'bg-[#12b295] text-black border-black/20'
+            }`}
           >
-            <Radio className="w-4 h-4 animate-ping" />
+            <Radio className="w-4 h-4 shrink-0 animate-ping" />
             {showNotification}
           </motion.div>
         )}
@@ -4820,7 +5099,7 @@ list.push({
                 if (hasUnlockedPromoterWorkspace) {
                   const pName = cleanPromoterBrand(customProfile.promoter_metadata?.brand_name) || cleanPromoterBrand(customProfile.promoter_metadata?.agency_name) || cleanPromoterBrand(customProfile.promoter_agency) || cleanPromoterBrand(customProfile.promoter_brand) || cleanPromoterBrand(customProfile.promoter_name) || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations');
                   const pId = customProfile.promoter_id || (customProfile.promoter_metadata as any)?.id || customProfile.id;
-                  const pLogo = customProfile.promoter_logo || customProfile.promoter_metadata?.logo_url || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : (customProfile.avatar_url || ''));
+                  const pLogo = resolvePromoterLogo(customProfile);
                   const pCover = customProfile.promoter_cover_image || customProfile.promoter_metadata?.banner_url || customProfile.promoter_metadata?.cover_url || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : (customProfile.banner_url || ''));
                   const pBio = customProfile.promoter_bio || customProfile.promoter_metadata?.bio || (isOwnerMiguel ? 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.' : 'Independent concert promoter and live events coordinator.');
 
@@ -4898,6 +5177,62 @@ list.push({
                       id: cId,
                       name: cName
                     }]);
+                  }
+                }
+
+                // Hydrate Record Label ownership strictly when concrete label entity exists (never synthesize phantom label)
+                const rawLabelName = String(
+                  customProfile.label_company_name ||
+                    (customProfile as any).label_metadata?.label_company_name ||
+                    (customProfile.creative_metadata as any)?.label_profile?.label_company_name ||
+                    ''
+                ).trim();
+                const hasRealLabelName =
+                  rawLabelName.length > 0 &&
+                  rawLabelName.toUpperCase() !== 'NEXUS LABEL HQ' &&
+                  rawLabelName.toUpperCase() !== 'NEXUS CORE RECORDS' &&
+                  rawLabelName.toUpperCase() !== 'RECORD LABEL';
+                const hasRealLabelId = Boolean(
+                  customProfile.label_id &&
+                  customProfile.label_id !== customProfile.id &&
+                  customProfile.label_id !== 'null' &&
+                  customProfile.label_id !== 'undefined'
+                );
+                const hasUnlockedLabelWorkspace = Boolean(
+                  hasRealLabelId ||
+                  hasRealLabelName ||
+                  (customProfile as any).label_metadata?.is_registered === true ||
+                  (customProfile.creative_metadata as any)?.label_profile?.is_registered === true
+                );
+
+                if (hasUnlockedLabelWorkspace) {
+                  const lMeta = {
+                    ...((customProfile.creative_metadata as any)?.label_profile || {}),
+                    ...((customProfile as any).label_metadata || {}),
+                  };
+                  const lId = hasRealLabelId ? customProfile.label_id! : (lMeta.label_id || lMeta.id || generateUUID());
+                  const lName = hasRealLabelName ? rawLabelName : (lMeta.label_company_name || lMeta.label_name || '');
+                  customProfile.label_id = lId;
+                  if (lName) customProfile.label_company_name = lName;
+                  if (lMeta.label_url_slug && !customProfile.label_url_slug) customProfile.label_url_slug = lMeta.label_url_slug;
+                  if (lMeta.logo_url && !customProfile.label_avatar) customProfile.label_avatar = lMeta.logo_url;
+                  if (lMeta.banner_url && !customProfile.label_banner) customProfile.label_banner = lMeta.banner_url;
+                  customProfile.label_metadata = { ...lMeta, id: lId, label_id: lId, is_registered: true };
+                  customProfile.registered_workspaces = normalizeRegisteredWorkspaces(customProfile.registered_workspaces, [{
+                    type: 'label',
+                    id: lId,
+                    name: lName || 'Record Label'
+                  }]);
+                } else {
+                  delete customProfile.label_id;
+                  delete customProfile.label_company_name;
+                  delete customProfile.label_url_slug;
+                  delete customProfile.label_metadata;
+                  if (Array.isArray(customProfile.registered_workspaces)) {
+                    customProfile.registered_workspaces = customProfile.registered_workspaces.filter((w: any) => {
+                      const t = typeof w === 'string' ? w.toLowerCase() : String(w?.type || '').toLowerCase();
+                      return t !== 'label';
+                    });
                   }
                 }
 
@@ -5085,17 +5420,56 @@ list.push({
               />
           </div>
         ) : (userProfile?.account_type === 'label' || userProfile?.active_workspace === 'label' || (activeTab as string) === 'label') ? (
-            <LabelDashboardViewV2
-              userProfile={userProfile}
-              setUserProfile={setUserProfile}
-              notifications={notifications}
-              onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
-              triggerNotification={triggerNotification}
-              setActiveTab={setActiveTab as any}
-              onLogout={() => {
-                localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
-              }}
-            />
+            hasRegisteredWorkspace(userProfile, 'label') ? (
+              <LabelDashboardViewV2
+                userProfile={userProfile}
+                setUserProfile={setUserProfile}
+                notifications={notifications}
+                onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
+                triggerNotification={triggerNotification}
+                setActiveTab={setActiveTab as any}
+                onLogout={() => {
+                  localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                }}
+              />
+            ) : (
+              <div className="min-h-screen w-full bg-black flex flex-col items-center justify-center p-6 text-center space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-[#f97316]/15 border border-[#f97316]/40 flex items-center justify-center text-2xl">
+                  💿
+                </div>
+                <h2 className="text-lg font-mono font-black uppercase tracking-widest text-white">
+                  Record Label Registration Required
+                </h2>
+                <p className="text-xs font-mono text-zinc-400 max-w-md">
+                  Register your record label or imprint entity to unlock roster management, catalog releases, mailorder fulfillment, and payout splits.
+                </p>
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.dispatchEvent(new CustomEvent('nexus_open_label_registration'));
+                    }}
+                    className="px-5 py-2.5 rounded-lg bg-[#f97316] hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-widest cursor-pointer"
+                  >
+                    Register Record Label
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (userProfile) {
+                        const updated = { ...userProfile, active_workspace: 'industry_pro' as any, account_type: 'industry_pro' as any };
+                        setUserProfile(updated);
+                        try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch {}
+                      }
+                      setActiveTab('social');
+                    }}
+                    className="px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-mono font-bold text-xs uppercase cursor-pointer"
+                  >
+                    Back to Social
+                  </button>
+                </div>
+              </div>
+            )
         ) : (FLAGS.ENABLE_PROMOTER_PORTAL && (userProfile?.account_type === 'promoter' || userProfile?.active_workspace === 'promoter' || (activeTab as string) === 'promoter')) ? (
             <PromoterVenuePortal
               onUpgradeToPro={() => setShowWorkspaceRegistration(true)}
@@ -5105,7 +5479,12 @@ list.push({
                 localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
               }}
               onBack={() => {
-                localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                if (userProfile) {
+                  const updated = { ...userProfile, account_type: 'industry_pro', active_workspace: 'industry_pro' };
+                  setUserProfile(updated);
+                  try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch (_) {}
+                }
+                setActiveTab('social');
               }}
               notifications={notifications}
               onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
@@ -5399,6 +5778,8 @@ list.push({
             handleDeclineOffer={handleDeclineOffer}
             handleRenegotiateOffer={handleRenegotiateOffer}
             handleBlockPromoter={handleBlockPromoter}
+            handleCreateOffer={handleCreateOffer}
+            handleCreateBatchOffers={handleCreateBatchOffers}
             setSettingsExpandedSection={setSettingsExpandedSection}
             supabaseUrl={supabaseUrl}
             supabaseKey={supabaseKey}
@@ -5431,8 +5812,20 @@ list.push({
           </div>
         )}
 
-        {/* Rectangular Navigation Bar (Push-to-talk, Quick Actions) - Band Workspace Only (not on Social Feed or Industry Pro) */}
-        {!isLoggedOut && !showSplash && isBandRegistered && (activeTab === 'home' || activeTab === 'home-v2') && (
+        {/* Rectangular Navigation Bar (Push-to-talk, Quick Actions) - Band Workspace Only (not on Social Feed, Promoter, Creative, Label, or Industry Pro) */}
+        {!isLoggedOut &&
+          !showSplash &&
+          !isPromoterWorkspaceActive &&
+          userProfile?.account_type !== 'creative' &&
+          userProfile?.active_workspace !== 'creative' &&
+          userProfile?.account_type !== 'label' &&
+          userProfile?.active_workspace !== 'label' &&
+          userProfile?.account_type !== 'industry_pro' &&
+          userProfile?.active_workspace !== 'industry_pro' &&
+          userProfile?.account_type !== 'fan_only' &&
+          userProfile?.active_workspace !== 'fan_only' &&
+          isBandRegistered &&
+          (activeTab === 'home' || activeTab === 'home-v2') && (
           <AppNavigationBar
             activeTab={activeTab}
             setActiveTab={setActiveTab}
@@ -5501,6 +5894,13 @@ list.push({
       <FloatingChatHead />
       <AvatarPopupOverlay />
 
+      {/* Global My Tickets & QR Passes Drawer */}
+      <MyTicketsModal
+        isOpen={isMyTicketsOpen}
+        onClose={() => setIsMyTicketsOpen(false)}
+        userProfile={userProfile}
+      />
+
       {/* Autonomous Shake & Instabug Bug Monitor (Private Owner Console) */}
       <BugMonitorDrawer
         userProfile={userProfile}
@@ -5508,8 +5908,8 @@ list.push({
         activeBand={activeBand}
       />
 
-      {/* Seamless Global Scene Radio Player (Maintains background playback continuously across all tabs and visibility changes) */}
-      {!isLoggedOut && !showSplash && userProfile && (
+      {/* Scene Radio Player (Scoped strictly to the Social Feed) */}
+      {(activeTab as string) === 'social' && !isLoggedOut && !showSplash && userProfile && (
         <SceneRadioPlayer
           showSceneRadio={showSceneRadio}
           setShowSceneRadio={setShowSceneRadio}

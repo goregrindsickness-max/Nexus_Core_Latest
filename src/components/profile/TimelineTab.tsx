@@ -1032,6 +1032,10 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       }
     } catch (err: any) {
       console.warn('Image upload notice:', err);
+      if (err?.code === 'UPLOAD_SIZE_LIMIT_EXCEEDED' || err?.name === 'UploadSizeLimitError') {
+        triggerNotification?.(err.message || 'File exceeds the 5 MB upload limit.');
+        return;
+      }
       const reader = new FileReader();
       reader.onload = (uploadEvt) => {
         const res = uploadEvt.target?.result as string;
@@ -1300,23 +1304,27 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       const isUUIDTarget = Boolean(activeTargetId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(activeTargetId).trim()));
 
       // Query posts for this profile from Supabase
+      const postColumns = 'id, profile_id, content, media_url, reactions, created_at';
       let query = supabase
         .from('nexus_posts')
-        .select('*');
+        .select(postColumns);
 
       if (isUUIDTarget && activeTargetId !== 'current') {
         query = query.eq('profile_id', activeTargetId);
       }
 
-      let { data, error: selectErr } = await query.order('created_at', { ascending: false });
+      let { data, error: selectErr } = await query
+        .order('created_at', { ascending: false })
+        .limit(30);
 
       // If specific query failed due to column error or returned empty, retry safely or fetch recent pool for in-memory resolution
       if (selectErr && isUUIDTarget && activeTargetId !== 'current') {
         const retryQuery = await supabase
           .from('nexus_posts')
-          .select('*')
+          .select(postColumns)
           .eq('profile_id', activeTargetId)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(30);
 
         if (!retryQuery.error && retryQuery.data) {
           data = retryQuery.data;
@@ -1326,9 +1334,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         // Fetch recent posts to match in memory if direct profile_id query returned 0 rows
         const recentQuery = await supabase
           .from('nexus_posts')
-          .select('*')
+          .select(postColumns)
           .order('created_at', { ascending: false })
-          .limit(80);
+          .limit(30);
 
         if (!recentQuery.error && recentQuery.data) {
           data = recentQuery.data;

@@ -11,6 +11,7 @@ export default function SalesWorkspace(props: any) {
     activeBand,
     addLog,
     bandCoverUrl,
+    commitInventoryMutation,
     dashboardV2ActiveNav,
     filteredInventory,
     handleDataSubmit,
@@ -34,6 +35,9 @@ export default function SalesWorkspace(props: any) {
     handleNewSalePointerUp,
     setActiveTab,
     setDashboardV2ActiveNav,
+    setEditingItem,
+    userProfile,
+    bandViewMode = 'simple',
   } = props;
 
   // Calculate sales metrics for LegacyMetricsCarousel
@@ -177,7 +181,28 @@ export default function SalesWorkspace(props: any) {
       {/* Spot 1: POS Checkout System */}
       <V2ExpandableCard title="POS Checkout System" defaultExpanded={true}>
         <div className="w-full">
-          <SalesDashboardView hideBackButton={true} onSubmitSale={handleDataSubmit} inventory={inventory} setInventory={setInventory} shows={props.filteredShows || shows} setShows={setShows} triggerNotification={triggerNotification} addLog={addLog} activeBandId={activeBand?.id || ''} activeBandName={activeBand?.name || 'Artist'} loyaltyMembers={loyaltyMembers} setLoyaltyMembers={setLoyaltyMembers} />
+          <SalesDashboardView
+            hideBackButton={true}
+            onSubmitSale={handleDataSubmit}
+            inventory={inventory}
+            setInventory={setInventory}
+            commitInventoryMutation={commitInventoryMutation}
+            shows={props.filteredShows || shows}
+            setShows={setShows}
+            triggerNotification={triggerNotification}
+            addLog={addLog}
+            activeBandId={activeBand?.id || ''}
+            activeBandName={activeBand?.name || 'Artist'}
+            activeBandStripeAccountId={activeBand?.stripe_account_id || userProfile?.stripe_account_id || ''}
+            loyaltyMembers={loyaltyMembers}
+            setLoyaltyMembers={setLoyaltyMembers}
+            bandViewMode={bandViewMode}
+            onAddFirstMerchItem={() => {
+              setDashboardV2ActiveNav?.('MERCH');
+              setEditingItem?.(null);
+              setActiveTab?.('add-item');
+            }}
+          />
         </div>
       </V2ExpandableCard>
 
@@ -187,12 +212,14 @@ export default function SalesWorkspace(props: any) {
       {/* Spot 2: Cash Drawer Ledger */}
       {renderCashDrawerLedgerSection ? renderCashDrawerLedgerSection() : null}
 
-      {/* Spot 3: VIP Club */}
-      <V2ExpandableCard title="VIP Club" defaultExpanded={false}>
-        <div className="bg-black">
-          <PromoHubView inventory={filteredInventory} onBack={() => {}} triggerNotification={triggerNotification} addLog={addLog} activeBandName={activeBand?.name || 'Artist'} stagedDistroItems={stagedDistroItems} setStagedDistroItems={setStagedDistroItems} initialSubTab="loyalty" subTabMode="loyalty_only" loyaltyMembers={loyaltyMembers} setLoyaltyMembers={setLoyaltyMembers} />
-        </div>
-      </V2ExpandableCard>
+      {/* Spot 3: VIP Club (Full Command) */}
+      {bandViewMode === 'full' && (
+        <V2ExpandableCard title="VIP Club" defaultExpanded={false}>
+          <div className="bg-black">
+            <PromoHubView inventory={filteredInventory} onBack={() => {}} triggerNotification={triggerNotification} addLog={addLog} activeBandName={activeBand?.name || 'Artist'} stagedDistroItems={stagedDistroItems} setStagedDistroItems={setStagedDistroItems} initialSubTab="loyalty" subTabMode="loyalty_only" loyaltyMembers={loyaltyMembers} setLoyaltyMembers={setLoyaltyMembers} />
+          </div>
+        </V2ExpandableCard>
+      )}
 
       {/* Spot 4: Recent Sales Feed */}
       <V2ExpandableCard title="Recent Sales Feed" defaultExpanded={false}>

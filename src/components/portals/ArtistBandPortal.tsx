@@ -403,7 +403,7 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
             </div>
           </div>
         </div>
-      ) : activeTab === 'home' || activeTab === 'home-v2' ? (
+      ) : activeTab === 'home' || activeTab === 'home-v2' || activeTab === 'studio' ? (
         !isBandRegistered ? (
           <div className="flex-grow flex flex-col items-center justify-center p-8 text-center min-h-[70vh] bg-[#030303] text-zinc-300 font-mono">
             <div className="max-w-md w-full bg-[#09090b] border border-emerald-500/30 p-8 rounded-2xl shadow-[0_10px_50px_-12px_rgba(16,185,129,0.2)] relative overflow-hidden group">
@@ -786,6 +786,7 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
             logs={logs}
             handleRestock={handleRestock}
             dbStatus={dbStatus}
+            setSettingsExpandedSection={setSettingsExpandedSection}
           />
         )
       ) : (

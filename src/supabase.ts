@@ -109,9 +109,14 @@ export {
 // 6b. Creative Domain Service
 export {
   VALID_CREATIVE_COLUMNS,
+  normalizeCreativeCategoryEnum,
+  formatCreativeCategoryLabel,
+  creativeCategoryToProtocolKind,
   sanitizeCreativePayload,
   formatCreativePayload,
   mapCreativeData,
+  fetchCreativeProfileCached,
+  invalidateCreativeProfileCache,
   fetchUserCreatives,
   autoSyncCreativeProfile,
 } from './services/creativeService';

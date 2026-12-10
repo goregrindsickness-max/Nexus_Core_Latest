@@ -103,15 +103,17 @@ export default function NotificationCenterView({
     }
   };
 
+  const currentUserId = userProfile?.id ? String(userProfile.id).trim() : '';
+
   // Set up Supabase Live Subscription Pipeline
   useEffect(() => {
     const supabase = getSupabase();
-    if (!supabase) return;
+    if (!supabase || !currentUserId) return;
 
-    console.log('[NotificationCenter] Initializing realtime channel listening on nexus_notifications table.');
+    console.log('[NotificationCenter] Initializing scoped realtime channel listening on nexus_notifications table.');
 
     // Generate a unique channel name to prevent overlapping channel instances/memory leaks
-    const channelId = `notifications-realtime-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+    const channelId = `notifications-realtime-${currentUserId}-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
     const channel = supabase
       .channel(channelId)
       .on(
@@ -119,7 +121,8 @@ export default function NotificationCenterView({
         {
           event: 'INSERT',
           schema: 'public',
-          table: 'nexus_notifications'
+          table: 'nexus_notifications',
+          filter: `user_id=eq.${currentUserId}`
         },
         (payload: any) => {
           const rawNotif = payload.new as any;
@@ -213,7 +216,7 @@ export default function NotificationCenterView({
       window.removeEventListener('nexus_all_read', handleAllReadEvent);
       supabase.removeChannel(channel).then();
     };
-  }, [setNotifications]); // completely stable dependency array, avoids double subscriptions entirely!
+  }, [setNotifications, currentUserId]);
 
   const handleActionLink = (notif: DbNotification) => {
     playBeep(440, 'sine', 0.05);

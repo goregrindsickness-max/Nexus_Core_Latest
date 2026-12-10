@@ -1,18 +1,21 @@
 import express from 'express';
+import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import {
   getSupabaseService,
   assertBandOrEntityOwner,
+  stripEntityPrefix,
 } from '../lib/supabaseAdmin';
 import {
   getResend,
   emailLogs,
   recordEmailLog,
   getNexusEmailWrapper,
-  uploadsDir,
+  dataDir,
   getVapidKeys,
   loadPushSubscriptionsAsync,
+  getStripeAsync,
 } from '../lib/clients';
 import {
   requireAuth,
@@ -64,16 +67,77 @@ authRouter.get('/api/health', async (_req, res) => {
 // ============================================================
 // STRIPE & PAYPAL OAUTH CONNECT FLOWS
 // ============================================================
-authRouter.get('/api/auth/stripe/url', requireAuth, (req, res) => {
-  const clientId = process.env.STRIPE_CLIENT_ID;
+const ephemeralOAuthStateSecret = crypto.randomBytes(32).toString('hex');
+
+function getOAuthStateSecret(): string {
+  return (
+    process.env.OAUTH_STATE_SECRET ||
+    process.env.STRIPE_WEBHOOK_SECRET ||
+    process.env.STRIPE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    ephemeralOAuthStateSecret
+  );
+}
+
+function signOAuthState(payload: { userId: string; entityType: string; entityId: string; ts: number }): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getOAuthStateSecret()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyOAuthState(stateToken: string): { userId: string; entityType: string; entityId: string; ts: number } | null {
+  try {
+    const [encoded, sig] = String(stateToken || '').split('.');
+    if (!encoded || !sig) return null;
+    const expected = crypto.createHmac('sha256', getOAuthStateSecret()).update(encoded).digest('base64url');
+    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+      return null;
+    }
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!parsed?.userId || Date.now() - Number(parsed.ts || 0) > 15 * 60 * 1000) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const OAUTH_ENTITY_TABLES: Record<string, string> = {
+  profile: 'profiles',
+  band: 'bands',
+  promoter: 'promoters',
+  label: 'labels',
+  creative: 'creatives',
+};
+
+authRouter.get('/api/auth/stripe/url', requireAuth, async (req, res) => {
+  const clientId = process.env.STRIPE_CONNECT_CLIENT_ID || process.env.STRIPE_CLIENT_ID;
   const appUrl = resolveSafeAppOrigin(req);
 
   if (!clientId) {
-    return res.json({
-      url: `${appUrl}/auth/stripe/callback?code=simulated_stripe_code_${Date.now()}`,
-      simulated: true,
+    return res.status(503).json({
+      error: 'Stripe Connect OAuth is not configured on this server (missing STRIPE_CONNECT_CLIENT_ID). Use Express onboarding via /api/stripe/connect/create-account.',
     });
   }
+
+  const user = req.authUser!;
+  const entityType = String(req.query.entityType || req.query.entity_type || 'profile').toLowerCase();
+  const entityId = String(req.query.entityId || req.query.entity_id || user.id);
+
+  if (entityId !== user.id && entityType !== 'profile') {
+    const owns = await assertBandOrEntityOwner(getSupabaseService(), user, entityId);
+    if (!owns && !user.isAdmin) {
+      return res.status(403).json({ error: 'Forbidden: Not authorized for target entity.' });
+    }
+  }
+
+  const state = signOAuthState({
+    userId: user.id,
+    entityType: OAUTH_ENTITY_TABLES[entityType] ? entityType : 'profile',
+    entityId: stripEntityPrefix(entityId) || user.id,
+    ts: Date.now(),
+  });
 
   const redirectUri = `${appUrl}/auth/stripe/callback`;
   const params = new URLSearchParams({
@@ -81,54 +145,114 @@ authRouter.get('/api/auth/stripe/url', requireAuth, (req, res) => {
     client_id: clientId,
     scope: 'read_write',
     redirect_uri: redirectUri,
+    state,
   });
 
   res.json({ url: `https://connect.stripe.com/oauth/authorize?${params.toString()}` });
 });
 
 authRouter.get(['/auth/stripe/callback', '/auth/stripe/callback/'], async (req, res) => {
-  const { code, error, error_description } = req.query;
+  const { code, state, error, error_description } = req.query;
   const safeError = escapeHtml(error_description || error || '');
 
-  if (error) {
-    return res.send(`
+  if (error || !code || typeof code !== 'string') {
+    return res.status(400).send(`
       <html>
         <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
           <h2 style="color: #ef4444;">Stripe Connection Failed</h2>
-          <p>${safeError}</p>
+          <p>${safeError || 'Authorization code missing.'}</p>
           <script>setTimeout(() => window.close(), 3000);</script>
         </body>
       </html>
     `);
   }
 
-  const simulatedAccountId = `acct_${Math.random().toString(36).substring(2, 12)}`;
-  const payloadJson = JSON.stringify({
-    type: 'OAUTH_AUTH_SUCCESS',
-    provider: 'stripe',
-    accountId: simulatedAccountId,
-    code: String(code || ''),
-  }).replace(/</g, '\\u003c');
+  const verifiedState = verifyOAuthState(String(state || ''));
+  if (!verifiedState) {
+    return res.status(400).send(`
+      <html>
+        <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
+          <h2 style="color: #ef4444;">Stripe Connection Failed</h2>
+          <p>Invalid or expired authorization state. Please restart Stripe linking from your dashboard.</p>
+          <script>setTimeout(() => window.close(), 3000);</script>
+        </body>
+      </html>
+    `);
+  }
 
-  res.send(`
-    <html>
-      <body style="background: #09090b; color: #10b981; font-family: monospace; padding: 2rem; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;">
-        <div style="border: 1px solid #10b981; background: rgba(16, 185, 129, 0.1); padding: 2rem; border-radius: 1rem; max-width: 400px;">
-          <h2 style="margin-top: 0;">STRIPE ESCROW LINKED</h2>
-          <p style="color: #a1a1aa; font-size: 0.875rem;">Account ID: ${escapeHtml(simulatedAccountId)}</p>
-          <p style="color: #fff; font-size: 0.75rem; margin-top: 1.5rem;">Closing window and syncing with Nexus Core...</p>
-        </div>
-        <script>
-          if (window.opener) {
-            window.opener.postMessage(${payloadJson}, window.location.origin);
-            setTimeout(() => window.close(), 1500);
-          } else {
-            window.location.href = '/';
-          }
-        </script>
-      </body>
-    </html>
-  `);
+  const stripe = await getStripeAsync();
+  if (!stripe) {
+    return res.status(503).send(`
+      <html>
+        <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
+          <h2 style="color: #ef4444;">Stripe Not Configured</h2>
+          <p>Server Stripe configuration is missing.</p>
+          <script>setTimeout(() => window.close(), 3000);</script>
+        </body>
+      </html>
+    `);
+  }
+
+  try {
+    const tokenResponse = await stripe.oauth.token({
+      grant_type: 'authorization_code',
+      code,
+    });
+    const stripeAccountId = tokenResponse.stripe_user_id;
+    if (!stripeAccountId) {
+      throw new Error('Stripe did not return a connected account ID.');
+    }
+
+    const supabase = getSupabaseService();
+    if (supabase) {
+      const targetTable = OAUTH_ENTITY_TABLES[verifiedState.entityType] || 'profiles';
+      await supabase
+        .from(targetTable)
+        .update({
+          stripe_account_id: stripeAccountId,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', verifiedState.entityId);
+    }
+
+    const payloadJson = JSON.stringify({
+      type: 'OAUTH_AUTH_SUCCESS',
+      provider: 'stripe',
+      accountId: stripeAccountId,
+      entityType: verifiedState.entityType,
+      entityId: verifiedState.entityId,
+    }).replace(/</g, '\\u003c');
+
+    res.send(`
+      <html>
+        <body style="background: #09090b; color: #10b981; font-family: monospace; padding: 2rem; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;">
+          <div style="border: 1px solid #10b981; background: rgba(16, 185, 129, 0.1); padding: 2rem; border-radius: 1rem; max-width: 420px;">
+            <h2 style="margin-top: 0;">STRIPE PAYOUT ACCOUNT LINKED</h2>
+            <p style="color: #a1a1aa; font-size: 0.875rem;">Account ID: ${escapeHtml(stripeAccountId)}</p>
+            <p style="color: #fff; font-size: 0.75rem; margin-top: 1.5rem;">Closing window and syncing with Nexus Core...</p>
+          </div>
+          <script>
+            if (window.opener) {
+              window.opener.postMessage(${payloadJson}, window.location.origin);
+              setTimeout(() => window.close(), 1500);
+            } else {
+              window.location.href = '/?stripe_connect=return&account_id=${encodeURIComponent(stripeAccountId)}&entity_type=${encodeURIComponent(verifiedState.entityType)}&entity_id=${encodeURIComponent(verifiedState.entityId)}';
+            }
+          </script>
+        </body>
+      </html>
+    `);
+  } catch (oauthErr: any) {
+    return res.status(400).send(`
+      <html>
+        <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
+          <h2 style="color: #ef4444;">Stripe Connection Failed</h2>
+          <p>${escapeHtml(oauthErr?.message || 'Unable to exchange authorization code.')}</p>
+          <script>setTimeout(() => window.close(), 3500);</script>
+        </body>
+      </html>
+    `);
+  }
 });
 
 authRouter.get('/api/auth/paypal/url', requireAuth, (req, res) => {
@@ -136,11 +260,18 @@ authRouter.get('/api/auth/paypal/url', requireAuth, (req, res) => {
   const appUrl = resolveSafeAppOrigin(req);
 
   if (!clientId) {
-    return res.json({
-      url: `${appUrl}/auth/paypal/callback?code=simulated_paypal_code_${Date.now()}`,
-      simulated: true,
+    return res.status(503).json({
+      error: 'PayPal OAuth is not configured on this server (missing PAYPAL_CLIENT_ID).',
     });
   }
+
+  const user = req.authUser!;
+  const state = signOAuthState({
+    userId: user.id,
+    entityType: String(req.query.entityType || 'profile'),
+    entityId: stripEntityPrefix(String(req.query.entityId || user.id)),
+    ts: Date.now(),
+  });
 
   const redirectUri = `${appUrl}/auth/paypal/callback`;
   const params = new URLSearchParams({
@@ -148,54 +279,116 @@ authRouter.get('/api/auth/paypal/url', requireAuth, (req, res) => {
     client_id: clientId,
     scope: 'openid profile email',
     redirect_uri: redirectUri,
+    state,
   });
 
   res.json({ url: `https://www.paypal.com/signin/authorize?${params.toString()}` });
 });
 
 authRouter.get(['/auth/paypal/callback', '/auth/paypal/callback/'], async (req, res) => {
-  const { code, error, error_description } = req.query;
+  const { code, state, error, error_description } = req.query;
   const safeError = escapeHtml(error_description || error || '');
 
-  if (error) {
-    return res.send(`
+  if (error || !code || typeof code !== 'string') {
+    return res.status(400).send(`
       <html>
         <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
           <h2 style="color: #ef4444;">PayPal Connection Failed</h2>
-          <p>${safeError}</p>
+          <p>${safeError || 'Authorization code missing.'}</p>
           <script>setTimeout(() => window.close(), 3000);</script>
         </body>
       </html>
     `);
   }
 
-  const simulatedMerchantId = `PAYPAL_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-  const payloadJson = JSON.stringify({
-    type: 'OAUTH_AUTH_SUCCESS',
-    provider: 'paypal',
-    accountId: simulatedMerchantId,
-    code: String(code || ''),
-  }).replace(/</g, '\\u003c');
+  const verifiedState = verifyOAuthState(String(state || ''));
+  if (!verifiedState) {
+    return res.status(400).send(`
+      <html>
+        <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
+          <h2 style="color: #ef4444;">PayPal Connection Failed</h2>
+          <p>Invalid or expired authorization state.</p>
+          <script>setTimeout(() => window.close(), 3000);</script>
+        </body>
+      </html>
+    `);
+  }
 
-  res.send(`
-    <html>
-      <body style="background: #09090b; color: #3b82f6; font-family: monospace; padding: 2rem; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;">
-        <div style="border: 1px solid #3b82f6; background: rgba(59, 130, 246, 0.1); padding: 2rem; border-radius: 1rem; max-width: 400px;">
-          <h2 style="margin-top: 0;">PAYPAL ESCROW LINKED</h2>
-          <p style="color: #a1a1aa; font-size: 0.875rem;">Merchant ID: ${escapeHtml(simulatedMerchantId)}</p>
-          <p style="color: #fff; font-size: 0.75rem; margin-top: 1.5rem;">Closing window and syncing with Nexus Core...</p>
-        </div>
-        <script>
-          if (window.opener) {
-            window.opener.postMessage(${payloadJson}, window.location.origin);
-            setTimeout(() => window.close(), 1500);
-          } else {
-            window.location.href = '/';
-          }
-        </script>
-      </body>
-    </html>
-  `);
+  const clientId = process.env.PAYPAL_CLIENT_ID;
+  const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    return res.status(503).send(`
+      <html>
+        <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
+          <h2 style="color: #ef4444;">PayPal Not Configured</h2>
+          <p>Server PayPal OAuth credentials are not configured.</p>
+          <script>setTimeout(() => window.close(), 3000);</script>
+        </body>
+      </html>
+    `);
+  }
+
+  try {
+    const authBasic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const tokenRes = await fetch('https://api-m.paypal.com/v1/oauth2/token', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${authBasic}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code }),
+    });
+    const tokenData: any = await tokenRes.json();
+    if (!tokenRes.ok || !tokenData?.access_token) {
+      throw new Error(tokenData?.error_description || 'PayPal token exchange failed.');
+    }
+
+    const userInfoRes = await fetch('https://api-m.paypal.com/v1/identity/oauth2/userinfo?schema=paypalv1.1', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const userInfo: any = userInfoRes.ok ? await userInfoRes.json() : {};
+    const merchantEmail = userInfo?.emails?.[0]?.value || userInfo?.email || '';
+    const payerId = userInfo?.payer_id || userInfo?.user_id || '';
+
+    const payloadJson = JSON.stringify({
+      type: 'OAUTH_AUTH_SUCCESS',
+      provider: 'paypal',
+      accountId: payerId || merchantEmail,
+      email: merchantEmail,
+      entityType: verifiedState.entityType,
+      entityId: verifiedState.entityId,
+    }).replace(/</g, '\\u003c');
+
+    res.send(`
+      <html>
+        <body style="background: #09090b; color: #3b82f6; font-family: monospace; padding: 2rem; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;">
+          <div style="border: 1px solid #3b82f6; background: rgba(59, 130, 246, 0.1); padding: 2rem; border-radius: 1rem; max-width: 420px;">
+            <h2 style="margin-top: 0;">PAYPAL PAYOUT ACCOUNT LINKED</h2>
+            <p style="color: #a1a1aa; font-size: 0.875rem;">Account: ${escapeHtml(merchantEmail || payerId)}</p>
+            <p style="color: #fff; font-size: 0.75rem; margin-top: 1.5rem;">Closing window and syncing with Nexus Core...</p>
+          </div>
+          <script>
+            if (window.opener) {
+              window.opener.postMessage(${payloadJson}, window.location.origin);
+              setTimeout(() => window.close(), 1500);
+            } else {
+              window.location.href = '/';
+            }
+          </script>
+        </body>
+      </html>
+    `);
+  } catch (ppErr: any) {
+    return res.status(400).send(`
+      <html>
+        <body style="background: #09090b; color: #fff; font-family: monospace; padding: 2rem; text-align: center;">
+          <h2 style="color: #ef4444;">PayPal Connection Failed</h2>
+          <p>${escapeHtml(ppErr?.message || 'Unable to verify PayPal account.')}</p>
+          <script>setTimeout(() => window.close(), 3500);</script>
+        </body>
+      </html>
+    `);
+  }
 });
 
 // ============================================================
@@ -329,8 +522,14 @@ authRouter.post('/api/emails/invite', requireAuth, emailLimiter, async (req, res
       return res.status(400).json({ error: 'A valid email address is required' });
     }
 
-    if (bandId) {
-      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(bandId));
+    const targetEntityId = bandId || req.body?.entityId;
+    if (!req.authUser!.isAdmin) {
+      if (!targetEntityId) {
+        return res.status(403).json({
+          error: 'Forbidden: A verified bandId or entityId is required to send team invites.',
+        });
+      }
+      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(targetEntityId));
       if (!ownsBand) {
         return res.status(403).json({
           error: 'Forbidden: You are not authorized to send team invites for this entity.',
@@ -449,8 +648,14 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
       return res.status(400).json({ error: 'A valid email address is required' });
     }
 
-    if (bandId) {
-      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(bandId));
+    const targetEntityId = bandId || req.body?.entityId;
+    if (!req.authUser!.isAdmin) {
+      if (!targetEntityId) {
+        return res.status(403).json({
+          error: 'Forbidden: A verified bandId or entityId is required to send guestlist passes.',
+        });
+      }
+      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(targetEntityId));
       if (!ownsBand) {
         return res.status(403).json({
           error: 'Forbidden: You are not authorized to send guestlist passes for this entity.',
@@ -567,8 +772,14 @@ authRouter.post('/api/emails/vip-loyalty', requireAuth, emailLimiter, async (req
       return res.status(400).json({ error: 'A valid email address is required' });
     }
 
-    if (bandId) {
-      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(bandId));
+    const targetEntityId = bandId || req.body?.entityId;
+    if (!req.authUser!.isAdmin) {
+      if (!targetEntityId) {
+        return res.status(403).json({
+          error: 'Forbidden: A verified bandId or entityId is required to dispatch VIP emails.',
+        });
+      }
+      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(targetEntityId));
       if (!ownsBand) {
         return res.status(403).json({
           error: 'Forbidden: You are not authorized to dispatch VIP emails for this entity.',
@@ -643,57 +854,34 @@ authRouter.post('/api/emails/vip-loyalty', requireAuth, emailLimiter, async (req
 // ============================================================
 // BUG REPORTS & BETA FEEDBACK PERSISTENCE API
 // ============================================================
-const primaryBugReportsFile = path.join(process.cwd(), 'data', 'bug_reports_cache.json');
-const uploadsBugReportsFile = path.join(uploadsDir, 'bug_reports_cache.json');
+const primaryBugReportsFile = path.join(dataDir, 'bug_reports_cache.json');
 
 async function loadCachedBugReports(): Promise<any[]> {
-  let primaryData: any[] | null = null;
-  let uploadsData: any[] | null = null;
-
   if (fs.existsSync(primaryBugReportsFile)) {
     try {
       const content = await fs.promises.readFile(primaryBugReportsFile, 'utf8');
       if (content && content.trim()) {
         const parsed = JSON.parse(content);
-        if (Array.isArray(parsed)) primaryData = parsed;
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((r) => r && r.id)
+            .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+        }
       }
     } catch (err) {
       console.warn('[BUG REPORTS CACHE] Primary read warning:', err);
     }
   }
-
-  if (fs.existsSync(uploadsBugReportsFile)) {
-    try {
-      const content = await fs.promises.readFile(uploadsBugReportsFile, 'utf8');
-      if (content && content.trim()) {
-        const parsed = JSON.parse(content);
-        if (Array.isArray(parsed)) uploadsData = parsed;
-      }
-    } catch (err) {
-      console.warn('[BUG REPORTS CACHE] Uploads read warning:', err);
-    }
-  }
-
-  const map = new Map<string, any>();
-  if (uploadsData) uploadsData.forEach((r) => { if (r && r.id) map.set(r.id, r); });
-  if (primaryData) primaryData.forEach((r) => { if (r && r.id) map.set(r.id, r); });
-
-  const merged = Array.from(map.values());
-  merged.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
-  return merged;
+  return [];
 }
 
 async function saveCachedBugReports(reports: any[]): Promise<void> {
   try {
-    const dataDir = path.dirname(primaryBugReportsFile);
     if (!fs.existsSync(dataDir)) {
       await fs.promises.mkdir(dataDir, { recursive: true });
     }
     const serialized = JSON.stringify(reports, null, 2);
     await fs.promises.writeFile(primaryBugReportsFile, serialized, 'utf8');
-    if (fs.existsSync(uploadsDir)) {
-      await fs.promises.writeFile(uploadsBugReportsFile, serialized, 'utf8');
-    }
   } catch (err) {
     console.warn('[BUG REPORTS CACHE] Write warning:', err);
   }
@@ -744,8 +932,8 @@ authRouter.post('/api/bug-reports', bugReportLimiter, express.json({ limit: '15m
     }
 
     const report = {
-      id: payload.id || `bug_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      user_id: req.authUser?.id || payload.user_id || 'anonymous',
+      id: crypto.randomUUID(),
+      user_id: req.authUser?.id || 'anonymous',
       user_name: String(payload.user_name || req.authUser?.email || 'Anonymous User').slice(0, 120),
       user_role: String(payload.user_role || 'Fan').slice(0, 60),
       category: String(payload.category || 'Bug').slice(0, 60),
@@ -754,16 +942,12 @@ authRouter.post('/api/bug-reports', bugReportLimiter, express.json({ limit: '15m
       current_view: String(payload.current_view || 'unknown').slice(0, 200),
       user_agent: String(payload.user_agent || req.headers['user-agent'] || 'unknown').slice(0, 500),
       status: 'Open',
-      screenshot_url: payload.screenshot_url || null,
-      created_at: payload.created_at || new Date().toISOString(),
+      screenshot_url: typeof payload.screenshot_url === 'string' ? payload.screenshot_url.slice(0, 2048) : null,
+      created_at: new Date().toISOString(),
     };
 
     const existing = await loadCachedBugReports();
-    const map = new Map<string, any>();
-    existing.forEach((r) => { if (r && r.id) map.set(r.id, r); });
-    map.set(report.id, report);
-
-    const updated = Array.from(map.values()).sort(
+    const updated = [report, ...existing].sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
     );
     await saveCachedBugReports(updated);
@@ -771,7 +955,7 @@ authRouter.post('/api/bug-reports', bugReportLimiter, express.json({ limit: '15m
     const supabase = getSupabaseService();
     if (supabase) {
       try {
-        await supabase.from('bug_reports').upsert([report], { onConflict: 'id' });
+        await supabase.from('bug_reports').insert([report]);
       } catch (sbErr) {
         console.warn('[BUG REPORTS] Supabase sync notice (cached locally):', sbErr);
       }

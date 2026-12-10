@@ -57,6 +57,9 @@ export function sanitizeInventoryItemForDb(item: any): any {
 export const VALID_SHOW_COLUMNS = [
   'id',
   'creator_id',
+  'band_id',
+  'tour_id',
+  'source_offer_id',
   'show_name',
   'festival_name',
   'show_date',
@@ -72,8 +75,10 @@ export const VALID_SHOW_COLUMNS = [
   'state_province',
   'country',
   'promoter_contact',
+  'load_in_time',
   'doors_time',
   'set_time',
+  'curfew_time',
   'price',
   'presale_price',
   'day_of_show_price',
@@ -108,6 +113,8 @@ export const VALID_SHOW_COLUMNS = [
   'executive_contact_info',
   'management_notes',
   'additional_notes',
+  'is_settled',
+  'settled_at',
   'created_at'
 ];
 
@@ -180,8 +187,13 @@ export function sanitizeShowForDb(show: any): any {
   }
 
   // Additional scalar / boolean properties
+  if (show.band_id) dbShow.band_id = ensureUUID(show.band_id);
+  if (show.tour_id) dbShow.tour_id = String(show.tour_id);
+  if (show.source_offer_id) dbShow.source_offer_id = String(show.source_offer_id);
+  if (show.load_in_time) dbShow.load_in_time = show.load_in_time;
   if (show.doors_time) dbShow.doors_time = show.doors_time;
   if (show.set_time) dbShow.set_time = show.set_time;
+  if (show.curfew_time) dbShow.curfew_time = show.curfew_time;
   if (show.age_restriction) dbShow.age_restriction = show.age_restriction;
   if (show.age) dbShow.age = show.age;
   if (show.safety_code) dbShow.safety_code = show.safety_code;
@@ -227,6 +239,22 @@ export function sanitizeShowForDb(show: any): any {
   if (show.tm_commission_rate !== undefined) dbShow.tm_commission_rate = show.tm_commission_rate;
   if (show.executive_contact_info) dbShow.executive_contact_info = show.executive_contact_info;
   if (show.management_notes) dbShow.management_notes = show.management_notes;
+  if (show.is_settled !== undefined) dbShow.is_settled = show.is_settled;
+  if (show.settled_at) dbShow.settled_at = show.settled_at;
+  if (show.promoter_id) dbShow.promoter_id = show.promoter_id;
+  if (show.promoter_email) dbShow.promoter_email = show.promoter_email;
+  if (show.created_by) dbShow.created_by = show.created_by;
+  if (show.hold_tier !== undefined) dbShow.hold_tier = show.hold_tier;
+  if (show.hold_expires_at !== undefined) dbShow.hold_expires_at = show.hold_expires_at;
+  if (show.hold_agent_band !== undefined) dbShow.hold_agent_band = show.hold_agent_band;
+  if (show.visibility !== undefined) dbShow.visibility = show.visibility;
+  if (show.announce_at !== undefined) dbShow.announce_at = show.announce_at;
+  if (show.announced_post_id !== undefined) dbShow.announced_post_id = show.announced_post_id;
+  if (show.is_published !== undefined) dbShow.is_published = show.is_published;
+  if (show.publication_status !== undefined) dbShow.publication_status = show.publication_status;
+  if (show.day_sheet !== undefined) dbShow.day_sheet = show.day_sheet;
+  if (show.day_sheet_pushed_at !== undefined) dbShow.day_sheet_pushed_at = show.day_sheet_pushed_at;
+  if (show.settlement_data !== undefined) dbShow.settlement_data = show.settlement_data;
   if (show.created_at) dbShow.created_at = show.created_at;
 
   // Additional notes & custom ticket_tiers serialization (strict schema safe)
@@ -518,7 +546,7 @@ export function resolveZipCode(zip: string): string {
  * that produce PGRST204 errors (column not found in schema cache) or healing UUIDs.
  */
 export async function executeWithSchemaResilience<T extends Record<string, any> | Record<string, any>[]>(
-  operation: (payload: any) => Promise<{ error: any; data?: any }>,
+  operation: (payload: any) => PromiseLike<{ error: any; data?: any }>,
   initialPayload: T
 ): Promise<{ error: any; data?: any }> {
   const isArray = Array.isArray(initialPayload);
@@ -754,6 +782,7 @@ export async function executeWithSchemaResilience<T extends Record<string, any> 
         const optionalCandidateKeys = [
           'tour_vehicle',
           'tech_rider_url',
+          'tech_rider_json',
           'custom_slug',
           'booking_email',
           'booking_phone',
@@ -779,7 +808,13 @@ export async function executeWithSchemaResilience<T extends Record<string, any> 
           'is_verified',
           'verification_platform',
           'micro_genres',
-          'state_province'
+          'state_province',
+          'source_offer_id',
+          'tour_id',
+          'is_settled',
+          'settled_at',
+          'load_in_time',
+          'curfew_time'
         ];
         for (const cand of optionalCandidateKeys) {
           if (cand in payload) {
@@ -979,38 +1014,65 @@ export async function testSupabaseConnection(
   }
 }
 
+export interface SubscribeToTableOptions {
+  filter?: string;
+  event?: 'INSERT' | 'UPDATE' | 'DELETE' | '*';
+  events?: Array<'INSERT' | 'UPDATE' | 'DELETE'>;
+}
+
 /**
  * Handles real-time subscriptions for a given table.
  * Returns a function to unsubscribe.
  */
-export function subscribeToTable(table: string, onEvent: (payload: any) => void): (() => void) | null {
+export function subscribeToTable(
+  table: string,
+  onEvent: (payload: any) => void,
+  options?: SubscribeToTableOptions
+): (() => void) | null {
   const supabase = getSupabase();
   if (!supabase) return null;
 
+  if (table === 'nexus_notifications' && !options?.filter) {
+    console.warn('[Supabase Realtime] Refusing unfiltered subscription to [nexus_notifications]');
+    return null;
+  }
+
+  const eventsToSubscribe: Array<'INSERT' | 'UPDATE' | 'DELETE' | '*'> =
+    options?.events && options.events.length > 0
+      ? options.events
+      : [options?.event || '*'];
+
   const topic = `realtime_sync_${table}_${Math.random().toString(36).substring(2, 8)}`;
-  const channel = supabase
-    .channel(topic)
-    .on(
-      'postgres_changes',
-      {
-        event: '*', // listen to all events (INSERT, UPDATE, DELETE)
-        schema: 'public',
-        table: table,
-      },
-      (payload) => {
-        onEvent(payload);
-      }
-    )
-    .subscribe((status, err) => {
-      if (status === 'SUBSCRIBED') {
-        console.log(`[Supabase Realtime] Subscribed to [${table}]`);
-      } else if (status === 'CLOSED') {
-        // Normal channel unsubscribe or cleanup
-        console.debug(`[Supabase Realtime] Subscription closed for [${table}]`);
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        console.warn(`[Supabase Realtime] Subscription issue on [${table}]: ${status}`, err || '');
-      }
+  let channelBuilder = supabase.channel(topic);
+  for (const evt of eventsToSubscribe) {
+    const pgConfig: {
+      event: 'INSERT' | 'UPDATE' | 'DELETE' | '*';
+      schema: 'public';
+      table: string;
+      filter?: string;
+    } = {
+      event: evt,
+      schema: 'public',
+      table,
+    };
+    if (options?.filter) {
+      pgConfig.filter = options.filter;
+    }
+    channelBuilder = channelBuilder.on('postgres_changes', pgConfig as any, (payload) => {
+      onEvent(payload);
     });
+  }
+
+  const channel = channelBuilder.subscribe((status, err) => {
+    if (status === 'SUBSCRIBED') {
+      console.log(`[Supabase Realtime] Subscribed to [${table}]`);
+    } else if (status === 'CLOSED') {
+      // Normal channel unsubscribe or cleanup
+      console.debug(`[Supabase Realtime] Subscription closed for [${table}]`);
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      console.warn(`[Supabase Realtime] Subscription issue on [${table}]: ${status}`, err || '');
+    }
+  });
 
   return () => {
     if (supabase && channel) {

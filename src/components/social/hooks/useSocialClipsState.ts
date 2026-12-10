@@ -9,6 +9,9 @@ import {
 } from '../utils/clipsPersistenceService';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
 
+const CLIPS_STALE_TIME_MS = 10 * 60 * 1000;
+let lastClipsFetchAt = 0;
+
 export interface UseSocialClipsStateParams {
   triggerNotification?: (msg: string) => void;
 }
@@ -145,7 +148,11 @@ export function useSocialClipsState({ triggerNotification }: UseSocialClipsState
     };
     initLocalClips();
 
-    const fetchClips = async () => {
+    const fetchClips = async (force = false) => {
+      if (!force && lastClipsFetchAt > 0 && Date.now() - lastClipsFetchAt < CLIPS_STALE_TIME_MS) {
+        return;
+      }
+      lastClipsFetchAt = Date.now();
       let apiClips: any[] = [];
       try {
         const aRes = await authFetch('/api/clips');
@@ -169,7 +176,7 @@ export function useSocialClipsState({ triggerNotification }: UseSocialClipsState
               .from('clips')
               .select('id, user_id, video_url, caption, song_title, band_name, created_at')
               .order('created_at', { ascending: false })
-              .limit(50);
+              .limit(40);
             if (!cErr && cData && cData.length > 0) {
               dbClips = cData;
             }
@@ -336,24 +343,37 @@ export function useSocialClipsState({ triggerNotification }: UseSocialClipsState
         console.error("Failed to fetch clips from Supabase:", err);
       }
     };
-    fetchClips();
+    fetchClips(false);
 
-    // Subscribe to realtime database changes for app-wide synchronization
+    // Subscribe to realtime database changes for app-wide synchronization (INSERT/DELETE only, 3s debounced)
     let channel: any = null;
+    let clipsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleClipsRefresh = () => {
+      if (clipsRefreshTimer) clearTimeout(clipsRefreshTimer);
+      clipsRefreshTimer = setTimeout(() => {
+        clipsRefreshTimer = null;
+        if (!isMounted || (typeof document !== 'undefined' && document.hidden)) return;
+        fetchClips(false);
+      }, 3000);
+    };
+
     const client = getSupabase();
     if (client) {
       try {
         channel = client
           .channel('public:clips:appwide')
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'clips' }, () => {
-            fetchClips();
-          })
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'clips' }, scheduleClipsRefresh)
+          .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'clips' }, scheduleClipsRefresh)
           .subscribe();
       } catch (_) {}
     }
 
     return () => {
       isMounted = false;
+      if (clipsRefreshTimer) {
+        clearTimeout(clipsRefreshTimer);
+        clipsRefreshTimer = null;
+      }
       if (channel && client) {
         try {
           client.removeChannel(channel);

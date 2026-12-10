@@ -758,17 +758,22 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       try {
         const raw = reader.result as string;
         const compressed = await compressImageInSocialFeed(raw, 1080, 1080, 0.8);
-        let uploadedUrl = await uploadBase64ToStorage(compressed, 'feed_media', 'community_show', 'flyer');
+        let uploadedUrl = '';
+        try {
+          uploadedUrl = await uploadBase64ToStorage(compressed, 'feed_media', 'community_show', 'flyer');
+        } catch {
+          uploadedUrl = '';
+        }
         if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
           uploadedUrl = await uploadBase64ToStorage(compressed, 'archives', 'community_show', 'flyer');
         }
         if (uploadedUrl && !uploadedUrl.startsWith('data:')) {
           onSuccess(uploadedUrl);
         } else {
-          onSuccess(compressed);
+          triggerNotification?.('⚠️ Failed to upload flyer to storage. Please try again.');
         }
-      } catch {
-        onSuccess(reader.result as string);
+      } catch (err: any) {
+        triggerNotification?.(err?.message || '⚠️ Failed to upload flyer to storage. Please try again.');
       }
     };
     reader.readAsDataURL(file);

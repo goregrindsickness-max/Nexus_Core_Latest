@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Pencil, Check, Shirt, Building2, Star, MessageCircle, Zap, Clock, ShieldCheck, CheckCircle2, ChevronLeft, ChevronRight, Quote, Send, Layers, Sparkles, Sliders } from 'lucide-react';
+import { X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Pencil, Check, Shirt, Building2, Star, MessageCircle, Zap, Clock, ShieldCheck, CheckCircle2, ChevronLeft, ChevronRight, Quote, Send, Layers, Sparkles, Sliders, ExternalLink } from 'lucide-react';
 import { hasRegisteredWorkspace } from '../../../types';
 import { getProfileGlowInfo } from '../../../utils/profileGlow';
 import { formatLocationDisplay } from '../../../constants/location';
@@ -141,46 +141,18 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [commissionTimeline, setCommissionTimeline] = React.useState('Standard (7–10 Days)');
   const [commissionBudget, setCommissionBudget] = React.useState('$500 – $1,000');
   const [commissionBrief, setCommissionBrief] = React.useState('');
+  const reviewsStorageKey = `nexus_core_user_reviews_${selectedUserProfile?.id || userProfile?.id || 'default'}`;
   const [publicReviewsList, setPublicReviewsList] = React.useState<any[]>(() => {
-    const stored = localStorage.getItem('nexus_core_user_reviews');
-    if (stored) {
-      try {
-        return JSON.parse(stored);
-      } catch (e) {
-        return [];
+    try {
+      const stored = localStorage.getItem(reviewsStorageKey);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((r: any) => !['rev-sample-1', 'rev-sample-2', 'rev-sample-3'].includes(r?.id));
+        }
       }
-    }
-    return [
-      {
-        id: 'rev-sample-1',
-        name: 'Vera Collins',
-        group: 'Relapse Records / Devourment',
-        role: 'Record Label A&R',
-        score: 5,
-        text: 'Incredible turnaround on the vinyl gatefold artwork. Highest print fidelity we have seen this season. Delivered CMYK print-ready files 3 days ahead of schedule.',
-        date: '2026-07-14',
-        creativeResponse: 'Honored to work with the Relapse team on this release!'
-      },
-      {
-        id: 'rev-sample-2',
-        name: 'Darius Vance',
-        group: 'North American Tour Ops',
-        role: 'Touring Artist Management',
-        score: 5,
-        text: 'Handled our 18-date tour screenprinting separations and merch vector designs without a single hitch. Total professional with flawless communication.',
-        date: '2026-08-02'
-      },
-      {
-        id: 'rev-sample-3',
-        name: 'Malignant Decay Collective',
-        group: 'East Coast Deathfest',
-        role: 'Festival Promoter',
-        score: 5,
-        text: 'Insane live pit show photo coverage and festival poster illustration. Delivered color-graded high-res stills directly to our press inbox by morning.',
-        date: '2026-08-12',
-        creativeResponse: 'Brutal festival! Always down to shoot the pit for your events.'
-      }
-    ];
+    } catch (_) {}
+    return [];
   });
 
   const handleClientSubmitReview = (e: React.FormEvent) => {
@@ -197,7 +169,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     };
     const updated = [newRev, ...publicReviewsList];
     setPublicReviewsList(updated);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updated));
+    try {
+      localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
+    } catch (_) {}
     setPublicReviewName('');
     setPublicReviewGroup('');
     setPublicReviewText('');
@@ -668,12 +642,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     return () => { isMounted = false; };
   }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase]);
 
-  if (!selectedUserProfile) return null;
-
   const baseTarget = selectedUserProfile || targetProfile;
 
-  // Sync follow state globally across all components
+  // Sync follow state globally across all components (always declared before early return to respect Rules of Hooks)
   React.useEffect(() => {
+    if (!selectedUserProfile) return;
     const handleGlobalFollowUpdate = () => {
       if (!selectedUserProfile) return;
       const targetObj = { ...selectedUserProfile, ...baseTarget };
@@ -690,6 +663,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       };
     }
   }, [selectedUserProfile?.id, selectedUserProfile?.name, baseTarget?.id, baseTarget?.name]);
+
+  if (!selectedUserProfile) return null;
 
   const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || '').toLowerCase();
 
@@ -3012,43 +2987,73 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               {/* 1. Creative Specific: Commission & Booking Availability Radar */}
               {(() => {
                 const r = (effTarget?.portalRole || effTarget?.role || effTarget?.account_type || selectedUserProfile?.role || selectedUserProfile?.portalRole || '').toLowerCase();
-                const isCreative = r.includes('creative') || effTarget?.isCreative || selectedUserProfile?.isCreative;
+                const isCreative = r.includes('creative') || effTarget?.isCreative || selectedUserProfile?.isCreative || effTarget?.isCreativeProfile || selectedUserProfile?.isCreativeProfile;
                 if (!isCreative) return null;
 
+                const meta = effTarget?.creative_metadata || selectedUserProfile?.creative_metadata || {};
+                const maxSlotsRaw = Number(
+                  fetchedCreativeData?.max_active_slots ??
+                  meta?.max_active_slots ??
+                  effTarget?.max_active_slots ??
+                  3
+                );
+                const maxSlots = Number.isFinite(maxSlotsRaw) && maxSlotsRaw > 0 ? Math.min(20, Math.round(maxSlotsRaw)) : 3;
+                const activeCountRaw = Number(
+                  meta?.active_accepted_count ??
+                  effTarget?.active_accepted_count ??
+                  0
+                );
+                const activeCount = Number.isFinite(activeCountRaw) && activeCountRaw >= 0 ? activeCountRaw : 0;
+                const openSlots = Math.max(0, maxSlots - activeCount);
+                const isWaitlistFull = openSlots <= 0;
+                const turnaroundEst =
+                  fetchedCreativeData?.turnaround_estimate ||
+                  meta?.turnaround_estimate ||
+                  effTarget?.turnaround_estimate ||
+                  '3–7 Days';
+
                 return (
-                  <div className="mt-5 bg-gradient-to-b from-zinc-900/90 to-zinc-950/90 border border-emerald-500/20 rounded-2xl p-4 sm:p-5 shadow-xl relative overflow-hidden backdrop-blur-md">
+                  <div className="mt-5 bg-gradient-to-b from-zinc-900/90 to-zinc-950/90 border border-fuchsia-500/25 rounded-2xl p-4 sm:p-5 shadow-xl relative overflow-hidden backdrop-blur-md">
                     {/* Background Accent */}
-                    <div className="absolute -top-16 -right-16 w-36 h-36 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+                    <div className="absolute -top-16 -right-16 w-36 h-36 bg-fuchsia-500/10 rounded-full blur-3xl pointer-events-none" />
                     <div className="absolute -bottom-16 -left-16 w-36 h-36 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
 
-                    {/* Header with Live Status Beacon & Quick CTA */}
+                    {/* Header with Live Slot Capacity Beacon & Quick CTA */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-zinc-800/80">
                       <div className="flex items-center gap-2.5">
-                        <div className="p-2 bg-emerald-950/60 border border-emerald-500/30 rounded-xl text-emerald-400 shadow-inner">
+                        <div className={`p-2 rounded-xl shadow-inner border ${isWaitlistFull ? 'bg-amber-950/60 border-amber-500/35 text-amber-400' : 'bg-fuchsia-950/60 border-fuchsia-500/35 text-fuchsia-400'}`}>
                           <Clock className="w-4 h-4" />
                         </div>
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-xs font-black uppercase tracking-wider text-white font-mono flex items-center gap-1.5">
-                              Commission & Booking Availability
+                              Commission &amp; Booking Availability
                             </h3>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping inline-block" />
-                              Active Openings
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase border ${
+                              isWaitlistFull
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                            }`}>
+                              <span className={`w-1.5 h-1.5 rounded-full inline-block ${isWaitlistFull ? 'bg-amber-400' : 'bg-emerald-400 animate-ping'}`} />
+                              {isWaitlistFull
+                                ? `WAITLIST / FULL • EST. ${turnaroundEst}`
+                                : `${openSlots} / ${maxSlots} SLOTS OPEN • EST. ${turnaroundEst}`}
                             </span>
                           </div>
                           <p className="text-[11px] text-zinc-400 font-sans mt-0.5">
-                            Available for album artwork, tour merchandise, typography, and live pit photography.
+                            {isWaitlistFull
+                              ? `All ${maxSlots} active studio slots are currently booked. Submit an inquiry to join the priority waitlist.`
+                              : `Live capacity: ${activeCount} active project${activeCount === 1 ? '' : 's'} • Est. turnaround ${turnaroundEst}.`}
                           </p>
                         </div>
                       </div>
 
                       <button
                         onClick={() => setShowCommissionModal(true)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black font-mono uppercase tracking-wider shadow-lg shadow-emerald-950/50 hover:shadow-emerald-900/60 transition-all cursor-pointer shrink-0"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-fuchsia-600 hover:bg-fuchsia-500 text-white rounded-xl text-xs font-black font-mono uppercase tracking-wider shadow-lg shadow-fuchsia-950/50 transition-all cursor-pointer shrink-0"
                       >
                         <Zap className="w-3.5 h-3.5 fill-current" />
-                        Request Quote
+                        {isWaitlistFull ? 'Join Waitlist' : 'Request Quote'}
                       </button>
                     </div>
 
@@ -3347,68 +3352,127 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
               {/* Profile Tabs Content */}
               <div className="mt-4 min-h-[200px]">
-                {profileActiveTab === 'portfolio' && (
-                  <div className="space-y-4 text-left">
-                    <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
-                      <div>
-                        <h3 className="text-xs font-mono font-black uppercase text-fuchsia-400 tracking-wider flex items-center gap-2">
-                          <Briefcase className="w-4 h-4 text-fuchsia-500" /> Client Portfolio Showcase
-                        </h3>
-                        <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
-                          Verified & completed client projects for artists, labels, and venues.
-                        </p>
+                {profileActiveTab === 'portfolio' && (() => {
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  const rawGallery = Array.isArray(fetchedCreativeData?.gallery_items)
+                    ? fetchedCreativeData.gallery_items
+                    : Array.isArray(effTarget?.creative_metadata?.gallery_items)
+                    ? effTarget.creative_metadata.gallery_items
+                    : Array.isArray(selectedUserProfile?.creative_metadata?.gallery_items)
+                    ? selectedUserProfile.creative_metadata.gallery_items
+                    : [];
+                  const rawPortfolio = Array.isArray(fetchedCreativeData?.portfolio_items)
+                    ? fetchedCreativeData.portfolio_items
+                    : Array.isArray(effTarget?.creative_metadata?.portfolio_items)
+                    ? effTarget.creative_metadata.portfolio_items
+                    : Array.isArray(selectedUserProfile?.creative_metadata?.portfolio_items)
+                    ? selectedUserProfile.creative_metadata.portfolio_items
+                    : [];
+
+                  // Strictly hide any portfolio item with a future embargo_until date on the public ProfileCard
+                  const publicGallery = rawGallery.filter((item: any) => {
+                    const emb = item?.embargo_until ? String(item.embargo_until).trim().slice(0, 10) : '';
+                    return !emb || emb <= todayIso;
+                  });
+                  const publicPortfolio = rawPortfolio.filter((item: any) => {
+                    const emb = item?.embargo_until ? String(item.embargo_until).trim().slice(0, 10) : '';
+                    return !emb || emb <= todayIso;
+                  });
+
+                  const combinedPublicItems = [
+                    ...publicGallery.map((g: any) => ({
+                      id: g.id || g.title,
+                      title: g.title || 'Verified Showcase Piece',
+                      client: g.client || g.subtitle || 'Verified Client',
+                      category: g.genre || g.category || 'Verified Showcase',
+                      year: g.year || String(new Date().getFullYear()),
+                      status: g.verified_order_id ? 'Verified Order' : 'Verified Showcase',
+                      image: g.imageUrl || g.image_url || '',
+                      link: g.externalUrl || g.imageUrl || '',
+                      desc: g.subtitle || g.description || 'Verified studio work published from Creative Workspace.',
+                    })),
+                    ...publicPortfolio.map((p: any) => ({
+                      id: p.id || p.title,
+                      title: p.title || 'Completed Project',
+                      client: p.client || 'Verified Client',
+                      category: 'Verified Project Link',
+                      year: p.year || String(new Date().getFullYear()),
+                      status: p.completed ? 'Verified & Delivered' : 'Active Showcase',
+                      image: p.imageUrl || '',
+                      link: p.link || '',
+                      desc: p.link ? `External portfolio case study: ${p.link}` : 'Verified completed client project.',
+                    })),
+                  ];
+
+                  return (
+                    <div className="space-y-4 text-left">
+                      <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
+                        <div>
+                          <h3 className="text-xs font-mono font-black uppercase text-fuchsia-400 tracking-wider flex items-center gap-2">
+                            <Briefcase className="w-4 h-4 text-fuchsia-500" /> Client Portfolio Showcase
+                          </h3>
+                          <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
+                            Verified &amp; publicly cleared client projects for artists, labels, and venues.
+                          </p>
+                        </div>
+                        <span className="px-2 py-0.5 bg-zinc-950 border border-zinc-800 text-zinc-400 rounded text-[9px] font-mono uppercase">
+                          {combinedPublicItems.length} Public {combinedPublicItems.length === 1 ? 'Work' : 'Works'}
+                        </span>
                       </div>
-                      {selectedUserProfile.isYou && (
-                        <button
-                          onClick={() => {}}
-                          className="px-2.5 py-1 bg-fuchsia-600/20 hover:bg-fuchsia-600/30 text-fuchsia-400 border border-fuchsia-500/30 rounded text-[10px] font-mono font-bold transition-colors flex items-center gap-1"
-                        >
-                          <Plus className="w-3 h-3" /> Add Project
-                        </button>
+
+                      {combinedPublicItems.length === 0 ? (
+                        <div className="p-8 text-center bg-zinc-950/70 border border-dashed border-zinc-800 rounded-xl space-y-1.5">
+                          <p className="text-xs font-mono font-bold uppercase text-zinc-400">
+                            No public portfolio pieces published yet
+                          </p>
+                          <p className="text-[10px] text-zinc-600 font-sans">
+                            Completed works published from the Creative Workspace (and not under release embargo) appear here automatically.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {combinedPublicItems.map((project: any, idx: number) => (
+                            <div key={`proj-${project.id}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-fuchsia-500/40 rounded-xl overflow-hidden transition-all group">
+                              {project.image && (
+                                <div className="relative h-36 overflow-hidden bg-black">
+                                  <img src={project.image} alt={project.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-85 group-hover:opacity-100" referrerPolicy="no-referrer" />
+                                  <div className="absolute top-2 right-2 px-2 py-0.5 bg-black/80 border border-fuchsia-500/40 text-fuchsia-400 rounded text-[8px] font-mono font-bold uppercase">
+                                    {project.status}
+                                  </div>
+                                  <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/80 border border-zinc-800 text-zinc-300 rounded text-[8px] font-mono">
+                                    {project.category}
+                                  </div>
+                                </div>
+                              )}
+                              <div className="p-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="text-xs font-bold text-white group-hover:text-fuchsia-400 transition-colors truncate">{project.title}</div>
+                                  {!project.image && (
+                                    <span className="px-2 py-0.5 bg-fuchsia-950/50 border border-fuchsia-500/35 text-fuchsia-300 rounded text-[8px] font-mono font-bold uppercase shrink-0">
+                                      {project.status}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-fuchsia-400/80 font-mono mt-0.5">Client: {project.client} ({project.year})</div>
+                                <p className="text-[10px] text-zinc-400 mt-1.5 line-clamp-2">{project.desc}</p>
+                                {project.link && /^https?:\/\//i.test(project.link) && (
+                                  <a
+                                    href={project.link}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 mt-2 text-[9.5px] font-mono font-bold text-fuchsia-300 hover:text-white uppercase"
+                                  >
+                                    View Asset <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {[
-                        {
-                          title: "Devourment - Obscene Majesty Album Art",
-                          client: "Relapse Records / Devourment",
-                          category: "Album Artwork & Layout",
-                          year: "2019",
-                          status: "Verified & Delivered",
-                          image: "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=400",
-                          desc: "Full cover illustration, inner gatefold vinyl layout, and digital press kit graphics."
-                        },
-                        {
-                          title: "Cryptic Slaughter Tour Poster Series",
-                          client: "Live Nation & Metal Blade",
-                          category: "Print & Tour Branding",
-                          year: "2023",
-                          status: "Verified & Delivered",
-                          image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&q=80&w=400",
-                          desc: "Limited edition screenprinted posters for 18 North American tour dates."
-                        }
-                      ].map((project, idx) => (
-                        <div key={`proj-${project.title}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-fuchsia-500/40 rounded-xl overflow-hidden transition-all group">
-                          <div className="relative h-36 overflow-hidden bg-black">
-                            <img src={project.image} alt={project.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-80 group-hover:opacity-100" />
-                            <div className="absolute top-2 right-2 px-2 py-0.5 bg-black/80 border border-fuchsia-500/40 text-fuchsia-400 rounded text-[8px] font-mono font-bold uppercase">
-                              {project.status}
-                            </div>
-                            <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/80 border border-zinc-800 text-zinc-300 rounded text-[8px] font-mono">
-                              {project.category}
-                            </div>
-                          </div>
-                          <div className="p-3">
-                            <div className="text-xs font-bold text-white group-hover:text-fuchsia-400 transition-colors">{project.title}</div>
-                            <div className="text-[10px] text-fuchsia-400/80 font-mono mt-0.5">Client: {project.client} ({project.year})</div>
-                            <p className="text-[10px] text-zinc-400 mt-1.5 line-clamp-2">{project.desc}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {profileActiveTab === 'reviews' && (
                   <div className="space-y-4 text-left">
@@ -3632,7 +3696,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'collection' && (
                   <div className="space-y-4 text-left">
-                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-2 gap-1.5 shadow-inner">
+                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-3 gap-1.5 shadow-inner">
                       <button
                         type="button"
                         onClick={() => setCollectionTab('tickets')}
@@ -3670,19 +3734,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       >
                         <Shirt className={collectionTab === 'merch' ? 'text-purple-400' : 'text-zinc-500'} size={14}/>
                         <span>Merch</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCollectionTab('for_sale')}
-                        className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                          collectionTab === 'for_sale'
-                            ? 'bg-red-950/40 text-red-400 border border-red-800/60 shadow-md'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                        }`}
-                      >
-                        <Tag className={collectionTab === 'for_sale' ? 'text-red-400' : 'text-zinc-500'} size={14}/>
-                        <span>For Sale</span>
                       </button>
                     </div>
 
@@ -3743,25 +3794,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         (() => {
                           const filteredItems = myCollections.filter(item => {
                             if (collectionTab === 'tickets') return item.type === 'ticket';
-                            if (collectionTab === 'merch') return item.type === 'merch' && !item.data?.isForSale && !(item as any).forSale;
-                            if (collectionTab === 'for_sale') return (item as any).forSale || item.data?.isForSale || item.data?.forSale;
                             return item.type === 'merch';
                           });
 
                           return (
                             <div className="space-y-4">
-                              {collectionTab === 'for_sale' && (
-                                <button
-                                  onClick={() => setShowAddItemModal?.(true)}
-                                  className="w-full py-3 bg-red-950/20 border border-red-900/50 hover:bg-red-900/40 hover:border-red-500/50 rounded-xl flex flex-col items-center justify-center gap-1 text-red-400 transition-all group shadow-inner"
-                                >
-                                  <div className="bg-red-500/20 p-2 rounded-full group-hover:scale-110 transition-transform">
-                                    <Plus className="w-5 h-5 text-red-400" />
-                                  </div>
-                                  <span className="text-xs font-bold uppercase tracking-widest mt-1">Add New Item</span>
-                                </button>
-                              )}
-
                               {filteredItems.length === 0 ? (
                                 <div className="text-center py-10 bg-zinc-950/40 border border-zinc-900/50 rounded-xl">
                                   <div className="flex justify-center mb-3 opacity-50">
@@ -3771,9 +3808,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                     No {collectionTab.replace('_', ' ')} yet
                                   </div>
                                   <div className="text-zinc-600 text-xs px-6">
-                                    {collectionTab === 'for_sale' 
-                                      ? "List items from your collection to sell to other fans."
-                                      : "Items you collect will appear here."}
+                                    Items you collect will appear here.
                                   </div>
                                 </div>
                               ) : (
@@ -3786,9 +3821,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                         <div className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{item.data.bandName || item.data.band || item.data.venue || 'Nexus HQ'}</div>
                                       </div>
                                       <div className="flex flex-col items-end gap-1">
-                                        {collectionTab === 'for_sale' && item.data.price && (
-                                          <span className="text-xs font-bold text-emerald-400">${item.data.price.toFixed(2)}</span>
-                                        )}
                                         <span className="text-[9px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded shadow-sm">x{item.quantity}</span>
                                       </div>
                                     </div>

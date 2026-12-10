@@ -38,7 +38,7 @@ export function useSocialPortalRole({ initialRole, userProfile }: UseSocialPorta
     const isFanAccount = accType === 'fan' || accType === 'fan_only' || portalRole === 'fan_only';
     if (isFanAccount) return false;
 
-    const proWorkspaces = ['creative', 'promoter', 'label', 'band', 'industry_pro'];
+    const proWorkspaces = ['creative', 'promoter', 'label', 'band', 'industry_pro', 'industry pro'];
     const userWorkspaces = [
       ...(userProfile?.registered_workspaces || []),
       ...(userProfile?.allowed_workspaces || [])

@@ -40,6 +40,7 @@ interface ReportsViewProps {
   addLog: (msg: string) => void;
   bandName: string;
   isEmbeddedInline?: boolean;
+  bandViewMode?: 'simple' | 'full';
 }
 
 export default function ReportsView({
@@ -53,7 +54,8 @@ export default function ReportsView({
   triggerNotification,
   addLog,
   bandName,
-  isEmbeddedInline = false
+  isEmbeddedInline = false,
+  bandViewMode = 'full'
 }: ReportsViewProps) {
   // Timeline Selection Filter State
   const [timeframe, setTimeframe] = useState<'7days' | '30days' | 'full'>('full');
@@ -320,19 +322,19 @@ export default function ReportsView({
     return count > 0 ? prevRevenue / count : 0;
   }, [previousPeriodSales, prevRevenue]);
 
-  // Margin percentages
-  const revenueGrowthPercent = useMemo(() => {
-    if (prevRevenue <= 0) return 17.6; // baseline standard mockup fallback
+  // Margin percentages (only computed when baseline historical data exists)
+  const revenueGrowthPercent = useMemo<number | null>(() => {
+    if (prevRevenue <= 0 || totalRevenue <= 0) return null;
     return ((totalRevenue - prevRevenue) / prevRevenue) * 100;
   }, [totalRevenue, prevRevenue]);
 
-  const itemsGrowthPercent = useMemo(() => {
-    if (prevItemsSold <= 0) return 8.0; // fallback consistent alignment
+  const itemsGrowthPercent = useMemo<number | null>(() => {
+    if (prevItemsSold <= 0 || totalItemsSold <= 0) return null;
     return ((totalItemsSold - prevItemsSold) / prevItemsSold) * 100;
   }, [totalItemsSold, prevItemsSold]);
 
-  const avgGrowthPercent = useMemo(() => {
-    if (prevAvgValue <= 0) return 4.2; // fallback consistent alignment
+  const avgGrowthPercent = useMemo<number | null>(() => {
+    if (prevAvgValue <= 0 || averageTransactionValue <= 0) return null;
     return ((averageTransactionValue - prevAvgValue) / prevAvgValue) * 100;
   }, [averageTransactionValue, prevAvgValue]);
 
@@ -345,15 +347,14 @@ export default function ReportsView({
     return totalRevenue - totalExpensesAmount;
   }, [totalRevenue, totalExpensesAmount]);
 
-  const netProfitGrowthPercent = useMemo(() => {
-    const prevExpenses = 263.00; // baseline expense comparator
-    const prevProfit = prevRevenue - prevExpenses;
-    if (Math.abs(prevProfit) < 1) return 20.5; // fallback baseline matching mockup
+  const netProfitGrowthPercent = useMemo<number | null>(() => {
+    if (prevRevenue <= 0) return null;
+    const prevProfit = prevRevenue;
     return ((netProfitAmount - prevProfit) / Math.abs(prevProfit)) * 100;
   }, [netProfitAmount, prevRevenue]);
 
-  const profitMarginPercent = useMemo(() => {
-    if (totalRevenue <= 0) return -116.4; // fallback mockup negative anchor
+  const profitMarginPercent = useMemo<number | null>(() => {
+    if (totalRevenue <= 0) return null;
     return (netProfitAmount / totalRevenue) * 100;
   }, [totalRevenue, netProfitAmount]);
 
@@ -568,14 +569,7 @@ export default function ReportsView({
     });
 
     if (rawEntries.length === 0) {
-      return [
-        { date: 'Apr 13', revenue: 395.20 },
-        { date: 'Apr 14', revenue: 332.05 },
-        { date: 'Apr 15', revenue: 74.87 },
-        { date: 'May 08', revenue: 0.50 },
-        { date: 'May 17', revenue: 268.01 },
-        { date: 'May 23', revenue: 121.52 }
-      ];
+      return [];
     }
 
     rawEntries.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
@@ -761,14 +755,16 @@ export default function ReportsView({
           </button>
         </div>
         
-        {/* Primary Export Button */}
-        <button 
-          onClick={() => setViewMode('export')}
-          className="flex-1 py-1.5 bg-[#00ffcc] uppercase tracking-widest text-[10px] font-mono font-black text-black rounded-xl hover:bg-[#0fe5b8] active:scale-98 transition-all flex items-center justify-center gap-1.5 shadow-xl shadow-[#00ffcc]/5"
-        >
-          <Sliders className="w-3.5 h-3.5 text-black stroke-[2.5]" />
-          Configure & Export
-        </button>
+        {/* Primary Export Button (Full Command) */}
+        {bandViewMode === 'full' && (
+          <button 
+            onClick={() => setViewMode('export')}
+            className="flex-1 py-1.5 bg-[#00ffcc] uppercase tracking-widest text-[10px] font-mono font-black text-black rounded-xl hover:bg-[#0fe5b8] active:scale-98 transition-all flex items-center justify-center gap-1.5 shadow-xl shadow-[#00ffcc]/5"
+          >
+            <Sliders className="w-3.5 h-3.5 text-black stroke-[2.5]" />
+            Configure & Export
+          </button>
+        )}
       </div>
 
       {/* DYNAMIC METRIC CARDS LIST CONTAINER */}
@@ -784,31 +780,36 @@ export default function ReportsView({
               <span className="text-3xl font-bold font-display text-white leading-none">
                 ${totalRevenue.toFixed(0)}
               </span>
-              <span className={`text-[10px] font-mono flex items-center shrink-0 ${revenueGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {revenueGrowthPercent >= 0 ? <TrendingUp className="w-3 h-3 text-emerald-400 inline mr-0.5" /> : <TrendingDown className="w-3 h-3 text-rose-400 inline mr-0.5" />}
-                {revenueGrowthPercent >= 0 ? '+' : ''}{revenueGrowthPercent.toFixed(1)}%
-              </span>
+              {revenueGrowthPercent !== null && (
+                <span className={`text-[10px] font-mono flex items-center shrink-0 ${revenueGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {revenueGrowthPercent >= 0 ? <TrendingUp className="w-3 h-3 text-emerald-400 inline mr-0.5" /> : <TrendingDown className="w-3 h-3 text-rose-400 inline mr-0.5" />}
+                  {revenueGrowthPercent >= 0 ? '+' : ''}{revenueGrowthPercent.toFixed(1)}%
+                </span>
+              )}
             </div>
-            <span className="text-[9px] text-zinc-500 font-mono block">
-              vs ${prevRevenue === 0 ? '103.29' : prevRevenue.toFixed(2)} last period
-            </span>
+            {prevRevenue > 0 && (
+              <span className="text-[9px] text-zinc-500 font-mono block">
+                vs ${prevRevenue.toFixed(2)} last period
+              </span>
+            )}
           </div>
           
-          {/* Svg Trend Sparkline Sparking */}
-          <div className="opacity-80">
-            <svg width="110" height="42" className="overflow-visible">
-              <path 
-                d={sparklineD} 
-                fill="none" 
-                stroke="#00ffcc" 
-                strokeWidth="2.5" 
-                strokeLinecap="round" 
-                strokeLinejoin="round" 
-              />
-              {/* pulsing endpoint dot */}
-              <circle cx="160" cy="18" r="3" fill="#00ffcc" className="animate-pulse" />
-            </svg>
-          </div>
+          {/* Svg Trend Sparkline Sparking (only when real sales exist) */}
+          {totalRevenue > 0 && filteredSales.length > 0 && (
+            <div className="opacity-80">
+              <svg width="110" height="42" className="overflow-visible">
+                <path 
+                  d={sparklineD} 
+                  fill="none" 
+                  stroke="#00ffcc" 
+                  strokeWidth="2.5" 
+                  strokeLinecap="round" 
+                  strokeLinejoin="round" 
+                />
+                <circle cx="160" cy="18" r="3" fill="#00ffcc" className="animate-pulse" />
+              </svg>
+            </div>
+          )}
         </div>
 
         {/* TWO TILES GRID */}
@@ -824,14 +825,18 @@ export default function ReportsView({
                 <span className={`text-lg font-bold font-display ${netProfitAmount >= 0 ? 'text-[#00ffcc]' : 'text-rose-400'}`}>
                   ${netProfitAmount.toFixed(0)}
                 </span>
-                <span className="text-[8px] font-mono text-emerald-400 font-semibold leading-none whitespace-nowrap">
-                  {revenueGrowthPercent >= 0 ? '+' : ''}{netProfitGrowthPercent.toFixed(0)}%
-                </span>
+                {netProfitGrowthPercent !== null && (
+                  <span className={`text-[8px] font-mono font-semibold leading-none whitespace-nowrap ${netProfitGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {netProfitGrowthPercent >= 0 ? '+' : ''}{netProfitGrowthPercent.toFixed(0)}%
+                  </span>
+                )}
               </div>
             </div>
-            <span className={`text-[9px] font-mono block mt-2 px-1.5 py-0.5 rounded-md whitespace-nowrap self-start ${netProfitAmount >= 0 ? 'text-[#00ffcc] bg-[#00ffcc]/10' : 'text-rose-400 bg-rose-500/10'}`}>
-              {profitMarginPercent.toFixed(1)}% margin
-            </span>
+            {profitMarginPercent !== null && (
+              <span className={`text-[9px] font-mono block mt-2 px-1.5 py-0.5 rounded-md whitespace-nowrap self-start ${netProfitAmount >= 0 ? 'text-[#00ffcc] bg-[#00ffcc]/10' : 'text-rose-400 bg-rose-500/10'}`}>
+                {profitMarginPercent.toFixed(1)}% margin
+              </span>
+            )}
           </div>
 
           {/* ITEMS SOLD */}
@@ -844,14 +849,18 @@ export default function ReportsView({
                 <span className="text-lg font-bold font-display text-white">
                   {totalItemsSold}
                 </span>
-                <span className="text-[8px] font-mono text-purple-400 font-semibold leading-none">
-                  {itemsGrowthPercent >= 0 ? '+' : ''}{itemsGrowthPercent.toFixed(0)}%
-                </span>
+                {itemsGrowthPercent !== null && (
+                  <span className="text-[8px] font-mono text-purple-400 font-semibold leading-none">
+                    {itemsGrowthPercent >= 0 ? '+' : ''}{itemsGrowthPercent.toFixed(0)}%
+                  </span>
+                )}
               </div>
             </div>
-            <span className="text-[9px] text-zinc-500 font-mono block mt-2 whitespace-nowrap">
-              +8% volume
-            </span>
+            {itemsGrowthPercent !== null && (
+              <span className="text-[9px] text-zinc-500 font-mono block mt-2 whitespace-nowrap">
+                {itemsGrowthPercent >= 0 ? '+' : ''}{itemsGrowthPercent.toFixed(0)}% volume
+              </span>
+            )}
           </div>
 
         </div>
@@ -866,23 +875,27 @@ export default function ReportsView({
               <span className="text-xl font-bold font-display text-white leading-none">
                 ${averageTransactionValue.toFixed(2)}
               </span>
-              <span className="text-[10px] font-mono text-emerald-400 inline">
-                +{avgGrowthPercent.toFixed(1)}%
-              </span>
+              {avgGrowthPercent !== null && (
+                <span className={`text-[10px] font-mono inline ${avgGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {avgGrowthPercent >= 0 ? '+' : ''}{avgGrowthPercent.toFixed(1)}%
+                </span>
+              )}
             </div>
           </div>
           
-          <div className="opacity-40">
-            <svg width="80" height="24" className="overflow-visible">
-              <path 
-                d="M 5 18 L 24 16 L 43 19 L 62 8 L 81 12" 
-                fill="none" 
-                stroke="#a855f7" 
-                strokeWidth="2" 
-                strokeLinecap="round" 
-              />
-            </svg>
-          </div>
+          {averageTransactionValue > 0 && filteredSales.length > 0 && (
+            <div className="opacity-40">
+              <svg width="80" height="24" className="overflow-visible">
+                <path 
+                  d="M 5 18 L 24 16 L 43 19 L 62 8 L 81 12" 
+                  fill="none" 
+                  stroke="#a855f7" 
+                  strokeWidth="2" 
+                  strokeLinecap="round" 
+                />
+              </svg>
+            </div>
+          )}
         </div>
 
       </div>
@@ -890,194 +903,191 @@ export default function ReportsView({
       {/* COLLAPSIBLE ACCORDION BODY SECTIONS */}
       <div className="w-full flex flex-col pb-0">
         
-        {/* ==================== CLUSTER I: SALES HISTORY & METRICS ==================== */}
-        <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/40 via-black to-black border-l-4 border-emerald-500 mt-6 mb-2 rounded-r-md select-none">
-          <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Sales History & Metrics</h3>
-        </div>
-        <div className="flex flex-col">
-          <V2ExpandableCard
-            theme="green"
-            title="Sales Trend & Projections"
-            isExpanded={!collapsed.salesTrend}
-            onToggle={() => toggleCollapsedSection('salesTrend')}
-            headerActions={<button 
-              onClick={exportSalesTrend}
-              className="p-1 hover:bg-zinc-800 rounded-lg text-[#00ffcc] hover:text-[#00ffd0] transition-colors cursor-pointer"
-              title="Download CSV"
-            >
-              <Download className="w-4 h-4" />
-            </button>}
-          >
-            <div className="pt-8 pb-4 px-2 h-[220px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={salesTrendData} margin={{ top: 20, right: 10, bottom: 0, left: 10 }}>
-                      <XAxis 
-                        dataKey="date" 
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: '#00ffcc', fontSize: 10, fontWeight: 600, dy: 10 }}
-                      />
-                      <YAxis hide domain={['dataMin - 10', 'dataMax + 20']} />
-                      {/* Optional tooltip for interactivity */}
-                      <Tooltip
-                        cursor={{ fill: 'transparent' }}
-                        contentStyle={{ backgroundColor: '#111319', border: '1px solid #1c1f26', borderRadius: '8px', color: '#00ffcc', fontSize: '12px', fontWeight: 'bold' }}
-                        itemStyle={{ color: '#00ffcc' }}
-                        formatter={(value: any) => [`$${value}`, 'Revenue']}
-                        labelStyle={{ display: 'none' }}
-                      />
-                      {/* The bar chart colored #00ffcc */}
-                      <Bar dataKey="revenue" fill="#00c8a0" radius={[8, 8, 0, 0]} maxBarSize={40} />
-                      {/* The Line overlayed */}
-                      <Line 
-                        type="linear" 
-                        dataKey="revenue" 
-                        stroke="#00ffcc" 
-                        strokeWidth={1.5} 
-                        dot={(props: any) => {
-                          const { cx, cy, index } = props;
-                          // If last or has value, maybe custom dot. Standard dot is fine.
-                          return <circle key={`sales-trend-dot-${index}`} cx={cx} cy={cy} r={props.value === 121.52 || index === salesTrendData.length - 1 ? 2.5 : 0} fill="#00ffcc" />;
-                        }}
-                        label={{
-                          position: "top",
-                          fill: "#00ffcc",
-                          fontSize: 11,
-                          fontWeight: 'bold',
-                          formatter: (value: number) => `$${value.toFixed(2)}`,
-                          dy: -8
-                        }}
-                      />
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-          </V2ExpandableCard>
+        {/* ==================== CLUSTER I: SALES HISTORY & METRICS (Full Command) ==================== */}
+        {bandViewMode === 'full' && (
+          <>
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/40 via-black to-black border-l-4 border-emerald-500 mt-6 mb-2 rounded-r-md select-none">
+              <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Sales History & Metrics</h3>
+            </div>
+            <div className="flex flex-col">
+              <V2ExpandableCard
+                theme="green"
+                title="Sales Trend & Projections"
+                isExpanded={!collapsed.salesTrend}
+                onToggle={() => toggleCollapsedSection('salesTrend')}
+                headerActions={<button 
+                  onClick={exportSalesTrend}
+                  className="p-1 hover:bg-zinc-800 rounded-lg text-[#00ffcc] hover:text-[#00ffd0] transition-colors cursor-pointer"
+                  title="Download CSV"
+                >
+                  <Download className="w-4 h-4" />
+                </button>}
+              >
+                <div className="pt-8 pb-4 px-2 h-[220px]">
+                      {salesTrendData.length === 0 ? (
+                        <div className="h-full flex items-center justify-center text-zinc-500 font-mono text-xs">
+                          No sales recorded for this period.
+                        </div>
+                      ) : (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <ComposedChart data={salesTrendData} margin={{ top: 20, right: 10, bottom: 0, left: 10 }}>
+                            <XAxis 
+                              dataKey="date" 
+                              axisLine={false}
+                              tickLine={false}
+                              tick={{ fill: '#00ffcc', fontSize: 10, fontWeight: 600, dy: 10 }}
+                            />
+                            <YAxis hide domain={['dataMin - 10', 'dataMax + 20']} />
+                            <Tooltip
+                              cursor={{ fill: 'transparent' }}
+                              contentStyle={{ backgroundColor: '#111319', border: '1px solid #1c1f26', borderRadius: '8px', color: '#00ffcc', fontSize: '12px', fontWeight: 'bold' }}
+                              itemStyle={{ color: '#00ffcc' }}
+                              formatter={(value: any) => [`$${value}`, 'Revenue']}
+                              labelStyle={{ display: 'none' }}
+                            />
+                            <Bar dataKey="revenue" fill="#00c8a0" radius={[8, 8, 0, 0]} maxBarSize={40} />
+                            <Line 
+                              type="linear" 
+                              dataKey="revenue" 
+                              stroke="#00ffcc" 
+                              strokeWidth={1.5} 
+                              dot={(props: any) => {
+                                const { cx, cy, index } = props;
+                                return <circle key={`sales-trend-dot-${index}`} cx={cx} cy={cy} r={index === salesTrendData.length - 1 ? 2.5 : 0} fill="#00ffcc" />;
+                              }}
+                              label={{
+                                position: "top",
+                                fill: "#00ffcc",
+                                fontSize: 11,
+                                fontWeight: 'bold',
+                                formatter: (value: number) => `$${value.toFixed(2)}`,
+                                dy: -8
+                              }}
+                            />
+                          </ComposedChart>
+                        </ResponsiveContainer>
+                      )}
+                    </div>
+              </V2ExpandableCard>
 
-          <V2ExpandableCard
-            theme="green"
-            title="Top-Selling Merch"
-            isExpanded={!collapsed.topSellers}
-            onToggle={() => toggleCollapsedSection('topSellers')}
-          >
-            <div className="p-4 space-y-3.5">
-                  {topSellersList.length > 0 ? (
-                    topSellersList.map((item, idx) => (
-                      <div key={`report-sec-${idx}`} className="space-y-1.5">
-                        <div className="flex justify-between items-center text-xs">
-                          <div>
-                            <span className="font-bold text-white block">
-                              {item?.name}
-                            </span>
-                            <span className="text-[9px] font-mono text-zinc-500">
-                              {item.type} • {item.sold} units sold
-                            </span>
+              <V2ExpandableCard
+                theme="green"
+                title="Top-Selling Merch"
+                isExpanded={!collapsed.topSellers}
+                onToggle={() => toggleCollapsedSection('topSellers')}
+              >
+                <div className="p-4 space-y-3.5">
+                      {topSellersList.length > 0 ? (
+                        topSellersList.map((item, idx) => (
+                          <div key={`report-sec-${idx}`} className="space-y-1.5">
+                            <div className="flex justify-between items-center text-xs">
+                              <div>
+                                <span className="font-bold text-white block">
+                                  {item?.name}
+                                </span>
+                                <span className="text-[9px] font-mono text-zinc-500">
+                                  {item.type} • {item.sold} units sold
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-purple-400">
+                                ${item.revenue.toFixed(2)}
+                              </span>
+                            </div>
+                            
+                            <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
+                              <div 
+                                className="h-full bg-purple-500 rounded-full"
+                                style={{ width: `${item.percent}%` }}
+                              />
+                            </div>
                           </div>
-                          <span className="font-mono font-bold text-purple-400">
-                            ${item.revenue.toFixed(2)}
+                        ))
+                      ) : (
+                        <div className="text-center text-zinc-500 font-mono text-[9px] py-4">
+                          No top sellers found for this period.
+                        </div>
+                      )}
+                    </div>
+              </V2ExpandableCard>
+
+              <V2ExpandableCard
+                theme="green"
+                title="Product Categories"
+                isExpanded={!collapsed.category}
+                onToggle={() => toggleCollapsedSection('category')}
+              >
+                <div className="p-4 flex flex-col items-center">
+                      <div className="relative w-40 h-40 flex items-center justify-center my-2">
+                        <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
+                          <circle 
+                            cx="50" cy="50" r="40" 
+                            fill="transparent" 
+                            stroke="#1c1f26" 
+                            strokeWidth="10" 
+                          />
+                          {(() => {
+                            let accumulatedPercent = 0;
+                            return categorySummary.map((item, idx) => {
+                              const strokeDasharray = `${item.percent} ${100 - item.percent}`;
+                              const strokeDashoffset = `${100 - accumulatedPercent}`;
+                              accumulatedPercent += item.percent;
+
+                              return (
+                                <circle 
+                                  key={`report-row-${idx}`}
+                                  cx="50" cy="50" r="40" 
+                                  fill="transparent" 
+                                  stroke={item.color} 
+                                  strokeWidth="10" 
+                                  strokeDasharray={strokeDasharray}
+                                  strokeDashoffset={strokeDashoffset}
+                                  pathLength="100"
+                                  strokeLinecap="round"
+                                />
+                              );
+                            });
+                          })()}
+                        </svg>
+
+                        <div className="absolute inset-0 flex flex-col items-center justify-center">
+                          <span className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-widest leading-none">
+                            Total
+                          </span>
+                          <span className="text-base font-extrabold text-[#00ffcc] tracking-tight mt-1 font-display">
+                            ${totalRevenue.toFixed(2)}
                           </span>
                         </div>
-                        
-                        {/* elegant progress bar */}
-                        <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
-                          <div 
-                            className="h-full bg-purple-500 rounded-full"
-                            style={{ width: `${item.percent}%` }}
-                          />
-                        </div>
                       </div>
-                    ))
-                  ) : (
-                    <div className="text-center text-zinc-500 font-mono text-[9px] py-4">
-                      No top sellers found for this period.
-                    </div>
-                  )}
-                </div>
-          </V2ExpandableCard>
 
-          <V2ExpandableCard
-            theme="green"
-            title="Product Categories"
-            isExpanded={!collapsed.category}
-            onToggle={() => toggleCollapsedSection('category')}
-          >
-            <div className="p-4 flex flex-col items-center">
-                  
-                  {/* SVG DONUT CHART */}
-                  <div className="relative w-40 h-40 flex items-center justify-center my-2">
-                    <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
-                      {/* Background circle */}
-                      <circle 
-                        cx="50" cy="50" r="40" 
-                        fill="transparent" 
-                        stroke="#1c1f26" 
-                        strokeWidth="10" 
-                      />
-                      
-                      {/* Dynamic segments calculation */}
-                      {(() => {
-                        let accumulatedPercent = 0;
-                        return categorySummary.map((item, idx) => {
-                          const strokeDasharray = `${item.percent} ${100 - item.percent}`;
-                          const strokeDashoffset = `${100 - accumulatedPercent}`;
-                          accumulatedPercent += item.percent;
-
-                          return (
-                            <circle 
-                              key={`report-row-${idx}`}
-                              cx="50" cy="50" r="40" 
-                              fill="transparent" 
-                              stroke={item.color} 
-                              strokeWidth="10" 
-                              strokeDasharray={strokeDasharray}
-                              strokeDashoffset={strokeDashoffset}
-                              pathLength="100"
-                              strokeLinecap="round"
-                            />
-                          );
-                        });
-                      })()}
-                    </svg>
-
-                    {/* Core center ring of the donut */}
-                    <div className="absolute inset-0 flex flex-col items-center justify-center">
-                      <span className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-widest leading-none">
-                        Total
-                      </span>
-                      <span className="text-base font-extrabold text-[#00ffcc] tracking-tight mt-1 font-display">
-                        ${totalRevenue.toFixed(2)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Colored legends */}
-                  <div className="w-full mt-4 grid grid-cols-2 gap-2 text-xs">
-                    {categorySummary.length > 0 ? (
-                      categorySummary.map((item, idx) => (
-                        <div key={`report-entry-${idx}`} className="flex items-center gap-2 bg-zinc-950/40 p-2 rounded-xl border border-zinc-900/60">
-                          <div 
-                            className="w-2.5 h-2.5 rounded-full shrink-0" 
-                            style={{ backgroundColor: item.color }}
-                          />
-                          <div className="truncate">
-                            <span className="font-bold text-white block truncate">
-                              {item?.name}
-                            </span>
-                            <span className="text-[9px] font-mono text-zinc-500">
-                              {item.percent}% • ${item.amount.toFixed(0)}
-                            </span>
+                      <div className="w-full mt-4 grid grid-cols-2 gap-2 text-xs">
+                        {categorySummary.length > 0 ? (
+                          categorySummary.map((item, idx) => (
+                            <div key={`report-entry-${idx}`} className="flex items-center gap-2 bg-zinc-950/40 p-2 rounded-xl border border-zinc-900/60">
+                              <div 
+                                className="w-2.5 h-2.5 rounded-full shrink-0" 
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <div className="truncate">
+                                <span className="font-bold text-white block truncate">
+                                  {item?.name}
+                                </span>
+                                <span className="text-[9px] font-mono text-zinc-500">
+                                  {item.percent}% • ${item.amount.toFixed(0)}
+                                </span>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="col-span-2 text-center text-zinc-500 font-mono text-[9px] py-4">
+                            No category data available for this period.
                           </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="col-span-2 text-center text-zinc-500 font-mono text-[9px] py-4">
-                        No category data available for this period.
+                        )}
                       </div>
-                    )}
-                  </div>
-
-                </div>
-          </V2ExpandableCard>
-        </div>
+                    </div>
+              </V2ExpandableCard>
+            </div>
+          </>
+        )}
 
         
         {/* ==================== CLUSTER II: LEDGER & EXPENSE AUDITING ==================== */}
@@ -1564,287 +1574,287 @@ export default function ReportsView({
         </div>
 
         
-        {/* ==================== CLUSTER III: COMMISSIONS & SPLITS ==================== */}
-        <div className="px-5 py-4 bg-gradient-to-r from-amber-950/40 via-black to-black border-l-4 border-amber-500 mt-6 mb-2 rounded-r-md select-none">
-          <h3 className="text-xs font-display font-black text-amber-400 uppercase tracking-widest">Commissions & Splits</h3>
-        </div>
-        <div className="flex flex-col">
-          <V2ExpandableCard
-            theme="yellow"
-            title="Team Performance & Splits"
-            isExpanded={!collapsed.team}
-            onToggle={() => toggleCollapsedSection('team')}
-          >
-            <div className="p-4 space-y-4">
-                  
-                  {/* Status announcement badge */}
-                  <div className="p-3 bg-emerald-950/20 border border-emerald-500/20 rounded-xl flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <p className="text-[10px] text-zinc-400 leading-normal font-mono">
-                      <strong className="text-emerald-400">Database Mapping Sync Active:</strong> <code className="text-[#00ffcc] font-black bg-zinc-900 px-1 py-0.5 rounded text-[9px]">team_member_id</code> column added and fully mapped to the checkout registry.
-                    </p>
-                  </div>
+        {/* ==================== CLUSTER III & IV (Full Command) ==================== */}
+        {bandViewMode === 'full' && (
+          <>
+            {/* ==================== CLUSTER III: COMMISSIONS & SPLITS ==================== */}
+            <div className="px-5 py-4 bg-gradient-to-r from-amber-950/40 via-black to-black border-l-4 border-amber-500 mt-6 mb-2 rounded-r-md select-none">
+              <h3 className="text-xs font-display font-black text-amber-400 uppercase tracking-widest">Commissions & Splits</h3>
+            </div>
+            <div className="flex flex-col">
+              <V2ExpandableCard
+                theme="yellow"
+                title="Team Performance & Splits"
+                isExpanded={!collapsed.team}
+                onToggle={() => toggleCollapsedSection('team')}
+              >
+                <div className="p-4 space-y-4">
+                      
+                      {/* Status announcement badge */}
+                      <div className="p-3 bg-emerald-950/20 border border-emerald-500/20 rounded-xl flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        <p className="text-[10px] text-zinc-400 leading-normal font-mono">
+                          <strong className="text-emerald-400">Database Mapping Sync Active:</strong> <code className="text-[#00ffcc] font-black bg-zinc-900 px-1 py-0.5 rounded text-[9px]">team_member_id</code> column added and fully mapped to the checkout registry.
+                        </p>
+                      </div>
 
-                  <div className="space-y-3 pt-1">
-                    <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
-                      Commission & Split Payouts
-                    </span>
+                      <div className="space-y-3 pt-1">
+                        <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
+                          Commission & Split Payouts
+                        </span>
 
-                    {teamMembers.map((member, idx) => {
-                      const computedCommission = (totalRevenue * member.commissionRate) / 100;
-                      const isEditing = editingTeamId === member.id;
+                        {teamMembers.map((member, idx) => {
+                          const computedCommission = (totalRevenue * member.commissionRate) / 100;
+                          const isEditing = editingTeamId === member.id;
 
-                      // Compute actual mapped individual direct sales based on team_member_id
-                      const directSales = filteredSales.filter(s => {
-                        if (s.team_member_id === member.id) return true;
-                        // Map default seed sales to make visual graph look beautifully active right away
-                        if (!s.team_member_id) {
-                          
-                          if (member.id === 'team-2' && s.id === 'sale_02') return true;
-                        }
-                        return false;
-                      });
-                      const directTotal = directSales.reduce((acc, s) => acc + s.amount, 0);
-                      const directCount = directSales.length;
+                          const directSales = filteredSales.filter(s => {
+                            if (s.team_member_id === member.id) return true;
+                            if (!s.team_member_id) {
+                              if (member.id === 'team-2' && s.id === 'sale_02') return true;
+                            }
+                            return false;
+                          });
+                          const directTotal = directSales.reduce((acc, s) => acc + s.amount, 0);
+                          const directCount = directSales.length;
 
-                      return (
-                        <div 
-                          key={`${member.id}-${idx}`}
-                          className="p-3 bg-zinc-950/60 border border-zinc-900 rounded-xl space-y-2"
-                        >
-                          <div className="flex justify-between items-start text-xs">
-                            <div>
-                              <span className="font-bold text-white block">
-                                {member?.name}
-                              </span>
-                              <span className="text-[9px] font-mono text-zinc-500">
-                                {member.role}
-                              </span>
-                            </div>
-                            
-                            <div className="text-right flex flex-col items-end gap-1.5">
-                              {isEditing ? (
-                                <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-                                  <input 
-                                    type="number"
-                                    value={editRateVal}
-                                    onChange={e => setEditRateVal(e.target.value)}
-                                    className="w-12 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 text-right font-mono text-[10px] font-bold text-white outline-none focus:ring-1 focus:ring-amber-500"
-                                    placeholder="%"
-                                  />
-                                  <button
-                                    onClick={() => handleUpdateCommission(member.id)}
-                                    className="px-1.5 py-0.5 bg-amber-500 text-black text-[9px] font-mono font-bold rounded"
-                                  >
-                                    Save
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-2">
-                                  <span 
-                                    onClick={() => { setEditingTeamId(member.id); setEditRateVal(member.commissionRate.toString()); }}
-                                    className="text-[9px] font-mono text-amber-500 font-bold bg-amber-500/10 px-1.5 py-0.5 rounded cursor-pointer hover:bg-amber-500/20"
-                                    title="Click to Edit Commission Rate"
-                                  >
-                                    {member.commissionRate}% cut
+                          return (
+                            <div 
+                              key={`${member.id}-${idx}`}
+                              className="p-3 bg-zinc-950/60 border border-zinc-900 rounded-xl space-y-2"
+                            >
+                              <div className="flex justify-between items-start text-xs">
+                                <div>
+                                  <span className="font-bold text-white block">
+                                    {member?.name}
                                   </span>
-                                  <span className="font-mono font-bold text-[#00ffcc] block">
-                                    ${computedCommission.toFixed(2)}
+                                  <span className="text-[9px] font-mono text-zinc-500">
+                                    {member.role}
                                   </span>
                                 </div>
-                              )}
+                                
+                                <div className="text-right flex flex-col items-end gap-1.5">
+                                  {isEditing ? (
+                                    <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                                      <input 
+                                        type="number"
+                                        value={editRateVal}
+                                        onChange={e => setEditRateVal(e.target.value)}
+                                        className="w-12 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 text-right font-mono text-[10px] font-bold text-white outline-none focus:ring-1 focus:ring-amber-500"
+                                        placeholder="%"
+                                      />
+                                      <button
+                                        onClick={() => handleUpdateCommission(member.id)}
+                                        className="px-1.5 py-0.5 bg-amber-500 text-black text-[9px] font-mono font-bold rounded"
+                                      >
+                                        Save
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-2">
+                                      <span 
+                                        onClick={() => { setEditingTeamId(member.id); setEditRateVal(member.commissionRate.toString()); }}
+                                        className="text-[9px] font-mono text-amber-500 font-bold bg-amber-500/10 px-1.5 py-0.5 rounded cursor-pointer hover:bg-amber-500/20"
+                                        title="Click to Edit Commission Rate"
+                                      >
+                                        {member.commissionRate}% cut
+                                      </span>
+                                      <span className="font-mono font-bold text-[#00ffcc] block">
+                                        ${computedCommission.toFixed(2)}
+                                      </span>
+                                    </div>
+                                  )}
+                                  
+                                  <div className="text-[9.5px] font-mono text-zinc-400 bg-zinc-905 px-1.5 py-0.5 rounded border border-zinc-900">
+                                    Direct: <span className="text-white font-bold">{directCount} txn</span> (${directTotal.toFixed(2)} gen)
+                                  </div>
+                                </div>
+                              </div>
                               
-                              {/* Direct sales tracking stats */}
-                              <div className="text-[9.5px] font-mono text-zinc-400 bg-zinc-905 px-1.5 py-0.5 rounded border border-zinc-900">
-                                Direct: <span className="text-white font-bold">{directCount} txn</span> (${directTotal.toFixed(2)} gen)
+                              <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
+                                <div 
+                                  className="h-full bg-amber-500 rounded-full"
+                                  style={{ width: `${member.commissionRate}%` }}
+                                />
                               </div>
                             </div>
+                          );
+                        })}
+                      </div>
+
+                    </div>
+              </V2ExpandableCard>
+            </div>
+
+            
+            {/* ==================== CLUSTER IV: PREDICTIVE MODELS ==================== */}
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/40 via-black to-black border-l-4 border-emerald-500 mt-6 mb-2 rounded-r-md select-none">
+              <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Predictive Models</h3>
+            </div>
+            <div className="flex flex-col">
+              <V2ExpandableCard
+                theme="green"
+                title="Booking Advisor & Turnout"
+                isExpanded={!collapsed.bookingAdvisor}
+                onToggle={() => toggleCollapsedSection('bookingAdvisor')}
+                headerActions={<span className="p-1 px-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-500 font-mono text-[8.5px] font-black uppercase tracking-wider">
+                    Audited Predictor
+                  </span>}
+              >
+                <div className="p-4 bg-zinc-950/20 border-t border-zinc-900/50">
+                      <BookingAdvisorAnalytics 
+                        shows={shows}
+                        setShows={setShows}
+                        sales={sales}
+                        triggerNotification={triggerNotification}
+                        addLog={addLog}
+                        bandName={bandName}
+                      />
+                    </div>
+              </V2ExpandableCard>
+
+              <V2ExpandableCard
+                theme="green"
+                title="Location Yield Matrix"
+                isExpanded={!collapsed.netProximity}
+                onToggle={() => toggleCollapsedSection('netProximity')}
+              >
+                <div className="p-5 bg-zinc-950/20 space-y-4">
+                      <div className="space-y-3">
+                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Follower Proximity Analysis</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {[
+                            { city: 'AUSTIN, TX', yieldVal: 4.50 },
+                            { city: 'DALLAS, TX', yieldVal: 3.80 },
+                            { city: 'HOUSTON, TX', yieldVal: 2.15 }
+                          ].map((node, index) => (
+                            <div 
+                              key={`${node.city}-${index}`} 
+                              className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 hover:border-zinc-800 transition-all flex flex-col justify-between text-left h-24"
+                              onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-[9px] font-mono font-bold text-zinc-400 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-850">NODE 0{index + 1}</span>
+                                <span className="text-[8px] text-zinc-500 uppercase tracking-wider font-mono">YIELD CAP</span>
+                              </div>
+                              <div>
+                                <span className="text-[11px] font-bold text-white font-mono block leading-tight">{node.city}</span>
+                                <span className="text-xs font-mono font-bold text-[#00ffcc] block mt-1">
+                                  ${node.yieldVal.toFixed(2)} / NODE
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+              </V2ExpandableCard>
+
+              <V2ExpandableCard
+                theme="green"
+                title="Promoter & Venue Splits"
+                isExpanded={!collapsed.promoterSplit}
+                onToggle={() => toggleCollapsedSection('promoterSplit')}
+              >
+                <div className="p-5 bg-zinc-950/20 space-y-4">
+                      <div className="space-y-3" onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}>
+                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Active Contract Verification</span>
+                        
+                        <div className="p-4 bg-emerald-950/20 text-emerald-400 rounded-xl border border-emerald-900/40 flex items-center gap-3">
+                          <Check className="w-5 h-5 shrink-0 bg-emerald-500/10 p-1 rounded-full" />
+                          <div className="text-left">
+                            <span className="font-mono text-[10px] font-black block uppercase tracking-wider">[ ✓ SETTLEMENT DATA VALIDATED ]</span>
+                            <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">All flat-rate performance guarantees and gross merch tallies perfectly match recorded house-fee deductions.</p>
+                          </div>
+                        </div>
+
+                        <div className="p-4 bg-red-950/20 text-red-500 rounded-xl border border-red-900/40 flex items-center gap-3">
+                          <AlertTriangle className="w-5 h-5 shrink-0 bg-red-500/10 p-1 rounded-full animate-pulse" />
+                          <div className="text-left">
+                            <span className="font-mono text-[10px] font-black block uppercase tracking-wider text-red-400">[ WARNING // UNACCOUNTED LOGISTICAL VARIANCE DETECTED ]</span>
+                            <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">Discrepancy in Dallas: Gross merchandise cuts show an unexpected variance vs contracted house fee of 15%.</p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+              </V2ExpandableCard>
+
+              <V2ExpandableCard
+                theme="green"
+                title="Sales Velocity & Reorders"
+                isExpanded={!collapsed.velocityForecasting}
+                onToggle={() => toggleCollapsedSection('velocityForecasting')}
+                headerActions={<span className="p-1 px-2 rounded bg-[#ff9900]/10 border border-[#ff9900]/20 text-[#ff9900] font-mono text-[8.5px] font-black uppercase tracking-wider">
+                    RUNWAY PREDICTOR
+                  </span>}
+              >
+                <div className="p-5 bg-zinc-950/20 space-y-4">
+                      <div className="space-y-4" onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}>
+                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Predictive Stock Replenishment Timeline</span>
+                        
+                        <div className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 space-y-3">
+                          <div className="flex justify-between items-center text-[10px] font-mono leading-none">
+                            <span className="text-zinc-200 font-bold">Classic Logo Tee (Black) - Medium</span>
+                            <span className="text-[#ff9900] font-extrabold uppercase">2 Days of Runway Remaining</span>
                           </div>
                           
-                          {/* percentage block */}
-                          <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
-                            <div 
-                              className="h-full bg-amber-500 rounded-full"
-                              style={{ width: `${member.commissionRate}%` }}
-                            />
+                          <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-900">
+                            <div className="h-full bg-gradient-to-r from-red-500 via-[#ff9900] to-emerald-400 rounded-full" style={{ width: '15%' }} />
+                          </div>
+
+                          <div className="bg-[#ff9900]/10 text-[#ff9900] border border-[#ff9900]/20 p-3.5 rounded-xl text-[9.5px] flex items-center gap-2.5 uppercase tracking-wide font-mono font-bold leading-relaxed">
+                            <AlertCircle className="w-4 h-4 shrink-0 text-[#ff9900]" />
+                            <span>[ CRITICAL STOCK VELOCITY ALERT // REORDER NODE DEPLOYMENT RECOMMENDED ]</span>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    </div>
+              </V2ExpandableCard>
 
-                </div>
-          </V2ExpandableCard>
-        </div>
+              <V2ExpandableCard
+                theme="green"
+                title="Stock Impact"
+                isExpanded={!collapsed.stock}
+                onToggle={() => toggleCollapsedSection('stock')}
+              >
+                <div className="p-4 space-y-3">
+                      <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
+                        Catalog Velocity & Reorder Alerts
+                      </span>
 
-        
-        {/* ==================== CLUSTER IV: PREDICTIVE MODELS ==================== */}
-        <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/40 via-black to-black border-l-4 border-emerald-500 mt-6 mb-2 rounded-r-md select-none">
-          <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Predictive Models</h3>
-        </div>
-        <div className="flex flex-col">
-          <V2ExpandableCard
-            theme="green"
-            title="Booking Advisor & Turnout"
-            isExpanded={!collapsed.bookingAdvisor}
-            onToggle={() => toggleCollapsedSection('bookingAdvisor')}
-            headerActions={<span className="p-1 px-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-500 font-mono text-[8.5px] font-black uppercase tracking-wider">
-                Audited Predictor
-              </span>}
-          >
-            <div className="p-4 bg-zinc-950/20 border-t border-zinc-900/50">
-                  <BookingAdvisorAnalytics 
-                    shows={shows}
-                    setShows={setShows}
-                    sales={sales}
-                    triggerNotification={triggerNotification}
-                    addLog={addLog}
-                    bandName={bandName}
-                  />
-                </div>
-          </V2ExpandableCard>
+                      <div className="space-y-2">
+                        {stockDepletionRates.slice(0, 4).map((item, idx) => (
+                          <div 
+                            key={item.id || idx}
+                            className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-900/80 flex items-center justify-between"
+                          >
+                            <div>
+                              <span className="text-xs font-bold text-white block">
+                                {item?.name}
+                              </span>
+                              <span className="text-[9px] font-mono text-zinc-500 block">
+                                Sold rate: {item.dailyVelocity} units/day • Table Stock: <span className="text-white font-bold">{item.table_stock}</span> / Van: {item.van_stock}
+                              </span>
+                            </div>
 
-          <V2ExpandableCard
-            theme="green"
-            title="Location Yield Matrix"
-            isExpanded={!collapsed.netProximity}
-            onToggle={() => toggleCollapsedSection('netProximity')}
-          >
-            <div className="p-5 bg-zinc-950/20 space-y-4">
-                  <div className="space-y-3">
-                    <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Follower Proximity Analysis</span>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {[
-                        { city: 'AUSTIN, TX', yieldVal: 4.50 },
-                        { city: 'DALLAS, TX', yieldVal: 3.80 },
-                        { city: 'HOUSTON, TX', yieldVal: 2.15 }
-                      ].map((node, index) => (
-                        <div 
-                          key={`${node.city}-${index}`} 
-                          className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 hover:border-zinc-800 transition-all flex flex-col justify-between text-left h-24"
-                          onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-mono font-bold text-zinc-400 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-850">NODE 0{index + 1}</span>
-                            <span className="text-[8px] text-zinc-500 uppercase tracking-wider font-mono">YIELD CAP</span>
+                            <div>
+                              <span className={`text-[9px] font-mono uppercase font-bold px-2 py-0.5 rounded-full ${
+                                item.warningBadge === 'Critical' 
+                                  ? 'bg-red-500/10 text-red-500 border border-red-500/20' 
+                                  : item.warningBadge === 'Warning'
+                                  ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
+                                  : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                              }`}>
+                                {item.warningBadge}
+                              </span>
+                            </div>
                           </div>
-                          <div>
-                            <span className="text-[11px] font-bold text-white font-mono block leading-tight">{node.city}</span>
-                            <span className="text-xs font-mono font-bold text-[#00ffcc] block mt-1">
-                              ${node.yieldVal.toFixed(2)} / NODE
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-          </V2ExpandableCard>
-
-          <V2ExpandableCard
-            theme="green"
-            title="Promoter & Venue Splits"
-            isExpanded={!collapsed.promoterSplit}
-            onToggle={() => toggleCollapsedSection('promoterSplit')}
-          >
-            <div className="p-5 bg-zinc-950/20 space-y-4">
-                  <div className="space-y-3" onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}>
-                    <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Active Contract Verification</span>
-                    
-                    <div className="p-4 bg-emerald-950/20 text-emerald-400 rounded-xl border border-emerald-900/40 flex items-center gap-3">
-                      <Check className="w-5 h-5 shrink-0 bg-emerald-500/10 p-1 rounded-full" />
-                      <div className="text-left">
-                        <span className="font-mono text-[10px] font-black block uppercase tracking-wider">[ ✓ SETTLEMENT DATA VALIDATED ]</span>
-                        <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">All flat-rate performance guarantees and gross merch tallies perfectly match recorded house-fee deductions.</p>
+                        ))}
                       </div>
                     </div>
-
-                    <div className="p-4 bg-red-950/20 text-red-500 rounded-xl border border-red-900/40 flex items-center gap-3">
-                      <AlertTriangle className="w-5 h-5 shrink-0 bg-red-500/10 p-1 rounded-full animate-pulse" />
-                      <div className="text-left">
-                        <span className="font-mono text-[10px] font-black block uppercase tracking-wider text-red-400">[ WARNING // UNACCOUNTED LOGISTICAL VARIANCE DETECTED ]</span>
-                        <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">Discrepancy in Dallas: Gross merchandise cuts show an unexpected variance vs contracted house fee of 15%.</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-          </V2ExpandableCard>
-
-          <V2ExpandableCard
-            theme="green"
-            title="Sales Velocity & Reorders"
-            isExpanded={!collapsed.velocityForecasting}
-            onToggle={() => toggleCollapsedSection('velocityForecasting')}
-            headerActions={<span className="p-1 px-2 rounded bg-[#ff9900]/10 border border-[#ff9900]/20 text-[#ff9900] font-mono text-[8.5px] font-black uppercase tracking-wider">
-                RUNWAY PREDICTOR
-              </span>}
-          >
-            <div className="p-5 bg-zinc-950/20 space-y-4">
-                  <div className="space-y-4" onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}>
-                    <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Predictive Stock Replenishment Timeline</span>
-                    
-                    <div className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 space-y-3">
-                      <div className="flex justify-between items-center text-[10px] font-mono leading-none">
-                        <span className="text-zinc-200 font-bold">Classic Logo Tee (Black) - Medium</span>
-                        <span className="text-[#ff9900] font-extrabold uppercase">2 Days of Runway Remaining</span>
-                      </div>
-                      
-                      <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-900">
-                        <div className="h-full bg-gradient-to-r from-red-500 via-[#ff9900] to-emerald-400 rounded-full" style={{ width: '15%' }} />
-                      </div>
-
-                      <div className="bg-[#ff9900]/10 text-[#ff9900] border border-[#ff9900]/20 p-3.5 rounded-xl text-[9.5px] flex items-center gap-2.5 uppercase tracking-wide font-mono font-bold leading-relaxed">
-                        <AlertCircle className="w-4 h-4 shrink-0 text-[#ff9900]" />
-                        <span>[ CRITICAL STOCK VELOCITY ALERT // REORDER NODE DEPLOYMENT RECOMMENDED ]</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-          </V2ExpandableCard>
-
-          <V2ExpandableCard
-            theme="green"
-            title="Stock Impact"
-            isExpanded={!collapsed.stock}
-            onToggle={() => toggleCollapsedSection('stock')}
-          >
-            <div className="p-4 space-y-3">
-                  <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
-                    Catalog Velocity & Reorder Alerts
-                  </span>
-
-                  <div className="space-y-2">
-                    {stockDepletionRates.slice(0, 4).map((item, idx) => (
-                      <div 
-                        key={item.id || idx}
-                        className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-900/80 flex items-center justify-between"
-                      >
-                        <div>
-                          <span className="text-xs font-bold text-white block">
-                            {item?.name}
-                          </span>
-                          <span className="text-[9px] font-mono text-zinc-500 block">
-                            Sold rate: {item.dailyVelocity} units/day • Table Stock: <span className="text-white font-bold">{item.table_stock}</span> / Van: {item.van_stock}
-                          </span>
-                        </div>
-
-                        <div>
-                          <span className={`text-[9px] font-mono uppercase font-bold px-2 py-0.5 rounded-full ${
-                            item.warningBadge === 'Critical' 
-                              ? 'bg-red-500/10 text-red-500 border border-red-500/20' 
-                              : item.warningBadge === 'Warning'
-                              ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
-                              : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                          }`}>
-                            {item.warningBadge}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-          </V2ExpandableCard>
-        </div>
+              </V2ExpandableCard>
+            </div>
+          </>
+        )}
 
       </div>
 

@@ -32,25 +32,21 @@ import {
   getShowTicketTiers,
   parseSingleAdmissionPrice
 } from '../../utils/socialFeedUtils';
-import { getStoredWallets, processWalletPayment, selectWalletCard, UserWalletsState, WalletCard } from '../../services/digitalWalletService';
+import { getStoredWallets, selectWalletCard, UserWalletsState } from '../../services/digitalWalletService';
 import { WalletOAuthModal } from './modals/WalletOAuthModal';
 import { supabase } from '../../lib/supabaseClient';
-import { pushManager } from '../../lib/pushNotifications';
 import { authFetch } from '../../utils/apiConfig';
+import { getActiveAffiliateRefForShow } from '../../utils/eventDiscoveryUtils';
 import {
-  decrementPurchasedInventory,
-  commitShopPurchaseToCollections,
   findUpcomingShowsForBand,
   getItemAvailableStock,
   FREE_SHIPPING_THRESHOLD_PER_BAND,
   FLAT_SHIPPING_PER_BAND,
-  normalizeBandKey,
   isPhysicalMediaItem,
   type FulfillmentMode,
 } from '../../services/shopCommerceService';
 import {
   resolvePayoutRouteForItem,
-  recordOrderPayoutSettlements,
 } from '../../services/payoutRoutingService';
 
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
@@ -227,21 +223,51 @@ export function StripeCheckoutModal({
   const unitPrice = isTicket ? activeTierConfig.price : merchFallbackPrice;
   const isTicketPurchasableInApp = isTicket && !externalTicketUrl && ticketTierOptions.length > 0;
 
+  // Closet P2P item detection & seller resolution
+  const isClosetItem = Boolean(
+    rawItem?.sourceTable === 'user_marketplace_items' ||
+    post?.sourceTable === 'user_marketplace_items' ||
+    rawItem?.marketplaceItemId ||
+    post?.marketplaceItemId
+  );
+  const resolvedClosetItemId = String(
+    rawItem?.marketplaceItemId || post?.marketplaceItemId || rawItem?.id || post?.id || ''
+  ).trim();
+  const resolvedShippingScope = String(
+    rawItem?.shippingScope || rawItem?.shipping_scope || post?.shippingScope || ''
+  ).trim();
+  const isLocalPickupOnly = isClosetItem && resolvedShippingScope === 'Local Pick-up Only';
+  const resolvedClosetSellerId =
+    rawItem?.sellerId ||
+    rawItem?.seller_id ||
+    rawItem?.user_id ||
+    post?.sellerId ||
+    post?.authorId ||
+    undefined;
+  const resolvedClosetSellerName =
+    rawItem?.sellerName ||
+    rawItem?.seller_name ||
+    rawItem?.seller ||
+    post?.sellerName ||
+    post?.authorName ||
+    undefined;
+
   // Merch Booth Pickup detection for merch items
   const sellerBandName =
-    rawItem?.bandName || rawItem?.band || rawItem?.artist || rawItem?.seller || rawItem?.brand || post?.authorName || 'Official Artist';
+    rawItem?.bandName || rawItem?.band || rawItem?.artist || resolvedClosetSellerName || rawItem?.brand || 'Official Artist';
   const resolvedPayoutRoute = resolvePayoutRouteForItem(
     {
       ...rawItem,
-      bandName: rawItem?.bandName || rawItem?.band || post?.merchData?.bandName,
-      bandId: rawItem?.bandId || rawItem?.band_id || post?.merchData?.bandId,
-      sellerName: rawItem?.seller || post?.authorName,
-      sellerId: rawItem?.sellerId || rawItem?.user_id || post?.authorId,
+      sourceTable: isClosetItem ? 'user_marketplace_items' : rawItem?.sourceTable,
+      bandName: isClosetItem ? undefined : (rawItem?.bandName || rawItem?.band || post?.merchData?.bandName),
+      bandId: isClosetItem ? undefined : (rawItem?.bandId || rawItem?.band_id || post?.merchData?.bandId),
+      sellerName: resolvedClosetSellerName,
+      sellerId: resolvedClosetSellerId,
       name: rawItem?.name || rawItem?.title || post?.title,
     },
     { bands, userProfile }
   );
-  const upcomingShowsForSeller = isMerch ? findUpcomingShowsForBand(sellerBandName, liveEvents) : [];
+  const upcomingShowsForSeller = isMerch && !isClosetItem ? findUpcomingShowsForBand(sellerBandName, liveEvents) : [];
   const [merchFulfillmentMode, setMerchFulfillmentMode] = useState<FulfillmentMode>(
     rawItem?.fulfillment?.mode === 'booth_pickup' ? 'booth_pickup' : 'ship'
   );
@@ -250,19 +276,23 @@ export function StripeCheckoutModal({
   );
 
   const stockInfo = isMerch ? getItemAvailableStock(rawItem, selectedMerchSize) : { isUnlimited: true, totalStock: null, variantStock: null, isSoldOut: false, isVariantSoldOut: false };
-  const maxMerchQty = !isMerch || stockInfo.isUnlimited ? 8 : Math.max(1, Math.min(8, stockInfo.variantStock ?? stockInfo.totalStock ?? 8));
+  const maxMerchQty = isClosetItem
+    ? 1
+    : (!isMerch || stockInfo.isUnlimited ? 8 : Math.max(1, Math.min(8, stockInfo.variantStock ?? stockInfo.totalStock ?? 8)));
 
   const subtotal = unitPrice * quantity + bundleAddonPrice;
   const processingFee = isTicketPurchasableInApp && subtotal > 0 ? 2.5 : 0;
-  const isBoothPickup = isMerch && merchFulfillmentMode === 'booth_pickup' && upcomingShowsForSeller.length > 0;
-  const merchShippingCost =
-    isMerch && !isBoothPickup && subtotal > 0 && subtotal < FREE_SHIPPING_THRESHOLD_PER_BAND
-      ? FLAT_SHIPPING_PER_BAND
-      : 0;
+  const isBoothPickup = isMerch && !isClosetItem && merchFulfillmentMode === 'booth_pickup' && upcomingShowsForSeller.length > 0;
+  const closetRawShippingPrice = Number(rawItem?.shippingPrice ?? rawItem?.shipping_price ?? post?.shippingPrice ?? 0);
+  const merchShippingCost = isClosetItem
+    ? (isLocalPickupOnly ? 0 : Math.max(0, Number.isFinite(closetRawShippingPrice) ? closetRawShippingPrice : 0))
+    : (isMerch && !isBoothPickup && subtotal > 0 && subtotal < FREE_SHIPPING_THRESHOLD_PER_BAND
+        ? FLAT_SHIPPING_PER_BAND
+        : 0);
   const grandTotal = subtotal + processingFee + merchShippingCost;
 
   // Shipping Configuration
-  const requiresShipping = (isMerch && !isBoothPickup) || (isTicket && activeTierConfig.includesMerch);
+  const requiresShipping = (isMerch && !isBoothPickup && !isLocalPickupOnly) || (isTicket && activeTierConfig.includesMerch);
   const [useWalletAddress, setUseWalletAddress] = useState<boolean>(true);
   const [shippingName, setShippingName] = useState<string>(userProfile?.full_name || userProfile?.username || '');
   const [shippingStreet, setShippingStreet] = useState<string>('');
@@ -275,6 +305,7 @@ export function StripeCheckoutModal({
   // Payment states
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processingMethod, setProcessingMethod] = useState<'GOOGLE_WALLET' | 'APPLE_PAY' | 'PAYPAL' | 'STRIPE' | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string>('');
   const [checkoutStep, setCheckoutStep] = useState<'confirm' | 'success'>('confirm');
   const [confirmedOrder, setConfirmedOrder] = useState<any>(null);
   const [walletsState, setWalletsState] = useState<UserWalletsState>(() => getStoredWallets(userProfile));
@@ -366,353 +397,183 @@ export function StripeCheckoutModal({
       return;
     }
 
+    setCheckoutError('');
     setIsProcessing(true);
     setProcessingMethod(method);
 
     try {
-      // If paying via Stripe / Direct Card, attempt real hosted Stripe Checkout Session first
-      if (method === 'STRIPE') {
-        try {
-          const lineItem = {
-            name: isTicket
-              ? `${rawItem?.headliner || rawItem?.name || 'Concert'} - ${activeTierConfig.name}`
-              : (rawItem?.name || rawItem?.title || post?.title || 'Tour Merch'),
-            description: isTicket
-              ? `${rawItem?.venue || 'Venue'} • ${rawItem?.date || 'Tour Date'}`
-              : (selectedMerchSize ? `Size: ${selectedMerchSize}` : undefined),
-            price: unitPrice,
-            quantity: quantity,
-            image: rawItem?.thumbnail || rawItem?.image || post?.merchData?.thumbnail || post?.image_url,
-          };
+      const effectiveSellerId =
+        resolvedClosetSellerId ||
+        (resolvedPayoutRoute.entityType === 'profile' ? resolvedPayoutRoute.entityId : undefined);
+      const effectiveSellerName =
+        resolvedClosetSellerName || resolvedPayoutRoute.entityName || sellerBandName;
 
-          const response = await authFetch('/api/payments/create-cart-checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              cartItems: [lineItem],
-              payoutRoute: resolvedPayoutRoute,
-              stripeAccountId: resolvedPayoutRoute.stripeAccountId,
-              bandId: resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityId : undefined,
-              bandName: resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityName : sellerBandName,
-              sellerId: resolvedPayoutRoute.entityType === 'profile' ? resolvedPayoutRoute.entityId : undefined,
-              sellerName: resolvedPayoutRoute.entityName,
-              shippingAddress: requiresShipping ? {
-                name: shippingName,
+      const lineItem: Record<string, any> = {
+        id: rawItem?.id || post?.id,
+        ...(isClosetItem && resolvedClosetItemId
+          ? {
+              marketplaceItemId: resolvedClosetItemId,
+              sourceTable: 'user_marketplace_items',
+              shippingPrice: merchShippingCost,
+              shippingScope: resolvedShippingScope || undefined,
+            }
+          : {
+              sourceTable: rawItem?.sourceTable || post?.sourceTable || undefined,
+            }),
+        name: isTicket
+          ? `${rawItem?.headliner || rawItem?.name || 'Concert'} - ${activeTierConfig.name}`
+          : (rawItem?.name || rawItem?.title || post?.title || 'Tour Merch'),
+        description: isTicket
+          ? `${rawItem?.venue || 'Venue'} • ${rawItem?.date || 'Tour Date'}`
+          : (selectedMerchSize ? `Size: ${selectedMerchSize}` : undefined),
+        price: unitPrice,
+        quantity: isClosetItem ? 1 : quantity,
+        size: isMerch ? selectedMerchSize : undefined,
+        image: rawItem?.thumbnail || rawItem?.image || post?.merchData?.thumbnail || post?.image_url,
+        type: isClosetItem ? 'closet' : (isTicket ? 'ticket' : 'merch'),
+        bandId: isClosetItem
+          ? undefined
+          : (resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityId : (rawItem?.bandId || rawItem?.band_id || post?.merchData?.bandId)),
+        bandName: isClosetItem
+          ? undefined
+          : (resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityName : sellerBandName),
+        sellerId: effectiveSellerId,
+        sellerName: effectiveSellerName,
+        labelId: isClosetItem
+          ? undefined
+          : (resolvedPayoutRoute.entityType === 'label' ? resolvedPayoutRoute.entityId : (rawItem?.labelId || rawItem?.label_id)),
+        stripeAccountId: resolvedPayoutRoute.stripeAccountId,
+      };
+
+      const resolvedTicketShowId = isTicket
+        ? String(rawItem?.showId || rawItem?.show_id || rawItem?.id || '').trim()
+        : '';
+      const urlRef = new URLSearchParams(window.location.search).get('ref');
+      const resolvedAffiliateRef = isTicket
+        ? (urlRef || getActiveAffiliateRefForShow(resolvedTicketShowId) || undefined)
+        : undefined;
+
+      const checkoutLineItems: Record<string, any>[] = [
+        { ...lineItem, ...(resolvedTicketShowId ? { showId: resolvedTicketShowId } : {}) },
+      ];
+
+      if (isTicket && selectedBundleItem) {
+        checkoutLineItems.push({
+          id: selectedBundleItem.id,
+          name: `${selectedBundleItem.name} (Show Pickup)`,
+          description: `Size: ${bundleMerchSize}`,
+          price: bundleAddonPrice,
+          quantity: 1,
+          size: bundleMerchSize,
+          image: selectedBundleItem.thumbnail || selectedBundleItem.image,
+          type: 'merch',
+          bandId: selectedBundleItem.bandId || selectedBundleItem.band_id || lineItem.bandId,
+          bandName: selectedBundleItem.artist || selectedBundleItem.band || sellerBandName,
+        });
+      }
+
+      const response = await authFetch('/api/payments/create-cart-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cartItems: checkoutLineItems,
+          shippingCost: merchShippingCost,
+          payoutRoute: resolvedPayoutRoute,
+          stripeAccountId: resolvedPayoutRoute.stripeAccountId,
+          bandId: isClosetItem
+            ? undefined
+            : (resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityId : undefined),
+          bandName: isClosetItem
+            ? undefined
+            : (resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityName : sellerBandName),
+          sellerId: effectiveSellerId,
+          sellerName: effectiveSellerName,
+          promoterId: rawItem?.promoter_id || rawItem?.promoterId || undefined,
+          paymentMethodPreference: method,
+          ...(resolvedTicketShowId ? { showId: resolvedTicketShowId } : {}),
+          ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
+          shippingAddress: requiresShipping
+            ? {
+                name: shippingName || userProfile?.full_name || userProfile?.username || 'Customer',
                 street: shippingStreet,
                 city: shippingCity,
                 state: shippingState,
                 zip: shippingZip,
                 phone: shippingPhone,
-              } : undefined,
-              customerEmail: userProfile?.email,
-              orderType: isTicket ? 'ticket' : 'merch',
-              metadata: {
-                customerName: shippingName || userProfile?.full_name || 'Customer',
-                customerEmail: userProfile?.email || '',
-                tier: activeTierConfig.id,
-                tierName: activeTierConfig.name,
-                isTicket: String(isTicket),
-                quantity: String(quantity),
-                recipientName: resolvedPayoutRoute.entityName,
-                payoutMethod: resolvedPayoutRoute.preferredMethod,
-                payoutDestination: resolvedPayoutRoute.destinationLabel,
-              }
-            })
-          });
-
-          if (response.ok) {
-            const checkoutData = await response.json();
-            if (checkoutData.url && !checkoutData.simulated) {
-              localStorage.setItem('nexus_pending_single_order', JSON.stringify({
-                type: isTicket ? 'ticket' : 'merch',
-                isTicket,
-                rawItem,
-                post,
-                activeTierConfig,
-                selectedTier: activeTierConfig.id,
-                unitPrice,
-                quantity,
-                grandTotal,
-                selectedMerchSize,
-                attendeeDetails,
-                shippingName,
-                shippingStreet,
-                shippingCity,
-                shippingState,
-                shippingZip,
-                shippingPhone,
-              }));
-              window.location.href = checkoutData.url;
-              return;
-            }
-          }
-        } catch (stripeErr) {
-          console.warn('[STRIPE MODAL NOTICE] Real checkout session unavailable, continuing with local handler:', stripeErr);
-        }
-      }
-
-      // Execute through the real digital wallet service
-      const paymentResult = await processWalletPayment(method, grandTotal, userProfile);
-      
-      const orderId = paymentResult.orderId;
-      const itemName = rawItem?.headliner || rawItem?.name || rawItem?.title || post?.title || 'Tour Item';
-      const venueName = rawItem?.venue || 'The Underground';
-
-      let purchaseData: any = { ...rawItem };
-
-      let newRecord: any;
-
-      if (isTicket) {
-        const enriched = enrichTicketData(rawItem);
-        purchaseData = {
-          ...enriched,
-          ...rawItem,
-          showId: rawItem?.id || rawItem?.show_id,
-          ticketType: activeTierConfig.name,
-          tierCode: activeTierConfig.id,
-          pricePerUnit: unitPrice,
-          attendees: attendeeDetails.map((att, idx) => ({
-            name: att.name.trim() || `Attendee ${idx + 1}`,
-            tier: activeTierConfig.id,
-            tierName: activeTierConfig.name,
-            size: activeTierConfig.includesMerch ? att.size : undefined,
-            ticketCode: `TKT-${orderId.slice(-4)}-${idx + 1}`
-          })),
-          shippingAddress: requiresShipping ? {
-            type: useWalletAddress ? 'Wallet Saved Address' : 'Custom Shipping Address',
-            name: useWalletAddress ? (userProfile?.full_name || 'Wallet User') : shippingName,
-            street: useWalletAddress ? 'Wallet Default Address on File' : shippingStreet,
-            city: useWalletAddress ? 'Wallet City' : shippingCity,
-            state: useWalletAddress ? 'CA' : shippingState,
-            zip: useWalletAddress ? '90026' : shippingZip,
-            phone: shippingPhone || 'N/A'
-          } : undefined
-        };
-
-        newRecord = {
-          id: `col_${Date.now()}`,
-          orderId,
-          transactionId: paymentResult.transactionId,
-          type: 'ticket',
-          data: purchaseData,
-          quantity,
-          totalAmount: grandTotal,
-          paymentMethod: paymentResult.paymentMethod,
-          date: new Date()
-        };
-
-        try {
-          const existing = JSON.parse(localStorage.getItem('nexus_my_collections_v1') || '[]');
-          let updated = [newRecord, ...existing];
-
-          // Also include Show Merch Bundle add-on as a Venue Merch Booth Pickup item!
-          if (selectedBundleItem) {
-            await decrementPurchasedInventory([
-              { id: selectedBundleItem.id, productId: selectedBundleItem.id, name: selectedBundleItem.name, size: bundleMerchSize, quantity: 1, stock: selectedBundleItem.stock },
-            ]);
-            const bundleCollections = commitShopPurchaseToCollections({
-              items: [
-                {
-                  ...selectedBundleItem,
-                  productId: selectedBundleItem.id,
-                  price: bundleAddonPrice,
-                  size: bundleMerchSize,
-                  quantity: 1,
-                  bandName: selectedBundleItem.artist || selectedBundleItem.band || displayAuthor,
-                  fulfillment: {
-                    mode: 'booth_pickup',
-                    showId: rawItem?.id || rawItem?.show_id,
-                    showTitle: displayTitle,
-                    venue: venueName,
-                    date: rawItem?.date || 'Show Night',
-                  },
-                },
-              ],
-              orderId,
-              transactionId: paymentResult.transactionId,
-              paymentMethod: paymentResult.paymentMethod,
-              inAppSongsList,
-              bands,
-            });
-            updated = bundleCollections;
-          }
-
-          localStorage.setItem('nexus_my_collections_v1', JSON.stringify(updated));
-          window.dispatchEvent(new CustomEvent('nexus-collections-updated'));
-          if (setMyCollections) setMyCollections(updated);
-        } catch (e) {
-          console.warn('Failed to sync ticket collection', e);
-        }
-      } else {
-        const chosenPickupShow =
-          upcomingShowsForSeller.find((s) => s.id === selectedPickupShowId) || upcomingShowsForSeller[0];
-        const fulfillmentChoice = isBoothPickup && chosenPickupShow
-          ? {
-              mode: 'booth_pickup' as const,
-              showId: chosenPickupShow.id,
-              showTitle: chosenPickupShow.title,
-              venue: chosenPickupShow.venue,
-              date: chosenPickupShow.date,
-            }
-          : { mode: 'ship' as const };
-
-        await decrementPurchasedInventory([
-          {
-            id: rawItem?.id || post?.id,
-            productId: rawItem?.id || post?.id,
-            inventoryId: rawItem?.inventory_id || rawItem?.inventoryId || post?.merchData?.inventoryId,
-            bandId: rawItem?.band_id || rawItem?.bandId || post?.merchData?.bandId,
-            name: itemName,
-            size: selectedMerchSize,
-            quantity,
-            stock: rawItem?.stock,
-          },
-        ]);
-
-        const updatedCollections = commitShopPurchaseToCollections({
-          items: [
-            {
-              ...rawItem,
-              productId: rawItem?.id || post?.id,
-              name: itemName,
-              price: unitPrice,
-              size: selectedMerchSize,
-              quantity,
-              thumbnail: rawItem?.thumbnail || rawItem?.image || post?.merchData?.thumbnail,
-              bandName: sellerBandName,
-              fulfillment: fulfillmentChoice,
-            },
-          ],
-          orderId,
-          transactionId: paymentResult.transactionId,
-          paymentMethod: paymentResult.paymentMethod,
-          fulfillmentMap: { [normalizeBandKey(sellerBandName)]: fulfillmentChoice },
-          shippingCost: merchShippingCost,
-          inAppSongsList,
-          bands,
-          shippingAddress: requiresShipping
-            ? {
-                type: useWalletAddress ? 'Wallet Saved Address' : 'Custom Shipping Address',
-                name: useWalletAddress ? (userProfile?.full_name || 'Wallet User') : shippingName,
-                street: useWalletAddress ? 'Wallet Default Address on File' : shippingStreet,
-                city: useWalletAddress ? 'Wallet City' : shippingCity,
-                state: useWalletAddress ? 'CA' : shippingState,
-                zip: useWalletAddress ? '90026' : shippingZip,
-                phone: shippingPhone || 'N/A',
               }
             : undefined,
-        });
-
-        newRecord = updatedCollections[0];
-        if (setMyCollections) setMyCollections(updatedCollections);
-      }
-
-      // Record itemized seller/band payout settlement into the persistent payout ledger
-      const payoutSettlements = recordOrderPayoutSettlements({
-        items: [
-          {
-            ...rawItem,
-            id: rawItem?.id || post?.id,
-            name: itemName,
-            price: unitPrice,
-            quantity,
-            selectedSize: isMerch ? selectedMerchSize : undefined,
-            bandName: resolvedPayoutRoute.entityName || sellerBandName,
-            bandId: resolvedPayoutRoute.entityType === 'band' ? resolvedPayoutRoute.entityId : undefined,
-            sellerName: rawItem?.seller || post?.authorName,
+          customerEmail: userProfile?.email,
+          orderType: isClosetItem ? 'closet' : (isTicket ? 'ticket' : 'merch'),
+          metadata: {
+            customerName: shippingName || userProfile?.full_name || 'Customer',
+            customerEmail: userProfile?.email || '',
+            paymentMethodPreference: method,
+            tier: activeTierConfig.id,
+            tierName: activeTierConfig.name,
+            isTicket: String(isTicket),
+            isClosetItem: String(isClosetItem),
+            quantity: String(isClosetItem ? 1 : quantity),
+            shippingCost: String(merchShippingCost),
+            ...(resolvedTicketShowId ? { showId: resolvedTicketShowId } : {}),
+            ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
+            ...(isTicket
+              ? {
+                  showTitle: rawItem?.headliner || rawItem?.name || 'Live Show',
+                  showDate: rawItem?.rawDate || rawItem?.date || '',
+                  venueName: rawItem?.venue || rawItem?.venue_name || '',
+                  city: rawItem?.city || '',
+                }
+              : {}),
+            recipientName: effectiveSellerName,
+            payoutMethod: resolvedPayoutRoute.preferredMethod,
+            payoutDestination: resolvedPayoutRoute.destinationLabel,
           },
-          ...(selectedBundleItem
-            ? [
-                {
-                  ...selectedBundleItem,
-                  price: bundleAddonPrice,
-                  quantity: 1,
-                  selectedSize: bundleMerchSize,
-                  bandName:
-                    selectedBundleItem.artist ||
-                    selectedBundleItem.band ||
-                    resolvedPayoutRoute.entityName,
-                },
-              ]
-            : []),
-        ],
-        orderId,
-        transactionId: paymentResult.transactionId,
-        buyerPaymentMethod: paymentResult.paymentMethod,
-        shippingTotal: merchShippingCost,
-        bands,
-        userProfile,
+        }),
       });
 
-      if (newRecord) {
-        newRecord = {
-          ...newRecord,
-          payoutRoute: resolvedPayoutRoute,
-          payoutSettlements,
-        };
-      }
-
-      setConfirmedOrder(newRecord);
-      setCheckoutStep('success');
-
-      if (triggerNotification) {
-        triggerNotification(
-          'Payment Authorized',
-          `Order #${orderId} paid via ${paymentResult.paymentMethod}! Receipt saved to My Collections.`,
-          '⚡'
-        );
-      }
-
-      // Dispatch real-time push notification for Ticket Velocity or Merch Low Stock
-      if (isTicket) {
-        const simulatedPercentage = Math.min(100, Math.floor(82 + Math.random() * 16));
-        const showIdVal = rawItem?.id || rawItem?.show_id || '';
-        const recipientUid = rawItem?.creator_id || rawItem?.user_id || rawItem?.promoter_id;
-        authFetch('/api/shows/ticket-alert', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            showId: showIdVal ? String(showIdVal) : undefined,
-            showTitle: rawItem?.headliner || itemName,
-            venueName: rawItem?.venue || rawItem?.venue_name || '',
-            city: rawItem?.city || '',
-            percentage: simulatedPercentage,
-            quantity,
-            gateRevenue: grandTotal,
-            recipientUserId: recipientUid,
-            buyerUserId: userProfile?.id,
-            alertType: 'ticket_velocity',
-          }),
-        }).then(async (res) => {
-          if (!res.ok) {
-            await pushManager.sendPushToServer({
-              userId: recipientUid,
-              title: `Ticket Velocity Alert: ${rawItem?.headliner || itemName}`,
-              body: `Sell-out threshold reached! ${simulatedPercentage}% sold (${quantity} new pass(es) issued). Gate revenue: $${grandTotal.toFixed(2)}`,
-              category: 'ticket_velocity',
-              priority: 'P0',
-              targetTab: 'sales',
-              data: { showTitle: itemName, percentage: simulatedPercentage, type: 'ticket_velocity' }
-            });
-          }
-        }).catch(() => {});
-      } else {
-        const afterStock = getItemAvailableStock(rawItem, selectedMerchSize);
-        if (!afterStock.isUnlimited && afterStock.totalStock !== null && afterStock.totalStock <= 5) {
-          pushManager.sendPushToServer({
-            userId: rawItem?.creator_id || rawItem?.user_id || rawItem?.band_id,
-            title: `Low Merch Stock Warning: ${itemName}`,
-            body: `${selectedMerchSize ? selectedMerchSize + ' size ' : ''}inventory reached ${afterStock.totalStock} remaining. Restock recommended.`,
-            category: 'inventory_stockout',
-            priority: 'P1',
-            targetTab: 'merch',
-            data: { itemName, stockRemaining: afterStock.totalStock, type: 'inventory_stockout' }
-          }).catch(() => {});
+      const checkoutData = await response.json().catch(() => ({}));
+      if (!response.ok || !checkoutData?.url || checkoutData?.simulated) {
+        const errMsg =
+          checkoutData?.error ||
+          checkoutData?.message ||
+          'Unable to initialize Stripe Checkout session. Please verify sign-in and try again.';
+        setCheckoutError(errMsg);
+        if (triggerNotification) {
+          triggerNotification('Checkout Unavailable', errMsg, '⚠️');
         }
+        return;
       }
+
+      localStorage.setItem(
+        'nexus_pending_single_order',
+        JSON.stringify({
+          type: isClosetItem ? 'closet' : (isTicket ? 'ticket' : 'merch'),
+          isTicket,
+          isClosetItem,
+          rawItem,
+          post,
+          activeTierConfig,
+          selectedTier: activeTierConfig.id,
+          unitPrice,
+          quantity: isClosetItem ? 1 : quantity,
+          merchShippingCost,
+          grandTotal,
+          selectedMerchSize,
+          attendeeDetails,
+          shippingName,
+          shippingStreet,
+          shippingCity,
+          shippingState,
+          shippingZip,
+          shippingPhone,
+        })
+      );
+      window.location.href = checkoutData.url;
     } catch (error: any) {
+      const errMsg = error?.message || 'Could not initialize payment session.';
+      setCheckoutError(errMsg);
       if (triggerNotification) {
-        triggerNotification('Payment Error', error?.message || 'Could not process transaction', '❌');
+        triggerNotification('Payment Error', errMsg, '❌');
       }
     } finally {
       setIsProcessing(false);
@@ -758,7 +619,7 @@ export function StripeCheckoutModal({
                   </span>
                 ) : (
                   <span className="text-[9px] font-mono font-bold text-emerald-400 bg-emerald-950/80 border border-emerald-500/30 px-1.5 py-0.2 rounded">
-                    ESCROW PROTECTED
+                    PROTECTED PAYOUT
                   </span>
                 )}
               </div>
@@ -1387,13 +1248,13 @@ export function StripeCheckoutModal({
               )}
               {processingFee > 0 && (
                 <div className="flex justify-between text-zinc-500 text-[11px]">
-                  <span>Gate Escrow & Processing Fee</span>
+                  <span>Protected Payout & Processing Fee</span>
                   <span>${processingFee.toFixed(2)}</span>
                 </div>
               )}
               {isMerch && (
                 <div className="flex justify-between text-zinc-400 text-[11px]">
-                  <span>{isBoothPickup ? 'Merch Booth Pickup' : 'Tracked Shipping'}</span>
+                  <span>{isLocalPickupOnly ? 'Local Pickup Only' : isBoothPickup ? 'Merch Booth Pickup' : 'Tracked Shipping'}</span>
                   <span className={merchShippingCost === 0 ? 'text-emerald-400 font-bold' : ''}>
                     {merchShippingCost === 0 ? 'FREE' : `$${merchShippingCost.toFixed(2)}`}
                   </span>
@@ -1405,7 +1266,7 @@ export function StripeCheckoutModal({
               </div>
               <div className="pt-2 mt-1 border-t border-zinc-800/70 flex items-center justify-between gap-2 text-[10px]">
                 <span className="text-zinc-400">
-                  Artist / Seller Payout (95%):{' '}
+                  Artist / Seller Payout (92.23%):{' '}
                   <strong className="text-emerald-400">{resolvedPayoutRoute.entityName}</strong>
                 </span>
                 <span className="text-zinc-300 truncate max-w-[190px]" title={resolvedPayoutRoute.destinationLabel}>
@@ -1413,6 +1274,13 @@ export function StripeCheckoutModal({
                 </span>
               </div>
             </div>
+
+            {checkoutError && (
+              <div className="p-3 rounded-xl bg-[#E11D48]/15 border border-[#E11D48]/50 text-xs text-rose-200 font-mono flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
 
             {/* 7. PAYMENT ACTIONS HIERARCHY */}
             {/* 1-TAP DIGITAL WALLETS & CARD CHECKOUT */}
@@ -1434,14 +1302,14 @@ export function StripeCheckoutModal({
                   ) : (
                     <>
                       <div className="flex items-center gap-2.5 truncate">
-                        <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg text-black font-sans font-black text-[11px] shadow shrink-0">
+                        <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-700 px-2 py-0.5 rounded-lg text-zinc-100 font-sans font-black text-[11px] shadow shrink-0">
                           <span className="text-[#4285F4]">G</span>
                           <span className="text-[#EA4335]">o</span>
                           <span className="text-[#FBBC05]">o</span>
                           <span className="text-[#4285F4]">g</span>
                           <span className="text-[#34A853]">l</span>
                           <span className="text-[#EA4335]">e</span>
-                          <span className="text-zinc-900 font-black ml-0.5">Pay</span>
+                          <span className="text-zinc-200 font-black ml-0.5">Pay</span>
                         </div>
                         <div className="text-left truncate">
                           <div className="font-bold text-xs truncate">
@@ -1754,7 +1622,7 @@ export function StripeCheckoutModal({
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> 256-Bit SSL Encrypted
               </span>
               <span className="flex items-center gap-1">
-                <Lock className="w-3.5 h-3.5 text-amber-400" /> Instant Escrow Guarantee
+                <Lock className="w-3.5 h-3.5 text-amber-400" /> Protected Payout Guarantee
               </span>
             </div>
           </div>
@@ -1767,13 +1635,13 @@ export function StripeCheckoutModal({
 
             <div className="space-y-1">
               <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400 font-bold">
-                PAYMENT COMPLETED & ESCROW CLEARED
+                PAYMENT COMPLETED & PAYOUT SECURED
               </span>
               <h3 className="text-lg font-black text-white uppercase tracking-tight">
                 ORDER CONFIRMED #{confirmedOrder?.orderId || 'SLM-777'}!
               </h3>
               <p className="text-xs text-zinc-400 font-mono max-w-sm mx-auto">
-                Authorized via {confirmedOrder?.paymentMethod || 'Google Wallet'}. Your verified passes and receipts have been stored directly to your Digital Escrow.
+                Authorized via {confirmedOrder?.paymentMethod || 'Google Wallet'}. Your verified passes and receipts have been stored directly to your Collections Vault.
               </p>
             </div>
 
@@ -1825,7 +1693,7 @@ export function StripeCheckoutModal({
                   }}
                   className="w-full py-3 bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white font-mono font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Ticket className="w-4 h-4" /> VIEW TICKET IN DIGITAL ESCROW
+                  <Ticket className="w-4 h-4" /> VIEW TICKET IN COLLECTIONS
                 </button>
               )}
 

@@ -7,9 +7,11 @@ export interface BlackBookViewProps {
   triggerNotification: (msg: string) => void;
   userProfile: UserProfile | null;
   setUserProfile: React.Dispatch<React.SetStateAction<UserProfile | null>>;
+  activeBandId?: string;
   activeBandName: string;
   offers: Offer[];
   onUpdateOffer: (offer: Offer) => void;
+  onCreateOffer?: (offer: Offer) => void;
   userReviews: UserReview[];
   venues: any[];
   setVenues: React.Dispatch<React.SetStateAction<any[]>>;
@@ -20,9 +22,11 @@ export const BlackBookView: React.FC<BlackBookViewProps> = ({
   triggerNotification,
   userProfile,
   setUserProfile,
+  activeBandId,
   activeBandName,
   offers,
   onUpdateOffer,
+  onCreateOffer,
   userReviews,
   venues,
   setVenues,
@@ -34,9 +38,11 @@ export const BlackBookView: React.FC<BlackBookViewProps> = ({
         triggerNotification={triggerNotification}
         userProfile={userProfile}
         setUserProfile={setUserProfile}
+        activeBandId={activeBandId}
         activeBandName={activeBandName}
         offers={offers}
         onUpdateOffer={onUpdateOffer}
+        onCreateOffer={onCreateOffer}
         userReviews={userReviews}
         venues={venues}
         setVenues={setVenues}

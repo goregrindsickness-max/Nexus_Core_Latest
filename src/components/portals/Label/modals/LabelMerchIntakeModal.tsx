@@ -14,6 +14,7 @@ interface LabelMerchIntakeModalProps {
   merchIntakeForm: MerchIntakeForm;
   setMerchIntakeForm: React.Dispatch<React.SetStateAction<MerchIntakeForm>>;
   showLocalToast: (msg: string) => void;
+  onRecordIntake?: (entry: MerchIntakeForm) => void;
 }
 
 export const LabelMerchIntakeModal: React.FC<LabelMerchIntakeModalProps> = ({
@@ -21,7 +22,8 @@ export const LabelMerchIntakeModal: React.FC<LabelMerchIntakeModalProps> = ({
   onClose,
   merchIntakeForm,
   setMerchIntakeForm,
-  showLocalToast
+  showLocalToast,
+  onRecordIntake
 }) => {
   return (
     <AnimatePresence>
@@ -97,8 +99,13 @@ export const LabelMerchIntakeModal: React.FC<LabelMerchIntakeModalProps> = ({
               </button>
               <button
                 onClick={() => {
-                  if (!merchIntakeForm.title) return showLocalToast('Please enter an item name');
-                  showLocalToast(`INTAKE SUCCESSFUL: ${merchIntakeForm.qty}x ${merchIntakeForm.title}`);
+                  if (!merchIntakeForm.title.trim()) return showLocalToast('Please enter an item name');
+                  onRecordIntake?.({
+                    title: merchIntakeForm.title.trim(),
+                    qty: Number(merchIntakeForm.qty) || 0,
+                    cost: Number(merchIntakeForm.cost) || 0,
+                  });
+                  showLocalToast(`INTAKE RECORDED: ${merchIntakeForm.qty}x ${merchIntakeForm.title.trim()}`);
                   onClose();
                   setMerchIntakeForm({ title: '', qty: 0, cost: 0 });
                 }}

@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   X, Calendar, DollarSign, Clock, MapPin, Building, Users, 
-  Trash2, Copy, Check, Info, FileText, ChevronDown, Sparkles, Coffee, ShieldAlert, AlertTriangle, Megaphone, Lock
+  Trash2, Copy, Check, Info, FileText, ChevronDown, Sparkles, Coffee, ShieldAlert, AlertTriangle, Megaphone, Lock, Upload
 } from 'lucide-react';
 import { Show, GuestListItem, SupportBand, TicketTier } from '../../../types';
 import { getShowTicketTiers } from '../../../utils/socialFeedUtils';
 import { parseShowExtraNotes } from '../../../utils/showDisplayUtils';
+import { EXTREME_METAL_GENRES, buildTourGroupSlug } from '../../../utils/eventDiscoveryUtils';
 import { CustomTicketTiersBuilder } from '../../shows/CustomTicketTiersBuilder';
+import ItineraryImporterDrawer, { DraftImportedStop } from './ItineraryImporterDrawer';
 
 const US_STATES = [
   { code: 'AL', name: 'Alabama' },
@@ -102,6 +104,7 @@ interface ShowFormModalProps {
   onClose: () => void;
   onSubmit: (showData: any) => void;
   onDuplicate?: (show: Show) => void;
+  onBatchImportShows?: (stops: DraftImportedStop[]) => void | Promise<void>;
   editingShow?: Show | null;
   shows: Show[];
   initialShowType?: 'headliner' | 'support' | 'festival' | 'tour date' | 'one-off';
@@ -112,10 +115,12 @@ export default function ShowFormModal({
   onClose,
   onSubmit,
   onDuplicate,
+  onBatchImportShows,
   editingShow,
   shows,
   initialShowType
 }: ShowFormModalProps) {
+  const [isImporterDrawerOpen, setIsImporterDrawerOpen] = useState(false);
 
   // Form Fields
   const [eventScope, setEventScope] = useState<'tour' | 'single'>('tour');
@@ -219,6 +224,10 @@ export default function ShowFormModal({
   const [additionalNotes, setAdditionalNotes] = useState<string>('');
   const [ticketPrice, setTicketPrice] = useState<string>('');
   const [ticketTiers, setTicketTiers] = useState<TicketTier[]>([]);
+  const [genre, setGenre] = useState<string>('Brutal Death Metal');
+  const [tourGroupSlug, setTourGroupSlug] = useState<string>('');
+  const [shareEarnEnabled, setShareEarnEnabled] = useState<boolean>(false);
+  const [shareEarnCommissionPct, setShareEarnCommissionPct] = useState<number>(5);
   
   const [merchCallTime, setMerchCallTime] = useState<string>('');
   const [soundcheckTime, setSoundcheckTime] = useState<string>('');
@@ -403,6 +412,14 @@ export default function ShowFormModal({
       const rawPrice = editingShow.price ?? editingShow.presale_price ?? editingShow.day_of_show_price ?? '';
       setTicketPrice(rawPrice !== undefined && rawPrice !== null ? String(rawPrice) : '');
       setTicketTiers(getShowTicketTiers(editingShow));
+      setGenre((editingShow as any).genre || 'Brutal Death Metal');
+      setTourGroupSlug((editingShow as any).tour_group_slug || '');
+      setShareEarnEnabled(Boolean((editingShow as any).share_earn_enabled));
+      setShareEarnCommissionPct(
+        Number((editingShow as any).share_earn_commission_pct) > 0
+          ? Number((editingShow as any).share_earn_commission_pct)
+          : 5
+      );
       setIsPublished(editingShow.is_published !== undefined ? !!editingShow.is_published : (editingShow.publication_status === 'public_announced' ? true : false));
     } else {
       // Set default dates & values for a new show
@@ -457,6 +474,10 @@ export default function ShowFormModal({
       setExternalTicketUrl('');
       setTicketPrice('');
       setTicketTiers([]);
+      setGenre('Brutal Death Metal');
+      setTourGroupSlug('');
+      setShareEarnEnabled(false);
+      setShareEarnCommissionPct(5);
     }
   }, [editingShow, isOpen]);
 
@@ -790,6 +811,12 @@ export default function ShowFormModal({
       ticket_url: cleanExternalUrl,
       price: resolvedPrice,
       ticket_tiers: validTiers,
+      genre: genre || 'Brutal Death Metal',
+      tour_group_slug:
+        sanitizeInput(tourGroupSlug) ||
+        buildTourGroupSlug(sanitizeInput(name), eventScope === 'tour' ? tourId : sanitizeInput(festivalName || name)),
+      share_earn_enabled: shareEarnEnabled,
+      share_earn_commission_pct: Math.min(30, Math.max(1, Number(shareEarnCommissionPct) || 5)),
       is_published: isPublished,
       publication_status: isPublished ? 'public_announced' : 'embargoed_private',
       status: editingShow?.status || 'Active'
@@ -848,7 +875,16 @@ export default function ShowFormModal({
 
         {/* Modal Main Form Body */}
         <form onSubmit={handleFormSubmit} className="p-4 space-y-5 flex-1 overflow-y-auto text-left scroller-none pb-24 sm:pb-4">
-          
+          {!editingShow && (
+            <button
+              type="button"
+              onClick={() => setIsImporterDrawerOpen(true)}
+              className="w-full py-2.5 px-3 rounded-xl bg-[#121216] hover:bg-[#18181b] border border-[#00ffcc]/40 hover:border-[#00ffcc] text-[#00ffcc] font-mono font-bold text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 cursor-pointer transition-all"
+            >
+              <Upload className="w-3.5 h-3.5" /> Import Dates from Text or Flyer
+            </button>
+          )}
+
           {/* EVENT DETAILS */}
           <div className="space-y-3.5">
             <h3 className="text-[10px] font-mono font-semibold text-zinc-400 uppercase tracking-widest border-b border-zinc-800 pb-1 flex items-center gap-1.5">
@@ -1776,6 +1812,82 @@ export default function ShowFormModal({
           </details>
 
 
+          {/* BOX OFFICE DISCOVERY & PROMOTER FAN SHARE & EARN */}
+          <div className="space-y-3 p-3.5 bg-[#121216] border border-zinc-800 rounded-xl">
+            <h4 className="text-[10px] font-mono font-semibold text-[#00ffcc] uppercase tracking-widest flex items-center justify-between">
+              <span>Box Office Discovery & Fan Share & Earn</span>
+              {shareEarnEnabled && (
+                <span className="text-[9px] px-2 py-0.5 rounded bg-[#00ffcc]/10 border border-[#00ffcc]/40 text-[#00ffcc]">
+                  {shareEarnCommissionPct}% Commission Active
+                </span>
+              )}
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider">
+                  Extreme Metal / Underground Subgenre
+                </label>
+                <select
+                  value={genre}
+                  onChange={(e) => setGenre(e.target.value)}
+                  className="w-full bg-[#18181b] border border-zinc-800 focus:border-[#00ffcc] rounded px-2.5 py-2 text-xs text-white font-mono focus:outline-none [color-scheme:dark]"
+                >
+                  {EXTREME_METAL_GENRES.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider">
+                  Tour Group Slug (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={tourGroupSlug}
+                  onChange={(e) => setTourGroupSlug(e.target.value)}
+                  placeholder="Auto-grouped by tour / headliner"
+                  className="w-full bg-[#18181b] border border-zinc-800 focus:border-[#00ffcc] rounded px-2.5 py-2 text-xs text-white font-mono focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={shareEarnEnabled}
+                  onChange={(e) => setShareEarnEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[#00ffcc] rounded cursor-pointer"
+                />
+                <div>
+                  <div className="text-xs font-bold text-white">Enable Fan Share & Earn</div>
+                  <div className="text-[10px] font-mono text-zinc-400">
+                    Fans & street team earn commission payouts on referred ticket sales
+                  </div>
+                </div>
+              </label>
+
+              {shareEarnEnabled && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="text-[10px] font-mono uppercase text-zinc-400">Cut %</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    step={0.5}
+                    value={shareEarnCommissionPct}
+                    onChange={(e) => setShareEarnCommissionPct(Number(e.target.value) || 5)}
+                    className="w-20 bg-[#18181b] border border-[#A855F7]/50 focus:border-[#00ffcc] rounded px-2.5 py-1.5 text-xs font-mono font-bold text-[#00ffcc] text-right focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* GUEST LIST */}
           <div className="space-y-3 p-3.5 bg-[#141822] border border-zinc-850 rounded-xl">
             <h4 className="text-[10px] font-mono font-semibold text-zinc-300 uppercase tracking-widest flex items-center gap-1.5">
@@ -1870,6 +1982,41 @@ export default function ShowFormModal({
           </div>
         </form>
       </div>
+
+      <ItineraryImporterDrawer
+        isOpen={isImporterDrawerOpen}
+        onClose={() => setIsImporterDrawerOpen(false)}
+        onCommitStops={async (selected) => {
+          if (!selected || selected.length === 0) return;
+          if (selected.length === 1) {
+            const first = selected[0];
+            if (first.date) setDate(first.date);
+            if (first.city) setCity(first.city);
+            if (first.state_province) setStateProvince(first.state_province);
+            if (first.matchedVenue?.name || first.venue_name) {
+              setName(first.matchedVenue?.name || first.venue_name || '');
+            }
+            if (first.notes) setAdditionalNotes(first.notes);
+            setIsImporterDrawerOpen(false);
+            return;
+          }
+          if (onBatchImportShows) {
+            await onBatchImportShows(selected);
+            setIsImporterDrawerOpen(false);
+            onClose();
+            return;
+          }
+          // Fallback: pre-fill first date if parent didn't attach batch callback
+          const first = selected[0];
+          if (first.date) setDate(first.date);
+          if (first.city) setCity(first.city);
+          if (first.state_province) setStateProvince(first.state_province);
+          if (first.matchedVenue?.name || first.venue_name) {
+            setName(first.matchedVenue?.name || first.venue_name || '');
+          }
+          setIsImporterDrawerOpen(false);
+        }}
+      />
     </div>
   );
 }

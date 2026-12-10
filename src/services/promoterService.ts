@@ -7,6 +7,13 @@ import {
   hasAuthenticatedSupabaseSession,
   invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
+import {
+  isPromoterAvatarUrl,
+  isCreativeAvatarUrl,
+  OFFICIAL_NEXUS_LIVE_LOGO,
+  MIGUEL_DEFAULT_AVATAR,
+  DEFAULT_PERSONAL_AVATAR,
+} from '../utils/bandProfileUtils';
 
 export interface PromoterRecord {
   id?: string;
@@ -63,7 +70,23 @@ export function buildNexusLivePromoterPayload(userProfile: any): PromoterRecord 
     genres: Array.isArray(meta.genres) && meta.genres.length > 0 
       ? meta.genres 
       : (Array.isArray(meta.genre_tags) && meta.genre_tags.length > 0 ? meta.genre_tags : (Array.isArray(userProfile?.genres) && userProfile.genres.length > 0 ? userProfile.genres : (Array.isArray(userProfile?.genre_tags) && userProfile.genre_tags.length > 0 ? userProfile.genre_tags : ['Extreme Metal', 'Death Metal', 'Grindcore']))),
-    promoter_logo: meta.logo_url || userProfile?.promoter_logo || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : (userProfile?.avatar_url || '')),
+    promoter_logo: (() => {
+      const personalSet = new Set(
+        [userProfile?.avatar_url, userProfile?.avatar, MIGUEL_DEFAULT_AVATAR, DEFAULT_PERSONAL_AVATAR]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map((v) => v.trim())
+      );
+      const isClean = (v?: string | null) => {
+        if (!v || typeof v !== 'string') return false;
+        const t = v.trim();
+        if (!t || isCreativeAvatarUrl(t)) return false;
+        if (isPromoterAvatarUrl(t)) return true;
+        return !personalSet.has(t);
+      };
+      if (isClean(meta.logo_url)) return meta.logo_url.trim();
+      if (isClean(userProfile?.promoter_logo)) return userProfile.promoter_logo.trim();
+      return isOwnerMiguel ? OFFICIAL_NEXUS_LIVE_LOGO : '';
+    })(),
     promoter_cover_image: meta.banner_url || meta.cover_url || userProfile?.promoter_cover_image || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : (userProfile?.banner_url || '')),
     top_song_url: userProfile?.top_song_url || userProfile?.promoter_metadata?.top_song_url || '',
     featured_youtube_url: userProfile?.featured_youtube_url || userProfile?.top_song_url || userProfile?.promoter_metadata?.featured_video_url || userProfile?.promoter_metadata?.top_song_url || '',
@@ -204,7 +227,43 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
       cleanNonNexus(profData?.promoter_agency) ||
       cleanNonNexus(profData?.promoter_brand) ||
       (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations');
-    const effectiveLogo = promoterRecord?.promoter_logo || pm.logo_url || profData?.promoter_logo || profData?.avatar_url || userProfile?.promoter_logo || userProfile?.avatar_url || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : '');
+    const effectiveLogo = (() => {
+      const personalSet = new Set(
+        [
+          profData?.avatar_url,
+          userProfile?.avatar_url,
+          userProfile?.avatar,
+          MIGUEL_DEFAULT_AVATAR,
+          DEFAULT_PERSONAL_AVATAR,
+          typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
+          typeof window !== 'undefined' ? localStorage.getItem('nexus_avatar') : null,
+        ]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map((v) => v.trim())
+      );
+      const isCleanLogo = (v?: string | null): v is string => {
+        if (!v || typeof v !== 'string') return false;
+        const t = v.trim();
+        if (!t || t === 'undefined' || t === 'null' || isCreativeAvatarUrl(t)) return false;
+        if (isPromoterAvatarUrl(t)) return true;
+        return !personalSet.has(t);
+      };
+      const savedLocalLogo = typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null;
+      const candidates = [
+        promoterRecord?.promoter_logo,
+        promoterRecord?.logo_url,
+        pm.promoter_logo,
+        pm.logo_url,
+        profData?.promoter_logo,
+        userProfile?.promoter_logo,
+        savedLocalLogo,
+      ];
+      for (const c of candidates) {
+        if (isCleanLogo(c)) return c.trim();
+      }
+      if (isOwnerMiguel) return OFFICIAL_NEXUS_LIVE_LOGO;
+      return '';
+    })();
     const effectiveBanner = promoterRecord?.promoter_cover_image || pm.banner_url || pm.cover_url || profData?.promoter_cover_image || profData?.banner_url || userProfile?.promoter_cover_image || userProfile?.banner_url || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : '');
 
     const merged = {

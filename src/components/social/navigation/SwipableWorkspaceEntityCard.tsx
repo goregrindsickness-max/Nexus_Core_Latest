@@ -185,30 +185,45 @@ export function buildWorkspaceEntityItems(
   }
 
   if (workspaceType === 'label') {
-    const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
-    const primaryName =
-      userProfile?.label_name ||
+    const rawPrimaryName = String(
       userProfile?.label_company_name ||
-      userProfile?.label_metadata?.label_name ||
-      (isOwnerMiguel ? 'Rotten Music Records' : 'Record Label');
-    const primaryHandle =
-      userProfile?.label_handle ||
-      userProfile?.label_url_slug ||
-      userProfile?.label_metadata?.handle ||
-      (isOwnerMiguel ? 'rottenmusic' : primaryName.replace(/\s+/g, '_').toLowerCase());
+        userProfile?.label_name ||
+        userProfile?.label_metadata?.label_company_name ||
+        userProfile?.label_metadata?.label_name ||
+        ''
+    ).trim();
+    const hasValidLabelName =
+      rawPrimaryName.length > 0 &&
+      rawPrimaryName.toUpperCase() !== 'NEXUS LABEL HQ' &&
+      rawPrimaryName.toUpperCase() !== 'NEXUS CORE RECORDS' &&
+      rawPrimaryName.toUpperCase() !== 'RECORD LABEL';
+    const hasValidLabelId =
+      typeof userProfile?.label_id === 'string' &&
+      userProfile.label_id.trim() !== '' &&
+      userProfile.label_id !== userProfile.id;
+
     const primaryLogo =
       userProfile?.label_avatar ||
       userProfile?.label_metadata?.logo_url ||
       userProfile?.avatar_url ||
       null;
 
-    pushUnique({
-      id: String(userProfile?.label_id || userProfile?.id || 'label:primary'),
-      name: primaryName,
-      handle: primaryHandle,
-      logoUrl: primaryLogo,
-      rawEntity: userProfile,
-    });
+    if (hasValidLabelName || hasValidLabelId) {
+      const primaryName = hasValidLabelName ? rawPrimaryName : 'My Record Label';
+      const primaryHandle =
+        userProfile?.label_url_slug ||
+        userProfile?.label_handle ||
+        userProfile?.label_metadata?.handle ||
+        primaryName.replace(/\s+/g, '-').toLowerCase();
+
+      pushUnique({
+        id: String(userProfile?.label_id || `label:${primaryHandle}`),
+        name: primaryName,
+        handle: primaryHandle,
+        logoUrl: primaryLogo,
+        rawEntity: userProfile,
+      });
+    }
 
     if (Array.isArray(userProfile?.label_entities)) {
       userProfile.label_entities.forEach((l: any, idx: number) => {

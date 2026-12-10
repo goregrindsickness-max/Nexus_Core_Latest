@@ -44,7 +44,12 @@ interface MetalArchivesImportModalProps {
   onClose: () => void;
   bandId: string;
   bandName?: string;
-  onImportSuccess?: (count: number, importedReleases?: DiscographyRelease[]) => void;
+  deferDatabaseSync?: boolean;
+  onImportSuccess?: (
+    count: number,
+    importedReleases?: DiscographyRelease[],
+    resolvedBandName?: string
+  ) => void;
 }
 
 export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> = ({
@@ -52,14 +57,17 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
   onClose,
   bandId,
   bandName = '',
+  deferDatabaseSync = false,
   onImportSuccess,
 }) => {
   const [activeTab, setActiveTab] = useState<'search' | 'paste'>('search');
   const [selectedSource, setSelectedSource] = useState<'all' | 'google' | 'itunes' | 'metal-archives'>('all');
-  const [queryUrl, setQueryUrl] = useState(bandName && bandName !== 'Nexus Artist' ? bandName : '');
+  const [queryUrl, setQueryUrl] = useState(
+    bandName && !['nexus artist', 'artist'].includes(bandName.toLowerCase().trim()) ? bandName : ''
+  );
 
   useEffect(() => {
-    if (bandName && bandName !== 'Nexus Artist') {
+    if (bandName && !['nexus artist', 'artist'].includes(bandName.toLowerCase().trim())) {
       setQueryUrl(bandName);
     }
   }, [bandName]);
@@ -342,8 +350,36 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
 
     setIsImporting(true);
     try {
-      const releasesToImport = scrapeResult.releases.filter((r) => selectedReleaseIds.has(r.id));
-      const res = await upsertReleasesBatchToDatabase(releasesToImport, bandId);
+      const effectiveBandName = (
+        (bandName && !['nexus artist', 'artist'].includes(bandName.toLowerCase().trim())
+          ? bandName
+          : '') ||
+        (scrapeResult.bandName &&
+        !['nexus artist', 'artist'].includes(scrapeResult.bandName.toLowerCase().trim())
+          ? scrapeResult.bandName
+          : '') ||
+        queryUrl.trim()
+      ).trim();
+
+      const releasesToImport = scrapeResult.releases
+        .filter((r) => selectedReleaseIds.has(r.id))
+        .map((r) => ({
+          ...r,
+          artist: effectiveBandName || (r as any).artist || '',
+          band_name: effectiveBandName || (r as any).band_name || '',
+          band: effectiveBandName || (r as any).band || '',
+        }));
+
+      const isPlaceholderBandId =
+        !bandId ||
+        bandId === 'band-1' ||
+        bandId === 'b1' ||
+        bandId === '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda';
+
+      const res =
+        deferDatabaseSync || isPlaceholderBandId
+          ? { success: true, error: undefined }
+          : await upsertReleasesBatchToDatabase(releasesToImport, bandId);
 
       if (res.success) {
         const newReleases: DiscographyRelease[] = releasesToImport.map((r: any, idx: number) => {
@@ -356,10 +392,10 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
             r.imageUrl ||
             r.artwork ||
             r.image ||
-            findMasterReleaseCover(r.title, bandName || bandId) ||
+            findMasterReleaseCover(r.title, effectiveBandName || bandId) ||
             '';
           return {
-            id: r.id || ensureUUID(`rel-${bandId}-${idx}-${Date.now()}`),
+            id: r.id || ensureUUID(`rel-${bandId || effectiveBandName}-${idx}-${Date.now()}`),
             title: r.title || 'Untitled Release',
             year: resolveAuthenticReleaseYear(r) || String(new Date().getFullYear()),
             type: (r.type?.toLowerCase() || 'album') as any,
@@ -383,47 +419,49 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
           };
         });
 
-        try {
-          const matchedBand =
-            communityBandManager.getById(bandId) ||
-            (bandName ? communityBandManager.findByName(bandName) : null);
-          if (matchedBand) {
-            const existingDiscography = matchedBand.discography || [];
-            const mergedDiscography = [...existingDiscography];
+        if (!deferDatabaseSync && !isPlaceholderBandId) {
+          try {
+            const matchedBand =
+              communityBandManager.getById(bandId) ||
+              (effectiveBandName ? communityBandManager.findByName(effectiveBandName) : null);
+            if (matchedBand) {
+              const existingDiscography = matchedBand.discography || [];
+              const mergedDiscography = [...existingDiscography];
 
-            for (const nr of newReleases) {
-              const normTitle = nr.title.toLowerCase().trim();
-              const existingIdx = mergedDiscography.findIndex(
-                (d) => d.title.toLowerCase().trim() === normTitle || (d.id && d.id === nr.id)
-              );
-              if (existingIdx >= 0) {
-                mergedDiscography[existingIdx] = {
-                  ...mergedDiscography[existingIdx],
-                  ...nr,
-                  tracks:
-                    nr.tracks &&
-                    nr.tracks.length > 0 &&
-                    nr.tracks.length >= (mergedDiscography[existingIdx].tracks?.length || 0)
-                      ? nr.tracks
-                      : mergedDiscography[existingIdx].tracks,
-                };
-              } else {
-                mergedDiscography.push(nr);
+              for (const nr of newReleases) {
+                const normTitle = nr.title.toLowerCase().trim();
+                const existingIdx = mergedDiscography.findIndex(
+                  (d) => d.title.toLowerCase().trim() === normTitle || (d.id && d.id === nr.id)
+                );
+                if (existingIdx >= 0) {
+                  mergedDiscography[existingIdx] = {
+                    ...mergedDiscography[existingIdx],
+                    ...nr,
+                    tracks:
+                      nr.tracks &&
+                      nr.tracks.length > 0 &&
+                      nr.tracks.length >= (mergedDiscography[existingIdx].tracks?.length || 0)
+                        ? nr.tracks
+                        : mergedDiscography[existingIdx].tracks,
+                  };
+                } else {
+                  mergedDiscography.push(nr);
+                }
               }
+
+              const deduplicatedFinal = deduplicateDiscography(
+                mergedDiscography,
+                effectiveBandName || bandId
+              );
+
+              communityBandManager.upsertCommunityBand({
+                ...matchedBand,
+                discography: deduplicatedFinal,
+              });
             }
-
-            const deduplicatedFinal = deduplicateDiscography(
-              mergedDiscography,
-              bandName || bandId
-            );
-
-            communityBandManager.upsertCommunityBand({
-              ...matchedBand,
-              discography: deduplicatedFinal,
-            });
+          } catch (commErr) {
+            console.warn('[MetalArchivesImportModal] communityBandManager update notice:', commErr);
           }
-        } catch (commErr) {
-          console.warn('[MetalArchivesImportModal] communityBandManager update notice:', commErr);
         }
 
         if (typeof window !== 'undefined') {
@@ -431,7 +469,7 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
             new CustomEvent('nexus_discography_imported', {
               detail: {
                 bandId,
-                bandName,
+                bandName: effectiveBandName,
                 releases: releasesToImport,
                 discographyReleases: newReleases,
               },
@@ -447,7 +485,7 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
           );
         }
         if (onImportSuccess) {
-          onImportSuccess(releasesToImport.length, newReleases);
+          onImportSuccess(releasesToImport.length, newReleases, effectiveBandName);
         }
         onClose();
       } else {

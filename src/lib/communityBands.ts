@@ -96,6 +96,9 @@ export interface CommunityBandRecord {
   metal_archives_url?: string;
   youtube_url?: string;
   featured_youtube_url?: string;
+  tech_rider_url?: string;
+  tech_rider_json?: any;
+  tour_vehicle?: string;
   lineup?: LineupMember[];
   discography?: DiscographyRelease[];
   creator_id?: string;
@@ -134,7 +137,20 @@ export const UNOFFICIAL_MOCK_BAND_IDS = new Set<string>([
   'tyler-hansard',
   'tyler hansard',
   'tyler-slamson',
-  'tyler slamson'
+  'tyler slamson',
+  'artist',
+  'nexus-artist',
+  'nexus artist',
+  'unnamed-band',
+  'unnamed band',
+  'underground-label',
+  'underground label',
+  'band-1',
+  '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda',
+  'b1',
+  'ae93750c-4571-4878-9c35-abba0a83f12e',
+  'band_admin',
+  'f6e21c88-c08d-402d-b9f6-4bba1d5a9676'
 ]);
 
 export const UNOFFICIAL_MOCK_BAND_NAMES = new Set<string>([
@@ -148,7 +164,17 @@ export const UNOFFICIAL_MOCK_BAND_NAMES = new Set<string>([
   'tyler hansard',
   'tyler-hansard',
   'tyler slamson',
-  'tyler-slamson'
+  'tyler-slamson',
+  'artist',
+  'nexus artist',
+  'nexus-artist',
+  'unnamed band',
+  'unnamed-band',
+  'underground label',
+  'underground-label',
+  'band-1',
+  'b1',
+  'band_admin'
 ]);
 
 export function isDeletedOrZombieBand(idOrName?: string): boolean {
@@ -1025,6 +1051,22 @@ export function purgeDeletedAndZombieBands(): void {
   try {
     markBandDeletedInStorage('tyler-hansard', 'tyler hansard');
     markBandDeletedInStorage('tyler-slamson', 'tyler slamson');
+    markBandDeletedInStorage('9a9ffdd0-ac8c-4003-8735-7b7d5c354dda', 'artist');
+    markBandDeletedInStorage('band-1', 'artist');
+    markBandDeletedInStorage('artist', 'artist');
+    markBandDeletedInStorage('nexus-artist', 'nexus artist');
+
+    // Proactively delete any lingering blank 'Artist' placeholder row from Supabase when authenticated
+    try {
+      const client = getSupabase();
+      if (client) {
+        client
+          .from('bands')
+          .delete()
+          .or('id.eq.9a9ffdd0-ac8c-4003-8735-7b7d5c354dda,custom_slug.eq.artist,band_name.eq.Artist,band_name.eq.artist,band_name.eq.Nexus Artist')
+          .then(() => {});
+      }
+    } catch {}
     // Explicitly mark false placeholder releases as deleted
     markReleaseDeletedInStorage('rel-ed-fake-1', 'Butcher Triple Act', 'extermination dismemberment');
     markReleaseDeletedInStorage('rel-ed-fake-2', 'Serial Violence', 'extermination dismemberment');
@@ -1316,6 +1358,8 @@ function markBandDeletedInStorage(id: string, name?: string): void {
 export class CommunityBandManager {
   private static instance: CommunityBandManager;
   private isListeningToRealtime = false;
+  private realtimeChannel: any = null;
+  private lastRealtimeFetchAt = 0;
   private syncLocks = new Map<string, Promise<{ success: boolean; error?: string }>>();
   private realtimeFetchTimer: ReturnType<typeof setTimeout> | null = null;
   private memoryBands: CommunityBandRecord[] = [];
@@ -1339,6 +1383,23 @@ export class CommunityBandManager {
     return CommunityBandManager.instance;
   }
 
+  public teardownRealtimeListener(): void {
+    if (this.realtimeFetchTimer) {
+      clearTimeout(this.realtimeFetchTimer);
+      this.realtimeFetchTimer = null;
+    }
+    if (this.realtimeChannel) {
+      try {
+        const client = getSupabase();
+        if (client) {
+          client.removeChannel(this.realtimeChannel).catch?.(() => {});
+        }
+      } catch (_) {}
+      this.realtimeChannel = null;
+    }
+    this.isListeningToRealtime = false;
+  }
+
   public setupRealtimeListener(): void {
     if (this.isListeningToRealtime) return;
     try {
@@ -1346,13 +1407,18 @@ export class CommunityBandManager {
       if (!client) return;
 
       this.isListeningToRealtime = true;
+      const REALTIME_COOLDOWN_MS = 10_000;
 
       const scheduleRealtimeRefresh = (eventType: string, sourceTable: 'bands' | 'releases', payload: any) => {
         if (this.realtimeFetchTimer) {
           clearTimeout(this.realtimeFetchTimer);
         }
+        const elapsed = Date.now() - this.lastRealtimeFetchAt;
+        const delayMs = Math.max(REALTIME_COOLDOWN_MS - elapsed, REALTIME_COOLDOWN_MS);
         this.realtimeFetchTimer = setTimeout(async () => {
           this.realtimeFetchTimer = null;
+          if (typeof document !== 'undefined' && document.hidden) return;
+          this.lastRealtimeFetchAt = Date.now();
           console.log(`[communityBands] Live ${sourceTable} update received:`, eventType);
           const updated = await this.fetchFromSupabase();
           if (typeof window !== 'undefined') {
@@ -1361,11 +1427,11 @@ export class CommunityBandManager {
               window.dispatchEvent(new CustomEvent('nexus_community_releases_updated', { detail: { payload, bands: updated } }));
             }
           }
-        }, 250);
+        }, delayMs);
       };
 
       // Subscribe to live postgres_changes on both 'bands' and 'releases' tables so all band profiles and discographies update live
-      client
+      this.realtimeChannel = client
         .channel('public:bands_community_sync')
         .on(
           'postgres_changes',
@@ -1384,6 +1450,7 @@ export class CommunityBandManager {
         .subscribe();
 
       // Immediately run initial sync from Supabase
+      this.lastRealtimeFetchAt = Date.now();
       this.fetchFromSupabase().catch(() => {});
     } catch (e) {
       console.warn('[communityBands] Error setting up Realtime listener:', e);
@@ -1660,13 +1727,13 @@ export class CommunityBandManager {
 
         const cleanNorm = rawName.toLowerCase().trim();
         if (!cleanNorm) continue;
-        if (deletedIds.has(cleanNorm)) {
+        if (deletedIds.has(cleanNorm) || isDeletedOrZombieBand(cleanNorm) || isDeletedOrZombieBand(item.id) || isDeletedOrZombieBand(itemUUID) || isDeletedOrZombieBand(rawSlug)) {
           needsPruning = true;
           continue;
         }
 
-        // Purge empty/corrupted placeholder entries with no releases
-        if ((cleanNorm === 'nexus artist' || cleanNorm === 'underground label') && (!item.discography || item.discography.length === 0)) {
+        // Purge empty/corrupted placeholder entries
+        if (cleanNorm === 'artist' || cleanNorm === 'nexus artist' || cleanNorm === 'underground label' || cleanNorm === 'unnamed band') {
           needsPruning = true;
           continue;
         }
@@ -2396,8 +2463,14 @@ export class CommunityBandManager {
           .join(' ');
       }
 
-      if (!resolvedBandName) {
-        resolvedBandName = 'Nexus Artist';
+      if (
+        !resolvedBandName ||
+        ['artist', 'nexus artist', 'unnamed band', 'underground label', 'band-1', 'b1'].includes(
+          resolvedBandName.toLowerCase().trim()
+        )
+      ) {
+        dispatchSyncLog(`Aborted sync: refusing to insert blank placeholder band "${resolvedBandName || 'Artist'}".`);
+        return { success: false, error: 'Valid band name is required before syncing to database.' };
       }
 
       const targetSlug = (rawTargetSlug || resolvedBandName).toLowerCase().trim().replace(/[^a-z0-9_-]+/g, '-');
@@ -2419,7 +2492,7 @@ export class CommunityBandManager {
 
       dispatchSyncLog(`Resolved target band "${resolvedBandName}" (UUID: ${bandUUID}, Mode: ${isExplicitNew ? 'INSERT/UPSERT' : 'UPDATE/UPSERT'}). Checking storage assets...`);
 
-      // Auto-upload base64 images to community-bands bucket using standardized uploadCommunityBandMedia helper
+      // Auto-upload base64 images to community-bands bucket — never persist data: URIs to Postgres
       let finalAvatarUrl = pickBestBandImage(band.avatar_url, (band as any).logo_url, (band as any).avatar, (band as any).image, existing?.avatar_url, existing?.logo_url) || undefined;
       if (finalAvatarUrl && finalAvatarUrl.startsWith('data:')) {
         try {
@@ -2428,10 +2501,14 @@ export class CommunityBandManager {
           if (uploaded && !uploaded.startsWith('data:')) {
             finalAvatarUrl = uploaded;
             dispatchSyncLog('Avatar/logo successfully uploaded to storage.');
+          } else {
+            finalAvatarUrl = existing?.logo_url && !existing.logo_url.startsWith('data:') ? existing.logo_url : undefined;
+            dispatchSyncLog('⚠️ Avatar storage upload failed; skipped inline base64 persistence.');
           }
         } catch (err) {
-          console.warn('[communityBands] Avatar storage upload fallback:', err);
-          dispatchSyncLog('Avatar storage upload warning (using data URI fallback).');
+          console.warn('[communityBands] Avatar storage upload failed:', err);
+          finalAvatarUrl = existing?.logo_url && !existing.logo_url.startsWith('data:') ? existing.logo_url : undefined;
+          dispatchSyncLog('⚠️ Avatar storage upload failed; skipped inline base64 persistence.');
         }
       }
 
@@ -2443,10 +2520,14 @@ export class CommunityBandManager {
           if (uploaded && !uploaded.startsWith('data:')) {
             finalCoverUrl = uploaded;
             dispatchSyncLog('Cover banner successfully uploaded to storage.');
+          } else {
+            finalCoverUrl = existing?.cover_url && !existing.cover_url.startsWith('data:') ? existing.cover_url : undefined;
+            dispatchSyncLog('⚠️ Cover banner storage upload failed; skipped inline base64 persistence.');
           }
         } catch (err) {
-          console.warn('[communityBands] Cover banner storage upload fallback:', err);
-          dispatchSyncLog('Cover banner storage upload warning.');
+          console.warn('[communityBands] Cover banner storage upload failed:', err);
+          finalCoverUrl = existing?.cover_url && !existing.cover_url.startsWith('data:') ? existing.cover_url : undefined;
+          dispatchSyncLog('⚠️ Cover banner storage upload failed; skipped inline base64 persistence.');
         }
       }
 
@@ -2555,8 +2636,8 @@ export class CommunityBandManager {
         record_label: rawRecordLabel,
         creator_id: band.creator_id || band.claimed_by_user_id || existing?.creator_id || null,
         bio: band.bio !== undefined ? (band.bio ? String(band.bio).trim() : '') : (existing?.bio || null),
-        logo_url: finalAvatarUrl || null,
-        cover_url: finalCoverUrl || null,
+        logo_url: finalAvatarUrl && !finalAvatarUrl.startsWith('data:') ? finalAvatarUrl : null,
+        cover_url: finalCoverUrl && !finalCoverUrl.startsWith('data:') ? finalCoverUrl : null,
         spotify: band.spotify || band.spotify_url || existing?.spotify || existing?.spotify_url || null,
         bandcamp: band.bandcamp || band.bandcamp_url || existing?.bandcamp || existing?.bandcamp_url || null,
         metal_archives_url: band.metal_archives_url || existing?.metal_archives_url || null,
@@ -2621,10 +2702,14 @@ export class CommunityBandManager {
             if (albumCoverUrl && albumCoverUrl.startsWith('data:image')) {
               try {
                 const uploaded = await uploadBase64ToStorage(albumCoverUrl, 'community-bands', `${bandUUID}-${idx}`, 'cover');
-                if (uploaded) albumCoverUrl = uploaded;
+                albumCoverUrl = uploaded && !uploaded.startsWith('data:') ? uploaded : null;
               } catch (err) {
-                console.warn('[communityBands] Release artwork storage upload fallback:', err);
+                console.warn('[communityBands] Release artwork storage upload failed:', err);
+                albumCoverUrl = null;
               }
+            }
+            if (albumCoverUrl && albumCoverUrl.startsWith('data:')) {
+              albumCoverUrl = null;
             }
 
             releasePayloads.push({
@@ -2852,14 +2937,29 @@ export class CommunityBandManager {
         let bandName = (b.band_name || b.name || '').trim();
         const bSlug = (b.custom_slug || b.slug || '').trim().toLowerCase();
         if (!bandName && !bSlug) continue;
-        if (bandName.toLowerCase() === 'nexus artist' && !b.bio && (!b.micro_genres || b.micro_genres.length === 0)) continue;
 
         let cleanBandName = bandName.toLowerCase().trim();
         const bId = String(b.id || '').trim();
         const bUUID = bId ? ensureUUID(bId) : '';
 
-        // Immediate check: do not process or resurrect deleted bands
-        if (deletedIds.has(bId) || deletedIds.has(bUUID) || (cleanBandName && deletedIds.has(cleanBandName)) || (bSlug && deletedIds.has(bSlug))) {
+        // Immediate check: do not process or resurrect deleted or blank placeholder bands ('Artist', 'Nexus Artist', 'band-1')
+        if (
+          deletedIds.has(bId) ||
+          deletedIds.has(bUUID) ||
+          (cleanBandName && deletedIds.has(cleanBandName)) ||
+          (bSlug && deletedIds.has(bSlug)) ||
+          isDeletedOrZombieBand(bId) ||
+          isDeletedOrZombieBand(bUUID) ||
+          isDeletedOrZombieBand(cleanBandName) ||
+          isDeletedOrZombieBand(bSlug) ||
+          cleanBandName === 'artist' ||
+          cleanBandName === 'nexus artist' ||
+          cleanBandName === 'unnamed band' ||
+          cleanBandName === 'underground label'
+        ) {
+          if (bId === '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda' || cleanBandName === 'artist' || bSlug === 'artist') {
+            client.from('bands').delete().eq('id', b.id).then(() => {});
+          }
           continue;
         }
 

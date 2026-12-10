@@ -4,7 +4,8 @@ import { Capacitor } from '@capacitor/core';
 declare const __APP_BUILD_VERSION__: string | undefined;
 
 const THROTTLE_INTERVAL_MS = 30_000;
-const RELOAD_GUARD_SESSION_KEY = 'nexus_reloaded_for_build_version';
+const RELOAD_GUARD_SESSION_KEY = 'nexus_reloaded_for_version';
+const LEGACY_RELOAD_GUARD_SESSION_KEY = 'nexus_reloaded_for_build_version';
 
 function isNativeCapacitorRuntime(): boolean {
   try {
@@ -24,6 +25,15 @@ function isNativeCapacitorRuntime(): boolean {
   }
 }
 
+function resolveVersionJsonUrl(timestamp: number): string {
+  const rawBase =
+    typeof import.meta !== 'undefined' && import.meta.env && typeof import.meta.env.BASE_URL === 'string'
+      ? import.meta.env.BASE_URL
+      : '/';
+  const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  return `${normalizedBase}version.json?t=${timestamp}`;
+}
+
 export function useAppVersionCheck(): void {
   const lastCheckTimeRef = useRef<number>(0);
   const isCheckingRef = useRef<boolean>(false);
@@ -34,7 +44,10 @@ export function useAppVersionCheck(): void {
     }
 
     const currentVersion =
-      typeof __APP_BUILD_VERSION__ !== 'undefined' ? String(__APP_BUILD_VERSION__).trim() : '';
+      typeof __APP_BUILD_VERSION__ === 'string' ? __APP_BUILD_VERSION__.trim() : '';
+    if (!currentVersion) {
+      return;
+    }
 
     const checkVersionAndUpdate = async (force = false) => {
       const now = Date.now();
@@ -65,31 +78,46 @@ export function useAppVersionCheck(): void {
         }
 
         // 2. Fetch latest build version manifest bypassing all browser/iOS caches
-        const res = await fetch(`/version.json?t=${now}`, {
+        const res = await fetch(resolveVersionJsonUrl(now), {
           cache: 'no-store',
           headers: {
+            Accept: 'application/json',
             'Cache-Control': 'no-cache, no-store, must-revalidate',
             Pragma: 'no-cache',
           },
         });
 
-        if (!res.ok) return;
+        if (!res.ok || res.status !== 200) return;
 
-        const data = await res.json();
-        const remoteVersion = data?.version ? String(data.version).trim() : '';
-
-        if (!remoteVersion || !currentVersion || remoteVersion === currentVersion) {
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json')) {
           return;
         }
 
-        // Prevent reload loops if a proxy/CDN momentarily serves a mismatched HTML shell
+        const data = await res.json();
+        if (typeof data?.version !== 'string' || data.version.trim().length === 0) {
+          return;
+        }
+
+        const remoteVersion = data.version.trim();
+        if (remoteVersion === currentVersion) {
+          return;
+        }
+
+        // Guard reloads in sessionStorage so a mismatched or cached index.html can NEVER reload more than once per version
         try {
-          const alreadyReloadedFor = sessionStorage.getItem(RELOAD_GUARD_SESSION_KEY);
+          const alreadyReloadedFor =
+            sessionStorage.getItem(RELOAD_GUARD_SESSION_KEY) ||
+            sessionStorage.getItem(LEGACY_RELOAD_GUARD_SESSION_KEY);
           if (alreadyReloadedFor === remoteVersion) {
             return;
           }
           sessionStorage.setItem(RELOAD_GUARD_SESSION_KEY, remoteVersion);
-        } catch (_) {}
+          sessionStorage.setItem(LEGACY_RELOAD_GUARD_SESSION_KEY, remoteVersion);
+        } catch {
+          // If sessionStorage is blocked (e.g. strict privacy mode), abort reload to avoid infinite reload loops
+          return;
+        }
 
         // 3. Purge all Cache Storage entries before reloading onto the new build
         if ('caches' in window) {

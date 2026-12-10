@@ -229,8 +229,9 @@ export async function fetchArchiveShowsFromDatabase(userId = '5403162d-1947-43aa
     try {
       const { data, error } = await supabase
         .from('archive_shows')
-        .select('*')
-        .order('year', { ascending: false });
+        .select('id, user_id, promoter_id, year, title, type, date, venue, city, lineup, attendance, milestone, historical_notes, notes, flyer_url, photo_count, is_deleted, created_at, updated_at')
+        .order('year', { ascending: false })
+        .limit(200);
 
       if (!error && Array.isArray(data)) {
         tableQuerySuccess = true;

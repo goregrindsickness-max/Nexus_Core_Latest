@@ -85,6 +85,10 @@ vi.mock('@/server/lib/clients', () => ({
   getGemini: vi.fn(async () => null),
   enrichVenueWithBlackBook: vi.fn(async () => {}),
   uploadsDir: '/tmp/nexus-test-uploads',
+  dataDir: '/tmp/nexus-test-data',
+  MAX_IMAGE_UPLOAD_BYTES: 10 * 1024 * 1024,
+  MAX_MEDIA_UPLOAD_BYTES: 50 * 1024 * 1024,
+  validateUploadMagicBytes: vi.fn(() => true),
 }));
 
 import {

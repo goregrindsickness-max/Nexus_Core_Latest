@@ -6,6 +6,7 @@
 import { savePostReaction, ReactionCounts } from '../components/social/utils/reactionStore';
 import { getSupabase } from './clientService';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export interface GlobalComment {
   id: string;
@@ -51,7 +52,8 @@ export interface PostInteractionsResponse {
 // In-memory cache of global interactions
 let cachedInteractions: PostInteractionsResponse | null = null;
 let lastFetchTime = 0;
-const CACHE_TTL_MS = 5000; // 5-second freshness window
+let inFlightInteractionsPromise: Promise<PostInteractionsResponse> | null = null;
+const CACHE_TTL_MS = 30000; // 30-second freshness window
 
 /**
  * Generates a valid RFC4122 v4 UUID
@@ -77,34 +79,57 @@ async function fetchSupabaseInteractions(): Promise<{ comments: Record<string, G
   if (!supabase) return { comments: {}, reactions: {} };
 
   try {
-    const { data: posts, error } = await supabase
-      .from('nexus_posts')
-      .select('id, data, reactions')
-      .limit(300);
-
-    if (error || !posts) return { comments: {}, reactions: {} };
+    const [{ data: posts, error }, { data: commentRows }] = await Promise.all([
+      supabase
+        .from('nexus_posts')
+        .select('id, reactions, created_at')
+        .order('created_at', { ascending: false })
+        .limit(30),
+      supabase
+        .from('nexus_post_comments')
+        .select('id, post_id, user_id, author_name, content, parent_comment_id, created_at')
+        .order('created_at', { ascending: false })
+        .limit(60),
+    ]);
 
     const commentsMap: Record<string, GlobalComment[]> = {};
     const reactionsMap: Record<string, any> = {};
 
-    posts.forEach((row: any) => {
-      const pId = row.id;
-      const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
+    if (Array.isArray(commentRows)) {
+      commentRows.forEach((c: any) => {
+        if (!c?.post_id) return;
+        if (!commentsMap[c.post_id]) commentsMap[c.post_id] = [];
+        commentsMap[c.post_id].push({
+          id: c.id,
+          postId: c.post_id,
+          post_id: c.post_id,
+          userId: c.user_id,
+          user_id: c.user_id,
+          parent_comment_id: c.parent_comment_id || null,
+          username: c.author_name || 'Scene Member',
+          author: c.author_name || 'Scene Member',
+          text: c.content || '',
+          content: c.content || '',
+          timestamp: c.created_at || new Date().toISOString(),
+          created_at: c.created_at || new Date().toISOString(),
+        } as GlobalComment);
+      });
+    }
 
-      if (Array.isArray(postObj.comments) && postObj.comments.length > 0) {
-        commentsMap[pId] = postObj.comments;
-      }
-
-      if (postObj.reactions || postObj.users || row.reactions) {
-        reactionsMap[pId] = {
-          reactions: row.reactions || postObj.reactions || { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 },
-          likes_count: postObj.likes_count || (row.reactions?.likes || 0),
-          user_reactions: postObj.user_reactions || {},
-          users: postObj.users || {},
-          updatedAt: Date.now()
-        };
-      }
-    });
+    if (!error && Array.isArray(posts)) {
+      posts.forEach((row: any) => {
+        const pId = row.id;
+        if (row.reactions) {
+          reactionsMap[pId] = {
+            reactions: row.reactions || { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 },
+            likes_count: Number(row.reactions?.likes || 0),
+            user_reactions: {},
+            users: {},
+            updatedAt: Date.now()
+          };
+        }
+      });
+    }
 
     return { comments: commentsMap, reactions: reactionsMap };
   } catch (err) {
@@ -118,102 +143,114 @@ async function fetchSupabaseInteractions(): Promise<{ comments: Record<string, G
  */
 export async function fetchGlobalInteractions(forceRefresh = false): Promise<PostInteractionsResponse> {
   const now = Date.now();
-  if (!forceRefresh && cachedInteractions && (now - lastFetchTime) < CACHE_TTL_MS) {
+  if (!forceRefresh && cachedInteractions && ((now - lastFetchTime) < CACHE_TTL_MS || isEgressCircuitBreakerActive())) {
     return cachedInteractions;
   }
 
-  let serverComments: Record<string, GlobalComment[]> = {};
-  let serverReactions: Record<string, any> = {};
+  if (inFlightInteractionsPromise) {
+    return inFlightInteractionsPromise;
+  }
 
-  try {
-    const res = await authFetch('/api/posts/interactions');
-    if (res.ok) {
-      const data: PostInteractionsResponse = await res.json();
-      if (data && data.success) {
-        serverComments = data.comments || {};
-        serverReactions = data.reactions || {};
+  inFlightInteractionsPromise = (async () => {
+    let serverComments: Record<string, GlobalComment[]> = {};
+    let serverReactions: Record<string, any> = {};
+
+    try {
+      const res = await authFetch('/api/posts/interactions');
+      if (res.ok) {
+        const data: PostInteractionsResponse = await res.json();
+        if (data && data.success) {
+          serverComments = data.comments || {};
+          serverReactions = data.reactions || {};
+        }
+      }
+    } catch (err) {
+      console.warn('[postInteractionsService] Express server fetch notice:', err);
+    }
+
+    // Merge direct Supabase comments & reactions (ensures APK / Mobile builds sync live)
+    const sbData = await fetchSupabaseInteractions();
+
+    const mergedComments = { ...serverComments };
+    Object.entries(sbData.comments).forEach(([pId, sbComms]) => {
+      if (!mergedComments[pId] || mergedComments[pId].length === 0) {
+        mergedComments[pId] = sbComms;
+      } else {
+        const existing = new Map(mergedComments[pId].map(c => [c.id, c]));
+        sbComms.forEach(sbC => {
+          const existingC = existing.get(sbC.id);
+          if (!existingC) {
+            existing.set(sbC.id, sbC);
+          } else {
+            // Compare edit/update timestamps so newest edit always prevails
+            const timeA = new Date(existingC.updated_at || existingC.timestamp || existingC.created_at || 0).getTime();
+            const timeB = new Date(sbC.updated_at || sbC.timestamp || sbC.created_at || 0).getTime();
+            if (timeB >= timeA) {
+              existing.set(sbC.id, { ...existingC, ...sbC });
+            } else {
+              existing.set(sbC.id, { ...sbC, ...existingC });
+            }
+          }
+        });
+        mergedComments[pId] = Array.from(existing.values());
+      }
+    });
+
+    const mergedReactions = { ...serverReactions };
+    Object.entries(sbData.reactions).forEach(([pId, sbRx]) => {
+      if (!mergedReactions[pId]) {
+        mergedReactions[pId] = sbRx;
+      } else {
+        const mergedUsers = { ...(mergedReactions[pId].users || {}), ...(sbRx.users || {}) };
+        const mergedUserRx = { ...(mergedReactions[pId].user_reactions || {}), ...(sbRx.user_reactions || {}) };
+        const counts: Record<string, number> = { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 };
+        Object.values(mergedUsers).forEach((u: any) => {
+          if (u && u.reactionType) {
+            counts[u.reactionType] = (counts[u.reactionType] || 0) + 1;
+          }
+        });
+        mergedReactions[pId] = {
+          reactions: counts,
+          likes_count: counts.likes || 0,
+          user_reactions: mergedUserRx,
+          users: mergedUsers,
+          updatedAt: Date.now()
+        };
+      }
+    });
+
+    const response: PostInteractionsResponse = {
+      success: true,
+      comments: mergedComments,
+      reactions: mergedReactions
+    };
+
+    cachedInteractions = response;
+    lastFetchTime = Date.now();
+
+    // Sync reactions with client reactionStore
+    if (response.reactions && typeof window !== 'undefined') {
+      try {
+        const activeUserId = localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id') || 'guest';
+        Object.entries(response.reactions).forEach(([postId, rxData]) => {
+          if (rxData && rxData.reactions) {
+            const userReacts = (rxData.user_reactions && rxData.user_reactions[activeUserId]) || {};
+            savePostReaction(postId, rxData.reactions, userReacts, activeUserId);
+          }
+        });
+      } catch (e) {
+        console.warn('[postInteractionsService] Error updating local reactionStore:', e);
       }
     }
-  } catch (err) {
-    console.warn('[postInteractionsService] Express server fetch notice:', err);
+
+    return response;
+  })();
+
+  try {
+    return await inFlightInteractionsPromise;
+  } finally {
+    inFlightInteractionsPromise = null;
   }
-
-  // Merge direct Supabase comments & reactions (ensures APK / Mobile builds sync live)
-  const sbData = await fetchSupabaseInteractions();
-
-  const mergedComments = { ...serverComments };
-  Object.entries(sbData.comments).forEach(([pId, sbComms]) => {
-    if (!mergedComments[pId] || mergedComments[pId].length === 0) {
-      mergedComments[pId] = sbComms;
-    } else {
-      const existing = new Map(mergedComments[pId].map(c => [c.id, c]));
-      sbComms.forEach(sbC => {
-        const existingC = existing.get(sbC.id);
-        if (!existingC) {
-          existing.set(sbC.id, sbC);
-        } else {
-          // Compare edit/update timestamps so newest edit always prevails
-          const timeA = new Date(existingC.updated_at || existingC.timestamp || existingC.created_at || 0).getTime();
-          const timeB = new Date(sbC.updated_at || sbC.timestamp || sbC.created_at || 0).getTime();
-          if (timeB >= timeA) {
-            existing.set(sbC.id, { ...existingC, ...sbC });
-          } else {
-            existing.set(sbC.id, { ...sbC, ...existingC });
-          }
-        }
-      });
-      mergedComments[pId] = Array.from(existing.values());
-    }
-  });
-
-  const mergedReactions = { ...serverReactions };
-  Object.entries(sbData.reactions).forEach(([pId, sbRx]) => {
-    if (!mergedReactions[pId]) {
-      mergedReactions[pId] = sbRx;
-    } else {
-      const mergedUsers = { ...(mergedReactions[pId].users || {}), ...(sbRx.users || {}) };
-      const mergedUserRx = { ...(mergedReactions[pId].user_reactions || {}), ...(sbRx.user_reactions || {}) };
-      const counts: Record<string, number> = { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 };
-      Object.values(mergedUsers).forEach((u: any) => {
-        if (u && u.reactionType) {
-          counts[u.reactionType] = (counts[u.reactionType] || 0) + 1;
-        }
-      });
-      mergedReactions[pId] = {
-        reactions: counts,
-        likes_count: counts.likes || 0,
-        user_reactions: mergedUserRx,
-        users: mergedUsers,
-        updatedAt: Date.now()
-      };
-    }
-  });
-
-  const response: PostInteractionsResponse = {
-    success: true,
-    comments: mergedComments,
-    reactions: mergedReactions
-  };
-
-  cachedInteractions = response;
-  lastFetchTime = now;
-
-  // Sync reactions with client reactionStore
-  if (response.reactions && typeof window !== 'undefined') {
-    try {
-      const activeUserId = localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id') || 'guest';
-      Object.entries(response.reactions).forEach(([postId, rxData]) => {
-        if (rxData && rxData.reactions) {
-          const userReacts = (rxData.user_reactions && rxData.user_reactions[activeUserId]) || {};
-          savePostReaction(postId, rxData.reactions, userReacts, activeUserId);
-        }
-      });
-    } catch (e) {
-      console.warn('[postInteractionsService] Error updating local reactionStore:', e);
-    }
-  }
-
-  return response;
 }
 
 /**

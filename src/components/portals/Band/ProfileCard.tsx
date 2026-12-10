@@ -40,6 +40,8 @@ import {
 } from '../../../utils/birthdayUtils';
 import { sendDirectMessage } from '../../../store/useChatStore';
 import { loadAllMergedShows } from '../../../services/showEventsLoader';
+import { generateBandEpkPdf, hasStructuredTechRider } from '../../../utils/epkPdfGenerator';
+import { normalizeTechRiderSpecs } from './TechRiderEditor';
 import {
   doesShowFeatureBand,
   formatShowDateRange,
@@ -195,6 +197,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [isIsolatedStorefrontOpen, setIsIsolatedStorefrontOpen] = useState(false);
   const [storefrontBandData, setStorefrontBandData] = useState<any>(null);
   const [isAudioUploaderOpen, setIsAudioUploaderOpen] = useState(false);
+  const [isExportingEpk, setIsExportingEpk] = useState(false);
+  const [showTechRiderPanel, setShowTechRiderPanel] = useState(false);
 
   // Auto-scroll discography carousel when a band has more than 2 releases
   React.useEffect(() => {
@@ -833,50 +837,48 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     };
   }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase, shows]);
 
-  // Realtime subscription on Supabase 'bands' table so profiles always update live when changed in DB
-  React.useEffect(() => {
-    let isMounted = true;
-    const base = selectedUserProfile || targetProfile;
-    const targetUuid = fetchedBandData?.id || extractUUID(base?.band_id) || extractUUID(selectedUserProfile?.band_id) || extractUUID(base?.id);
-    const targetNameQuery = base?.band_name || base?.bandName || selectedUserProfile?.band_name || selectedUserProfile?.bandName || base?.name || selectedUserProfile?.name;
-    if (!targetUuid && !targetNameQuery) return;
+  // Realtime subscription on Supabase 'bands' table scoped strictly to the resolved band UUID
+  const bandRealtimeBase = selectedUserProfile || targetProfile;
+  const resolvedBandId =
+    extractUUID(bandRealtimeBase?.band_id) ||
+    extractUUID(selectedUserProfile?.band_id) ||
+    extractUUID(bandRealtimeBase?.id) ||
+    extractUUID(fetchedBandData?.id);
 
-    const channelName = `public:bands_card_${(targetUuid || targetNameQuery).toString().toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+  React.useEffect(() => {
+    if (!supabase || !resolvedBandId) return;
+    let isMounted = true;
+
+    const channelName = `public:bands_card_${resolvedBandId.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
     const channel = supabase
       .channel(channelName)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'bands' },
+        { event: '*', schema: 'public', table: 'bands', filter: `id=eq.${resolvedBandId}` },
         (payload: any) => {
           if (!isMounted) return;
           const newBand = payload.new;
           if (!newBand) return;
 
-          const matchesId = targetUuid && extractUUID(newBand.id) === extractUUID(targetUuid);
-          const matchesName = targetNameQuery && (
-            (newBand.band_name && newBand.band_name.toLowerCase() === targetNameQuery.toLowerCase()) ||
-            (newBand.name && newBand.name.toLowerCase() === targetNameQuery.toLowerCase())
-          );
+          if (extractUUID(newBand.id) !== resolvedBandId) return;
 
-          if (matchesId || matchesName) {
-            const isGorgNew = isGorgasmBand(newBand.id || newBand.band_name || newBand.name, newBand.custom_slug || newBand.slug);
-            const cleanNewAvatar = pickBestBandImage(newBand.avatar_url, newBand.logo_url, newBand.avatar, newBand.image, isGorgNew ? GORGASM_OFFICIAL_LOGO : '');
-            const cleanNewCover = pickBestBandImage(newBand.cover_url, newBand.banner_url, newBand.banner, newBand.cover);
-            const parsedNewLineup = parseBandLineup(newBand.lineup);
-            const cleanNewLineup = (isGorgNew && isStaleGorgasmLineup(parsedNewLineup)) ? GORGASM_OFFICIAL_LINEUP : parsedNewLineup;
-            const normalized = {
-              ...newBand,
-              avatar_url: cleanNewAvatar,
-              logo_url: cleanNewAvatar,
-              cover_url: cleanNewCover,
-              banner_url: cleanNewCover,
-              lineup: cleanNewLineup,
-              name: newBand.band_name || newBand.name || '',
-              band_name: newBand.band_name || newBand.name || ''
-            };
-            setFetchedBandData(normalized);
-            communityBandManager.upsertCommunityBand(normalized, { isNew: false, skipRemoteSync: true });
-          }
+          const isGorgNew = isGorgasmBand(newBand.id || newBand.band_name || newBand.name, newBand.custom_slug || newBand.slug);
+          const cleanNewAvatar = pickBestBandImage(newBand.avatar_url, newBand.logo_url, newBand.avatar, newBand.image, isGorgNew ? GORGASM_OFFICIAL_LOGO : '');
+          const cleanNewCover = pickBestBandImage(newBand.cover_url, newBand.banner_url, newBand.banner, newBand.cover);
+          const parsedNewLineup = parseBandLineup(newBand.lineup);
+          const cleanNewLineup = (isGorgNew && isStaleGorgasmLineup(parsedNewLineup)) ? GORGASM_OFFICIAL_LINEUP : parsedNewLineup;
+          const normalized = {
+            ...newBand,
+            avatar_url: cleanNewAvatar,
+            logo_url: cleanNewAvatar,
+            cover_url: cleanNewCover,
+            banner_url: cleanNewCover,
+            lineup: cleanNewLineup,
+            name: newBand.band_name || newBand.name || '',
+            band_name: newBand.band_name || newBand.name || ''
+          };
+          setFetchedBandData(normalized);
+          communityBandManager.upsertCommunityBand(normalized, { isNew: false, skipRemoteSync: true });
         }
       )
       .subscribe();
@@ -885,7 +887,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, [fetchedBandData?.id, selectedUserProfile?.id, selectedUserProfile?.name, selectedUserProfile?.band_name, targetProfile?.id, targetProfile?.name, targetProfile?.band_name, supabase]);
+  }, [resolvedBandId, supabase]);
 
   React.useEffect(() => {
     const handleBandUpdate = (evt: any) => {
@@ -1098,6 +1100,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       bandcamp: resolvedBandcamp,
       bandcamp_url: resolvedBandcamp,
       metal_archives_url: resolvedMetalArchives,
+      tech_rider_url: fetchedBandData?.tech_rider_url || directMatch?.tech_rider_url || (isOwnBand ? localSavedBand?.tech_rider_url : '') || '',
+      tech_rider_json: fetchedBandData?.tech_rider_json || directMatch?.tech_rider_json || (isOwnBand ? localSavedBand?.tech_rider_json : null) || null,
+      tour_vehicle: fetchedBandData?.tour_vehicle || directMatch?.tour_vehicle || (isOwnBand ? localSavedBand?.tour_vehicle : '') || '',
       lineup: resolvedLineupList,
       discography: fetchedBandData?.discography?.length
         ? fetchedBandData.discography
@@ -1353,6 +1358,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       bandcamp_url: bData.bandcamp_url || bData.bandcamp || baseTarget.bandcamp_url || baseTarget.bandcamp,
       booking_email: bData.booking_email || baseTarget.booking_email,
       booking_phone: bData.booking_phone || baseTarget.booking_phone,
+      tech_rider_url: bData.tech_rider_url || baseTarget.tech_rider_url,
+      tech_rider_json: bData.tech_rider_json || baseTarget.tech_rider_json || null,
+      tour_vehicle: bData.tour_vehicle || baseTarget.tour_vehicle,
     } : {
       name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (baseTarget?.name || baseTarget?.legalName || baseTarget?.full_name || 'User'),
       avatar: (isBandTarget && !isSelfTarget && rawResolvedBandLogo) ? rawResolvedBandLogo : liveUserAvatar,
@@ -4542,7 +4550,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               <Award className="w-3.5 h-3.5 text-emerald-500" />
                               EPK Analytics & Booking
                             </h3>
-                            <div className="flex items-center justify-between gap-3 bg-zinc-900/30 border border-zinc-900/60 p-2.5 rounded-xl">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-zinc-900/30 border border-zinc-900/60 p-2.5 rounded-xl">
                               <button
                                 type="button"
                                 onClick={() => jumpToEventsTab('upcoming')}
@@ -4559,18 +4567,127 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                     : '0 Tours • No Upcoming Dates'}
                                 </div>
                               </button>
-                              <button 
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  e.preventDefault();
-                                  setShowBandBookingModal(true);
-                                }}
-                                className="bg-emerald-600 hover:bg-emerald-500 text-neutral-950 font-black text-[10px] px-3 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 shadow-md flex items-center gap-1 cursor-pointer active:scale-95 relative z-20"
-                              >
-                                📥 Book Band
-                              </button>
+                              <div className="flex items-center gap-1.5 flex-wrap shrink-0 relative z-20">
+                                {(hasStructuredTechRider(prof?.tech_rider_json) || Boolean(prof?.tech_rider_url)) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      e.preventDefault();
+                                      setShowTechRiderPanel((prev) => !prev);
+                                    }}
+                                    className="bg-[#18181b] hover:bg-zinc-800 text-[#00ffcc] border border-[#00ffcc]/35 font-black text-[10px] px-2.5 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 flex items-center gap-1 cursor-pointer active:scale-95"
+                                  >
+                                    <span>{showTechRiderPanel ? 'Hide Rider' : 'Tech Rider'}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isExportingEpk}
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    if (isExportingEpk) return;
+                                    setIsExportingEpk(true);
+                                    try {
+                                      const { filename } = await generateBandEpkPdf({
+                                        band: {
+                                          ...prof,
+                                          band_name: rawResolvedBandName || prof?.band_name || prof?.name || 'Artist',
+                                          name: rawResolvedBandName || prof?.name || 'Artist',
+                                          micro_genres: Array.isArray(prof?.micro_genres) ? prof.micro_genres : [],
+                                        },
+                                        releases: dbReleases,
+                                        shows: profileMatchedShows,
+                                      });
+                                      triggerNotification?.(`EPK PDF downloaded (${filename})`);
+                                    } catch (err: any) {
+                                      triggerNotification?.(`Failed to generate EPK PDF: ${err?.message || 'Error'}`);
+                                    } finally {
+                                      setIsExportingEpk(false);
+                                    }
+                                  }}
+                                  className="bg-[#18181b] hover:bg-zinc-800 text-[#A855F7] border border-[#A855F7]/40 font-black text-[10px] px-2.5 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 flex items-center gap-1 cursor-pointer active:scale-95 disabled:opacity-50"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>{isExportingEpk ? 'Building...' : 'EPK PDF'}</span>
+                                </button>
+                                <button 
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    setShowBandBookingModal(true);
+                                  }}
+                                  className="bg-emerald-600 hover:bg-emerald-500 text-neutral-950 font-black text-[10px] px-3 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 shadow-md flex items-center gap-1 cursor-pointer active:scale-95"
+                                >
+                                  📥 Book Band
+                                </button>
+                              </div>
                             </div>
+
+                            {showTechRiderPanel && (hasStructuredTechRider(prof?.tech_rider_json) || Boolean(prof?.tech_rider_url)) && (() => {
+                              const rider = normalizeTechRiderSpecs(prof?.tech_rider_json);
+                              return (
+                                <div className="mt-2.5 bg-[#09090b] border border-zinc-800 rounded-xl p-3 space-y-2.5 text-left">
+                                  <div className="flex items-center justify-between border-b border-zinc-800/80 pb-1.5">
+                                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#00ffcc]">
+                                      Technical &amp; Hospitality Rider
+                                    </span>
+                                    {prof?.tech_rider_url && (
+                                      <span className="text-[9px] font-mono text-[#A855F7] truncate max-w-[200px]">
+                                        {prof.tech_rider_url}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {rider.stagePlotNotes && (
+                                    <div>
+                                      <div className="text-[8.5px] font-mono uppercase text-zinc-500 font-bold">Stage Plot</div>
+                                      <div className="text-[11px] text-zinc-200 font-sans mt-0.5">{rider.stagePlotNotes}</div>
+                                    </div>
+                                  )}
+                                  {rider.backlineRequirements && (
+                                    <div>
+                                      <div className="text-[8.5px] font-mono uppercase text-zinc-500 font-bold">Backline &amp; Monitors</div>
+                                      <div className="text-[11px] text-zinc-200 font-sans mt-0.5">{rider.backlineRequirements}</div>
+                                    </div>
+                                  )}
+                                  {rider.inputList.length > 0 && (
+                                    <div className="space-y-1">
+                                      <div className="text-[8.5px] font-mono uppercase text-zinc-500 font-bold">
+                                        Input Patch ({rider.inputList.length} Channels)
+                                      </div>
+                                      <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                                        {rider.inputList.map((ch, idx) => (
+                                          <div key={`epk-ch-${idx}`} className="grid grid-cols-12 gap-1 text-[10px] font-mono bg-[#121216] px-2 py-1 rounded border border-zinc-800/70">
+                                            <span className="col-span-2 text-[#00ffcc] font-bold">{ch.channel}</span>
+                                            <span className="col-span-4 text-zinc-100 truncate">{ch.instrument}</span>
+                                            <span className="col-span-3 text-zinc-300 truncate">{ch.micOrDi}</span>
+                                            <span className="col-span-3 text-zinc-500 truncate">{ch.standOrNotes}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {(rider.merchTableNeeds || rider.hospitalityLodgingSpecs) && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-zinc-800/80">
+                                      {rider.merchTableNeeds && (
+                                        <div>
+                                          <div className="text-[8.5px] font-mono uppercase text-zinc-500 font-bold">Merch Table</div>
+                                          <div className="text-[10.5px] text-zinc-300 font-sans mt-0.5">{rider.merchTableNeeds}</div>
+                                        </div>
+                                      )}
+                                      {rider.hospitalityLodgingSpecs && (
+                                        <div>
+                                          <div className="text-[8.5px] font-mono uppercase text-zinc-500 font-bold">Hospitality / Lodging</div>
+                                          <div className="text-[10.5px] text-zinc-300 font-sans mt-0.5">{rider.hospitalityLodgingSpecs}</div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </>
                         )}
                         
@@ -4779,7 +4896,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'collection' && (
                   <div className="space-y-4 text-left">
-                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-2 gap-1.5 shadow-inner">
+                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-3 gap-1.5 shadow-inner">
                       <button
                         type="button"
                         onClick={() => setCollectionTab('tickets')}
@@ -4817,19 +4934,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       >
                         <Shirt className={collectionTab === 'merch' ? 'text-purple-400' : 'text-zinc-500'} size={14}/>
                         <span>Merch</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCollectionTab('for_sale')}
-                        className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                          collectionTab === 'for_sale'
-                            ? 'bg-red-950/40 text-red-400 border border-red-800/60 shadow-md'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                        }`}
-                      >
-                        <Tag className={collectionTab === 'for_sale' ? 'text-red-400' : 'text-zinc-500'} size={14}/>
-                        <span>For Sale</span>
                       </button>
                     </div>
 
@@ -4890,25 +4994,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         (() => {
                           const filteredItems = myCollections.filter(item => {
                             if (collectionTab === 'tickets') return item.type === 'ticket';
-                            if (collectionTab === 'merch') return item.type === 'merch' && !item.data?.isForSale && !(item as any).forSale;
-                            if (collectionTab === 'for_sale') return (item as any).forSale || item.data?.isForSale || item.data?.forSale;
                             return item.type === 'merch';
                           });
 
                           return (
                             <div className="space-y-4">
-                              {collectionTab === 'for_sale' && (
-                                <button
-                                  onClick={() => setShowAddItemModal?.(true)}
-                                  className="w-full py-3 bg-red-950/20 border border-red-900/50 hover:bg-red-900/40 hover:border-red-500/50 rounded-xl flex flex-col items-center justify-center gap-1 text-red-400 transition-all group shadow-inner"
-                                >
-                                  <div className="bg-red-500/20 p-2 rounded-full group-hover:scale-110 transition-transform">
-                                    <Plus className="w-5 h-5 text-red-400" />
-                                  </div>
-                                  <span className="text-xs font-bold uppercase tracking-widest mt-1">Add New Item</span>
-                                </button>
-                              )}
-
                               {filteredItems.length === 0 ? (
                                 <div className="text-center py-10 bg-zinc-950/40 border border-zinc-900/50 rounded-xl">
                                   <div className="flex justify-center mb-3 opacity-50">
@@ -4918,9 +5008,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                     No {collectionTab.replace('_', ' ')} yet
                                   </div>
                                   <div className="text-zinc-600 text-xs px-6">
-                                    {collectionTab === 'for_sale' 
-                                      ? "List items from your collection to sell to other fans."
-                                      : "Items you collect will appear here."}
+                                    Items you collect will appear here.
                                   </div>
                                 </div>
                               ) : (
@@ -4933,9 +5021,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                         <div className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{item.data.bandName || item.data.band || item.data.venue || 'Nexus HQ'}</div>
                                       </div>
                                       <div className="flex flex-col items-end gap-1">
-                                        {collectionTab === 'for_sale' && item.data.price && (
-                                          <span className="text-xs font-bold text-emerald-400">${item.data.price.toFixed(2)}</span>
-                                        )}
                                         <span className="text-[9px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded shadow-sm">x{item.quantity}</span>
                                       </div>
                                     </div>

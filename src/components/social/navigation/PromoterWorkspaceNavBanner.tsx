@@ -4,9 +4,9 @@ import {
   MapPin,
   CheckSquare,
   Banknote,
+  Flame,
   ShoppingCart,
   Globe,
-  Settings,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
@@ -50,9 +50,9 @@ export function PromoterWorkspaceNavBanner({
     { id: 'ROUTING', label: 'ROUTING', icon: MapPin, description: 'Tour Routing & Gig Beacons' },
     { id: 'WORKSPACE', label: 'WORKSPACE', icon: CheckSquare, description: 'Event Builder & Festival Planner' },
     { id: 'OFFERS', label: 'OFFERS', icon: Banknote, description: 'Contracts & In-App Offers Hub' },
+    { id: 'STREET_TEAM', label: 'STREET TEAM', icon: Flame, description: 'Street Team Flyer Runs' },
     { id: 'SALES', label: 'SALES', icon: ShoppingCart, description: 'Live Ticket Sales & Ledger' },
-    { id: 'SOCIAL', label: 'SOCIAL', icon: Globe, description: 'Promoter Alliance Social Network' },
-    { id: 'SETTINGS', label: 'SETTINGS', icon: Settings, description: 'Promoter Profile & Agency Specs' }
+    { id: 'SOCIAL', label: 'SOCIAL', icon: Globe, description: 'Promoter Alliance Social Network' }
   ];
 
   const handleNavClick = (itemId: string) => {

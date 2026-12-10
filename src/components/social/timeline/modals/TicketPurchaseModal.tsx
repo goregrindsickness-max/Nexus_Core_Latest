@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Ticket, CheckCircle, Calendar, Rocket, Shield } from 'lucide-react';
 import { FeedPost } from '../types';
 import { authFetch } from '../../../../utils/apiConfig';
+import { getActiveAffiliateRefForShow } from '../../../../utils/eventDiscoveryUtils';
 
 interface TicketPurchaseModalProps {
   selectedTicketShow: { post: FeedPost; date: any };
@@ -101,25 +102,58 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                 onClick={async () => {
                   setIsProcessingTicket(true);
                   try {
+                    const postAny = selectedTicketShow.post as any;
+                    const ticketBandId =
+                      postAny?.band_id ||
+                      postAny?.bandId ||
+                      postAny?.tourData?.bandId ||
+                      postAny?.authorId;
+                    const ticketBandName =
+                      postAny?.tourData?.headliner ||
+                      postAny?.authorName ||
+                      postAny?.author ||
+                      'Live Tour Artist';
                     const lineItem = {
                       name: `${selectedTicketShow.date?.city || 'Tour'} Concert Ticket`,
                       description: `${selectedTicketShow.post.tourData?.tourName || 'Live Tour'} • ${selectedTicketShow.date?.venue || 'Venue'} • ${selectedTicketShow.date?.date || 'Door Pass'}`,
                       price: 25.00,
                       quantity: ticketQuantity,
                       image: selectedTicketShow.post.image_url,
+                      type: 'ticket',
+                      bandId: ticketBandId,
+                      bandName: ticketBandName,
                     };
+
+                    const resolvedShowId = String(
+                      selectedTicketShow.date?.showId ||
+                      selectedTicketShow.date?.id ||
+                      postAny?.showId ||
+                      postAny?.show_id ||
+                      ''
+                    ).trim();
+                    const urlRef = new URLSearchParams(window.location.search).get('ref');
+                    const resolvedAffiliateRef = urlRef || getActiveAffiliateRefForShow(resolvedShowId) || undefined;
 
                     const res = await authFetch('/api/payments/create-cart-checkout', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
-                        cartItems: [lineItem],
+                        cartItems: [{ ...lineItem, ...(resolvedShowId ? { showId: resolvedShowId } : {}) }],
+                        bandId: ticketBandId,
+                        bandName: ticketBandName,
+                        ...(resolvedShowId ? { showId: resolvedShowId } : {}),
+                        ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
                         orderType: 'ticket',
                         metadata: {
                           city: selectedTicketShow.date?.city,
                           venue: selectedTicketShow.date?.venue,
+                          venueName: selectedTicketShow.date?.venue,
+                          showDate: selectedTicketShow.date?.date,
+                          showTitle: selectedTicketShow.post.tourData?.tourName || ticketBandName,
                           tourName: selectedTicketShow.post.tourData?.tourName,
-                          quantity: String(ticketQuantity)
+                          quantity: String(ticketQuantity),
+                          ...(resolvedShowId ? { showId: resolvedShowId } : {}),
+                          ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
                         }
                       })
                     });

@@ -1,13 +1,17 @@
 import express from 'express';
 
-const STATIC_ALLOWED_ORIGINS = new Set([
+const PRODUCTION_ALLOWED_ORIGINS = new Set([
   'https://thenexuscoreapp.com',
   'https://www.thenexuscoreapp.com',
+  'capacitor://localhost',
+  'ionic://localhost',
+]);
+
+const DEV_LOCAL_ORIGINS = new Set([
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'http://localhost:5173',
-  'capacitor://localhost',
-  'ionic://localhost',
+  'http://127.0.0.1:5173',
   'http://localhost',
   'https://localhost',
   'https://127.0.0.1',
@@ -15,28 +19,27 @@ const STATIC_ALLOWED_ORIGINS = new Set([
 
 export function isOriginAllowed(origin: string | undefined): boolean {
   if (!origin) return true; // Same-origin or server-to-server requests
-  if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (PRODUCTION_ALLOWED_ORIGINS.has(normalized)) return true;
 
-  const envAppUrl = process.env.APP_URL?.replace(/\/+$/, '');
-  if (envAppUrl && origin === envAppUrl) return true;
+  if (process.env.NODE_ENV !== 'production' && DEV_LOCAL_ORIGINS.has(normalized)) {
+    return true;
+  }
+
+  const envAppUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
+  if (envAppUrl && normalized === envAppUrl) return true;
 
   const extraOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/\/+$/, ''))
     .filter(Boolean);
-  if (extraOrigins.includes(origin)) return true;
+  if (extraOrigins.includes(normalized)) return true;
 
   try {
-    const parsed = new URL(origin);
+    const parsed = new URL(normalized);
     const host = parsed.hostname.toLowerCase();
-    // Allow AI Studio / Cloud Run preview domains & Nexus Core subdomains over HTTPS
-    if (
-      parsed.protocol === 'https:' &&
-      (host.endsWith('.run.app') ||
-        host.endsWith('.googleusercontent.com') ||
-        host.endsWith('.thenexuscoreapp.com') ||
-        host.endsWith('.aistudio.google.com'))
-    ) {
+    // Allow first-party Nexus Core subdomains over HTTPS only
+    if (parsed.protocol === 'https:' && host.endsWith('.thenexuscoreapp.com')) {
       return true;
     }
   } catch (_) {}

@@ -606,7 +606,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
           {syncing ? 'SYS-SYNC IN PROGRESS' : 'SECURE CONNECTION ACTIVE'}
         </span>
         <span className="uppercase text-purple-400 font-bold">
-          Terminal Node V2
+          Inbox Node V2
         </span>
       </div>
 
@@ -669,7 +669,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
       >
         <span className="text-xs font-bold text-zinc-200 block mb-1">Who can start conversations with you?</span>
         <p className="text-[10px] text-zinc-500 leading-normal mb-3 font-sans">
-          Filter incoming direct signals to protect your nexus terminal node from unauthorized noise.
+          Filter incoming direct signals to protect your nexus inbox node from unauthorized noise.
         </p>
 
         <div className="space-y-2">
@@ -776,7 +776,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
         {/* Terminal Sound FX */}
         <div className="flex items-start justify-between gap-4 pt-2">
           <div className="space-y-1 font-sans">
-            <span className="text-xs font-bold text-zinc-250">Terminal Sound FX</span>
+            <span className="text-xs font-bold text-zinc-250">Inbox Sound FX</span>
             <p className="text-[10px] text-zinc-500 leading-normal">
               Play high-frequency incoming signal audio chimes and system interface sounds.
             </p>
@@ -786,7 +786,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
               const newVal = !soundEffectsEnabled;
               setSoundEffectsEnabled(newVal);
               await syncColumn('sound_effects_enabled', newVal);
-              triggerNotification?.(newVal ? "🔊 Sound FX enabled." : "🔇 Terminal audio muted.");
+              triggerNotification?.(newVal ? "🔊 Sound FX enabled." : "🔇 Inbox audio muted.");
             }}
             className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${soundEffectsEnabled ? 'bg-purple-600' : 'bg-zinc-800'}`}
           >

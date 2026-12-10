@@ -170,9 +170,9 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
 
                     {/* High-Fidelity Barcode Section */}
                     {transferMode === 'none' && (
-                      <div className="bg-white p-5 rounded-2xl flex flex-col items-center justify-center relative overflow-hidden shadow-xl border border-zinc-200">
+                      <div className="bg-zinc-900 p-5 rounded-2xl flex flex-col items-center justify-center relative overflow-hidden shadow-xl border border-zinc-800">
                         {/* Security Seal Watermark */}
-                        <div className="absolute top-2 right-2 text-zinc-300 pointer-events-none opacity-20">
+                        <div className="absolute top-2 right-2 text-zinc-600 pointer-events-none opacity-30">
                           <Shield className="w-8 h-8" />
                         </div>
                         
@@ -185,23 +185,23 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                             height={64}
                             displayValue={false}
                             background="transparent"
-                            lineColor="#000000"
+                            lineColor="#00ffcc"
                           />
                         </div>
                         
-                        <div className="text-[9px] font-mono tracking-[0.25em] font-black mt-2 text-black text-center uppercase">
+                        <div className="text-[9px] font-mono tracking-[0.25em] font-black mt-2 text-zinc-100 text-center uppercase">
                           *TKT-{viewingReceipt.id.slice(-8).toUpperCase()}*
                         </div>
                         
-                        <div className="mt-3.5 border-t border-dashed border-zinc-300 pt-3 w-full flex justify-between items-center text-black font-mono text-[9px] font-bold">
+                        <div className="mt-3.5 border-t border-dashed border-zinc-800 pt-3 w-full flex justify-between items-center text-zinc-200 font-mono text-[9px] font-bold">
                           <div>
-                            <span className="text-zinc-400 font-normal uppercase text-[8px] block leading-none mb-0.5">Security Pass ID</span>
+                            <span className="text-zinc-500 font-normal uppercase text-[8px] block leading-none mb-0.5">Security Pass ID</span>
                             {viewingReceipt.id.slice(-10).toUpperCase()}
                           </div>
                           <div className="text-right">
-                            <span className="text-zinc-400 font-normal uppercase text-[8px] block leading-none mb-0.5">Status Check</span>
-                            <span className="text-emerald-600 font-black flex items-center justify-end gap-1">
-                              <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping" /> SECURE GATE
+                            <span className="text-zinc-500 font-normal uppercase text-[8px] block leading-none mb-0.5">Status Check</span>
+                            <span className="text-[#00ffcc] font-black flex items-center justify-end gap-1">
+                              <span className="w-1.5 h-1.5 bg-[#00ffcc] rounded-full animate-ping" /> SECURE GATE
                             </span>
                           </div>
                         </div>
@@ -250,23 +250,17 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                       </div>
                     )}
 
-                    {/* SECURE ESCROW / TRANSFER / RESELL SECTIONS */}
+                    {/* PROTECTED PAYOUT / TRANSFER / RESELL SECTIONS */}
                     {transferMode === 'none' && (
                       <div className="pt-2 border-t border-zinc-900 flex flex-col gap-2">
                         {viewingReceipt.data.isListedForResale ? (
                           <div className="space-y-2">
-                            <button
-                              onClick={() => handleTicketAction('simulate_resale_buy')}
-                              className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider py-3 rounded-xl transition-all shadow-lg flex items-center justify-center gap-2"
-                            >
-                              <Check className="w-4 h-4 animate-bounce" /> Simulate Marketplace Buyer Purchase
-                            </button>
-                            <p className="text-[9px] text-zinc-500 text-center font-mono max-w-xs mx-auto leading-normal">
-                              Because you are responsible for acquiring funds, this test trigger simulates the direct payment clearance, credits your Resale Balance, and transfers the ticket.
-                            </p>
+                            <div className="w-full bg-zinc-900/90 border border-purple-500/30 text-zinc-300 text-[10px] font-mono px-3 py-2.5 rounded-xl text-center leading-relaxed">
+                              Active resale listing — payout settles automatically through Stripe Connect once a verified buyer completes checkout.
+                            </div>
                             <button
                               onClick={() => handleTicketAction('cancel_resale')}
-                              className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white font-bold text-[10px] uppercase py-2 rounded-lg transition-colors border border-zinc-850"
+                              className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white font-bold text-[10px] uppercase py-2 rounded-lg transition-colors border border-zinc-800 cursor-pointer"
                             >
                               Cancel Resale Listing
                             </button>
@@ -414,7 +408,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                               className="w-full mt-1 bg-zinc-900 border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none focus:border-rose-500"
                             />
                             <p className="text-[8px] text-zinc-500 mt-1 leading-normal">
-                              * You are responsible for acquiring external funds from the buyer. Once direct checkout payment verifies, escrow completes automatically.
+                              * You are responsible for acquiring external funds from the buyer. Once direct checkout payment verifies, payout settlement completes automatically.
                             </p>
                           </div>
 
@@ -498,7 +492,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                             </div>
                           </div>
                         )}
-                        <div className="bg-white rounded-lg py-2.5 px-3 inline-flex flex-col items-center justify-center mx-auto">
+                        <div className="bg-zinc-950 border border-zinc-800 rounded-lg py-2.5 px-3 inline-flex flex-col items-center justify-center mx-auto">
                           <Barcode
                             value={String(viewingReceipt.data.pickupCode)}
                             format="CODE128"
@@ -506,8 +500,8 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                             height={44}
                             displayValue={true}
                             fontSize={11}
-                            background="#ffffff"
-                            lineColor="#09090b"
+                            background="#09090b"
+                            lineColor="#00ffcc"
                             margin={2}
                           />
                         </div>

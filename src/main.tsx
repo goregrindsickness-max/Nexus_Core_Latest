@@ -1,5 +1,6 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
+import { isEgressCircuitBreakerActive } from './lib/egressCircuitBreaker';
 import App from './App.tsx';
 import ErrorBoundary from './ErrorBoundary.tsx';
 import { ThemeProvider } from './components/ThemeEngine.tsx';
@@ -17,7 +18,9 @@ try {
 // Purge any stale mock/deleted bands from previous sessions and prefetch from Supabase
 try {
   purgeDeletedAndZombieBands();
-  communityBandManager.fetchFromSupabase().catch(() => {});
+  if (!isEgressCircuitBreakerActive()) {
+    communityBandManager.fetchFromSupabase().catch(() => {});
+  }
 } catch (e) {}
 
 // Immediate Service Worker update activation for iOS Safari & Home Screen PWAs

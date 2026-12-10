@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { hasAuthenticatedSupabaseSession } from '../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 import { InventoryItem, Sale, Flight, Show, UserReview, AssetRevenueSplit } from '../types';
 import {
   inventoryStore,
@@ -55,6 +56,7 @@ export function useGlobalDataSync({
 }: UseGlobalDataSyncParams) {
   const hasPendingSyncRef = useRef<boolean>(true);
   const isSyncRunningRef = useRef<boolean>(false);
+  const permanentlyFailedSyncKeysRef = useRef<Set<string>>(new Set());
 
   const syncOfflineQueue = async () => {
     const supabase = getSupabase();
@@ -162,6 +164,7 @@ export function useGlobalDataSync({
   }, []);
 
   const commitInventoryMutation = (itemsData: InventoryItem | InventoryItem[]) => {
+    permanentlyFailedSyncKeysRef.current.clear();
     hasPendingSyncRef.current = true;
     const mutations = Array.isArray(itemsData) ? itemsData : [itemsData];
     
@@ -351,7 +354,9 @@ export function useGlobalDataSync({
 
   const processingGlobalSyncQueue = async (force = false) => {
     if (!force && !hasPendingSyncRef.current) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (isSyncRunningRef.current) return;
+    if (isEgressCircuitBreakerActive()) return;
     const supabase = getSupabase();
     if (!supabase || !isOnline) return;
     if (!(await hasAuthenticatedSupabaseSession(supabase))) return;
@@ -368,7 +373,8 @@ export function useGlobalDataSync({
 
       for (let i = 0; i < items.length; i++) {
         let item = items[i];
-        if (item.is_synced === false) {
+        const syncKey = `${tableName}:${item?.id ?? i}`;
+        if (item.is_synced === false && !permanentlyFailedSyncKeysRef.current.has(syncKey)) {
           remainingUnsyncedCount++;
           try {
             const payload = { ...item };
@@ -379,7 +385,17 @@ export function useGlobalDataSync({
             }
             if (payload.id && !payload.id.startsWith('temp_')) {
               // Fetch current cloud row to perform deterministic checks and pseudo-atomic operations
-              const { data: cloudData, error: fetchErr } = await supabase.from(tableName).select('*').eq('id', payload.id).single();
+              const syncSelectCols =
+                tableName === 'inventory'
+                  ? 'id, table_stock, updated_at'
+                  : tableName === 'vip_loyalty'
+                    ? 'id, points, updated_at'
+                    : 'id, updated_at';
+              const { data: cloudData, error: fetchErr } = (await supabase
+                .from(tableName)
+                .select(syncSelectCols)
+                .eq('id', payload.id)
+                .single()) as { data: Record<string, any> | null; error: any };
               
               if (!fetchErr && cloudData) {
                  // 1. DETERMINISTIC TIMESTAMPS
@@ -512,14 +528,24 @@ export function useGlobalDataSync({
             const { data, error } = res;
 
             if (error) {
-              // On API network failure or billing blocks (402, 411, 400), catch silently, freeze outbound execution
-              if (error.code === '402' || error.code === '411' || error.code === '400' || isBypassRequiredError(error)) {
-                 console.warn(`[GLOBAL SYNC API BLOCK] ${error.code || 'Bypass'} for ${tableName} (freezing module queue / sandbox offline mode).`);
-                 break; // Freeze outbound execution for this module
+              const errCode = String(error.code || '');
+              const isPermanentClientError =
+                errCode === '402' ||
+                errCode === '411' ||
+                errCode === '400' ||
+                errCode === '42501' ||
+                errCode === '23505' ||
+                errCode.startsWith('22') ||
+                errCode.startsWith('23') ||
+                isBypassRequiredError(error);
+              if (isPermanentClientError) {
+                permanentlyFailedSyncKeysRef.current.add(syncKey);
+                remainingUnsyncedCount = Math.max(0, remainingUnsyncedCount - 1);
+                console.warn(`[GLOBAL SYNC API BLOCK] ${errCode || 'Bypass'} for ${tableName} (deferring item ${syncKey} for session).`);
+                break;
               }
               console.warn(`[GLOBAL SYNC] Queue sync warning for ${tableName} (bypassed):`, error);
-              // Instead of halting entire loop, we can continue or halt the module
-              break; 
+              break;
             }
             if (data) {
                items[i] = { ...item, ...data, client_id: undefined, is_synced: true };
@@ -567,19 +593,42 @@ export function useGlobalDataSync({
     }
   };
 
-  // Automated sync polling (idle no-op when queue is clean; 30s retry interval when items are pending)
+  // Automated sync polling (idle no-op when queue is clean or tab is hidden; 30s retry interval when items are pending)
   useEffect(() => {
-    let interval: any;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    const handleVisibility = () => {
+      if (
+        isOnline &&
+        typeof document !== 'undefined' &&
+        !document.hidden &&
+        hasPendingSyncRef.current &&
+        !isEgressCircuitBreakerActive()
+      ) {
+        processingGlobalSyncQueue();
+      }
+    };
+
     if (isOnline) {
       hasPendingSyncRef.current = true;
-      processingGlobalSyncQueue();
+      if ((typeof document === 'undefined' || !document.hidden) && !isEgressCircuitBreakerActive()) {
+        processingGlobalSyncQueue();
+      }
       interval = setInterval(() => {
-         if (hasPendingSyncRef.current) {
-           processingGlobalSyncQueue();
-         }
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (hasPendingSyncRef.current && !isEgressCircuitBreakerActive()) {
+          processingGlobalSyncQueue();
+        }
       }, 30000);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleVisibility);
+      }
     }
-    return () => { if (interval) clearInterval(interval); };
+    return () => {
+      if (interval) clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
   }, [isOnline]);
 
   // Submit dynamic data additions (supporting both Supabase insertions and client-side failovers)

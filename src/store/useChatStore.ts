@@ -3,6 +3,7 @@ import { getSupabase } from '../supabase';
 import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
 import { pushManager } from '../lib/pushNotifications';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
+import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
 
 
 /**
@@ -348,12 +349,13 @@ export const useChatStore = () => {
 
       const { data, error } = await supabase
         .from('nexus_chats')
-        .select('*')
+        .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
         .or(`and(sender_id.eq.${currentUserId},receiver_id.eq.${recipientId}),and(sender_id.eq.${recipientId},receiver_id.eq.${currentUserId}),and(sender_id.eq.${currentUserId},recipient_id.eq.${recipientId}),and(sender_id.eq.${recipientId},recipient_id.eq.${currentUserId})`)
-        .order('created_at', { ascending: true });
+        .order('created_at', { ascending: false })
+        .limit(50);
 
       if (!error && data) {
-        setMessages(data);
+        setMessages(data.slice().reverse());
       }
     } catch (err) {
       console.error('Error fetching chat messages:', err);
@@ -370,70 +372,50 @@ export const useChatStore = () => {
     const supabase = getSupabase();
     if (!supabase) return;
 
-    let channel: any = null;
+    let unsubChats: (() => void) | null = null;
     let isCancelled = false;
 
     getValidUserId(supabase).then((currentUserId) => {
       if (!currentUserId || isCancelled) return;
 
-      const channelName = `chat_listener_${currentUserId}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      channel = supabase
-        .channel(channelName)
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'nexus_chats',
-          },
-          async (payload: any) => {
-            const newMsg = payload.new;
-            if (!newMsg) return;
+      unsubChats = subscribeToUserNexusChats(currentUserId, async (payload: any) => {
+        const newMsg = payload?.new;
+        if (!newMsg) return;
 
-            const isForCurrentUser =
-              newMsg.receiver_id === currentUserId ||
-              newMsg.recipient_id === currentUserId;
+        const isForCurrentUser =
+          newMsg.receiver_id === currentUserId ||
+          newMsg.recipient_id === currentUserId;
 
-            if (!isForCurrentUser) return;
+        if (!isForCurrentUser) return;
 
-            console.log('[Direct Chat] Incoming message received via Realtime:', newMsg);
+        const { data: senderProfile } = await supabase
+          .from('profiles')
+          .select('id, full_name, console_handle, avatar_url')
+          .eq('id', newMsg.sender_id)
+          .maybeSingle();
 
-            const { data: senderProfile } = await supabase
-              .from('profiles')
-              .select('id, full_name, console_handle, avatar_url')
-              .eq('id', newMsg.sender_id)
-              .maybeSingle();
+        const hydratedMessage = {
+          ...newMsg,
+          sender: senderProfile || { full_name: 'Unknown User' }
+        };
 
-            const hydratedMessage = {
-              ...newMsg,
-              sender: senderProfile || { full_name: 'Unknown User' }
-            };
-
-            setMessages((prev) => {
-              if ((prev || []).some((m) => m.id === newMsg.id)) return prev;
-              return [...prev, hydratedMessage];
-            });
-
-            if (typeof window !== 'undefined') {
-              setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-              }, 0);
-            }
-          }
-        )
-        .subscribe((status: string) => {
-          if (status === 'SUBSCRIBED') {
-            console.log('[Realtime Chat] Subscribed to direct messages');
-          } else if (status === 'CLOSED') {
-            console.debug('[Realtime Chat] Direct message channel closed');
-          }
+        setMessages((prev) => {
+          if ((prev || []).some((m) => m.id === newMsg.id)) return prev;
+          return [...prev, hydratedMessage];
         });
+
+        if (typeof window !== 'undefined') {
+          setTimeout(() => {
+            window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+          }, 0);
+        }
+      });
     });
 
     return () => {
       isCancelled = true;
-      if (channel && supabase) {
-        supabase.removeChannel(channel);
+      if (unsubChats) {
+        unsubChats();
       }
     };
   }, [activeRecipientId, fetchMessagesForRecipient]);

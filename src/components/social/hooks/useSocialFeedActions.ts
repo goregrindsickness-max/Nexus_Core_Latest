@@ -188,9 +188,10 @@ export function useSocialFeedActions({
     if (!text && !mediaUrl) return;
 
     const commentId = generateValidUUID();
-    const userId = userProfile?.id || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id')) : null) || '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
-    const authorName = userProfile?.full_name || userProfile?.name || userProfile?.console_handle || profileHandle || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_name') || localStorage.getItem('nexus_username')) : null) || 'Miguel Goregrinder Medina';
-    const activeAvatar = profileAvatarUrl || userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null) || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80';
+    const userId = userProfile?.id || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id')) : null) || '';
+    const authorName = userProfile?.full_name || userProfile?.name || userProfile?.console_handle || profileHandle || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_name') || localStorage.getItem('nexus_username')) : null) || 'Member';
+    const rawAvatar = profileAvatarUrl || userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null) || '';
+    const activeAvatar = typeof rawAvatar === 'string' && !rawAvatar.startsWith('data:') ? rawAvatar : '';
 
     const newCommentObj = {
       id: commentId,
@@ -225,7 +226,7 @@ export function useSocialFeedActions({
 
     setCommentInputs(prev => ({ ...prev, [postId]: '' }));
 
-    // Persist globally across all sessions and devices
+    // Single authoritative persistence call (writes to public.nexus_post_comments with author_name & parent_comment_id)
     try {
       await submitGlobalComment(postId, {
         id: commentId,
@@ -238,28 +239,6 @@ export function useSocialFeedActions({
       });
     } catch (err) {
       console.warn('Failed to submit global comment:', err);
-    }
-
-    // Best-effort client Supabase attempt (if credentials allow)
-    const supabase = getSupabase();
-    if (supabase) {
-      try {
-        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-        const cleanPostId = postId.replace(/^nexus_post_/, '');
-        if (uuidRegex.test(cleanPostId)) {
-          const safeCommentId = uuidRegex.test(commentId) ? commentId : generateValidUUID();
-          const safeUserId = uuidRegex.test(userId) ? userId : '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
-          const safeParentId = (parentCommentId && uuidRegex.test(parentCommentId)) ? parentCommentId : null;
-          await supabase.from('nexus_post_comments').insert([{
-            id: safeCommentId,
-            post_id: cleanPostId,
-            user_id: safeUserId,
-            parent_comment_id: safeParentId,
-            content: text,
-            created_at: new Date().toISOString()
-          }]);
-        }
-      } catch (_) {}
     }
 
     // Send push notification to post author
@@ -343,21 +322,38 @@ export function useSocialFeedActions({
     }));
   }, [setFeed]);
 
-  // Add reply
-  const handleAddReply = useCallback((postId: string, commentId: string) => {
-    const text = replyInputs[commentId];
-    if (!text || !text.trim()) return;
+  // Add threaded reply (persists to public.nexus_post_comments with parent_comment_id)
+  const handleAddReply = useCallback(async (postId: string, commentId: string) => {
+    const rawText = replyInputs[commentId];
+    const text = (rawText || '').trim();
+    if (!text) return;
+
+    const replyId = generateValidUUID();
+    const userId = userProfile?.id || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id')) : null) || '';
+    const authorName = userProfile?.full_name || userProfile?.name || userProfile?.console_handle || profileHandle || 'Member';
+    const rawAvatar = profileAvatarUrl || userProfile?.avatar_url || userProfile?.avatar || '';
+    const activeAvatar = typeof rawAvatar === 'string' && !rawAvatar.startsWith('data:') ? rawAvatar : '';
+    const nowIso = new Date().toISOString();
+
+    const newReply = {
+      id: replyId,
+      post_id: postId,
+      user_id: userId,
+      parent_comment_id: commentId,
+      username: authorName,
+      author: authorName,
+      avatar: activeAvatar,
+      userAvatar: activeAvatar,
+      text,
+      content: text,
+      timeAgo: 'Just now',
+      created_at: nowIso,
+    };
 
     setFeed(prev => prev.map(post => {
       if (post.id === postId && post.comments) {
         const updatedComments = post.comments.map(c => {
           if (c.id === commentId) {
-            const newReply = {
-              id: `r_${Date.now()}`,
-              author: userProfile?.name || 'Fan',
-              text: text,
-              timeAgo: 'Just now'
-            };
             return {
               ...c,
               replies: c.replies ? [...c.replies, newReply] : [newReply]
@@ -375,7 +371,20 @@ export function useSocialFeedActions({
 
     setReplyInputs(prev => ({ ...prev, [commentId]: '' }));
     setActiveReplyCommentId(null);
-  }, [replyInputs, userProfile?.name, setFeed, setReplyInputs, setActiveReplyCommentId]);
+
+    try {
+      await submitGlobalComment(postId, {
+        id: replyId,
+        userId,
+        username: authorName,
+        avatar: activeAvatar,
+        text,
+        parentCommentId: commentId,
+      });
+    } catch (err) {
+      console.warn('Failed to persist threaded reply:', err);
+    }
+  }, [replyInputs, userProfile, profileHandle, profileAvatarUrl, setFeed, setReplyInputs, setActiveReplyCommentId]);
 
   // Toggle comments
   const toggleComments = useCallback((postId: string) => {
@@ -744,9 +753,10 @@ export function useSocialFeedActions({
     return newReport;
   }, [triggerNotification]);
 
-  // Verify Admin PIN
+  // Verify Admin PIN (no hardcoded fallback PINs)
   const handleVerifyAdminPIN = useCallback((pin: string, adminPIN: string, setIsAdminMode?: (admin: boolean) => void, setShowAdminPINModal?: (show: boolean) => void) => {
-    if (pin === adminPIN || pin === '1337' || pin === '666') {
+    const configuredPin = String(adminPIN || '').trim();
+    if (configuredPin.length >= 4 && pin === configuredPin) {
       if (setIsAdminMode) setIsAdminMode(true);
       if (setShowAdminPINModal) setShowAdminPINModal(false);
       triggerNotification?.("Admin Clearance Verified! Master controls enabled.");

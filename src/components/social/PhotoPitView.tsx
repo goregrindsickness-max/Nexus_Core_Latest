@@ -33,6 +33,7 @@ import { socialFeedStore, profileStore } from '../../utils/indexedDB';
 import { getDeletedPostIdsLocal, addDeletedPostIdLocal } from './utils/feedCacheUtils';
 import { normalizeImageUrl, cleanDeletedPhotoFromStores, purgeStaleIndexedDBPhotos } from '../../utils/photoPitSyncUtils';
 import { loadSavedPhotoPitFolders, persistPhotoPitFolders, normalizeFolderName, MOCK_FOLDERS_TO_REMOVE } from './utils/photoPitAlbums';
+import { GENERAL_IMAGE_MAX_DIMENSION, guardAndPrepareUpload, isUploadSizeLimitError } from '../../lib/uploadGuard';
 
 export const loadSavedFolders = loadSavedPhotoPitFolders;
 
@@ -295,10 +296,11 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         try {
           const { data, error } = await supabase
             .from('nexus_posts')
-            .select('*')
+            .select('id, profile_id, content, media_url, reactions, created_at')
             .or(`profile_id.eq.${currentUserId},user_id.eq.${currentUserId}`)
             .not('media_url', 'is', null)
-            .order('created_at', { ascending: false });
+            .order('created_at', { ascending: false })
+            .limit(30);
 
           if (!error && data && Array.isArray(data)) {
             dbDataList = data;
@@ -687,28 +689,53 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     const compressedList: string[] = [];
     let processedCount = 0;
 
-    fileList.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const base64 = event.target?.result as string;
-        try {
-          let compressedBase64 = base64;
-          if (compressImageInSocialFeed) {
-            compressedBase64 = await compressImageInSocialFeed(base64, 1024, 1024, 0.75);
-          }
-          compressedList.push(compressedBase64);
-        } catch (error) {
-          compressedList.push(base64);
-        } finally {
+    fileList.forEach(async (file) => {
+      try {
+        const guard = await guardAndPrepareUpload(file, {
+          bucketName: 'photo-pit',
+          pathOrToken: file.name,
+          maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+        });
+        if (!guard.ok) {
           processedCount++;
-          if (processedCount === fileList.length) {
+          if (processedCount === fileList.length && compressedList.length > 0) {
             setPendingPhotos(compressedList);
             setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
             setPendingCaption('');
           }
+          return;
         }
-      };
-      reader.readAsDataURL(file);
+        const blobPayload = guard.payload instanceof Blob ? guard.payload : file;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          const dataUrl = event.target?.result as string;
+          if (dataUrl) {
+            compressedList.push(dataUrl);
+          }
+          processedCount++;
+          if (processedCount === fileList.length && compressedList.length > 0) {
+            setPendingPhotos(compressedList);
+            setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
+            setPendingCaption('');
+          }
+        };
+        reader.onerror = () => {
+          processedCount++;
+          if (processedCount === fileList.length && compressedList.length > 0) {
+            setPendingPhotos(compressedList);
+            setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
+            setPendingCaption('');
+          }
+        };
+        reader.readAsDataURL(blobPayload);
+      } catch {
+        processedCount++;
+        if (processedCount === fileList.length && compressedList.length > 0) {
+          setPendingPhotos(compressedList);
+          setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
+          setPendingCaption('');
+        }
+      }
     });
   };
 
@@ -724,7 +751,12 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       for (let i = 0; i < pendingPhotos.length; i++) {
         const photo = pendingPhotos[i];
         let finalImage = photo;
-        if (uploadBase64ToStorage) {
+        if (photo.startsWith('data:')) {
+          if (!uploadBase64ToStorage) {
+            triggerNotification?.('⚠️ Cloud storage uploader is unavailable. Cannot save photo.');
+            setIsSubmittingPhotos(false);
+            return;
+          }
           try {
             const publicUrl = await uploadBase64ToStorage(
               photo,
@@ -732,11 +764,16 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
               userProfileId,
               `gallery-post-${Date.now()}`
             );
-            if (publicUrl) {
-              finalImage = publicUrl;
+            if (!publicUrl || publicUrl.startsWith('data:')) {
+              throw new Error('Photo upload did not return a remote URL.');
             }
-          } catch (e) {
-            console.warn("Failed to upload gallery image to storage, using base64 fallback:", e);
+            finalImage = publicUrl;
+          } catch (e: any) {
+            if (!isUploadSizeLimitError(e)) {
+              triggerNotification?.(e?.message || '⚠️ Failed to upload photo to storage. Please try again.');
+            }
+            setIsSubmittingPhotos(false);
+            return;
           }
         }
         uploadedUrls.push(finalImage);
@@ -1377,9 +1414,10 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       if (supabase && userProfileId && userProfileId !== 'guest') {
         const { data: dbData, error: dbErr } = await supabase
           .from('nexus_posts')
-          .select('*')
+          .select('id, profile_id, content, media_url, reactions, created_at')
           .or(`profile_id.eq.${userProfileId},user_id.eq.${userProfileId}`)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(30);
 
         if (!dbErr && Array.isArray(dbData)) {
           const freshPosts = dbData.map((row: any) => {

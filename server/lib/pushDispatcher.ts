@@ -454,7 +454,11 @@ export async function getActivePushSubscriptionsForUser(
   if (!supabase) return [];
 
   try {
-    let q = supabase.from('push_subscriptions').select('*').eq('is_active', true);
+    let q = supabase
+      .from('push_subscriptions')
+      .select('id, user_id, platform, fcm_token, web_push_subscription, is_active, updated_at, created_at')
+      .eq('is_active', true)
+      .limit(200);
     if (!isAdmin) {
       q = q.eq('user_id', userId);
     }
@@ -534,8 +538,9 @@ export async function dispatchPushToUsers(
     try {
       let query = supabase
         .from('push_subscriptions')
-        .select('*')
-        .eq('is_active', true);
+        .select('id, user_id, platform, fcm_token, web_push_subscription, is_active, updated_at, created_at')
+        .eq('is_active', true)
+        .limit(200);
 
       if (!options.broadcastAll && targetUserIds.length > 0) {
         query = query.in('user_id', targetUserIds);

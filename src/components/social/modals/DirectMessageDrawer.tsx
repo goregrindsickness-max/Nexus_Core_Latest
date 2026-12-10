@@ -253,57 +253,40 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
                   <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Profile</span>
                 </div>
 
-                <div onClick={() => triggerNotification?.("Payments opened")} className="flex flex-col items-center gap-1.5 cursor-pointer group">
-                  <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-emerald-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
-                    <DollarSign className="w-4 h-4" />
-                  </div>
-                  <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Payments</span>
-                </div>
-
                 <div onClick={() => { setActiveTab('chat'); setShowSearch(true); }} className="flex flex-col items-center gap-1.5 cursor-pointer group">
                   <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-cyan-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
                     <Search className="w-4 h-4" />
                   </div>
                   <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Search</span>
                 </div>
-
-                <div onClick={() => triggerNotification?.("Customize theme opened")} className="flex flex-col items-center gap-1.5 cursor-pointer group">
-                  <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-purple-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
-                    <Palette className="w-4 h-4" />
-                  </div>
-                  <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Theme</span>
-                </div>
               </div>
             </div>
 
             {/* Chat Info & Media */}
             <div className="px-4 py-3">
-              <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-3">Chat Info & Media</h3>
-              <div className="mb-4">
-                <div className="grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden border border-zinc-800/80">
-                  <div className="aspect-[4/3] bg-zinc-800">
-                    <img src="https://images.unsplash.com/photo-1598387181032-a3103a2db5b3?w=500" className="w-full h-full object-cover" alt="" />
-                  </div>
-                  <div className="grid grid-rows-2 gap-1.5 h-full">
-                    <img src="https://images.unsplash.com/photo-1571266028243-cb40fce75739?w=500" className="w-full h-full object-cover" alt="" />
-                    <div className="grid grid-cols-2 gap-1.5 h-full">
-                      <img src="https://images.unsplash.com/photo-1542204165-65bf26472b9b?w=500" className="w-full h-full object-cover" alt="" />
-                      <img src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500" className="w-full h-full object-cover" alt="" />
+              <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-3">Shared Media</h3>
+              {(() => {
+                const sharedImages = (activeChat?.messages || [])
+                  .map((m: any) => m?.mediaUrl || m?.imageUrl || m?.image)
+                  .filter((u: any) => typeof u === 'string' && /^https?:\/\//i.test(u))
+                  .slice(0, 4);
+                if (sharedImages.length === 0) {
+                  return (
+                    <div className="mb-4 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-3 py-4 text-center text-xs font-mono text-zinc-500">
+                      No media shared in this conversation yet.
                     </div>
+                  );
+                }
+                return (
+                  <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden border border-zinc-800/80">
+                    {sharedImages.map((src: string, idx: number) => (
+                      <div key={idx} className="aspect-[4/3] bg-zinc-900">
+                        <img src={src} className="w-full h-full object-cover" alt="" />
+                      </div>
+                    ))}
                   </div>
-                </div>
-              </div>
-
-              <div className="space-y-1 divide-y divide-zinc-900 border-b border-zinc-900 pb-2">
-                <button onClick={() => triggerNotification?.("Media viewer opened")} className="w-full flex items-center gap-3.5 py-2.5 text-left group">
-                  <ImageIcon className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">View all media, files & links</span>
-                </button>
-                <button onClick={() => triggerNotification?.("Pinned messages opened")} className="w-full flex items-center gap-3.5 py-2.5 text-left group">
-                  <PinIcon className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Pinned messages</span>
-                </button>
-              </div>
+                );
+              })()}
             </div>
 
             {/* Options */}
@@ -337,14 +320,6 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
                 >
                   <Download className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.autoSavePhotos ? 'text-cyan-400' : 'text-zinc-400 group-hover:text-white'}`} />
                   <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Auto-save photos</span>
-                </button>
-
-                <button
-                  onClick={() => triggerNotification?.("Contact shared")}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Share2 className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Share contact</span>
                 </button>
               </div>
             </div>
@@ -386,25 +361,6 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
                   <div className="flex flex-col">
                     <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Typing indicator</span>
                     <span className="text-[11px] text-zinc-500 font-mono">{activeChat.settings?.typingIndicator !== false ? 'On' : 'Off'}</span>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => triggerNotification?.("Message permissions toggled")}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Shield className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Message permissions</span>
-                </button>
-
-                <button
-                  onClick={() => triggerNotification?.("End-to-end encryption details")}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Lock className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">End-to-end encryption</span>
-                    <span className="text-[11px] text-zinc-500 font-mono">Protected by Nexus Protocol</span>
                   </div>
                 </button>
 

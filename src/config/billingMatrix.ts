@@ -2,16 +2,16 @@ export const BAND_PORTAL_BILLING = {
   tiers: {
     touring_pro: {
       name: 'Touring Pro',
-      monthlyPrice: 19.99,
-      annualMonthlyPrice: 15.19, // ~24% savings, billed annually at $182.28
+      monthlyPrice: 18.99,
+      annualMonthlyPrice: 15.19, // ~20% savings, billed annually at $182.28
       bandProfileLimit: 2,
       teamSeatLimit: 10,
       monthlyBoostTokens: 2
     },
     touring_pro_plus: {
       name: 'Touring Pro+',
-      monthlyPrice: 39.99,
-      annualMonthlyPrice: 31.99, // 20% savings, billed annually at $383.88
+      monthlyPrice: 29.99,
+      annualMonthlyPrice: 23.99, // 20% savings, billed annually at $287.88
       bandProfileLimit: 5,
       teamSeatLimit: 20,
       monthlyBoostTokens: 5

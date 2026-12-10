@@ -1,17 +1,15 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ShoppingBag,
   X,
   Search,
-  Check,
   Plus,
   Minus,
   ShoppingCart,
   Heart,
   ShieldCheck,
   Truck,
-  Upload,
   MessageSquare,
   Zap,
   ChevronLeft,
@@ -26,13 +24,17 @@ import {
   ArrowUpDown,
   Repeat,
   Tag,
+  Package,
+  Handshake,
+  Loader2,
+  ClipboardCheck,
 } from 'lucide-react';
-import { mockShopItems } from '../../data/shopMockData';
-import { syncPostToSupabase } from './utils/postSyncUtils';
-import { fetchShopMerchItems } from '../../supabase';
+import {
+  fetchOfficialShopItems,
+  fetchSceneExchangeClosetItems,
+} from '../../services/shopMerchService';
 import {
   getItemAvailableStock,
-  getVariantStockMap,
   findUpcomingShowsForBand,
   getWishlistIds,
   toggleWishlistItem,
@@ -46,8 +48,12 @@ import {
   FREE_SHIPPING_THRESHOLD_PER_BAND,
   type ListingOfferRecord,
 } from '../../services/shopCommerceService';
+import { AddMarketplaceItemModal, SCENE_EXCHANGE_SUBCATEGORIES } from '../profile/AddMarketplaceItemModal';
+import { ShopOrdersConfirmationPanel } from './ShopOrdersConfirmationPanel';
 
 type ChatType = any;
+type ActiveShopLane = 'official' | 'exchange' | 'everything';
+type FulfillmentPill = 'near_me' | 'ships_to_me' | 'free_shipping' | 'local_pickup';
 
 interface StorefrontViewProps {
   activeTab: string;
@@ -87,20 +93,33 @@ export const getShopCategoryFallback = (item: any): string => {
   const cat = (item?.category || item?.subcategory || '').toLowerCase();
   const name = (item?.name || '').toLowerCase();
 
-  if (cat.includes('gear') || name.includes('amp') || name.includes('guitar') || name.includes('pedal') || name.includes('head')) {
+  if (
+    cat.includes('gear') ||
+    cat.includes('instrument') ||
+    cat.includes('audio') ||
+    cat.includes('backline') ||
+    name.includes('amp') ||
+    name.includes('guitar') ||
+    name.includes('pedal') ||
+    name.includes('head')
+  ) {
     return 'https://images.unsplash.com/photo-1598514982205-f36b96d1e8d4?auto=format&fit=crop&q=80&w=600';
   }
-  if (cat.includes('vinyl') || cat.includes('media') || name.includes('lp') || name.includes('album') || name.includes('split')) {
+  if (
+    cat.includes('vinyl') ||
+    cat.includes('media') ||
+    cat.includes('cd') ||
+    name.includes('lp') ||
+    name.includes('album') ||
+    name.includes('split')
+  ) {
     return 'https://images.unsplash.com/photo-1539185441755-769473a23570?auto=format&fit=crop&q=80&w=600';
   }
-  if (cat.includes('hoodie') || name.includes('hoodie') || name.includes('sweatshirt') || name.includes('sweatpants')) {
+  if (cat.includes('hoodie') || name.includes('hoodie') || name.includes('sweatshirt')) {
     return 'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&q=80&w=600';
   }
-  if (cat.includes('apparel') || cat.includes('t-shirt') || name.includes('tee') || name.includes('shirt') || name.includes('longsleeve')) {
+  if (cat.includes('apparel') || cat.includes('merch') || name.includes('tee') || name.includes('shirt')) {
     return 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?auto=format&fit=crop&q=80&w=600';
-  }
-  if (cat.includes('classifieds')) {
-    return 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=600';
   }
   return 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&q=80&w=600';
 };
@@ -127,6 +146,38 @@ function formatCountdownRemaining(expiresAt?: string, createdAt?: string, durati
   return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
 }
 
+function resolveCanonicalSubcategory(item: any): string {
+  const explicit = String(item?.subcategory || '').trim();
+  const known = SCENE_EXCHANGE_SUBCATEGORIES.find(
+    (s) => s.toLowerCase() === explicit.toLowerCase()
+  );
+  if (known) return known;
+
+  const hay = `${item?.subcategory || ''} ${item?.category || ''} ${item?.rawCategory || ''} ${item?.name || ''}`.toLowerCase();
+  if (hay.includes('vinyl') || hay.includes('cd') || hay.includes('cassette') || hay.includes('media') || hay.includes(' lp') || hay.includes('digipak')) {
+    return 'Vinyl & CDs';
+  }
+  if (hay.includes('guitar') || hay.includes('bass') || hay.includes('drum') || hay.includes('synth') || hay.includes('instrument')) {
+    return 'Instruments';
+  }
+  if (hay.includes('mic') || hay.includes('mixer') || hay.includes('interface') || hay.includes('preamp') || hay.includes('audio') || hay.includes('monitor')) {
+    return 'Pro Audio';
+  }
+  if (hay.includes('amp') || hay.includes('cab') || hay.includes('backline') || hay.includes('head') || hay.includes('stack') || hay.includes('pedal')) {
+    return 'Backline';
+  }
+  if (hay.includes('light') || hay.includes('dmx') || hay.includes('stage') || hay.includes('strobe') || hay.includes('fog')) {
+    return 'Lighting & Stage';
+  }
+  if (hay.includes('case') || hay.includes('rack') || hay.includes('cable') || hay.includes('xlr') || hay.includes('roadcase')) {
+    return 'Cases & Cabling';
+  }
+  if (hay.includes('collectible') || hay.includes('poster') || hay.includes('patch') || hay.includes('pin') || hay.includes('zine') || hay.includes('signed')) {
+    return 'Collectibles';
+  }
+  return 'Merch';
+}
+
 export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const {
     activeTab,
@@ -135,13 +186,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     portalRole,
     shopSearchQuery = '',
     setShopSearchQuery = () => {},
-    shopCategory = 'all',
-    setShopCategory = () => {},
     shopItems = [],
-    setShopItems = () => {},
     userProfile,
     triggerNotification,
-    getSupabase,
     addToCart = () => {},
     openCheckout = () => {},
     chats = [],
@@ -153,7 +200,35 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     feed = [],
   } = props;
 
-  // Storefront core state
+  // One Roof, Two Lanes switcher (Default: Official Drops)
+  const [activeLane, setActiveLane] = useState<ActiveShopLane>('official');
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
+  const [activeFulfillmentPills, setActiveFulfillmentPills] = useState<FulfillmentPill[]>([]);
+  const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price_asc' | 'price_desc' | 'urgency'>('featured');
+  const [sizeFilter, setSizeFilter] = useState<string>('all');
+  const [showWishlistOnly, setShowWishlistOnly] = useState<boolean>(false);
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => getWishlistIds());
+  const [showOrdersPanel, setShowOrdersPanel] = useState<boolean>(false);
+  const [isClosetModalOpen, setIsClosetModalOpen] = useState<boolean>(false);
+
+  // Lazy-loaded paginated Supabase catalogs
+  const [officialItems, setOfficialItems] = useState<any[]>([]);
+  const [officialPage, setOfficialPage] = useState<number>(0);
+  const [officialHasMore, setOfficialHasMore] = useState<boolean>(false);
+  const [officialLoading, setOfficialLoading] = useState<boolean>(false);
+
+  const [exchangeItems, setExchangeItems] = useState<any[]>([]);
+  const [exchangePage, setExchangePage] = useState<number>(0);
+  const [exchangeHasMore, setExchangeHasMore] = useState<boolean>(false);
+  const [exchangeLoading, setExchangeLoading] = useState<boolean>(false);
+
+  const [inventoryCatalogItems, setInventoryCatalogItems] = useState<any[]>([]);
+  const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
+  const [storeVersion, setStoreVersion] = useState<number>(0);
+  const [, setNowTick] = useState<number>(() => Date.now());
+  const hasLoadedOnOpenRef = useRef<boolean>(false);
+
+  // PDP Modal state
   const [selectedShopItem, setSelectedShopItem] = useState<any>(null);
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [pdpQty, setPdpQty] = useState<number>(1);
@@ -162,23 +237,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const [showMakeOfferPanel, setShowMakeOfferPanel] = useState<boolean>(false);
   const [offerAmountInput, setOfferAmountInput] = useState<string>('');
   const [offerTradeInput, setOfferTradeInput] = useState<string>('');
-  const [offerFulfillmentPref, setOfferFulfillmentPref] = useState<'escrow_shipping' | 'local_meetup'>('escrow_shipping');
-
-  // Filtering & sorting state
-  const [shopPage, setShopPage] = useState<number>(1);
-  const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price_asc' | 'price_desc' | 'urgency'>('featured');
-  const [sizeFilter, setSizeFilter] = useState<string>('all');
-  const [showWishlistOnly, setShowWishlistOnly] = useState<boolean>(false);
-  const [wishlistIds, setWishlistIds] = useState<string[]>(() => getWishlistIds());
-
-  // Live vs Demo Catalog state
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
-  const userToggledDemoRef = useRef<boolean>(false);
-  const [inventoryCatalogItems, setInventoryCatalogItems] = useState<any[]>([]);
-  const [supabaseDropItems, setSupabaseDropItems] = useState<any[]>([]);
-  const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
-  const [storeVersion, setStoreVersion] = useState<number>(0);
-  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [offerFulfillmentPref, setOfferFulfillmentPref] = useState<'protected_shipping' | 'local_meetup'>('protected_shipping');
+  const [listingOffersMap, setListingOffersMap] = useState<Record<string, ListingOfferRecord[]>>(() => getListingOffersMap());
 
   // Audio preview state for physical media
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
@@ -187,32 +247,91 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const synthCtxRef = useRef<AudioContext | null>(null);
   const synthTimerRef = useRef<number | null>(null);
 
-  // Community marketplace state
-  const [communityCategory, setCommunityCategory] = useState<string>('all');
-  const [communityCityFilter, setCommunityCityFilter] = useState<string>('');
-  const [communityDeliveryFilter, setCommunityDeliveryFilter] = useState<'all' | 'local' | 'shipping' | 'trades'>('all');
-  const [listingOffersMap, setListingOffersMap] = useState<Record<string, ListingOfferRecord[]>>(() => getListingOffersMap());
+  const mapServiceOfficialItem = useCallback((m: any) => {
+    const rawCat = String(m.category || '').toLowerCase();
+    const nameLower = String(m.name || '').toLowerCase();
+    const isPhysical =
+      rawCat.includes('vinyl') ||
+      rawCat.includes('cd') ||
+      rawCat.includes('cassette') ||
+      rawCat.includes('media') ||
+      nameLower.includes('vinyl') ||
+      nameLower.includes(' lp') ||
+      nameLower.includes('cassette');
+    return {
+      ...m,
+      id: String(m.id),
+      name: m.name,
+      price: Number(m.price) || 0,
+      category: isPhysical ? 'media' : 'apparel',
+      subcategory: resolveCanonicalSubcategory(m),
+      rawCategory: m.category,
+      condition: m.condition || 'New',
+      description: m.description || '',
+      sizes: Array.isArray(m.sizes) && m.sizes.length > 0 ? m.sizes : ['S', 'M', 'L', 'XL', '2XL'],
+      thumbnail: m.thumbnail,
+      images: Array.isArray(m.images) && m.images.length > 0 ? m.images : m.thumbnail ? [m.thumbnail] : [],
+      stock: m.stock !== undefined ? Number(m.stock) : 25,
+      isLimited: Boolean(m.is_timed || (m.stock !== undefined && Number(m.stock) <= 25)),
+      seller: m.seller_name || m.band_name || 'Nexus Merchant',
+      seller_name: m.seller_name || m.band_name || 'Nexus Merchant',
+      brand: m.band_name || m.seller_name || 'Nexus Merchant',
+      artist: m.band_name || m.seller_name || 'Nexus Merchant',
+      bandName: m.band_name || m.seller_name || undefined,
+      lane: 'official' as const,
+      sourceBadge: 'OFFICIAL' as const,
+      sourceTable: m.sourceTable || 'shop_merch',
+      is_real_account: true,
+    };
+  }, []);
 
-  // Create Listing modal state
-  const [isPostListingOpen, setIsPostListingOpen] = useState<boolean>(false);
-  const [newListingType, setNewListingType] = useState<string>('gear');
-  const [newListingTitle, setNewListingTitle] = useState<string>('');
-  const [newListingPrice, setNewListingPrice] = useState<string>('');
-  const [newListingCondition, setNewListingCondition] = useState<string>('Good');
-  const [newListingBrand, setNewListingBrand] = useState<string>('');
-  const [newListingYear, setNewListingYear] = useState<string>('');
-  const [newListingLocation, setNewListingLocation] = useState<string>('');
-  const [newListingPhotos, setNewListingPhotos] = useState<string[]>([]);
-  const [newListingDescription, setNewListingDescription] = useState<string>('');
-  const [newListingTradesWelcome, setNewListingTradesWelcome] = useState<boolean>(false);
-  const [newListingDeliveryOption, setNewListingDeliveryOption] = useState<'both' | 'local_meetup' | 'escrow_shipping'>('both');
+  const mapServiceClosetItem = useCallback((c: any) => {
+    const locationLabel = [c.city, c.state_province].filter(Boolean).join(', ');
+    return {
+      ...c,
+      id: String(c.id),
+      marketplaceItemId: String(c.id),
+      name: c.name || c.title || 'Closet Listing',
+      price: Number(c.price) || 0,
+      category: 'exchange',
+      subcategory: resolveCanonicalSubcategory(c),
+      condition: c.condition || 'Used (Good)',
+      description: c.description || '',
+      size: c.size || undefined,
+      sizes: c.size ? [String(c.size)] : [],
+      thumbnail: c.thumbnail || c.image_url,
+      images: Array.isArray(c.images) && c.images.length > 0 ? c.images : c.thumbnail ? [c.thumbnail] : [],
+      stock: c.is_sold || c.status === 'sold' ? 0 : 1,
+      seller: c.seller_name || 'Scene Member',
+      seller_name: c.seller_name || 'Scene Member',
+      seller_id: c.seller_id || '',
+      seller_role: c.seller_role || 'Fan',
+      artist: c.seller_name || 'Scene Member',
+      brand: c.seller_name || 'Scene Member',
+      bandName: c.seller_name || 'Scene Member',
+      location: locationLabel || 'Local',
+      shipping_price: Number(c.shipping_price || 0),
+      shipping_scope: c.shipping_scope || 'Ships Worldwide',
+      allow_local_pickup: Boolean(c.allow_local_pickup || c.shipping_scope === 'Local Pick-up Only'),
+      allow_offers: c.allow_offers !== false,
+      allow_negotiation: c.allow_offers !== false,
+      deliveryOption:
+        c.shipping_scope === 'Local Pick-up Only'
+          ? 'local_meetup'
+          : c.allow_local_pickup
+            ? 'both'
+            : 'protected_shipping',
+      lane: 'exchange' as const,
+      sourceBadge: 'CLOSET / P2P' as const,
+      sourceTable: 'user_marketplace_items' as const,
+      is_real_account: true,
+    };
+  }, []);
 
-  // Helper to hydrate local inventory & catalog releases
-  const loadLocalRealCatalog = React.useCallback(() => {
+  const loadLocalRealCatalog = useCallback(() => {
     const loaded: any[] = [];
     const seenIds = new Set<string>();
 
-    // 1. nexus_master_inventory
     try {
       const invStr = localStorage.getItem('nexus_master_inventory');
       if (invStr) {
@@ -231,15 +350,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               item.stock !== undefined
                 ? Number(item.stock)
                 : item.table_stock !== undefined || item.van_stock !== undefined
-                ? Number(item.table_stock || 0) + Number(item.van_stock || 0)
-                : 25;
+                  ? Number(item.table_stock || 0) + Number(item.van_stock || 0)
+                  : 25;
             const variantsList = Array.isArray(item.variants) ? item.variants : [];
             const sizes =
               variantsList.length > 0
                 ? variantsList.map((v: any) => String(v.size || v.label || '').trim()).filter(Boolean)
                 : isPhysical
-                ? ['Vinyl LP', 'CD', 'Cassette']
-                : ['S', 'M', 'L', 'XL', '2XL'];
+                  ? ['Vinyl LP', 'CD', 'Cassette']
+                  : ['S', 'M', 'L', 'XL', '2XL'];
             const variantStocks: Record<string, number> = {};
             variantsList.forEach((v: any) => {
               const k = String(v.size || v.label || '').trim();
@@ -255,7 +374,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               name: item.name || item.title,
               price: Number(item.price) || 25,
               category: isPhysical ? 'media' : 'apparel',
-              subcategory: item.format || item.subcategory || item.item_type || (isPhysical ? 'vinyl' : 't-shirts'),
+              subcategory: isPhysical ? 'Vinyl & CDs' : 'Merch',
               description:
                 item.description ||
                 `Official ${item.format || item.item_type || 'merchandise'} direct from ${item.artist || item.band || 'Band'}.`,
@@ -270,7 +389,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               brand: item.artist || item.band || item.brand || 'Official Artist',
               artist: item.artist || item.band || '',
               seller: item.artist || item.band || 'Official Artist',
+              bandName: item.artist || item.band || 'Official Artist',
               band_id: item.band_id || item.bandId || '',
+              lane: 'official',
+              sourceBadge: 'OFFICIAL',
+              sourceTable: 'shop_merch',
               is_real_account: true,
               created_at: item.created_at || item.updated_at || new Date().toISOString(),
             });
@@ -278,10 +401,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
         }
       }
     } catch {
-      // ignore parse errors
+      // ignore
     }
 
-    // 2. label_catalog_releases
     try {
       const relStr = localStorage.getItem('label_catalog_releases');
       if (relStr) {
@@ -291,13 +413,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           const id = String(rel.id || `rel_cat_${idx}_${(rel.title || '').replace(/\s+/g, '_')}`);
           if (seenIds.has(id) || !(rel.title || rel.name)) return;
           seenIds.add(id);
-          const fmt = String(rel.format || 'Vinyl LP').toLowerCase();
           loaded.push({
             id,
             name: rel.title || rel.name,
             price: Number(rel.price) || 24,
             category: 'media',
-            subcategory: fmt.includes('cd') ? 'cds' : fmt.includes('cassette') ? 'cassettes' : 'vinyl',
+            subcategory: 'Vinyl & CDs',
             description: rel.description || `Official physical release by ${rel.artist || rel.band || 'Artist'}.`,
             thumbnail: rel.cover_url || rel.artwork_url || rel.coverUrl || rel.image || '',
             images: rel.cover_url ? [rel.cover_url] : [],
@@ -309,7 +430,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
             brand: rel.artist || rel.band || 'Official Label',
             artist: rel.artist || rel.band || '',
             seller: rel.artist || rel.band || 'Official Label',
+            bandName: rel.artist || rel.band || 'Official Label',
             band_id: rel.band_id || '',
+            lane: 'official',
+            sourceBadge: 'OFFICIAL',
+            sourceTable: 'shop_merch',
             is_real_account: true,
             created_at: rel.release_date || new Date().toISOString(),
           });
@@ -319,7 +444,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       // ignore
     }
 
-    // 3. Band discographies
     (bands || []).forEach((b: any) => {
       if (!Array.isArray(b?.discography)) return;
       b.discography.forEach((rel: any, idx: number) => {
@@ -334,7 +458,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           name: `${bandTitle} — ${rel.title}`,
           price: Number(rel.price) || 22,
           category: 'media',
-          subcategory: String(rel.format || '').toLowerCase().includes('cd') ? 'cds' : 'vinyl',
+          subcategory: 'Vinyl & CDs',
           description: rel.description || `${rel.type || 'Release'} (${rel.year || 'Catalog'}) by ${bandTitle}. Includes instant digital unlock.`,
           thumbnail: cover,
           images: [cover],
@@ -345,7 +469,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           brand: bandTitle,
           artist: bandTitle,
           seller: bandTitle,
+          bandName: bandTitle,
           band_id: b.id || '',
+          lane: 'official',
+          sourceBadge: 'OFFICIAL',
+          sourceTable: 'shop_merch',
           is_real_account: true,
         });
       });
@@ -354,78 +482,70 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     setInventoryCatalogItems(loaded);
   }, [bands]);
 
-  // Initial hydration + Supabase fallback + storage event listeners
+  const loadOfficialPage = useCallback(
+    async (pageNum: number, append: boolean) => {
+      setOfficialLoading(true);
+      try {
+        const res = await fetchOfficialShopItems({ page: pageNum, pageSize: 24 });
+        const mapped = res.items.map(mapServiceOfficialItem);
+        setOfficialItems((prev) => (append ? deduplicateStorefrontItems([...prev, ...mapped]) : mapped));
+        setOfficialHasMore(res.hasMore);
+        setOfficialPage(pageNum);
+      } catch {
+        // non-blocking
+      } finally {
+        setOfficialLoading(false);
+      }
+    },
+    [mapServiceOfficialItem]
+  );
+
+  const loadExchangePage = useCallback(
+    async (pageNum: number, append: boolean) => {
+      setExchangeLoading(true);
+      try {
+        const res = await fetchSceneExchangeClosetItems({ page: pageNum, pageSize: 24 });
+        const mapped = res.items.map(mapServiceClosetItem);
+        setExchangeItems((prev) => (append ? deduplicateStorefrontItems([...prev, ...mapped]) : mapped));
+        setExchangeHasMore(res.hasMore);
+        setExchangePage(pageNum);
+      } catch {
+        // non-blocking
+      } finally {
+        setExchangeLoading(false);
+      }
+    },
+    [mapServiceClosetItem]
+  );
+
+  // Lazy load ONLY when Shop tab is opened
   useEffect(() => {
+    if (activeTab !== 'shop') return;
     loadLocalRealCatalog();
+    if (!hasLoadedOnOpenRef.current) {
+      hasLoadedOnOpenRef.current = true;
+      loadOfficialPage(0, false);
+      loadExchangePage(0, false);
+    }
+  }, [activeTab, loadLocalRealCatalog, loadOfficialPage, loadExchangePage]);
 
-    const refreshSupabaseDrops = () => {
-      fetchShopMerchItems()
-        .then((rows) => {
-          if (!Array.isArray(rows) || rows.length === 0) return;
-          const mapped = rows.map((m) => {
-            const rawCat = String(m.category || '').toLowerCase();
-            const nameLower = String(m.name || '').toLowerCase();
-            const isPhysical =
-              rawCat.includes('vinyl') ||
-              rawCat.includes('cd') ||
-              rawCat.includes('cassette') ||
-              rawCat.includes('media') ||
-              nameLower.includes('vinyl') ||
-              nameLower.includes(' lp') ||
-              nameLower.includes('cassette');
-            return {
-              id: String(m.id),
-              name: m.name,
-              price: Number(m.price) || 0,
-              category: isPhysical ? 'media' : 'apparel',
-              subcategory: isPhysical
-                ? rawCat.includes('cd')
-                  ? 'cds'
-                  : rawCat.includes('cassette')
-                  ? 'cassettes'
-                  : 'vinyl'
-                : rawCat.includes('hoodie')
-                ? 'hoodies'
-                : rawCat.includes('longsleeve')
-                ? 'longsleeve'
-                : 't-shirts',
-              rawCategory: m.category,
-              condition: m.condition || 'New',
-              description: m.description || '',
-              sizes: Array.isArray(m.sizes) && m.sizes.length > 0 ? m.sizes : ['S', 'M', 'L', 'XL', '2XL'],
-              thumbnail: m.thumbnail,
-              images: Array.isArray(m.images) && m.images.length > 0 ? m.images : m.thumbnail ? [m.thumbnail] : [],
-              stock: m.stock !== undefined ? Number(m.stock) : 25,
-              isLimited: Boolean(m.is_timed || (m.stock !== undefined && Number(m.stock) <= 25)),
-              is_timed: Boolean(m.is_timed),
-              expires_at: m.expires_at,
-              duration_hours: m.duration_hours,
-              seller_id: m.seller_id,
-              seller: m.seller_name || 'Nexus Merchant',
-              band_id: m.band_id || undefined,
-              bandName: m.band_name || undefined,
-              inventory_id: m.inventory_id || undefined,
-              brand: m.band_name || m.seller_name || 'Nexus Merchant',
-              artist: m.band_name || m.seller_name || 'Nexus Merchant',
-              allow_negotiation: m.allow_negotiation !== false,
-              is_real_account: true,
-              created_at: m.created_at,
-            };
-          });
-          setSupabaseDropItems(mapped);
-        })
-        .catch(() => {});
-    };
-
-    refreshSupabaseDrops();
-
+  // Event listeners for live updates
+  useEffect(() => {
     const onInvUpdate = () => {
       loadLocalRealCatalog();
       setStoreVersion((v) => v + 1);
     };
     const onMerchDropCreated = () => {
       loadLocalRealCatalog();
-      refreshSupabaseDrops();
+      if (activeTab === 'shop' || hasLoadedOnOpenRef.current) {
+        loadOfficialPage(0, false);
+      }
+      setStoreVersion((v) => v + 1);
+    };
+    const onClosetUpdated = () => {
+      if (activeTab === 'shop' || hasLoadedOnOpenRef.current) {
+        loadExchangePage(0, false);
+      }
       setStoreVersion((v) => v + 1);
     };
     const onWishlistUpdate = (e: any) => {
@@ -439,6 +559,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     window.addEventListener('nexus_inventory_updated', onInvUpdate);
     window.addEventListener('nexus_shop_stock_updated', onInvUpdate);
     window.addEventListener('nexus_merch_drop_created', onMerchDropCreated);
+    window.addEventListener('nexus_closet_updated', onClosetUpdated);
     window.addEventListener('nexus_wishlist_updated', onWishlistUpdate);
     window.addEventListener('nexus_listing_status_updated', onListingStatusUpdate);
     window.addEventListener('nexus_listing_offers_updated', onOffersUpdate);
@@ -446,11 +567,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       window.removeEventListener('nexus_inventory_updated', onInvUpdate);
       window.removeEventListener('nexus_shop_stock_updated', onInvUpdate);
       window.removeEventListener('nexus_merch_drop_created', onMerchDropCreated);
+      window.removeEventListener('nexus_closet_updated', onClosetUpdated);
       window.removeEventListener('nexus_wishlist_updated', onWishlistUpdate);
       window.removeEventListener('nexus_listing_status_updated', onListingStatusUpdate);
       window.removeEventListener('nexus_listing_offers_updated', onOffersUpdate);
     };
-  }, [loadLocalRealCatalog]);
+  }, [activeTab, loadLocalRealCatalog, loadOfficialPage, loadExchangePage]);
 
   // 1-second tick for live drop countdowns when viewing shop
   useEffect(() => {
@@ -465,32 +587,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     (feed || []).forEach((post: any) => {
       if (!post) return;
       if (post.type === 'merch_drop' && post.merchData) {
-        const rawSub = String(post.merchData.category || '').toLowerCase();
-        const nameLower = String(post.merchData.name || post.title || '').toLowerCase();
-        const isPhysical = isPhysicalMediaItem(post.merchData) || rawSub.includes('media');
-        const normalizedSub = isPhysical
-          ? rawSub.includes('cd') || nameLower.includes('cd')
-            ? 'cds'
-            : rawSub.includes('cassette') || nameLower.includes('cassette')
-            ? 'cassettes'
-            : 'vinyl'
-          : rawSub.includes('hoodie') || nameLower.includes('hoodie')
-          ? 'hoodies'
-          : rawSub.includes('longsleeve') || nameLower.includes('longsleeve')
-          ? 'longsleeve'
-          : 't-shirts';
+        const isPhysical = isPhysicalMediaItem(post.merchData);
         const creditedBand = post.merchData.bandName || post.merchData.band_name || '';
         items.push({
           id: post.merchData.dropId || `drop_${post.id}`,
           dropId: post.merchData.dropId || undefined,
           inventory_id: post.merchData.inventoryId || post.merchData.inventory_id || undefined,
           band_id: post.merchData.bandId || post.merchData.band_id || undefined,
-          bandName: creditedBand || undefined,
+          bandName: creditedBand || post.authorName || undefined,
           name: post.merchData.name || post.title || 'Merch Drop',
           price: Number(post.merchData.price) || 25,
           category: isPhysical ? 'media' : 'apparel',
-          subcategory: normalizedSub,
-          description: post.merchData.description || post.content || post.message || 'Official merch drop from timeline.',
+          subcategory: isPhysical ? 'Vinyl & CDs' : 'Merch',
+          description: post.merchData.description || post.content || post.message || 'Official merch drop.',
           thumbnail: post.merchData.thumbnail || post.image || '',
           images: post.merchData.images || (post.merchData.thumbnail ? [post.merchData.thumbnail] : []),
           sizes: post.merchData.sizes || ['S', 'M', 'L', 'XL'],
@@ -502,28 +611,46 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           seller: post.authorName || creditedBand || 'Artist Drop',
           seller_id: post.authorId,
           allow_negotiation: post.merchData.allowNegotiation !== false,
+          lane: 'official',
+          sourceBadge: 'OFFICIAL',
+          sourceTable: 'shop_merch',
           is_real_account: true,
           created_at: post.timestamp || post.created_at,
         });
       } else if ((post.type === 'gear' || post.type === 'classifieds') && post.classifiedData) {
         items.push({
           id: post.classifiedData.listingId || `cf_${post.id}`,
-          name: post.classifiedData.title || 'Community Listing',
+          name: post.classifiedData.title || 'Scene Exchange Listing',
           price: Number(post.classifiedData.price) || 0,
           category: post.type,
-          subcategory: post.type,
+          subcategory: resolveCanonicalSubcategory({
+            name: post.classifiedData.title,
+            category: post.type,
+          }),
           condition: post.classifiedData.condition || 'Good',
           brand: post.classifiedData.brand || '',
-          year: post.classifiedData.year || '',
           location: post.classifiedData.location || post.location || 'Local',
           description: post.classifiedData.description || post.content || post.message || '',
           thumbnail: post.classifiedData.image || post.image || '',
           images: post.images || (post.classifiedData.image ? [post.classifiedData.image] : []),
-          seller: post.classifiedData.seller || post.authorName || 'Community Member',
-          poster: post.classifiedData.seller || post.authorName || 'Community Member',
+          seller: post.classifiedData.seller || post.authorName || 'Scene Member',
+          seller_name: post.classifiedData.seller || post.authorName || 'Scene Member',
           seller_id: post.authorId,
           tradesWelcome: Boolean(post.classifiedData.tradesWelcome),
-          deliveryOption: post.classifiedData.deliveryOption || 'both',
+          allow_local_pickup:
+            post.classifiedData.deliveryOption === 'local_meetup' ||
+            post.classifiedData.deliveryOption === 'both',
+          shipping_scope:
+            post.classifiedData.deliveryOption === 'local_meetup'
+              ? 'Local Pick-up Only'
+              : 'Domestic Only',
+          deliveryOption:
+            post.classifiedData.deliveryOption === 'escrow_shipping'
+              ? 'protected_shipping'
+              : post.classifiedData.deliveryOption || 'both',
+          lane: 'exchange',
+          sourceBadge: 'CLOSET / P2P',
+          sourceTable: 'nexus_shop_items',
           is_real_account: true,
           created_at: post.timestamp || post.created_at,
         });
@@ -532,129 +659,134 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     return items;
   }, [feed]);
 
-  // Unified Deduplicated Storefront Items
-  const effectiveShopItems = useMemo(() => {
-    const base = shopItems && shopItems.length > 0 ? shopItems : mockShopItems;
-    const combined = [...supabaseDropItems, ...inventoryCatalogItems, ...feedShopItems, ...base];
-    return deduplicateStorefrontItems(combined);
-  }, [shopItems, supabaseDropItems, inventoryCatalogItems, feedShopItems]);
+  const officialLaneCatalog = useMemo(() => {
+    const feedOfficial = feedShopItems.filter((i) => i.lane === 'official');
+    const propOfficial = (shopItems || [])
+      .filter((i) => i && i.is_real_account !== false && i.lane !== 'exchange' && i.sourceTable !== 'user_marketplace_items')
+      .map((i) => ({
+        ...i,
+        lane: 'official',
+        sourceBadge: 'OFFICIAL',
+        subcategory: resolveCanonicalSubcategory(i),
+      }));
+    return deduplicateStorefrontItems([
+      ...officialItems,
+      ...inventoryCatalogItems,
+      ...feedOfficial,
+      ...propOfficial,
+    ]);
+  }, [officialItems, inventoryCatalogItems, feedShopItems, shopItems]);
 
-  const realAccountItems = useMemo(
-    () =>
-      effectiveShopItems.filter(
-        (item) =>
-          item.is_real_account === true ||
-          String(item.id || '').startsWith('real_') ||
-          String(item.id || '').startsWith('inv_') ||
-          String(item.id || '').startsWith('comm_')
-      ),
-    [effectiveShopItems]
-  );
+  const exchangeLaneCatalog = useMemo(() => {
+    const feedExchange = feedShopItems.filter((i) => i.lane === 'exchange');
+    return deduplicateStorefrontItems([...exchangeItems, ...feedExchange]);
+  }, [exchangeItems, feedShopItems]);
 
-  const demoItems = useMemo(
-    () =>
-      effectiveShopItems.filter(
-        (item) =>
-          !item.is_real_account &&
-          !String(item.id || '').startsWith('real_') &&
-          !String(item.id || '').startsWith('inv_') &&
-          !String(item.id || '').startsWith('comm_')
-      ),
-    [effectiveShopItems]
-  );
+  const combinedCatalog = useMemo(() => {
+    if (activeLane === 'official') return officialLaneCatalog;
+    if (activeLane === 'exchange') return exchangeLaneCatalog;
+    return deduplicateStorefrontItems([...officialLaneCatalog, ...exchangeLaneCatalog]);
+  }, [activeLane, officialLaneCatalog, exchangeLaneCatalog]);
 
-  // Automatically show Live Catalog when real items exist, fallback to Demo Catalog when 0 real items exist (unless user clicked switcher)
-  useEffect(() => {
-    if (userToggledDemoRef.current) return;
-    if (realAccountItems.length > 0) {
-      setIsDemoMode(false);
-    } else {
-      setIsDemoMode(true);
-    }
-  }, [realAccountItems.length]);
-
-  const activeStoreItems = isDemoMode ? demoItems : realAccountItems;
-
-  // Quick Artist/Label chips derived from active merch & media catalog
-  const availableStoreArtists = useMemo(() => {
-    const counts = new Map<string, number>();
-    activeStoreItems.forEach((item) => {
-      if (item.category === 'gear' || item.category === 'classifieds') return;
-      const name = String(item.artist || item.band || item.brand || item.seller || '').trim();
-      if (!name || name.toLowerCase() === 'generic' || name.toLowerCase() === 'nexus merchant') return;
-      counts.set(name, (counts.get(name) || 0) + 1);
+  // Derive user city + upcoming tour stop cities for "Near Me / Tour Stop" pill
+  const nearMeCityTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    const addToken = (val?: string) => {
+      if (!val) return;
+      String(val)
+        .split(/[,/|]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length >= 2)
+        .forEach((t) => tokens.add(t));
+    };
+    addToken(userProfile?.city);
+    addToken(userProfile?.state_province || userProfile?.state);
+    addToken(userProfile?.location);
+    (liveEvents || []).forEach((ev: any) => {
+      addToken(ev?.city);
+      addToken(ev?.state || ev?.state_province);
+      addToken(ev?.location);
     });
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([name]) => name);
-  }, [activeStoreItems]);
+    return Array.from(tokens);
+  }, [userProfile, liveEvents]);
 
-  // Merch + Media filtered + sorted items
-  const filteredMerchItems = useMemo(() => {
+  const toggleFulfillmentPill = (pill: FulfillmentPill) => {
+    setActiveFulfillmentPills((prev) =>
+      prev.includes(pill) ? prev.filter((p) => p !== pill) : [...prev, pill]
+    );
+  };
+
+  // Filtered & sorted unified items
+  const filteredItems = useMemo(() => {
     const q = (shopSearchQuery || '').trim().toLowerCase();
-    const list = activeStoreItems.filter((item) => {
+    const list = combinedCatalog.filter((item) => {
       if (item.hidden) return false;
-      if (item.category !== 'apparel' && item.category !== 'media' && item.category !== 'label') return false;
-
       if (showWishlistOnly && !wishlistIds.includes(String(item.id))) return false;
 
-      const sub = String(item.subcategory || '').toLowerCase();
-      const cat = String(item.category || '').toLowerCase();
-      const nameLower = String(item.name || '').toLowerCase();
-
-      const matchesCategory =
-        shopCategory === 'all' ||
-        (shopCategory === 'limited'
-          ? Boolean(item.isLimited || item.is_timed || (typeof item.stock === 'number' && item.stock <= 25) || cat === 'media')
-          : shopCategory === 't-shirts'
-          ? sub.includes('shirt') || sub.includes('tee') || nameLower.includes('tee')
-          : shopCategory === 'longsleeve'
-          ? sub.includes('longsleeve') || nameLower.includes('longsleeve')
-          : shopCategory === 'hoodies'
-          ? sub.includes('hoodie') || nameLower.includes('hoodie')
-          : shopCategory === 'shorts'
-          ? sub.includes('short') || nameLower.includes('short')
-          : shopCategory === 'vinyl'
-          ? sub.includes('vinyl') || nameLower.includes('lp') || nameLower.includes('vinyl')
-          : shopCategory === 'cds'
-          ? sub.includes('cd') || nameLower.includes('cd') || nameLower.includes('digipak')
-          : shopCategory === 'cassettes'
-          ? sub.includes('cassette') || sub.includes('tape') || nameLower.includes('cassette')
-          : cat === shopCategory || sub === shopCategory);
-
-      if (!matchesCategory) return false;
-
-      if (sizeFilter !== 'all') {
-        const sizesArr: string[] = Array.isArray(item.sizes) ? item.sizes.map((s: any) => String(s).toLowerCase()) : [];
-        const hasSize =
-          sizesArr.some((s) => s === sizeFilter.toLowerCase() || s.includes(sizeFilter.toLowerCase())) ||
-          sub.includes(sizeFilter.toLowerCase());
-        if (!hasSize) return false;
+      if (selectedSubcategory !== 'All') {
+        const sub = resolveCanonicalSubcategory(item);
+        if (sub !== selectedSubcategory) return false;
       }
 
-      if (q) {
-        const hay = `${item.name || ''} ${item.description || ''} ${item.brand || ''} ${item.artist || ''} ${item.seller || ''} ${sub}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (sizeFilter !== 'all') {
+        const sizesArr: string[] = Array.isArray(item.sizes)
+          ? item.sizes.map((s: any) => String(s).toLowerCase())
+          : item.size
+            ? [String(item.size).toLowerCase()]
+            : [];
+        const haySize = `${sizesArr.join(' ')} ${item.subcategory || ''}`.toLowerCase();
+        if (!haySize.includes(sizeFilter.toLowerCase())) return false;
       }
 
       if (shopBrandFilter) {
         const bf = shopBrandFilter.toLowerCase().trim();
-        const itemArtist = `${item.artist || ''} ${item.band || ''} ${item.brand || ''} ${item.seller || ''}`.toLowerCase();
-        const itemBandId = String(item.band_id || item.bandId || '').toLowerCase();
-        if (bf.includes('torture') || bf.includes('tdf') || bf.includes('picture company')) {
-          return (
-            item.category === 'label' ||
-            nameLower.includes('tdf') ||
-            nameLower.includes('torture') ||
-            itemArtist.includes('torture')
-          );
+        const hayBrand = `${item.artist || ''} ${item.bandName || ''} ${item.brand || ''} ${item.seller || ''} ${item.name || ''}`.toLowerCase();
+        if (!hayBrand.includes(bf)) return false;
+      }
+
+      if (q) {
+        const hay = `${item.name || ''} ${item.description || ''} ${item.brand || ''} ${item.artist || ''} ${item.seller || ''} ${item.subcategory || ''} ${item.city || ''} ${item.state_province || ''} ${item.location || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      // Fulfillment pills
+      if (activeFulfillmentPills.includes('near_me')) {
+        const itemLoc = `${item.city || ''} ${item.state_province || ''} ${item.location || ''}`.toLowerCase();
+        const hasTourBooth =
+          item.lane === 'official' &&
+          findUpcomingShowsForBand(item.artist || item.bandName || item.seller, liveEvents).length > 0;
+        const matchesCity =
+          nearMeCityTokens.length > 0 &&
+          nearMeCityTokens.some((tok) => itemLoc.includes(tok));
+        if (!matchesCity && !hasTourBooth) return false;
+      }
+
+      if (activeFulfillmentPills.includes('ships_to_me')) {
+        if (item.shipping_scope === 'Local Pick-up Only' || item.deliveryOption === 'local_meetup') {
+          return false;
         }
-        return (
-          itemArtist.includes(bf) ||
-          nameLower.includes(bf) ||
-          (Boolean(itemBandId) && itemBandId.includes(bf))
-        );
+      }
+
+      if (activeFulfillmentPills.includes('free_shipping')) {
+        const isLocalOnly =
+          item.shipping_scope === 'Local Pick-up Only' || item.deliveryOption === 'local_meetup';
+        if (isLocalOnly) return false;
+        if (item.sourceTable === 'user_marketplace_items') {
+          if (Number(item.shipping_price || 0) > 0) return false;
+        } else if (Number(item.price || 0) < FREE_SHIPPING_THRESHOLD_PER_BAND) {
+          return false;
+        }
+      }
+
+      if (activeFulfillmentPills.includes('local_pickup')) {
+        const supportsPickup =
+          Boolean(item.allow_local_pickup) ||
+          item.shipping_scope === 'Local Pick-up Only' ||
+          item.deliveryOption === 'local_meetup' ||
+          item.deliveryOption === 'both' ||
+          (item.lane === 'official' &&
+            findUpcomingShowsForBand(item.artist || item.bandName || item.seller, liveEvents).length > 0);
+        if (!supportsPickup) return false;
       }
 
       return true;
@@ -675,43 +807,22 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       });
     }
     return sorted;
-  }, [activeStoreItems, shopCategory, shopSearchQuery, shopBrandFilter, sizeFilter, sortBy, showWishlistOnly, wishlistIds, storeVersion]);
+  }, [
+    combinedCatalog,
+    showWishlistOnly,
+    wishlistIds,
+    selectedSubcategory,
+    sizeFilter,
+    shopBrandFilter,
+    shopSearchQuery,
+    activeFulfillmentPills,
+    nearMeCityTokens,
+    liveEvents,
+    sortBy,
+    storeVersion,
+  ]);
 
-  // Reset page when filters change
-  useEffect(() => {
-    setShopPage(1);
-  }, [shopCategory, shopSearchQuery, shopBrandFilter, sizeFilter, sortBy, showWishlistOnly, isDemoMode]);
-
-  // Community Marketplace filtered items
-  const filteredCommunityItems = useMemo(() => {
-    const q = (shopSearchQuery || '').trim().toLowerCase();
-    const cityQ = communityCityFilter.trim().toLowerCase();
-    return activeStoreItems.filter((item) => {
-      if (item.category !== 'gear' && item.category !== 'classifieds') return false;
-      if (communityCategory !== 'all' && item.category !== communityCategory) return false;
-      if (showWishlistOnly && !wishlistIds.includes(String(item.id))) return false;
-      if (q) {
-        const hay = `${item.name || ''} ${item.description || ''} ${item.brand || ''} ${item.seller || item.poster || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (cityQ) {
-        const loc = String(item.location || '').toLowerCase();
-        if (!loc.includes(cityQ)) return false;
-      }
-      if (communityDeliveryFilter === 'local') {
-        const d = item.deliveryOption || 'both';
-        if (d !== 'local_meetup' && d !== 'both') return false;
-      } else if (communityDeliveryFilter === 'shipping') {
-        const d = item.deliveryOption || 'both';
-        if (d !== 'escrow_shipping' && d !== 'both') return false;
-      } else if (communityDeliveryFilter === 'trades') {
-        if (!item.tradesWelcome && !String(item.description || '').toLowerCase().includes('trade')) return false;
-      }
-      return true;
-    });
-  }, [activeStoreItems, communityCategory, shopSearchQuery, communityCityFilter, communityDeliveryFilter, showWishlistOnly, wishlistIds, storeVersion]);
-
-  const stopAudioPreview = React.useCallback(() => {
+  const stopAudioPreview = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -752,27 +863,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       audioRef.current = audio;
       audio.volume = 0.7;
       audio.play().catch(() => {});
-    } else if (typeof window !== 'undefined' && (window.AudioContext || (window as any).webkitAudioContext)) {
-      try {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new AudioCtx();
-        synthCtxRef.current = ctx;
-        const osc = ctx.createOscillator();
-        const subOsc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(110, ctx.currentTime);
-        subOsc.type = 'triangle';
-        subOsc.frequency.setValueAtTime(55, ctx.currentTime);
-        gain.gain.setValueAtTime(0.05, ctx.currentTime);
-        osc.connect(gain);
-        subOsc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        subOsc.start();
-      } catch {
-        // autoplay blocked
-      }
     }
 
     synthTimerRef.current = window.setInterval(() => {
@@ -786,16 +876,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     }, 1000);
   };
 
-  const compressImageInSocialFeed = (fileOrBase64: any): Promise<string> => {
-    if (typeof fileOrBase64 === 'string') return Promise.resolve(fileOrBase64);
-    if (!fileOrBase64) return Promise.resolve('');
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve((e.target?.result as string) || '');
-      reader.readAsDataURL(fileOrBase64);
-    });
-  };
-
   const openProductModal = (item: any) => {
     setSelectedShopItem(item);
     setPdpImageIdx(0);
@@ -807,6 +887,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     if (Array.isArray(item.sizes) && item.sizes.length > 0) {
       const firstAvailable = item.sizes.find((sz: string) => !getItemAvailableStock(item, sz).isVariantSoldOut);
       setSelectedSize(firstAvailable || item.sizes[0]);
+    } else if (item.size) {
+      setSelectedSize(String(item.size));
     } else {
       setSelectedSize('');
     }
@@ -866,163 +948,60 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     }
     window.dispatchEvent(
       new CustomEvent('nexus_open_chat', {
-        detail: { profile_id: recipientId, name: recipientName, username: recipientName, avatar_url: matchedProf?.avatar_url },
+        detail: {
+          profile_id: recipientId,
+          name: recipientName,
+          username: recipientName,
+          avatar_url: matchedProf?.avatar_url,
+        },
       })
     );
     window.dispatchEvent(
       new CustomEvent('nexus_open_chat_thread', {
-        detail: { profile_id: recipientId, name: recipientName, username: recipientName, avatar_url: matchedProf?.avatar_url },
+        detail: {
+          profile_id: recipientId,
+          name: recipientName,
+          username: recipientName,
+          avatar_url: matchedProf?.avatar_url,
+        },
       })
     );
   };
 
-  const handleCreateListing = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newListingTitle.trim()) {
-      triggerNotification?.('Please enter a title for your listing.');
-      return;
-    }
-
-    const sellerName =
-      userProfile?.full_name || userProfile?.console_handle || userProfile?.name || 'Verified Account';
-    const primaryThumb =
-      newListingPhotos[0] ||
-      'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=600';
-
-    const newItem = {
-      id: 'real_' + Date.now(),
-      name: newListingTitle.trim(),
-      price: newListingType === 'gear' ? Number(newListingPrice) || 0 : 0,
-      category: newListingType,
-      subcategory: newListingType,
-      description: newListingDescription.trim() || 'Listing posted by verified member.',
-      thumbnail: primaryThumb,
-      fallbackThumbnail: primaryThumb,
-      images: newListingPhotos.length > 0 ? newListingPhotos : [primaryThumb],
-      condition: newListingCondition,
-      year: newListingYear || '2026',
-      brand: newListingBrand || 'Custom',
-      seller: sellerName,
-      poster: sellerName,
-      seller_id: userProfile?.id || 'current_user',
-      location: newListingLocation.trim() || 'Local',
-      tradesWelcome: newListingTradesWelcome,
-      deliveryOption: newListingDeliveryOption,
-      is_real_account: true,
-      created_at: new Date().toISOString(),
+  const buildCheckoutPayload = (item: any, chosenSize?: string, qty: number = 1) => {
+    const isCloset = item?.sourceTable === 'user_marketplace_items';
+    return {
+      ...item,
+      id: item.id,
+      marketplaceItemId: isCloset ? item.marketplaceItemId || item.id : undefined,
+      sourceTable: item.sourceTable,
+      size: chosenSize || item.size || undefined,
+      quantity: isCloset ? 1 : qty,
+      sizes: Array.isArray(item.sizes) && item.sizes.length > 0 ? item.sizes : chosenSize ? [chosenSize] : [],
+      sellerId: item.seller_id || item.sellerId || item.band_id || item.bandId || '',
+      sellerName: item.seller_name || item.seller || item.bandName || item.artist || item.brand || 'Merchant',
+      bandName: item.bandName || item.artist || item.seller_name || item.seller || item.brand || 'Merchant',
+      shippingPrice: isCloset ? Number(item.shipping_price || 0) : undefined,
+      shippingScope: isCloset ? item.shipping_scope : undefined,
+      allowLocalPickup: Boolean(item.allow_local_pickup),
+      inventory_id: item.inventory_id || item.inventoryId,
+      band_id: item.band_id || item.bandId,
     };
-
-    try {
-      const sb = getSupabase?.();
-      if (sb) {
-        await sb.from('nexus_shop_items').insert([
-          {
-            id: newItem.id,
-            name: newItem.name,
-            price: newItem.price,
-            category: newItem.category,
-            description: newItem.description,
-            fallback_thumbnail: newItem.thumbnail,
-            condition: newItem.condition,
-            brand_name: newItem.brand,
-            seller: newItem.seller,
-            is_real_account: true,
-            created_at: newItem.created_at,
-          },
-        ]);
-      }
-    } catch (err) {
-      console.warn('Could not insert shop item into Supabase:', err);
-    }
-
-    if (setShopItems) {
-      setShopItems((prev) => [newItem, ...prev]);
-    }
-
-    const isGearListing = newListingType === 'gear';
-    const feedPostUuid =
-      typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `cf_${Date.now()}`;
-
-    const classifiedFeedPost: any = {
-      id: feedPostUuid,
-      type: newListingType,
-      category: newListingType,
-      timestamp: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-      timeAgo: 'Just now',
-      authorId: userProfile?.id || 'current_user',
-      authorName: sellerName,
-      authorAvatar: userProfile?.avatar || userProfile?.avatar_url || '',
-      authorRole:
-        portalRole === 'band'
-          ? 'Band / Artist'
-          : portalRole === 'label'
-          ? 'Record Label'
-          : portalRole === 'promoter'
-          ? 'Promoter'
-          : 'Community Member',
-      location: newItem.location || 'Local Community',
-      message: newItem.description,
-      content: newItem.description,
-      image: newItem.thumbnail,
-      image_url: newItem.thumbnail,
-      images: newItem.images,
-      tag: isGearListing ? 'GEAR SWAP' : 'CLASSIFIED',
-      classifiedData: {
-        listingId: newItem.id,
-        listingType: newListingType,
-        title: newItem.name,
-        price: newItem.price,
-        condition: newItem.condition,
-        brand: newItem.brand,
-        year: newItem.year,
-        location: newItem.location,
-        description: newItem.description,
-        image: newItem.thumbnail,
-        seller: sellerName,
-        tradesWelcome: newListingTradesWelcome,
-        deliveryOption: newListingDeliveryOption,
-      },
-      reactions: { flame: 0, horns: 0 },
-      comments: [],
-    };
-
-    try {
-      await syncPostToSupabase(classifiedFeedPost, userProfile?.id);
-    } catch {
-      // ignore offline sync issue
-    }
-
-    if (props.onAddFeedPost) {
-      props.onAddFeedPost(classifiedFeedPost);
-    } else {
-      props.setFeed?.((prev: any[]) => [classifiedFeedPost, ...prev]);
-      props.setLabelPosts?.((prev: any[]) => [classifiedFeedPost, ...prev]);
-    }
-
-    triggerNotification?.('Listing published to Live Marketplace & Community Feed.');
-    setIsPostListingOpen(false);
-    userToggledDemoRef.current = true;
-    setIsDemoMode(false);
-
-    setNewListingTitle('');
-    setNewListingPrice('');
-    setNewListingDescription('');
-    setNewListingPhotos([]);
-    setNewListingBrand('');
-    setNewListingYear('');
-    setNewListingLocation('');
-    setNewListingTradesWelcome(false);
-    setNewListingDeliveryOption('both');
   };
 
   if (activeTab !== 'shop') return null;
 
-  const itemsPerPage = 16;
-  const totalPages = Math.max(1, Math.ceil(filteredMerchItems.length / itemsPerPage));
-  const paginatedMerch = filteredMerchItems.slice((shopPage - 1) * itemsPerPage, shopPage * itemsPerPage);
+  const isLoadingActiveLane =
+    (activeLane === 'official' && officialLoading && officialLaneCatalog.length === 0) ||
+    (activeLane === 'exchange' && exchangeLoading && exchangeLaneCatalog.length === 0) ||
+    (activeLane === 'everything' && officialLoading && exchangeLoading && combinedCatalog.length === 0);
 
-  // Selected modal computations
+  const canLoadMore =
+    (activeLane === 'official' && officialHasMore) ||
+    (activeLane === 'exchange' && exchangeHasMore) ||
+    (activeLane === 'everything' && (officialHasMore || exchangeHasMore));
+
+  // Modal derived fields
   const modalGalleryImages = selectedShopItem
     ? Array.from(
         new Set(
@@ -1037,22 +1016,26 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const activeModalImage =
     modalGalleryImages[pdpImageIdx] ||
     (selectedShopItem ? getShopCategoryFallback(selectedShopItem) : '');
-
   const modalStockInfo = selectedShopItem
     ? getItemAvailableStock(selectedShopItem, selectedSize || undefined)
     : { isUnlimited: true, totalStock: null, variantStock: null, isSoldOut: false, isVariantSoldOut: false };
-
-  const modalUpcomingShows = selectedShopItem
-    ? findUpcomingShowsForBand(
-        selectedShopItem.artist || selectedShopItem.band || selectedShopItem.brand || selectedShopItem.seller,
-        liveEvents
-      )
-    : [];
-
+  const modalIsCloset = selectedShopItem?.sourceTable === 'user_marketplace_items';
+  const modalIsExchange = selectedShopItem?.lane === 'exchange' || modalIsCloset;
+  const modalUpcomingShows =
+    selectedShopItem && !modalIsExchange
+      ? findUpcomingShowsForBand(
+          selectedShopItem.artist || selectedShopItem.bandName || selectedShopItem.brand || selectedShopItem.seller,
+          liveEvents
+        )
+      : [];
   const modalIsMedia = selectedShopItem ? isPhysicalMediaItem(selectedShopItem) : false;
-  const modalTracks = selectedShopItem && modalIsMedia ? resolveItemTracks(selectedShopItem, inAppSongsList, bands) : [];
-  const modalListingStatus = selectedShopItem ? getListingStatus(selectedShopItem.id) : 'available';
-  const modalOffers = selectedShopItem ? listingOffersMap[String(selectedShopItem.id)] || [] : [];
+  const modalTracks =
+    selectedShopItem && modalIsMedia ? resolveItemTracks(selectedShopItem, inAppSongsList, bands) : [];
+  const modalListingStatus = selectedShopItem
+    ? selectedShopItem.is_sold || selectedShopItem.status === 'sold'
+      ? 'sold'
+      : getListingStatus(selectedShopItem.id)
+    : 'available';
   const currentUserHandle = String(
     userProfile?.full_name || userProfile?.console_handle || userProfile?.name || userProfile?.username || ''
   )
@@ -1062,573 +1045,499 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     selectedShopItem &&
       ((userProfile?.id && selectedShopItem.seller_id === userProfile.id) ||
         (currentUserHandle &&
-          (String(selectedShopItem.seller || '').toLowerCase().trim() === currentUserHandle ||
-            String(selectedShopItem.poster || '').toLowerCase().trim() === currentUserHandle)))
+          String(selectedShopItem.seller || selectedShopItem.seller_name || '')
+            .toLowerCase()
+            .trim() === currentUserHandle))
   );
 
   return (
     <>
       <div className="max-w-6xl mx-auto px-4 py-6 pb-24">
-        {/* Clean High-Contrast Storefront Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-6 border-b border-zinc-900">
+        {/* Brutalist Industrial Storefront Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-5 border-b border-zinc-800/80">
           <div>
-            <p className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
-              Direct Artist Storefront & Gear Exchange
+            <p className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#00ffcc]">
+              One Roof, Two Lanes · Protected Payout (92.23% Net)
             </p>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-1 flex items-center gap-2.5">
-              <ShoppingBag className="w-6 h-6 text-rose-500" />
-              <span>NEXUS SHOP</span>
+              <ShoppingBag className="w-6 h-6 text-[#A855F7]" />
+              <span>NEXUS SHOP &amp; SCENE EXCHANGE</span>
             </h1>
             <p className="text-xs text-zinc-400 mt-1">
-              Free shipping per artist at ${FREE_SHIPPING_THRESHOLD_PER_BAND}+ or $0 Merch Booth Pickup on tour dates.
+              Verified Band/Label Drops alongside peer-to-peer Fan &amp; Crew Closet listings.
             </p>
           </div>
 
-          {/* Live / Demo Catalog Switcher + Saved Items Toggle */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex bg-zinc-950 p-1 rounded-xl border border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  userToggledDemoRef.current = true;
-                  setIsDemoMode(false);
-                }}
-                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer font-mono tabular-nums ${
-                  !isDemoMode ? 'bg-rose-600 text-white' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Live Catalog ({realAccountItems.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  userToggledDemoRef.current = true;
-                  setIsDemoMode(true);
-                }}
-                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer font-mono tabular-nums ${
-                  isDemoMode ? 'bg-rose-600 text-white' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Demo Showcase ({demoItems.length})
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setIsClosetModalOpen(true)}
+              className="px-3.5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border border-purple-400/30 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
+              <span>+ List in Closet</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowOrdersPanel((prev) => !prev)}
+              className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono ${
+                showOrdersPanel
+                  ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc]'
+                  : 'bg-[#121216] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              <span>My Orders</span>
+            </button>
 
             <button
               type="button"
               onClick={() => setShowWishlistOnly((prev) => !prev)}
               className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono tabular-nums ${
                 showWishlistOnly
-                  ? 'bg-rose-950/60 border-rose-500/60 text-rose-300'
-                  : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
+                  ? 'bg-[#E11D48]/20 border-[#E11D48]/60 text-rose-300'
+                  : 'bg-[#121216] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
               }`}
             >
-              <Heart className={`w-3.5 h-3.5 ${showWishlistOnly ? 'fill-rose-400 text-rose-400' : ''}`} />
+              <Heart className={`w-3.5 h-3.5 ${showWishlistOnly ? 'fill-[#E11D48] text-[#E11D48]' : ''}`} />
               <span>Saved ({wishlistIds.length})</span>
             </button>
           </div>
         </div>
 
-        {/* Brand Storefront Banner when filtered to a specific artist/label */}
+        {/* Two-Sided Buyer & Seller Delivery Confirmation Panel */}
+        <ShopOrdersConfirmationPanel
+          isOpen={showOrdersPanel}
+          onClose={() => setShowOrdersPanel(false)}
+          triggerNotification={triggerNotification}
+        />
+
+        {/* Top Lane Switcher: Official Drops | Scene Exchange (Closet & Gear) | Everything */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-[#09090b] border border-zinc-800 rounded-2xl mb-5">
+          <button
+            type="button"
+            onClick={() => setActiveLane('official')}
+            className={`px-4 py-3 rounded-xl text-left transition-all cursor-pointer border ${
+              activeLane === 'official'
+                ? 'bg-[#18181b] border-[#00ffcc]/60 text-white shadow-lg'
+                : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-[#121216]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-black uppercase tracking-wider">Official Drops</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/30">
+                {officialLaneCatalog.length}
+              </span>
+            </div>
+            <p className="text-[10px] text-zinc-500 mt-0.5 font-mono">
+              Verified Band, Label &amp; Promoter Releases
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveLane('exchange')}
+            className={`px-4 py-3 rounded-xl text-left transition-all cursor-pointer border ${
+              activeLane === 'exchange'
+                ? 'bg-[#18181b] border-[#A855F7]/70 text-white shadow-lg'
+                : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-[#121216]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-black uppercase tracking-wider">
+                Scene Exchange (Closet &amp; Gear)
+              </span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/15 text-[#A855F7] border border-[#A855F7]/40">
+                {exchangeLaneCatalog.length}
+              </span>
+            </div>
+            <p className="text-[10px] text-zinc-500 mt-0.5 font-mono">
+              Peer-to-Peer Fan &amp; Crew Closet Listings
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveLane('everything')}
+            className={`px-4 py-3 rounded-xl text-left transition-all cursor-pointer border ${
+              activeLane === 'everything'
+                ? 'bg-[#18181b] border-[#E11D48]/60 text-white shadow-lg'
+                : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-[#121216]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-black uppercase tracking-wider">Everything</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#E11D48]/15 text-rose-300 border border-[#E11D48]/40">
+                {officialLaneCatalog.length + exchangeLaneCatalog.length}
+              </span>
+            </div>
+            <p className="text-[10px] text-zinc-500 mt-0.5 font-mono">
+              Unified Global Shop &amp; Exchange Catalog
+            </p>
+          </button>
+        </div>
+
+        {/* Dedicated Artist / Brand Filter Banner */}
         {shopBrandFilter && (
-          <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl p-4 sm:p-5 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="w-full bg-[#121216] border border-zinc-800 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="text-[11px] font-mono uppercase tracking-widest text-rose-400">
-                Dedicated Storefront Filter
+              <div className="text-[10px] font-mono uppercase tracking-widest text-[#A855F7]">
+                Active Storefront Filter
               </div>
-              <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-white mt-1">
+              <h2 className="text-lg font-black uppercase tracking-tight text-white mt-0.5">
                 {shopBrandFilter}
               </h2>
-              <p className="text-xs text-zinc-400 mt-1">
-                Curated official merch, physical vinyl/CD releases, and direct pre-orders.
-              </p>
             </div>
             {portalRole !== 'label' && (
               <button
                 type="button"
                 onClick={() => setShopBrandFilter(null)}
-                className="self-start sm:self-auto px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="self-start sm:self-auto px-3.5 py-2 bg-[#18181b] hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" /> Show All Artists
+                <X className="w-3.5 h-3.5" /> Show All Sellers
               </button>
             )}
           </div>
         )}
 
-        {/* Empty State for Live Mode when 0 items */}
-        {!isDemoMode && realAccountItems.length === 0 ? (
-          <div className="text-center py-16 px-6 bg-zinc-950 border border-zinc-900 rounded-2xl my-6 max-w-xl mx-auto space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mx-auto text-rose-400">
-              <ShoppingBag className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg font-black text-white">No Live Listings Yet</h3>
-            <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-              Publish items from Merch Inventory, drop releases from your Catalog Manager, post a Merch Drop, or switch to the Demo Showcase to browse sample items.
-            </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+        {/* Unified Search, Sort & Size Toolbar */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 mb-3.5">
+          <div className="md:col-span-6 relative">
+            <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={shopSearchQuery}
+              onChange={(e) => setShopSearchQuery(e.target.value)}
+              placeholder="Search drops, vinyl, amps, pedals, city, or seller..."
+              className="w-full bg-[#121216] border border-zinc-800 focus:border-[#A855F7] rounded-xl pl-10 pr-9 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none transition-colors"
+            />
+            {shopSearchQuery && (
               <button
                 type="button"
-                onClick={() => {
-                  userToggledDemoRef.current = true;
-                  setIsDemoMode(true);
-                }}
-                className="w-full sm:w-auto px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                onClick={() => setShopSearchQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
+                aria-label="Clear search"
               >
-                Explore Demo Showcase
+                <X className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPostListingOpen(true);
-                  setNewListingType('gear');
-                }}
-                className="w-full sm:w-auto px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" /> Post Gear / Listing
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Unified Search, Sort, & Size Toolbar */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 mb-4">
-              <div className="md:col-span-6 relative">
-                <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={shopSearchQuery}
-                  onChange={(e) => setShopSearchQuery(e.target.value)}
-                  placeholder="Search shirts, vinyl pressings, bands, or gear..."
-                  className="w-full bg-zinc-950 border border-zinc-800 focus:border-rose-500/70 rounded-xl pl-10 pr-9 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none transition-colors"
-                />
-                {shopSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setShopSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="md:col-span-3 flex items-center gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3">
-                <ArrowUpDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as any)}
-                  className="w-full bg-transparent py-2.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
-                  aria-label="Sort products"
-                >
-                  <option value="featured" className="bg-zinc-950">Sort: Featured</option>
-                  <option value="newest" className="bg-zinc-950">Sort: Newest</option>
-                  <option value="price_asc" className="bg-zinc-950">Price: Low to High</option>
-                  <option value="price_desc" className="bg-zinc-950">Price: High to Low</option>
-                  <option value="urgency" className="bg-zinc-950">Low Stock First</option>
-                </select>
-              </div>
-
-              <div className="md:col-span-3">
-                <select
-                  value={sizeFilter}
-                  onChange={(e) => setSizeFilter(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
-                  aria-label="Filter by size or format"
-                >
-                  <option value="all" className="bg-zinc-950">All Sizes / Formats</option>
-                  <option value="S" className="bg-zinc-950">Size S</option>
-                  <option value="M" className="bg-zinc-950">Size M</option>
-                  <option value="L" className="bg-zinc-950">Size L</option>
-                  <option value="XL" className="bg-zinc-950">Size XL</option>
-                  <option value="2XL" className="bg-zinc-950">Size 2XL</option>
-                  <option value="Vinyl" className="bg-zinc-950">Vinyl LP</option>
-                  <option value="CD" className="bg-zinc-950">CD Digipak</option>
-                  <option value="Cassette" className="bg-zinc-950">Cassette</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Category Filter Bar */}
-            <div className="flex gap-1.5 mb-3 overflow-x-auto pb-1.5 no-scrollbar">
-              {[
-                { id: 'all', label: 'All Merch' },
-                { id: 'limited', label: 'Limited Drops' },
-                { id: 'label', label: 'Label Gear' },
-                { id: 't-shirts', label: 'T-Shirts' },
-                { id: 'longsleeve', label: 'Longsleeves' },
-                { id: 'hoodies', label: 'Hoodies' },
-                { id: 'shorts', label: 'Shorts' },
-                { id: 'vinyl', label: 'Vinyl' },
-                { id: 'cds', label: 'CDs' },
-                { id: 'cassettes', label: 'Cassettes' },
-              ].map((cat) => (
-                <button
-                  type="button"
-                  key={`shop-cat-${cat.id}`}
-                  onClick={() => setShopCategory(cat.id)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
-                    shopCategory === cat.id
-                      ? 'bg-rose-600 text-white border-rose-500'
-                      : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Quick Artist / Brand Filter Strip */}
-            {availableStoreArtists.length > 0 && (
-              <div className="flex items-center gap-1.5 mb-6 overflow-x-auto pb-1.5 no-scrollbar">
-                <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 shrink-0 mr-1">
-                  Artists:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShopBrandFilter(null)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shrink-0 cursor-pointer transition-colors ${
-                    !shopBrandFilter
-                      ? 'bg-zinc-800 text-white border-zinc-700'
-                      : 'bg-zinc-950 text-zinc-400 border-zinc-900 hover:text-white'
-                  }`}
-                >
-                  All
-                </button>
-                {availableStoreArtists.map((artistName) => (
-                  <button
-                    type="button"
-                    key={`artist-filter-${artistName}`}
-                    onClick={() =>
-                      setShopBrandFilter(
-                        shopBrandFilter?.toLowerCase() === artistName.toLowerCase() ? null : artistName
-                      )
-                    }
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shrink-0 cursor-pointer transition-colors ${
-                      shopBrandFilter?.toLowerCase() === artistName.toLowerCase()
-                        ? 'bg-zinc-800 text-white border-zinc-600'
-                        : 'bg-zinc-950 text-zinc-400 border-zinc-900 hover:text-white'
-                    }`}
-                  >
-                    {artistName}
-                  </button>
-                ))}
-              </div>
             )}
+          </div>
 
-            {/* Section 1: Merch & Physical Media Grid */}
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-xs font-mono uppercase tracking-widest text-zinc-400">
-                Merchandise & Physical Releases ({filteredMerchItems.length})
-              </h2>
-              {(shopCategory !== 'all' || sizeFilter !== 'all' || shopSearchQuery || showWishlistOnly || shopBrandFilter) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShopCategory('all');
-                    setSizeFilter('all');
-                    setShopSearchQuery('');
-                    setShowWishlistOnly(false);
-                    setShopBrandFilter(null);
-                  }}
-                  className="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-              )}
-            </div>
+          <div className="md:col-span-3 flex items-center gap-2 bg-[#121216] border border-zinc-800 rounded-xl px-3">
+            <ArrowUpDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="w-full bg-transparent py-2.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
+              aria-label="Sort products"
+            >
+              <option value="featured" className="bg-[#09090b]">Sort: Featured</option>
+              <option value="newest" className="bg-[#09090b]">Sort: Newest</option>
+              <option value="price_asc" className="bg-[#09090b]">Price: Low to High</option>
+              <option value="price_desc" className="bg-[#09090b]">Price: High to Low</option>
+              <option value="urgency" className="bg-[#09090b]">Low Stock First</option>
+            </select>
+          </div>
 
-            {paginatedMerch.length > 0 ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-8 items-stretch">
-                {paginatedMerch.map((item, itmIdx) => {
-                  const idStr = String(item.id || itmIdx);
-                  const stockInfo = getItemAvailableStock(item);
-                  const isSaved = wishlistIds.includes(idStr);
-                  const countdown = item.is_timed
-                    ? formatCountdownRemaining(item.expires_at, item.created_at, item.duration_hours)
-                    : null;
-                  const artistLabel = item.artist || item.band || item.brand || item.seller || 'Nexus';
-                  const categoryLabel = item.subcategory || item.category || 'Merch';
-                  const hasFailed = Boolean(brokenImageIds[idStr]);
-                  const imgSrc = item.thumbnail || item.image || getShopCategoryFallback(item);
+          <div className="md:col-span-3">
+            <select
+              value={sizeFilter}
+              onChange={(e) => setSizeFilter(e.target.value)}
+              className="w-full bg-[#121216] border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
+              aria-label="Filter by size or format"
+            >
+              <option value="all" className="bg-[#09090b]">All Sizes / Formats</option>
+              <option value="S" className="bg-[#09090b]">Size S</option>
+              <option value="M" className="bg-[#09090b]">Size M</option>
+              <option value="L" className="bg-[#09090b]">Size L</option>
+              <option value="XL" className="bg-[#09090b]">Size XL</option>
+              <option value="2XL" className="bg-[#09090b]">Size 2XL</option>
+              <option value="Vinyl" className="bg-[#09090b]">Vinyl LP</option>
+              <option value="CD" className="bg-[#09090b]">CD Digipak</option>
+              <option value="Cassette" className="bg-[#09090b]">Cassette</option>
+            </select>
+          </div>
+        </div>
 
-                  return (
-                    <div
-                      key={`shop-card-${idStr}-${itmIdx}`}
-                      onClick={() => openProductModal(item)}
-                      className="bg-[#0c0d11] border border-zinc-900 hover:border-zinc-700 rounded-xl overflow-hidden transition-colors flex flex-col h-full cursor-pointer group"
-                    >
-                      {/* Clean Image-First Square Frame */}
-                      <div className="relative aspect-square bg-zinc-950 overflow-hidden flex items-center justify-center">
-                        {!hasFailed && imgSrc ? (
-                          <img
-                            src={imgSrc}
-                            onError={() => setBrokenImageIds((prev) => ({ ...prev, [idStr]: true }))}
-                            alt={item.name}
-                            referrerPolicy="no-referrer"
-                            className={`w-full h-full object-contain p-3 transition-transform duration-300 group-hover:scale-105 ${
-                              stockInfo.isSoldOut ? 'opacity-40 grayscale' : ''
-                            }`}
-                          />
-                        ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-zinc-900 to-zinc-950 text-zinc-600">
-                            <ShoppingBag className="w-8 h-8 mb-1.5" />
-                            <span className="text-[10px] font-mono uppercase">{categoryLabel}</span>
-                          </div>
-                        )}
+        {/* Sub-Category Filter Strip */}
+        <div className="flex gap-1.5 mb-2.5 overflow-x-auto pb-1 no-scrollbar">
+          {(['All', ...SCENE_EXCHANGE_SUBCATEGORIES] as const).map((sub) => (
+            <button
+              type="button"
+              key={`subcat-${sub}`}
+              onClick={() => setSelectedSubcategory(sub)}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wide border transition-colors shrink-0 cursor-pointer ${
+                selectedSubcategory === sub
+                  ? 'bg-purple-600 text-white border-[#A855F7]'
+                  : 'bg-[#121216] text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
+              }`}
+            >
+              {sub}
+            </button>
+          ))}
+        </div>
 
-                        {/* Wishlist Heart Button */}
-                        <button
-                          type="button"
-                          aria-label={isSaved ? 'Remove from saved' : 'Save item'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const res = toggleWishlistItem(idStr);
-                            setWishlistIds(res.ids);
-                            triggerNotification?.(res.added ? `Saved "${item.name}"` : `Removed from Saved`);
-                          }}
-                          className="absolute top-2.5 right-2.5 w-8 h-8 rounded-lg bg-black/75 border border-zinc-800 flex items-center justify-center text-zinc-300 hover:text-rose-400 transition-colors cursor-pointer z-10"
-                        >
-                          <Heart className={`w-4 h-4 ${isSaved ? 'fill-rose-500 text-rose-500' : ''}`} />
-                        </button>
+        {/* Fulfillment Filter Strip */}
+        <div className="flex flex-wrap items-center gap-2 mb-6">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+            Fulfillment:
+          </span>
+          {(
+            [
+              { id: 'near_me', label: 'Near Me / Tour Stop', icon: MapPin },
+              { id: 'ships_to_me', label: 'Ships to Me', icon: Truck },
+              { id: 'free_shipping', label: 'Free Shipping', icon: ShieldCheck },
+              { id: 'local_pickup', label: 'Local Pickup', icon: Handshake },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = activeFulfillmentPills.includes(id);
+            return (
+              <button
+                key={`fulfill-${id}`}
+                type="button"
+                onClick={() => toggleFulfillmentPill(id)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                  active
+                    ? 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/60'
+                    : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
 
-                        {stockInfo.isSoldOut && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/45 pointer-events-none">
-                            <span className="px-3 py-1 bg-zinc-950 border border-zinc-700 text-xs font-mono font-bold uppercase tracking-wider text-zinc-200 rounded">
-                              Sold Out
-                            </span>
+          {(selectedSubcategory !== 'All' ||
+            activeFulfillmentPills.length > 0 ||
+            sizeFilter !== 'all' ||
+            shopSearchQuery ||
+            showWishlistOnly ||
+            shopBrandFilter) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSubcategory('All');
+                setActiveFulfillmentPills([]);
+                setSizeFilter('all');
+                setShopSearchQuery('');
+                setShowWishlistOnly(false);
+                setShopBrandFilter(null);
+              }}
+              className="ml-auto text-xs font-mono text-[#E11D48] hover:text-rose-300 font-bold cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          )}
+        </div>
+
+        {/* Listing Grid */}
+        {isLoadingActiveLane ? (
+          <div className="py-16 flex flex-col items-center justify-center gap-3 bg-[#121216] border border-zinc-800 rounded-2xl">
+            <Loader2 className="w-6 h-6 text-[#A855F7] animate-spin" />
+            <span className="text-xs font-mono uppercase tracking-widest text-zinc-400">
+              Loading Live Catalog...
+            </span>
+          </div>
+        ) : filteredItems.length > 0 ? (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-6 items-stretch">
+              {filteredItems.map((item, itmIdx) => {
+                const idStr = String(item.id || itmIdx);
+                const isCloset = item.sourceTable === 'user_marketplace_items' || item.lane === 'exchange';
+                const stockInfo = getItemAvailableStock(item);
+                const isSoldOut = stockInfo.isSoldOut || Boolean(item.is_sold) || item.status === 'sold';
+                const isSaved = wishlistIds.includes(idStr);
+                const countdown = item.is_timed
+                  ? formatCountdownRemaining(item.expires_at, item.created_at, item.duration_hours)
+                  : null;
+                const sellerLabel =
+                  item.seller_name || item.artist || item.bandName || item.brand || item.seller || 'Nexus';
+                const subLabel = resolveCanonicalSubcategory(item);
+                const hasFailed = Boolean(brokenImageIds[idStr]);
+                const imgSrc = item.thumbnail || item.image || getShopCategoryFallback(item);
+                const locationText =
+                  [item.city, item.state_province].filter(Boolean).join(', ') ||
+                  (item.location && item.location !== 'Local' ? item.location : '');
+                const shippingNum = Number(item.shipping_price || 0);
+                const isLocalOnly = item.shipping_scope === 'Local Pick-up Only';
+
+                return (
+                  <div
+                    key={`shop-card-${idStr}-${itmIdx}`}
+                    onClick={() => openProductModal(item)}
+                    className="bg-[#18181b] border border-zinc-800 hover:border-[#A855F7]/60 rounded-xl overflow-hidden transition-colors flex flex-col h-full cursor-pointer group"
+                  >
+                    {/* Image Frame */}
+                    <div className="relative aspect-square bg-[#09090b] overflow-hidden flex items-center justify-center">
+                      {!hasFailed && imgSrc ? (
+                        <img
+                          src={imgSrc}
+                          onError={() => setBrokenImageIds((prev) => ({ ...prev, [idStr]: true }))}
+                          alt={item.name}
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full object-contain p-3 transition-transform duration-300 group-hover:scale-105 ${
+                            isSoldOut ? 'opacity-40 grayscale' : ''
+                          }`}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-[#09090b] text-zinc-600">
+                          <Package className="w-8 h-8 mb-1.5" />
+                          <span className="text-[10px] font-mono uppercase">{subLabel}</span>
+                        </div>
+                      )}
+
+                      {/* Lane Badge: OFFICIAL vs CLOSET / P2P */}
+                      <span
+                        className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider border ${
+                          isCloset
+                            ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
+                            : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
+                        }`}
+                      >
+                        {isCloset ? 'CLOSET / P2P' : 'OFFICIAL'}
+                      </span>
+
+                      {/* Wishlist Button */}
+                      <button
+                        type="button"
+                        aria-label={isSaved ? 'Remove from saved' : 'Save item'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const res = toggleWishlistItem(idStr);
+                          setWishlistIds(res.ids);
+                          triggerNotification?.(res.added ? `Saved "${item.name}"` : 'Removed from Saved');
+                        }}
+                        className="absolute top-2.5 right-2.5 w-8 h-8 rounded-lg bg-black/80 border border-zinc-800 flex items-center justify-center text-zinc-300 hover:text-[#E11D48] transition-colors cursor-pointer z-10"
+                      >
+                        <Heart className={`w-4 h-4 ${isSaved ? 'fill-[#E11D48] text-[#E11D48]' : ''}`} />
+                      </button>
+
+                      {isSoldOut && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/55 pointer-events-none">
+                          <span className="px-3 py-1 bg-[#09090b] border border-[#E11D48]/60 text-xs font-mono font-black uppercase tracking-wider text-[#E11D48] rounded">
+                            Sold Out
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card Details */}
+                    <div className="p-3.5 flex-1 flex flex-col justify-between gap-2 border-t border-zinc-800/80">
+                      <div>
+                        <div className="text-[10px] font-mono text-zinc-400 truncate">
+                          <span>{subLabel}</span>
+                          <span className="mx-1.5 text-zinc-600">·</span>
+                          <span>{sellerLabel}</span>
+                        </div>
+                        <h3 className="text-sm font-bold text-white mt-1 leading-snug line-clamp-2 group-hover:text-[#00ffcc] transition-colors">
+                          {item.name}
+                        </h3>
+
+                        {isCloset && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono text-zinc-400">
+                            {item.condition && <span className="text-zinc-300">{item.condition}</span>}
+                            {locationText && (
+                              <span className="inline-flex items-center gap-0.5 text-zinc-400">
+                                <MapPin className="w-2.5 h-2.5 text-[#A855F7]" />
+                                {locationText}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
 
-                      {/* Unboxed Scannable Card Copy */}
-                      <div className="p-3.5 flex-1 flex flex-col justify-between gap-2 border-t border-zinc-900/80">
-                        <div>
-                          <div className="text-[11px] text-zinc-500 truncate">
-                            <span className="capitalize">{categoryLabel}</span>
-                            <span className="mx-1.5">·</span>
-                            <span>{artistLabel}</span>
-                          </div>
-                          <h3 className="text-sm font-bold text-white mt-1 leading-snug line-clamp-2 group-hover:text-rose-400 transition-colors">
-                            {item.name}
-                          </h3>
-                        </div>
-
-                        <div className="flex items-baseline justify-between gap-2 pt-1 font-mono tabular-nums">
-                          <span className="text-sm font-black text-white">${Number(item.price || 0).toFixed(2)}</span>
-                          <span className="text-[11px] truncate">
-                            {countdown ? (
+                      <div className="space-y-1 pt-1 border-t border-zinc-800/60 font-mono tabular-nums">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-sm font-black text-[#00ffcc]">
+                            ${Number(item.price || 0).toFixed(2)}
+                          </span>
+                          <span className="text-[10px] truncate text-zinc-400">
+                            {isCloset ? (
+                              isLocalOnly ? (
+                                <span className="text-purple-300">Local Pickup</span>
+                              ) : shippingNum > 0 ? (
+                                `+$${shippingNum.toFixed(2)} ship`
+                              ) : (
+                                <span className="text-emerald-400">Free Ship</span>
+                              )
+                            ) : countdown ? (
                               <span className="text-amber-400">{countdown}</span>
                             ) : item.isPreOrder ? (
                               <span className="text-sky-400">Pre-Order</span>
-                            ) : !stockInfo.isUnlimited && stockInfo.totalStock !== null && stockInfo.totalStock <= 5 && stockInfo.totalStock > 0 ? (
-                              <span className="text-rose-400">Only {stockInfo.totalStock} left</span>
                             ) : isPhysicalMediaItem(item) ? (
-                              <span className="text-zinc-500">+ Digital</span>
+                              <span className="text-zinc-400">+ Digital</span>
                             ) : null}
                           </span>
                         </div>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="text-center py-12 bg-zinc-950/60 border border-zinc-900 rounded-2xl mb-10">
-                <p className="text-sm text-zinc-400">No official merch items match your active filters.</p>
-              </div>
-            )}
+                  </div>
+                );
+              })}
+            </div>
 
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between mb-10 bg-zinc-950 border border-zinc-900 rounded-xl p-3 font-mono tabular-nums">
+            {/* Paginated Server Load More */}
+            {canLoadMore && (
+              <div className="flex justify-center mb-8">
                 <button
                   type="button"
-                  disabled={shopPage === 1}
-                  onClick={() => setShopPage((prev) => Math.max(prev - 1, 1))}
-                  className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-35 border border-zinc-800 text-xs font-bold text-zinc-200 rounded-lg cursor-pointer"
+                  disabled={officialLoading || exchangeLoading}
+                  onClick={() => {
+                    if ((activeLane === 'official' || activeLane === 'everything') && officialHasMore) {
+                      loadOfficialPage(officialPage + 1, true);
+                    }
+                    if ((activeLane === 'exchange' || activeLane === 'everything') && exchangeHasMore) {
+                      loadExchangePage(exchangePage + 1, true);
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-xs font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2 cursor-pointer"
                 >
-                  Prev
+                  {(officialLoading || exchangeLoading) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Load More Listings
                 </button>
-                <span className="text-xs text-zinc-400">
-                  Page <strong className="text-white">{shopPage}</strong> of {totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={shopPage === totalPages}
-                  onClick={() => setShopPage((prev) => Math.min(prev + 1, totalPages))}
-                  className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-35 border border-zinc-800 text-xs font-bold text-zinc-200 rounded-lg cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-            )}
-
-            {/* Section 2: Community Gear Swap & Classifieds */}
-            {!shopBrandFilter && (
-              <div className="border-t border-zinc-900 pt-8 mt-4">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
-                  <div>
-                    <h2 className="text-xl font-black text-white tracking-tight">
-                      Community Gear Swap & Classifieds
-                    </h2>
-                    <p className="text-xs text-zinc-400 mt-1">
-                      Escrow-protected gear sales, local meetups, trades, and band member searches.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPostListingOpen(true);
-                      setNewListingType('gear');
-                    }}
-                    className="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-4 h-4" /> Post Listing
-                  </button>
-                </div>
-
-                {/* Community Marketplace Filter Bar */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 mb-5">
-                  <div className="md:col-span-5 flex gap-1.5 overflow-x-auto no-scrollbar">
-                    {[
-                      { id: 'all', label: 'All Listings' },
-                      { id: 'gear', label: 'Gear Swap' },
-                      { id: 'classifieds', label: 'Classifieds' },
-                    ].map((cat) => (
-                      <button
-                        type="button"
-                        key={`comm-cat-${cat.id}`}
-                        onClick={() => setCommunityCategory(cat.id)}
-                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
-                          communityCategory === cat.id
-                            ? 'bg-purple-600 text-white border-purple-500'
-                            : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-white'
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="md:col-span-4 relative">
-                    <MapPin className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={communityCityFilter}
-                      onChange={(e) => setCommunityCityFilter(e.target.value)}
-                      placeholder="Filter by city / region..."
-                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 rounded-xl pl-8 pr-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="md:col-span-3">
-                    <select
-                      value={communityDeliveryFilter}
-                      onChange={(e) => setCommunityDeliveryFilter(e.target.value as any)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none cursor-pointer"
-                    >
-                      <option value="all" className="bg-zinc-950">All Delivery Types</option>
-                      <option value="local" className="bg-zinc-950">Local Pickup</option>
-                      <option value="shipping" className="bg-zinc-950">Insured Escrow Shipping</option>
-                      <option value="trades" className="bg-zinc-950">Trades Welcome</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Community Grid */}
-                {filteredCommunityItems.length > 0 ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-                    {filteredCommunityItems.map((item, itmIdx) => {
-                      const idStr = String(item.id || itmIdx);
-                      const status = getListingStatus(idStr);
-                      const sellerLabel = item.seller || item.poster || 'Community Member';
-                      const verified = isSellerVerified(sellerLabel, item.seller_id);
-                      const hasFailed = Boolean(brokenImageIds[`comm_${idStr}`]);
-                      const imgSrc = item.thumbnail || getShopCategoryFallback(item);
-                      const offersCount = (listingOffersMap[idStr] || []).length;
-
-                      return (
-                        <div
-                          key={`comm-item-${idStr}-${itmIdx}`}
-                          onClick={() => openProductModal(item)}
-                          className="bg-[#0c0d11] border border-zinc-900 hover:border-purple-500/50 rounded-xl p-4 flex gap-4 transition-colors cursor-pointer group"
-                        >
-                          <div className="w-24 h-24 bg-zinc-950 rounded-lg overflow-hidden shrink-0 border border-zinc-800/80 flex items-center justify-center relative">
-                            {!hasFailed && imgSrc ? (
-                              <img
-                                src={imgSrc}
-                                onError={() => setBrokenImageIds((prev) => ({ ...prev, [`comm_${idStr}`]: true }))}
-                                alt={item.name}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-contain p-1.5"
-                              />
-                            ) : (
-                              <Tag className="w-6 h-6 text-zinc-600" />
-                            )}
-                          </div>
-
-                          <div className="flex-1 min-w-0 flex flex-col justify-between">
-                            <div>
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="text-zinc-400 truncate">
-                                  {item.category === 'gear' ? 'Gear Swap' : 'Classified'}
-                                  {item.condition ? ` · ${item.condition}` : ''}
-                                  {item.tradesWelcome ? ' · Trades Open' : ''}
-                                </span>
-                                {status !== 'available' && (
-                                  <span
-                                    className={`font-mono uppercase font-bold ${
-                                      status === 'sold' ? 'text-red-400' : 'text-amber-400'
-                                    }`}
-                                  >
-                                    {status}
-                                  </span>
-                                )}
-                              </div>
-
-                              <h3 className="text-sm font-bold text-white mt-1 line-clamp-1 group-hover:text-purple-300 transition-colors">
-                                {item.name}
-                              </h3>
-
-                              <p className="text-xs text-zinc-400 mt-1 line-clamp-2 leading-relaxed">
-                                {item.description}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-zinc-900 text-xs">
-                              <div className="flex items-center gap-1.5 text-zinc-400 min-w-0 truncate">
-                                <span className="truncate">{sellerLabel}</span>
-                                {verified && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                                <span className="text-zinc-600">·</span>
-                                <span className="truncate text-zinc-500">{item.location || 'Local'}</span>
-                              </div>
-                              <div className="font-mono font-bold tabular-nums shrink-0 flex items-center gap-2">
-                                {offersCount > 0 && (
-                                  <span className="text-[11px] text-purple-400">{offersCount} offer{offersCount > 1 ? 's' : ''}</span>
-                                )}
-                                {item.price > 0 && (
-                                  <span className="text-purple-300">${Number(item.price).toFixed(0)}</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="text-center py-10 bg-zinc-950/60 border border-zinc-900 rounded-2xl">
-                    <p className="text-xs text-zinc-500">No community marketplace listings match the active filters.</p>
-                  </div>
-                )}
               </div>
             )}
           </>
+        ) : (
+          <div className="text-center py-14 px-6 bg-[#121216] border border-zinc-800 rounded-2xl my-6 max-w-xl mx-auto space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-[#18181b] border border-zinc-800 flex items-center justify-center mx-auto text-[#A855F7]">
+              <ShoppingBag className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-black text-white uppercase tracking-wide">
+              {activeLane === 'exchange'
+                ? 'No Scene Exchange Listings Match'
+                : 'No Live Listings Match Your Filters'}
+            </h3>
+            <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
+              {activeLane === 'exchange'
+                ? 'List vintage shirts, vinyl, pedals, or pro audio directly from your Closet to populate the Scene Exchange.'
+                : 'Publish official drops from Band Distro / Inventory, switch to Scene Exchange, or list an item from your Closet.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsClosetModalOpen(true)}
+                className="px-5 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4 text-[#00ffcc]" /> + List in Closet
+              </button>
+              {activeLane !== 'everything' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveLane('everything')}
+                  className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  View Everything
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
 
-      {/* UPGRADED PRODUCT DETAIL MODAL */}
+      {/* PRODUCT DETAIL MODAL */}
       <AnimatePresence>
         {selectedShopItem && (
           <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[110] flex items-center justify-center p-4">
@@ -1636,21 +1545,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.96, opacity: 0 }}
-              className="bg-[#0c0d11] border border-zinc-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl relative flex flex-col max-h-[92vh]"
+              className="bg-[#121216] border border-zinc-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl relative flex flex-col max-h-[92vh]"
             >
               <button
                 type="button"
                 onClick={() => setSelectedShopItem(null)}
-                className="absolute top-4 right-4 z-20 w-9 h-9 bg-black/75 hover:bg-zinc-900 text-zinc-300 hover:text-white rounded-full border border-zinc-800 flex items-center justify-center cursor-pointer"
+                className="absolute top-4 right-4 z-20 w-9 h-9 bg-[#09090b]/90 hover:bg-zinc-900 text-zinc-300 hover:text-white rounded-full border border-zinc-800 flex items-center justify-center cursor-pointer"
                 aria-label="Close product modal"
               >
                 <X className="w-4 h-4" />
               </button>
 
               <div className="overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2">
-                {/* Multi-Image Gallery + Zoom Panel */}
-                <div className="bg-zinc-950 p-5 flex flex-col justify-between border-b md:border-b-0 md:border-r border-zinc-900">
-                  <div className="relative aspect-square rounded-xl bg-black/60 border border-zinc-900 overflow-hidden flex items-center justify-center">
+                {/* Gallery */}
+                <div className="bg-[#09090b] p-5 flex flex-col justify-between border-b md:border-b-0 md:border-r border-zinc-800">
+                  <div className="relative aspect-square rounded-xl bg-black/60 border border-zinc-800 overflow-hidden flex items-center justify-center">
                     <img
                       src={activeModalImage}
                       onError={(e) => {
@@ -1664,7 +1573,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       }`}
                       onClick={() => setIsImageZoomed((prev) => !prev)}
                     />
-
+                    <span
+                      className={`absolute top-3 left-3 px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider border ${
+                        modalIsExchange
+                          ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
+                          : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
+                      }`}
+                    >
+                      {modalIsExchange ? 'CLOSET / P2P' : 'OFFICIAL'}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setIsImageZoomed((prev) => !prev)}
@@ -1696,7 +1613,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                     )}
                   </div>
 
-                  {/* Gallery Thumbnails */}
                   {modalGalleryImages.length > 1 && (
                     <div className="flex gap-2 mt-3 overflow-x-auto pb-1">
                       {modalGalleryImages.map((imgUrl, idx) => (
@@ -1705,7 +1621,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           type="button"
                           onClick={() => setPdpImageIdx(idx)}
                           className={`w-14 h-14 rounded-lg overflow-hidden border shrink-0 bg-black cursor-pointer ${
-                            pdpImageIdx === idx ? 'border-rose-500' : 'border-zinc-800 opacity-65 hover:opacity-100'
+                            pdpImageIdx === idx ? 'border-[#A855F7]' : 'border-zinc-800 opacity-65 hover:opacity-100'
                           }`}
                         >
                           <img src={imgUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-contain" />
@@ -1715,14 +1631,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                   )}
                 </div>
 
-                {/* Details, Audio Preview, Variants, & Checkout Panel */}
+                {/* Details & Checkout Actions */}
                 <div className="p-5 sm:p-6 flex flex-col justify-between gap-5">
                   <div className="space-y-4">
                     <div>
                       <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
-                        <span className="capitalize">
-                          {selectedShopItem.subcategory || selectedShopItem.category} ·{' '}
-                          {selectedShopItem.artist || selectedShopItem.band || selectedShopItem.seller || selectedShopItem.brand || 'Official'}
+                        <span className="font-mono">
+                          {resolveCanonicalSubcategory(selectedShopItem)} ·{' '}
+                          {selectedShopItem.seller_name || selectedShopItem.artist || selectedShopItem.brand || selectedShopItem.seller || 'Merchant'}
                         </span>
                         <button
                           type="button"
@@ -1730,11 +1646,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             const res = toggleWishlistItem(String(selectedShopItem.id));
                             setWishlistIds(res.ids);
                           }}
-                          className="text-xs text-zinc-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer"
+                          className="text-xs text-zinc-400 hover:text-[#E11D48] flex items-center gap-1 cursor-pointer"
                         >
                           <Heart
                             className={`w-3.5 h-3.5 ${
-                              wishlistIds.includes(String(selectedShopItem.id)) ? 'fill-rose-500 text-rose-500' : ''
+                              wishlistIds.includes(String(selectedShopItem.id)) ? 'fill-[#E11D48] text-[#E11D48]' : ''
                             }`}
                           />
                           <span>{wishlistIds.includes(String(selectedShopItem.id)) ? 'Saved' : 'Save'}</span>
@@ -1744,39 +1660,25 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       <h3 className="text-xl font-black text-white mt-1.5 leading-snug">{selectedShopItem.name}</h3>
 
                       <div className="flex items-center gap-3 mt-2 font-mono tabular-nums">
-                        <span className="text-2xl font-black text-rose-400">
+                        <span className="text-2xl font-black text-[#00ffcc]">
                           ${Number(selectedShopItem.price || 0).toFixed(2)}
                         </span>
-                        {!modalStockInfo.isUnlimited && modalStockInfo.variantStock !== null && (
-                          <span className={`text-xs ${modalStockInfo.variantStock === 0 ? 'text-red-400' : 'text-zinc-400'}`}>
-                            {modalStockInfo.variantStock === 0
-                              ? 'Sold out in selected variant'
-                              : `${modalStockInfo.variantStock} remaining`}
+                        {modalIsCloset && (
+                          <span className="text-xs text-zinc-400">
+                            {selectedShopItem.shipping_scope === 'Local Pick-up Only'
+                              ? 'Local Pickup Only'
+                              : Number(selectedShopItem.shipping_price || 0) > 0
+                                ? `+$${Number(selectedShopItem.shipping_price).toFixed(2)} shipping`
+                                : 'Free Shipping'}
                           </span>
                         )}
                       </div>
 
-                      {/* Timed Drop Countdown / Pre-Order / Show Pickup Note */}
-                      {selectedShopItem.is_timed && (
-                        <div className="mt-2.5 flex items-center gap-1.5 text-xs font-mono text-amber-300">
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>
-                            {formatCountdownRemaining(
-                              selectedShopItem.expires_at,
-                              selectedShopItem.created_at,
-                              selectedShopItem.duration_hours
-                            ) || 'Limited Timed Drop'}
-                          </span>
-                        </div>
-                      )}
-                      {selectedShopItem.pressingInfo && (
-                        <div className="mt-2 text-xs text-sky-300 font-mono">{selectedShopItem.pressingInfo}</div>
-                      )}
-                      {modalUpcomingShows.length > 0 && selectedShopItem.category !== 'classifieds' && (
-                        <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-950/25 border border-emerald-500/30 text-xs text-emerald-300 flex items-start gap-2">
+                      {modalUpcomingShows.length > 0 && (
+                        <div className="mt-2.5 p-2.5 rounded-xl bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-xs text-[#00ffcc] flex items-start gap-2">
                           <MapPin className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>
-                            Free $0 Merch Booth Pickup available at {modalUpcomingShows[0].venue} ({modalUpcomingShows[0].date})
+                            $0 Merch Booth Pickup available at {modalUpcomingShows[0].venue} ({modalUpcomingShows[0].date})
                           </span>
                         </div>
                       )}
@@ -1784,76 +1686,48 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
                     <p className="text-xs text-zinc-300 leading-relaxed">{selectedShopItem.description}</p>
 
-                    {/* 30-Second Audio Track Preview Player for Physical Media */}
-                    {modalIsMedia && (
-                      <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 space-y-2.5">
+                    {/* Audio Preview for Physical Media */}
+                    {modalIsMedia && modalTracks.length > 0 && (
+                      <div className="bg-[#09090b] border border-zinc-800 rounded-xl p-3 space-y-2">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-bold text-white flex items-center gap-1.5">
-                            <Music className="w-3.5 h-3.5 text-rose-400" /> Track Previews (30s)
+                            <Music className="w-3.5 h-3.5 text-[#A855F7]" /> Track Previews (30s)
                           </span>
-                          <span className="text-[11px] font-mono text-emerald-400">+ Digital Album Unlocked</span>
+                          <span className="text-[10px] font-mono text-[#00ffcc]">+ Digital Master</span>
                         </div>
-                        {modalTracks.length > 0 ? (
-                          <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                            {modalTracks.slice(0, 5).map((trk) => {
-                              const isPlaying = previewTrackId === trk.id;
-                              return (
-                                <button
-                                  type="button"
-                                  key={trk.id}
-                                  onClick={() => handleToggleTrackPreview(trk)}
-                                  className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
-                                    isPlaying
-                                      ? 'bg-rose-950/35 border-rose-500/50 text-white'
-                                      : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-300 hover:border-zinc-700'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    {isPlaying ? (
-                                      <Pause className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                                    ) : (
-                                      <Play className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                                    )}
-                                    <span className="truncate font-medium">
-                                      {trk.num}. {trk.title}
-                                    </span>
-                                  </div>
-                                  <span className="font-mono tabular-nums text-[11px] text-zinc-400 shrink-0">
-                                    {isPlaying ? `${previewSecondsLeft}s` : trk.duration}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleToggleTrackPreview({ id: `sample_${selectedShopItem.id}`, title: selectedShopItem.name })
-                            }
-                            className="w-full px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 flex items-center justify-between cursor-pointer hover:border-zinc-700"
-                          >
-                            <span className="flex items-center gap-2">
-                              {previewTrackId === `sample_${selectedShopItem.id}` ? (
-                                <Pause className="w-3.5 h-3.5 text-rose-400" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5 text-zinc-400" />
-                              )}
-                              <span>Preview 30s Audio Snippet</span>
-                            </span>
-                            <span className="font-mono text-[11px] text-zinc-400">
-                              {previewTrackId === `sample_${selectedShopItem.id}` ? `${previewSecondsLeft}s` : '0:30'}
-                            </span>
-                          </button>
-                        )}
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                          {modalTracks.slice(0, 5).map((trk) => {
+                            const isPlaying = previewTrackId === trk.id;
+                            return (
+                              <button
+                                type="button"
+                                key={trk.id}
+                                onClick={() => handleToggleTrackPreview(trk)}
+                                className={`w-full px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                                  isPlaying
+                                    ? 'bg-purple-950/40 border-[#A855F7] text-white'
+                                    : 'bg-[#18181b] border-zinc-800 text-zinc-300'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 truncate">
+                                  {isPlaying ? <Pause className="w-3 h-3 text-[#00ffcc]" /> : <Play className="w-3 h-3 text-zinc-400" />}
+                                  <span className="truncate">{trk.num}. {trk.title}</span>
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-400">
+                                  {isPlaying ? `${previewSecondsLeft}s` : trk.duration}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
 
-                    {/* Size / Format Selector with live variant stock check */}
+                    {/* Size / Format selector */}
                     {Array.isArray(selectedShopItem.sizes) && selectedShopItem.sizes.length > 0 && (
                       <div>
-                        <span className="block text-[11px] font-mono uppercase tracking-wider text-zinc-400 mb-2">
-                          Select Size / Variant
+                        <span className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-2">
+                          Size / Variant
                         </span>
                         <div className="flex flex-wrap gap-1.5">
                           {selectedShopItem.sizes.map((size: string) => {
@@ -1864,10 +1738,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                 key={`pdp-size-${size}`}
                                 disabled={vStock.isVariantSoldOut}
                                 onClick={() => setSelectedSize(size)}
-                                className={`px-3.5 py-2 text-xs font-mono font-bold rounded-lg border transition-colors cursor-pointer disabled:opacity-35 disabled:line-through disabled:cursor-not-allowed ${
+                                className={`px-3 py-1.5 text-xs font-mono font-bold rounded-lg border transition-colors cursor-pointer disabled:opacity-35 disabled:line-through ${
                                   selectedSize === size
-                                    ? 'bg-rose-600 border-rose-500 text-white'
-                                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                                    ? 'bg-purple-600 border-[#A855F7] text-white'
+                                    : 'bg-[#18181b] border-zinc-800 text-zinc-300 hover:border-zinc-700'
                                 }`}
                               >
                                 {size}
@@ -1878,11 +1752,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       </div>
                     )}
 
-                    {/* Quantity Stepper for Merch */}
-                    {selectedShopItem.category !== 'classifieds' && selectedShopItem.category !== 'gear' && (
+                    {/* Quantity Stepper for Official Merch */}
+                    {!modalIsExchange && (
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-mono uppercase text-zinc-400">Quantity</span>
-                        <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+                        <div className="flex items-center bg-[#18181b] border border-zinc-800 rounded-xl p-1">
                           <button
                             type="button"
                             onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
@@ -1909,9 +1783,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       </div>
                     )}
 
-                    {/* Gear / Classifieds Trust Details + Seller Status Controls */}
-                    {(selectedShopItem.category === 'gear' || selectedShopItem.category === 'classifieds') && (
-                      <div className="bg-zinc-950 border border-zinc-800 p-3.5 rounded-xl space-y-2.5 text-xs">
+                    {/* Exchange Metadata */}
+                    {modalIsExchange && (
+                      <div className="bg-[#09090b] border border-zinc-800 p-3.5 rounded-xl space-y-2.5 text-xs">
                         <div className="grid grid-cols-2 gap-2">
                           {selectedShopItem.condition && (
                             <div>
@@ -1919,30 +1793,32 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                               <span className="text-zinc-200 font-medium">{selectedShopItem.condition}</span>
                             </div>
                           )}
-                          {selectedShopItem.location && (
+                          {(selectedShopItem.city || selectedShopItem.location) && (
                             <div>
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">Location</span>
-                              <span className="text-zinc-200 font-medium">{selectedShopItem.location}</span>
+                              <span className="text-zinc-200 font-medium">
+                                {[selectedShopItem.city, selectedShopItem.state_province].filter(Boolean).join(', ') ||
+                                  selectedShopItem.location}
+                              </span>
                             </div>
                           )}
                           <div>
-                            <span className="text-[10px] font-mono uppercase text-zinc-500 block">Seller / Poster</span>
+                            <span className="text-[10px] font-mono uppercase text-zinc-500 block">Seller</span>
                             <span className="text-zinc-200 font-medium inline-flex items-center gap-1">
-                              {selectedShopItem.seller || selectedShopItem.poster || 'Member'}
-                              {isSellerVerified(selectedShopItem.seller || selectedShopItem.poster, selectedShopItem.seller_id) && (
-                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                              {selectedShopItem.seller_name || selectedShopItem.seller || 'Scene Member'}
+                              {isSellerVerified(selectedShopItem.seller_name || selectedShopItem.seller, selectedShopItem.seller_id) && (
+                                <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />
                               )}
                             </span>
                           </div>
                           <div>
-                            <span className="text-[10px] font-mono uppercase text-zinc-500 block">Delivery & Trades</span>
+                            <span className="text-[10px] font-mono uppercase text-zinc-500 block">Fulfillment</span>
                             <span className="text-zinc-200 font-medium">
                               {selectedShopItem.deliveryOption === 'local_meetup'
-                                ? 'Local Pickup'
-                                : selectedShopItem.deliveryOption === 'escrow_shipping'
-                                ? 'Escrow Shipping'
-                                : 'Pickup or Escrow Ship'}
-                              {selectedShopItem.tradesWelcome ? ' · Trades OK' : ''}
+                                ? 'Local Pickup Only'
+                                : selectedShopItem.deliveryOption === 'protected_shipping'
+                                  ? 'Protected Shipping'
+                                  : 'Pickup or Protected Ship'}
                             </span>
                           </div>
                         </div>
@@ -1962,8 +1838,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                   }}
                                   className={`px-2.5 py-1 rounded text-[10px] font-mono uppercase font-bold cursor-pointer border ${
                                     modalListingStatus === st
-                                      ? 'bg-purple-600 border-purple-500 text-white'
-                                      : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white'
+                                      ? 'bg-purple-600 border-[#A855F7] text-white'
+                                      : 'bg-[#18181b] border-zinc-800 text-zinc-400 hover:text-white'
                                   }`}
                                 >
                                   {st}
@@ -1975,11 +1851,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       </div>
                     )}
 
-                    {/* Inline Offer / Trade Negotiation Panel */}
+                    {/* Inline Offer Panel */}
                     {showMakeOfferPanel && (
-                      <div className="p-3.5 rounded-xl bg-zinc-950 border border-purple-500/40 space-y-2.5">
+                      <div className="p-3.5 rounded-xl bg-[#09090b] border border-[#A855F7]/50 space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-white">Submit Offer / Trade Proposal</span>
+                          <span className="text-xs font-bold text-white">Submit Offer Proposal</span>
                           <button
                             type="button"
                             onClick={() => setShowMakeOfferPanel(false)}
@@ -1990,13 +1866,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-[10px] font-mono uppercase text-zinc-500 block mb-1">Offer Price ($)</label>
+                            <label className="text-[10px] font-mono uppercase text-zinc-500 block mb-1">Offer ($)</label>
                             <input
                               type="number"
                               min="1"
                               value={offerAmountInput}
                               onChange={(e) => setOfferAmountInput(e.target.value)}
-                              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono"
+                              className="w-full bg-[#18181b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono"
                             />
                           </div>
                           <div>
@@ -2004,184 +1880,119 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             <select
                               value={offerFulfillmentPref}
                               onChange={(e) => setOfferFulfillmentPref(e.target.value as any)}
-                              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                              className="w-full bg-[#18181b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
                             >
-                              <option value="escrow_shipping">Escrow Shipping</option>
-                              <option value="local_meetup">Local Meetup</option>
+                              <option value="protected_shipping">Protected Shipping</option>
+                              <option value="local_meetup">Local Pickup</option>
                             </select>
                           </div>
                         </div>
-                        {selectedShopItem.category === 'gear' && (
-                          <input
-                            type="text"
-                            value={offerTradeInput}
-                            onChange={(e) => setOfferTradeInput(e.target.value)}
-                            placeholder="Optional trade gear or meetup note..."
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                          />
-                        )}
+                        <input
+                          type="text"
+                          value={offerTradeInput}
+                          onChange={(e) => setOfferTradeInput(e.target.value)}
+                          placeholder="Optional meetup or bundle note..."
+                          className="w-full bg-[#18181b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                        />
                         <button
                           type="button"
                           onClick={() => {
                             const amt = Math.max(1, Number(offerAmountInput) || Number(selectedShopItem.price) || 1);
-                            if (selectedShopItem.category === 'gear') {
-                              const buyer =
-                                userProfile?.full_name || userProfile?.console_handle || userProfile?.name || 'Member';
-                              const seller = selectedShopItem.seller || 'Seller';
-                              submitListingOffer({
-                                itemId: String(selectedShopItem.id),
-                                itemName: selectedShopItem.name,
-                                sellerName: seller,
-                                buyerName: buyer,
-                                amount: amt,
-                                tradeNote: offerTradeInput,
-                                fulfillmentPreference: offerFulfillmentPref,
-                              });
-                              setListingOffersMap(getListingOffersMap());
-                              triggerNotification?.(`Submitted $${amt} formal offer to ${seller}.`);
-                              openChatWithUser(
-                                seller,
-                                'Gear Seller',
-                                `Formal Offer: $${amt} for "${selectedShopItem.name}" (${
-                                  offerFulfillmentPref === 'local_meetup' ? 'Local Pickup' : 'Escrow Shipping'
-                                })${offerTradeInput ? ` — Note: ${offerTradeInput}` : ''}`
-                              );
-                              setSelectedShopItem(null);
-                            } else {
-                              const negotiatedItem = {
-                                ...selectedShopItem,
-                                size: selectedSize || selectedShopItem.sizes?.[0] || 'L',
-                                price: amt,
-                                isNegotiated: true,
-                                bandName: selectedShopItem.artist || selectedShopItem.brand || selectedShopItem.seller || 'Artist',
-                              };
-                              setSelectedShopItem(null);
-                              openCheckout('merch', negotiatedItem);
-                            }
+                            const buyer =
+                              userProfile?.full_name || userProfile?.console_handle || userProfile?.name || 'Member';
+                            const seller = selectedShopItem.seller_name || selectedShopItem.seller || 'Seller';
+                            submitListingOffer({
+                              itemId: String(selectedShopItem.id),
+                              itemName: selectedShopItem.name,
+                              sellerName: seller,
+                              buyerName: buyer,
+                              amount: amt,
+                              tradeNote: offerTradeInput,
+                              fulfillmentPreference: offerFulfillmentPref,
+                            });
+                            setListingOffersMap(getListingOffersMap());
+                            triggerNotification?.(`Submitted $${amt} offer to ${seller}.`);
+                            openChatWithUser(
+                              seller,
+                              'Seller',
+                              `Offer: $${amt} for "${selectedShopItem.name}" (${
+                                offerFulfillmentPref === 'local_meetup' ? 'Local Pickup' : 'Protected Shipping'
+                              })${offerTradeInput ? ` — Note: ${offerTradeInput}` : ''}`
+                            );
+                            setSelectedShopItem(null);
                           }}
                           className="w-full py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-lg cursor-pointer"
                         >
-                          {selectedShopItem.category === 'gear'
-                            ? 'Send Formal Offer & Open Seller DM'
-                            : `Proceed at Offer Price ($${Number(offerAmountInput || selectedShopItem.price || 0).toFixed(2)})`}
+                          Send Offer &amp; Open Seller DM
                         </button>
                       </div>
                     )}
                   </div>
 
                   {/* Primary Action Footer */}
-                  <div className="pt-4 border-t border-zinc-900 space-y-2">
-                    {selectedShopItem.category === 'classifieds' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const posterName = selectedShopItem.poster || selectedShopItem.seller || 'Community Member';
-                          openChatWithUser(
-                            posterName,
-                            'Community Member',
-                            `Hey! Reaching out regarding your listing "${selectedShopItem.name}".`
-                          );
-                          setSelectedShopItem(null);
-                        }}
-                        className="w-full py-3 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <MessageSquare className="w-4 h-4" /> Contact Poster
-                      </button>
-                    ) : selectedShopItem.category === 'gear' ? (
-                      <div className="space-y-2">
+                  <div className="pt-4 border-t border-zinc-800 space-y-2">
+                    <button
+                      type="button"
+                      disabled={modalStockInfo.isVariantSoldOut || modalListingStatus === 'sold' || isModalOwner}
+                      onClick={() => {
+                        const payload = buildCheckoutPayload(selectedShopItem, selectedSize || selectedShopItem.size, pdpQty);
+                        setSelectedShopItem(null);
+                        openCheckout('merch', payload);
+                      }}
+                      className="w-full py-3 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-purple-400/30 cursor-pointer"
+                    >
+                      <Zap className="w-4 h-4 text-[#00ffcc]" />
+                      {modalListingStatus === 'sold' || modalStockInfo.isVariantSoldOut
+                        ? 'Sold Out'
+                        : isModalOwner
+                          ? 'Your Active Listing'
+                          : 'Buy with Protected Payout'}
+                    </button>
+
+                    <div className="flex gap-2">
+                      {!isModalOwner && (
                         <button
                           type="button"
-                          disabled={modalListingStatus === 'sold'}
+                          disabled={modalStockInfo.isVariantSoldOut || modalListingStatus === 'sold'}
                           onClick={() => {
-                            const itemToCheckout = {
-                              ...selectedShopItem,
-                              price: selectedShopItem.price || 0,
-                              bandName: selectedShopItem.seller || 'Gear Seller',
-                              is_real_account: selectedShopItem.is_real_account,
-                            };
+                            const payload = buildCheckoutPayload(selectedShopItem, selectedSize || selectedShopItem.size, pdpQty);
                             setSelectedShopItem(null);
-                            openCheckout('merch', itemToCheckout);
+                            addToCart(payload, selectedSize || selectedShopItem.size || undefined, modalIsCloset ? 1 : pdpQty);
+                            setSelectedSize('');
                           }}
-                          className="w-full py-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                          className="flex-1 py-2.5 bg-[#18181b] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
                         >
-                          <Zap className="w-4 h-4 fill-white" />{' '}
-                          {modalListingStatus === 'sold' ? 'Sold Out' : 'Buy with Stripe Escrow'}
+                          <ShoppingCart className="w-4 h-4" /> Add to Cart
                         </button>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowMakeOfferPanel((prev) => !prev)}
-                            className="py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-xs font-bold rounded-xl cursor-pointer flex items-center justify-center gap-1.5"
-                          >
-                            <Repeat className="w-3.5 h-3.5" /> Make Offer
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const sellerName = selectedShopItem.seller || 'Seller';
-                              openChatWithUser(
-                                sellerName,
-                                'Gear Seller',
-                                `Hi! Is "${selectedShopItem.name}" still available?`
-                              );
-                              setSelectedShopItem(null);
-                            }}
-                            className="py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-xs font-bold rounded-xl cursor-pointer flex items-center justify-center gap-1.5"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" /> Message Seller
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
+                      )}
+                      {selectedShopItem.allow_negotiation !== false && !isModalOwner && (
                         <button
                           type="button"
-                          disabled={modalStockInfo.isVariantSoldOut}
-                          onClick={() => {
-                            const chosenSize = selectedSize || selectedShopItem.sizes?.[0] || 'L';
-                            const itemToCheckout = {
-                              ...selectedShopItem,
-                              size: chosenSize,
-                              quantity: pdpQty,
-                              sizes: selectedShopItem.sizes || [chosenSize],
-                              bandName: selectedShopItem.bandName || selectedShopItem.artist || selectedShopItem.brand || selectedShopItem.seller || 'Artist / Label',
-                              inventory_id: selectedShopItem.inventory_id || selectedShopItem.inventoryId,
-                              band_id: selectedShopItem.band_id || selectedShopItem.bandId,
-                            };
-                            setSelectedShopItem(null);
-                            openCheckout('merch', itemToCheckout);
-                          }}
-                          className="w-full py-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                          onClick={() => setShowMakeOfferPanel((prev) => !prev)}
+                          className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-300 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Zap className="w-4 h-4 fill-white" />{' '}
-                          {modalStockInfo.isVariantSoldOut ? 'Sold Out' : '1-Tap Checkout'}
+                          <Repeat className="w-3.5 h-3.5" /> Offer
                         </button>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={modalStockInfo.isVariantSoldOut}
-                            onClick={() => {
-                              const itemCopy = { ...selectedShopItem };
-                              setSelectedShopItem(null);
-                              addToCart(itemCopy, selectedSize || undefined, pdpQty);
-                              setSelectedSize('');
-                            }}
-                            className="flex-1 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 border border-zinc-800 text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <ShoppingCart className="w-4 h-4" /> Add to Cart
-                          </button>
-                          {selectedShopItem.allow_negotiation !== false && (
-                            <button
-                              type="button"
-                              onClick={() => setShowMakeOfferPanel((prev) => !prev)}
-                              className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-bold rounded-xl cursor-pointer"
-                            >
-                              Make Offer
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                      )}
+                      {!isModalOwner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sellerName =
+                              selectedShopItem.seller_name || selectedShopItem.seller || selectedShopItem.artist || 'Seller';
+                            openChatWithUser(
+                              sellerName,
+                              'Seller',
+                              `Hi! Reaching out about "${selectedShopItem.name}".`
+                            );
+                            setSelectedShopItem(null);
+                          }}
+                          className="px-3.5 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-300 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" /> DM
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2190,220 +2001,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
         )}
       </AnimatePresence>
 
-      {/* CREATE MARKETPLACE LISTING MODAL (MULTI-PHOTO + TRADES + DELIVERY) */}
-      <AnimatePresence>
-        {isPostListingOpen && (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[110] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.96, opacity: 0 }}
-              className="bg-[#0c0d11] border border-zinc-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl relative flex flex-col max-h-[90vh]"
-            >
-              <button
-                type="button"
-                onClick={() => setIsPostListingOpen(false)}
-                className="absolute top-4 right-4 z-10 w-8 h-8 bg-black/70 hover:bg-zinc-900 text-zinc-400 hover:text-white rounded-full border border-zinc-800 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-
-              <div className="p-5 border-b border-zinc-900 bg-zinc-950/60">
-                <h3 className="text-base font-black text-white uppercase tracking-wider">Create Marketplace Listing</h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Publish gear swap items or community classifieds to the shop and timeline feed.
-                </p>
-              </div>
-
-              <form onSubmit={handleCreateListing} className="p-5 space-y-4 overflow-y-auto flex-1 text-left">
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Listing Type</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setNewListingType('gear')}
-                      className={`py-2 px-3 rounded-xl border text-xs font-bold uppercase cursor-pointer ${
-                        newListingType === 'gear'
-                          ? 'bg-purple-950/40 border-purple-500 text-purple-300'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Gear Swap
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNewListingType('classifieds')}
-                      className={`py-2 px-3 rounded-xl border text-xs font-bold uppercase cursor-pointer ${
-                        newListingType === 'classifieds'
-                          ? 'bg-purple-950/40 border-purple-500 text-purple-300'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Classifieds
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Title *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newListingTitle}
-                    onChange={(e) => setNewListingTitle(e.target.value)}
-                    placeholder={newListingType === 'gear' ? 'e.g., Mesa Boogie Dual Rectifier' : 'e.g., Drummer wanted for tour'}
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none"
-                  />
-                </div>
-
-                {newListingType === 'gear' && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Price ($)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        required
-                        value={newListingPrice}
-                        onChange={(e) => setNewListingPrice(e.target.value)}
-                        placeholder="450"
-                        className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 rounded-xl px-3.5 py-2 text-xs text-white font-mono focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Condition</label>
-                      <select
-                        value={newListingCondition}
-                        onChange={(e) => setNewListingCondition(e.target.value)}
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none"
-                      >
-                        <option value="New">New</option>
-                        <option value="Like New">Like New</option>
-                        <option value="Good">Good</option>
-                        <option value="Fair">Fair</option>
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">City / Location *</label>
-                    <input
-                      type="text"
-                      required
-                      value={newListingLocation}
-                      onChange={(e) => setNewListingLocation(e.target.value)}
-                      placeholder="Portland, OR"
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Delivery Option</label>
-                    <select
-                      value={newListingDeliveryOption}
-                      onChange={(e) => setNewListingDeliveryOption(e.target.value as any)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none"
-                    >
-                      <option value="both">Pickup or Escrow Ship</option>
-                      <option value="local_meetup">Local Pickup Only</option>
-                      <option value="escrow_shipping">Escrow Shipping Only</option>
-                    </select>
-                  </div>
-                </div>
-
-                {newListingType === 'gear' && (
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newListingTradesWelcome}
-                      onChange={(e) => setNewListingTradesWelcome(e.target.checked)}
-                      className="accent-purple-500 cursor-pointer"
-                    />
-                    <span className="text-xs text-zinc-200 font-medium">Open to Gear Trades / Partial Swaps</span>
-                  </label>
-                )}
-
-                {/* Multi-Photo Upload (Up to 4 photos) */}
-                <div>
-                  <div className="flex justify-between items-center mb-1.5">
-                    <label className="text-[10px] font-mono uppercase text-zinc-400">
-                      Item Photos ({newListingPhotos.length}/4)
-                    </label>
-                    {newListingPhotos.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setNewListingPhotos([])}
-                        className="text-[11px] text-red-400 hover:underline cursor-pointer"
-                      >
-                        Clear All
-                      </button>
-                    )}
-                  </div>
-                  {newListingPhotos.length > 0 && (
-                    <div className="grid grid-cols-4 gap-2 mb-2">
-                      {newListingPhotos.map((src, idx) => (
-                        <div key={`up-photo-${idx}`} className="relative aspect-square rounded-lg overflow-hidden border border-zinc-800 bg-zinc-950">
-                          <img src={src} alt="" className="w-full h-full object-cover" />
-                          <button
-                            type="button"
-                            onClick={() => setNewListingPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {newListingPhotos.length < 4 && (
-                    <label className="flex items-center justify-center gap-2 border border-dashed border-zinc-800 hover:border-purple-500/60 rounded-xl bg-zinc-950/60 py-4 cursor-pointer text-xs text-zinc-400 hover:text-white transition-colors">
-                      <Upload className="w-4 h-4" />
-                      <span>Upload Photos (up to 4)</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        className="sr-only"
-                        onChange={async (e) => {
-                          const files = Array.from(e.target.files || []).slice(0, 4 - newListingPhotos.length);
-                          const uploaded: string[] = [];
-                          for (const file of files) {
-                            const dataUrl = await compressImageInSocialFeed(file);
-                            if (dataUrl) uploaded.push(dataUrl);
-                          }
-                          if (uploaded.length > 0) {
-                            setNewListingPhotos((prev) => [...prev, ...uploaded].slice(0, 4));
-                          }
-                        }}
-                      />
-                    </label>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Description *</label>
-                  <textarea
-                    required
-                    rows={3}
-                    value={newListingDescription}
-                    onChange={(e) => setNewListingDescription(e.target.value)}
-                    placeholder="Details on specs, condition, shipping, or trade interests..."
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider rounded-xl cursor-pointer"
-                >
-                  Publish Listing
-                </button>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* Unified Closet Listing Modal */}
+      <AddMarketplaceItemModal
+        isOpen={isClosetModalOpen}
+        onClose={() => setIsClosetModalOpen(false)}
+        onListingSuccess={() => {
+          triggerNotification?.('Listed in your Closet & live in Scene Exchange.');
+          loadExchangePage(0, false);
+          setActiveLane('exchange');
+        }}
+        sellerName={userProfile?.console_handle || userProfile?.full_name || userProfile?.name}
+        sellerRole={portalRole || userProfile?.role}
+        defaultCity={userProfile?.city}
+        defaultStateProvince={userProfile?.state_province || userProfile?.state}
+      />
     </>
   );
 };

@@ -8,6 +8,7 @@ import { pushManager } from '../../lib/pushNotifications';
 import { setActiveDmThreadId, setFloatingChatHeadOpen } from '../../lib/pushClient';
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
 import { getDisplayPreviewForMessage, parseChatMessagePayload } from '../../utils/groupMessagingUtils';
+import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
 import { 
   X, 
   Send, 
@@ -334,7 +335,7 @@ export const FloatingChatHead: React.FC = () => {
         try {
           const { data: recentMsgs } = await supabase
             .from('nexus_chats')
-            .select('*')
+            .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
             .or(`receiver_id.eq.${currentUserId},recipient_id.eq.${currentUserId},sender_id.eq.${currentUserId}`)
             .order('created_at', { ascending: false })
             .limit(30);
@@ -740,94 +741,85 @@ export const FloatingChatHead: React.FC = () => {
     };
   }, [handleMarkThreadRead]);
 
-  // Global Realtime listener for incoming messages
+  // Global Realtime listener for incoming messages (shared, server-filtered channel)
   useEffect(() => {
     const supabase = getSupabase();
     if (!currentUserId || !supabase) return;
 
-    const globalChannel = supabase
-      .channel(`floating_chats_incoming_${currentUserId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'nexus_chats' },
-        async (payload) => {
-          const newMsg = payload.new as any;
-          if (
-            (newMsg.receiver_id === currentUserId || newMsg.recipient_id === currentUserId) &&
-            newMsg.sender_id !== currentUserId
-          ) {
-            let senderName = 'New Message';
-            let avatarUrl: string | null = null;
+    const unsubscribe = subscribeToUserNexusChats(
+      currentUserId,
+      async (payload) => {
+        if (payload.eventType && payload.eventType !== 'INSERT') return;
+        const newMsg = payload.new as any;
+        if (!newMsg) return;
+        if (
+          (newMsg.receiver_id === currentUserId || newMsg.recipient_id === currentUserId) &&
+          newMsg.sender_id !== currentUserId
+        ) {
+          let senderName = 'New Message';
+          let avatarUrl: string | null = null;
 
-            try {
-              const { data: senderProfile } = await supabase
-                .from('profiles')
-                .select('id, full_name, console_handle, avatar_url')
-                .eq('id', newMsg.sender_id)
-                .maybeSingle();
+          try {
+            const { data: senderProfile } = await supabase
+              .from('profiles')
+              .select('id, full_name, console_handle, avatar_url')
+              .eq('id', newMsg.sender_id)
+              .maybeSingle();
 
-              if (senderProfile) {
-                const sp = senderProfile as any;
-                senderName = sp.full_name || sp.name || sp.console_handle || 'Direct Signal';
-                avatarUrl = sp.avatar_url || sp.avatar || null;
-              }
-            } catch (err) {}
-
-            // Only auto-show bubble if the user hasn't explicitly dismissed it
-            const isExplicitlyDismissed =
-              typeof localStorage !== 'undefined' &&
-              localStorage.getItem('nexus_chat_head_dismissed') === 'true';
-            if (!isExplicitlyDismissed) {
-              setIsDismissed(false);
+            if (senderProfile) {
+              const sp = senderProfile as any;
+              senderName = sp.full_name || sp.name || sp.console_handle || 'Direct Signal';
+              avatarUrl = sp.avatar_url || sp.avatar || null;
             }
+          } catch (err) {}
 
-            const activelyViewingThisSender =
-              isOpenRef.current &&
-              viewModeRef.current === 'chat' &&
-              targetUserRef.current?.id === newMsg.sender_id;
+          // Only auto-show bubble if the user hasn't explicitly dismissed it
+          const isExplicitlyDismissed =
+            typeof localStorage !== 'undefined' &&
+            localStorage.getItem('nexus_chat_head_dismissed') === 'true';
+          if (!isExplicitlyDismissed) {
+            setIsDismissed(false);
+          }
 
-            if (activelyViewingThisSender) {
-              // Append directly to the open conversation and mark as read
-              setMessages((prev) => {
-                if (prev.some((m) => m.id === newMsg.id)) return prev;
-                return [
-                  ...prev,
-                  {
-                    id: newMsg.id,
-                    sender_id: newMsg.sender_id,
-                    receiver_id: newMsg.receiver_id || newMsg.recipient_id,
-                    message: newMsg.message || newMsg.content || '',
-                    created_at: newMsg.created_at || new Date().toISOString(),
-                    is_read: true,
-                  },
-                ];
+          const activelyViewingThisSender =
+            isOpenRef.current &&
+            viewModeRef.current === 'chat' &&
+            targetUserRef.current?.id === newMsg.sender_id;
+
+          if (activelyViewingThisSender) {
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === newMsg.id)) return prev;
+              return [
+                ...prev,
+                {
+                  id: newMsg.id,
+                  sender_id: newMsg.sender_id,
+                  receiver_id: newMsg.receiver_id || newMsg.recipient_id,
+                  message: newMsg.message || newMsg.content || '',
+                  created_at: newMsg.created_at || new Date().toISOString(),
+                  is_read: true,
+                },
+              ];
+            });
+            handleMarkThreadRead(newMsg.sender_id);
+          } else {
+            if (!isOpenRef.current || !targetUserRef.current) {
+              setTargetUser({
+                id: newMsg.sender_id,
+                name: senderName,
+                avatar_url: avatarUrl,
               });
-              handleMarkThreadRead(newMsg.sender_id);
-            } else {
-              // If minimized or no target user yet, point bubble preview to the latest sender without hijacking an open chat
-              if (!isOpenRef.current) {
-                setTargetUser({
-                  id: newMsg.sender_id,
-                  name: senderName,
-                  avatar_url: avatarUrl,
-                });
-              } else if (!targetUserRef.current) {
-                setTargetUser({
-                  id: newMsg.sender_id,
-                  name: senderName,
-                  avatar_url: avatarUrl,
-                });
-              }
-              setTotalUnreadCount((c) => c + 1);
-              loadConversations();
             }
+            setTotalUnreadCount((c) => c + 1);
+            loadConversations();
           }
         }
-      )
-      .subscribe();
+      },
+      'INSERT'
+    );
 
     return () => {
-      supabase.removeChannel(globalChannel);
+      unsubscribe();
     };
   }, [currentUserId, handleMarkThreadRead, loadConversations]);
 
@@ -877,12 +869,13 @@ export const FloatingChatHead: React.FC = () => {
         try {
           const { data, error } = await supabase
             .from('nexus_chats')
-            .select('*')
+            .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
             .or(`and(sender_id.eq.${currentUserId},receiver_id.eq.${targetUser.id}),and(sender_id.eq.${targetUser.id},receiver_id.eq.${currentUserId}),and(sender_id.eq.${currentUserId},recipient_id.eq.${targetUser.id}),and(sender_id.eq.${targetUser.id},recipient_id.eq.${currentUserId})`)
-            .order('created_at', { ascending: true });
+            .order('created_at', { ascending: false })
+            .limit(50);
 
           if (!error && data) {
-            remoteMsgs = data.map((d: any) => ({
+            remoteMsgs = data.slice().reverse().map((d: any) => ({
               id: d.id,
               sender_id: d.sender_id,
               receiver_id: d.receiver_id || d.recipient_id,

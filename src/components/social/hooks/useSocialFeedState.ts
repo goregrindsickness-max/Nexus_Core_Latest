@@ -226,28 +226,49 @@ export function useSocialFeedState({
   };
 
   const uploadPostAttachment = async (file: File): Promise<string | null> => {
+    const userProfileId = userProfile?.id || 'profile_anonymous';
     try {
+      // Bypass image compression for video attachments — upload binary File directly to Storage
+      if (file.type && file.type.startsWith('video/')) {
+        const supabaseClient = getSupabase();
+        if (!supabaseClient) {
+          triggerNotification?.('⚠️ Video upload requires an active connection. Please retry.');
+          return null;
+        }
+        const ext = (file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'mp4';
+        const filePath = `${userProfileId}/feed-video-${Date.now()}.${ext}`;
+        const { data, error } = await supabaseClient.storage.from('assets').upload(filePath, file, {
+          contentType: file.type || 'video/mp4',
+          upsert: true,
+        });
+        if (error || !data) {
+          console.warn('[useSocialFeedState] Direct video upload failed:', error);
+          triggerNotification?.('⚠️ Video upload failed. Please try again.');
+          return null;
+        }
+        const { data: pub } = supabaseClient.storage.from('assets').getPublicUrl(filePath);
+        if (pub?.publicUrl && /^https?:\/\//i.test(pub.publicUrl)) {
+          return `${pub.publicUrl}?t=${Date.now()}`;
+        }
+        triggerNotification?.('⚠️ Video upload failed. Please try again.');
+        return null;
+      }
+
       const compressed = await compressImage(file);
-      const userProfileId = userProfile?.id || 'profile_anonymous';
+      if (!compressed) {
+        triggerNotification?.('⚠️ Media upload failed. Please try again.');
+        return null;
+      }
       const publicUrl = await uploadBase64ToStorage(compressed, 'assets', userProfileId, `feed-post-${Date.now()}`);
-      return publicUrl || compressed;
+      if (publicUrl && !publicUrl.startsWith('data:')) {
+        return publicUrl;
+      }
+      triggerNotification?.('⚠️ Image upload failed. Please try again.');
+      return null;
     } catch (e) {
-      console.warn("Failed to compress and upload image, falling back to original file:", e);
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = async () => {
-          try {
-            const base64Str = reader.result as string;
-            const userProfileId = userProfile?.id || 'profile_anonymous';
-            const publicUrl = await uploadBase64ToStorage(base64Str, 'assets', userProfileId, `feed-post-${Date.now()}`);
-            resolve(publicUrl || base64Str);
-          } catch (uploadErr) {
-            resolve(reader.result as string);
-          }
-        };
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(file);
-      });
+      console.warn('[useSocialFeedState] Media upload failed (base64 fallback disabled):', e);
+      triggerNotification?.('⚠️ Media upload failed. Please try again.');
+      return null;
     }
   };
 
@@ -811,10 +832,12 @@ export function useSocialFeedState({
       for (const mediaFile of selectedMediaFiles) {
         if (mediaFile.file) {
           const uploadedUrl = await uploadPostAttachment(mediaFile.file);
-          if (uploadedUrl) {
-            uploadedUrls.push(uploadedUrl);
+          if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
+            setIsSubmittingPost(false);
+            return;
           }
-        } else if (mediaFile.url) {
+          uploadedUrls.push(uploadedUrl);
+        } else if (mediaFile.url && !mediaFile.url.startsWith('data:')) {
           uploadedUrls.push(mediaFile.url);
         }
       }

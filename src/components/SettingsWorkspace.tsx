@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { Upload, Camera, Users, Star, CheckSquare, Settings, DollarSign, Pin, X, Plus, ChevronDown, ChevronUp, ShieldCheck, ShieldAlert, CheckCircle2, BadgeCheck, Disc, Trash2, Edit2, FileText, Sparkles } from 'lucide-react';
+import { Upload, Camera, Users, Star, CheckSquare, Settings, DollarSign, Pin, X, Plus, ChevronDown, ChevronUp, ShieldCheck, ShieldAlert, CheckCircle2, BadgeCheck, Disc, Trash2, Edit2, FileText, Sparkles, Download } from 'lucide-react';
 import { V2ExpandableCard } from './V2ExpandableCard';
 import SettingsView from './SettingsView';
 import HelpDeskView from './HelpDeskView';
@@ -9,6 +9,9 @@ import { RELEASE_LIST_COLUMNS, cachedSupabaseQuery } from '../lib/supabaseQueryC
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 import { profileStore } from '../utils/indexedDB';
 import { getSupabase, executeWithSchemaResilience, uploadBase64ToStorage, uploadCommunityBandMedia, sanitizeBandPayload, sanitizeMicroGenres, parseLocationFields, upsertBandToDatabase, ensureUUID } from '../supabase';
+import { TechRiderSpecs } from '../types';
+import { TechRiderEditor, normalizeTechRiderSpecs } from './portals/Band/TechRiderEditor';
+import { generateBandEpkPdf } from '../utils/epkPdfGenerator';
 
 const GENRE_CLUSTERS = [
   {
@@ -84,11 +87,19 @@ export default function SettingsWorkspace(props: any) {
   const [bandBandcampInput, setBandBandcampInput] = React.useState<string>(
     () => props.activeBand?.bandcamp || props.activeBand?.bandcamp_url || ''
   );
+  const [techRiderSpecs, setTechRiderSpecs] = React.useState<TechRiderSpecs>(() =>
+    normalizeTechRiderSpecs(props.activeBand?.tech_rider_json)
+  );
+  const [isExportingEpk, setIsExportingEpk] = React.useState(false);
 
   React.useEffect(() => {
     setBandSpotifyInput(props.activeBand?.spotify || props.activeBand?.spotify_url || '');
     setBandBandcampInput(props.activeBand?.bandcamp || props.activeBand?.bandcamp_url || '');
   }, [props.activeBand?.id, props.activeBand?.spotify, props.activeBand?.spotify_url, props.activeBand?.bandcamp, props.activeBand?.bandcamp_url]);
+
+  React.useEffect(() => {
+    setTechRiderSpecs(normalizeTechRiderSpecs(props.activeBand?.tech_rider_json));
+  }, [props.activeBand?.id, props.activeBand?.tech_rider_json]);
 
   // Discography & Releases Manager state variables
   const [releasesList, setReleasesList] = useState<any[]>([]);
@@ -227,6 +238,7 @@ export default function SettingsWorkspace(props: any) {
       featured_youtube_url: props.bandInfoYoutubeVideo ?? props.activeBand.featured_youtube_url ?? '',
       streaming_url: props.bandInfoStreamingUrl ?? props.activeBand.streaming_url ?? '',
       tech_rider_url: props.bandInfoTechRider ?? props.activeBand.tech_rider_url ?? '',
+      tech_rider_json: techRiderSpecs,
       tour_vehicle: props.bandInfoTourVehicle ?? props.activeBand.tour_vehicle ?? '',
       metal_archives_url: props.bandInfoMetalArchivesUrl ?? props.activeBand.metal_archives_url ?? '',
       spotify: bandSpotifyInput.trim(),
@@ -257,6 +269,59 @@ export default function SettingsWorkspace(props: any) {
     }
 
     if (props.triggerNotification) props.triggerNotification('✨ Band profile saved!');
+  };
+
+  const handleDownloadEpkPdf = async () => {
+    if (!props.activeBand || isExportingEpk) return;
+    setIsExportingEpk(true);
+    try {
+      const bandNameVal = props.bandInfoName || props.activeBand.name || props.activeBand.band_name || 'Artist';
+      const rawLocInput = props.bandInfoHomebase ?? props.activeBand.homebase ?? '';
+      const parsedLoc = parseLocationFields(rawLocInput);
+      const { filename } = await generateBandEpkPdf({
+        band: {
+          ...props.activeBand,
+          name: bandNameVal,
+          band_name: bandNameVal,
+          city: parsedLoc.city || props.activeBand.city || '',
+          state_province: parsedLoc.state_province || props.activeBand.state_province || '',
+          country: parsedLoc.country || props.activeBand.country || '',
+          homebase: rawLocInput || props.activeBand.homebase || '',
+          founded_year: props.bandInfoFoundedYear ?? props.activeBand.founded_year ?? '',
+          bio: props.bandInfoBio ?? props.activeBand.bio ?? '',
+          custom_slug: props.bandInfoCustomSlug ?? props.activeBand.custom_slug ?? '',
+          booking_email: props.bandInfoBookingEmail ?? props.activeBand.booking_email ?? '',
+          booking_phone: props.bandInfoBookingPhone ?? props.activeBand.booking_phone ?? '',
+          featured_youtube_url: props.bandInfoYoutubeVideo ?? props.activeBand.featured_youtube_url ?? '',
+          streaming_url: props.bandInfoStreamingUrl ?? props.activeBand.streaming_url ?? '',
+          tech_rider_url: props.bandInfoTechRider ?? props.activeBand.tech_rider_url ?? '',
+          tech_rider_json: techRiderSpecs,
+          tour_vehicle: props.bandInfoTourVehicle ?? props.activeBand.tour_vehicle ?? '',
+          metal_archives_url: props.bandInfoMetalArchivesUrl ?? props.activeBand.metal_archives_url ?? '',
+          spotify: bandSpotifyInput.trim(),
+          bandcamp: bandBandcampInput.trim(),
+          micro_genres: safeSelectedMicroGenres.length > 0 ? safeSelectedMicroGenres : props.activeBand.micro_genres,
+          logo_url: props.bandLogoUrl || props.activeBand.logo_url || '',
+          is_verified: isVerifiedState,
+          lineup:
+            Array.isArray(props.bandLineup) && props.bandLineup.length > 0
+              ? props.bandLineup
+              : props.activeBand?.lineup,
+        },
+        releases: releasesList,
+        shows: Array.isArray(shows) ? shows : [],
+      });
+      if (props.triggerNotification) {
+        props.triggerNotification(`EPK PDF exported (${filename})`);
+      }
+    } catch (err: any) {
+      console.error('[EPK PDF export error]:', err);
+      if (props.triggerNotification) {
+        props.triggerNotification(`Failed to export EPK PDF: ${err?.message || 'Unknown error'}`);
+      }
+    } finally {
+      setIsExportingEpk(false);
+    }
   };
 
   const handleReviewSubmit = () => {
@@ -648,6 +713,12 @@ export default function SettingsWorkspace(props: any) {
               </div>
             </div>
 
+            {/* Structured Tech & Hospitality Rider Sheet */}
+            <TechRiderEditor
+              value={techRiderSpecs}
+              onChange={setTechRiderSpecs}
+            />
+
             {/* Advanced Genre Matrix Selector */}
             <div className="space-y-2.5">
               <label className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest font-bold block">Primary Micro-Genres (Max 3)</label>
@@ -980,13 +1051,22 @@ export default function SettingsWorkspace(props: any) {
               )}
             </div>
             
-            <div className="pt-3">
+            <div className="pt-3 flex flex-col sm:flex-row gap-3">
               <button 
                  type="button"
                  onClick={handleBandInfoSubmit}
-                 className="w-full py-3 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white font-bold font-mono text-xs uppercase tracking-widest rounded-xl transition-all shadow-[0_0_15px_rgba(16,185,129,0.25)] hover:shadow-[0_0_25px_rgba(16,185,129,0.4)] active:scale-[0.98] cursor-pointer"
+                 className="flex-1 py-3 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white font-bold font-mono text-xs uppercase tracking-widest rounded-xl transition-all shadow-[0_0_15px_rgba(16,185,129,0.25)] hover:shadow-[0_0_25px_rgba(16,185,129,0.4)] active:scale-[0.98] cursor-pointer"
               >
                 Save Band Profile
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadEpkPdf}
+                disabled={isExportingEpk}
+                className="sm:w-64 py-3 px-4 bg-[#18181b] hover:bg-zinc-800 border border-[#A855F7]/50 hover:border-[#A855F7] text-[#A855F7] hover:text-white font-bold font-mono text-xs uppercase tracking-widest rounded-xl transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                <span>{isExportingEpk ? 'Generating EPK...' : 'Download EPK PDF'}</span>
               </button>
             </div>
           </div>

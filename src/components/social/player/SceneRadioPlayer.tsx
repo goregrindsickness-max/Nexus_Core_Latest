@@ -1645,6 +1645,8 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
 
   const isAutoTucked = isTucked || activeTab === 'reels' || (activeTab === 'messages' && Boolean(selectedChatId));
 
+  if (activeTab !== 'social' && activeTab !== 'feed') return null;
+
   return (
     <>
       {/* 

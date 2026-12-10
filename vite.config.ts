@@ -33,7 +33,9 @@ function nexusBuildVersionPlugin(version: string): Plugin {
     configureServer(server) {
       writePublicVersionFile();
       server.middlewares.use((req, res, next) => {
-        if (req.url && req.url.split('?')[0] === '/version.json') {
+        const cleanPath = req.url ? req.url.split('?')[0] : '';
+        if (cleanPath === '/version.json' || cleanPath.endsWith('/version.json')) {
+          res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
           res.setHeader('Pragma', 'no-cache');
@@ -44,10 +46,19 @@ function nexusBuildVersionPlugin(version: string): Plugin {
         next();
       });
     },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: versionPayload,
+      });
+    },
     closeBundle() {
       try {
         const distDir = path.resolve(__dirname, 'dist');
-        if (!fs.existsSync(distDir)) return;
+        if (!fs.existsSync(distDir)) {
+          fs.mkdirSync(distDir, { recursive: true });
+        }
         fs.writeFileSync(path.join(distDir, 'version.json'), versionPayload, 'utf-8');
 
         // Stamp dist/sw.js with the current build version so every deploy produces a byte-distinct sw.js

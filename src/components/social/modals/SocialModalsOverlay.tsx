@@ -14,7 +14,6 @@ import { StripeCheckoutModal } from '../StripeCheckoutModal';
 import { AlbumDetailsModal } from './AlbumDetailsModal';
 import { AttachSongModal } from './AttachSongModal';
 import { SongShareModal } from './SongShareModal';
-import { AddItemModal } from './AddItemModal';
 import { SocialMapOverlay } from '../SocialMapOverlay';
 import { PollCreationModal } from './PollCreationModal';
 import { MerchDropModal } from './MerchDropModal';
@@ -215,19 +214,51 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
           inAppSongsList={inAppSongsList}
           bands={props.bands}
           post={{
+            id: checkoutItem.data?.id || checkoutItem.data?.marketplaceItemId,
             title: checkoutItem.data?.name || checkoutItem.data?.title || checkoutItem.data?.headliner || 'Item',
-            authorName: checkoutItem.data?.bandName || checkoutItem.data?.band || checkoutItem.data?.artist || checkoutItem.data?.venue || 'Creator',
-            authorId: checkoutItem.data?.authorId || checkoutItem.data?.bandId || 'creator_1',
+            authorName:
+              checkoutItem.data?.sellerName ||
+              checkoutItem.data?.seller_name ||
+              checkoutItem.data?.bandName ||
+              checkoutItem.data?.band ||
+              checkoutItem.data?.artist ||
+              checkoutItem.data?.venue ||
+              'Merchant',
+            authorId:
+              checkoutItem.data?.sellerId ||
+              checkoutItem.data?.seller_id ||
+              checkoutItem.data?.authorId ||
+              checkoutItem.data?.bandId ||
+              checkoutItem.data?.band_id ||
+              '',
+            sellerId:
+              checkoutItem.data?.sellerId ||
+              checkoutItem.data?.seller_id ||
+              checkoutItem.data?.authorId ||
+              checkoutItem.data?.bandId ||
+              checkoutItem.data?.band_id ||
+              '',
+            sellerName:
+              checkoutItem.data?.sellerName ||
+              checkoutItem.data?.seller_name ||
+              checkoutItem.data?.bandName ||
+              checkoutItem.data?.band ||
+              checkoutItem.data?.artist ||
+              'Merchant',
+            sourceTable: checkoutItem.data?.sourceTable,
+            marketplaceItemId: checkoutItem.data?.marketplaceItemId || (checkoutItem.data?.sourceTable === 'user_marketplace_items' ? checkoutItem.data?.id : undefined),
+            shippingPrice: checkoutItem.data?.shippingPrice ?? checkoutItem.data?.shipping_price,
+            shippingScope: checkoutItem.data?.shippingScope ?? checkoutItem.data?.shipping_scope,
             type: checkoutItem.type,
             rawItem: checkoutItem.data,
             merchData: {
               name: checkoutItem.data?.name || checkoutItem.data?.title || checkoutItem.data?.headliner || 'Item',
-              thumbnail: checkoutItem.data?.thumbnail || checkoutItem.data?.image || checkoutItem.data?.coverUrl || checkoutItem.data?.poster || checkoutItem.data?.flyer,
+              thumbnail: checkoutItem.data?.thumbnail || checkoutItem.data?.image || checkoutItem.data?.image_url || checkoutItem.data?.coverUrl || checkoutItem.data?.poster || checkoutItem.data?.flyer,
               price: checkoutItem.data?.price || checkoutItem.data?.ticketPrice || 25,
-              sizes: checkoutItem.data?.sizes || ['S', 'M', 'L', 'XL', '2XL', '3XL']
+              sizes: checkoutItem.data?.sizes || (checkoutItem.data?.sourceTable === 'user_marketplace_items' ? (checkoutItem.data?.size ? [checkoutItem.data.size] : []) : ['S', 'M', 'L', 'XL', '2XL', '3XL'])
             }
           }}
-          size={checkoutItem.data?.size || 'L'}
+          size={checkoutItem.data?.size || (checkoutItem.data?.sourceTable === 'user_marketplace_items' ? '' : 'L')}
           price={checkoutItem.data?.price ?? checkoutItem.data?.ticketPrice}
           isNegotiated={checkoutItem.data?.isNegotiated}
           userProfile={userProfile}
@@ -268,26 +299,6 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
         setSongSpotifyUrl={setSongShareSpotifyUrl}
         songCoverUrl={songShareCoverUrl}
         setSongCoverUrl={setSongShareCoverUrl}
-        triggerNotification={triggerNotification}
-      />
-
-      {/* Add New Item Modal */}
-      <AddItemModal
-        isOpen={showAddItemModal}
-        onClose={() => setShowAddItemModal(false)}
-        itemCategory={itemCategory}
-        setItemCategory={(val) => setItemCategory(val as any)}
-        itemTitle={itemTitle}
-        setItemTitle={setItemTitle}
-        itemDescription={itemDescription}
-        setItemDescription={setItemDescription}
-        itemPrice={itemPrice}
-        setItemPrice={setItemPrice}
-        itemLocation={itemLocation}
-        setItemLocation={setItemLocation}
-        itemImages={itemImages}
-        setItemImages={setItemImages}
-        onSave={handleSaveItem}
         triggerNotification={triggerNotification}
       />
 
@@ -473,6 +484,8 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
         adminPIN={adminPIN}
         setAdminPIN={setAdminPIN}
         setIsAdminMode={setIsAdminMode}
+        expectedPin={userProfile?.pin}
+        triggerNotification={triggerNotification}
       />
 
       {/* Secured Admin Console Overlay */}
@@ -599,6 +612,11 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
         triggerNotification={triggerNotification}
         setShowReportModal={setShowReportModal}
         setReportReason={setReportReason}
+        onSendMessage={
+          props.handleSendMessage
+            ? (chatId: string, text: string) => props.handleSendMessage({ chatId, text })
+            : undefined
+        }
       />
 
       {/* Inbox Privacy & Global Settings Overlay */}
@@ -622,7 +640,7 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
                   <h2 className="text-xs font-black uppercase tracking-wider text-white font-display">Inbox Preferences</h2>
                 </div>
                 <span className="text-[9px] bg-purple-950/40 border border-purple-900/30 text-purple-400 font-mono px-2 py-0.5 rounded-full font-bold uppercase tracking-widest">
-                  Terminal V2
+                  Inbox V2
                 </span>
               </div>
 
@@ -648,7 +666,7 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
                   • END-TO-END CRYPTOGRAPHIC SANITY CHECKED •
                 </p>
                 <p className="text-[8px] font-mono text-zinc-650 leading-normal uppercase">
-                  Changes take effect on current session terminal nodes instantly.
+                  Changes take effect on your active session instantly.
                 </p>
               </div>
 
@@ -679,7 +697,11 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
             const token = cropperType === 'avatar' ? 'profile-avatar' : 'profile-banner';
             
             const publicUrl = await uploadBase64ToStorage(croppedBase64, bucket, userProfileId, token);
-            const finalUrl = publicUrl || croppedBase64;
+            if (!publicUrl || publicUrl.startsWith('data:')) {
+              triggerNotification?.("⚠️ Image upload failed. Please try again.");
+              return;
+            }
+            const finalUrl = publicUrl;
 
             if (cropperType === 'avatar') {
               setProfileAvatarUrl(finalUrl);
@@ -700,16 +722,18 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
                 columnToUpdate.banner_url = finalUrl;
               }
 
-              await executeSanitizedProfileUpsert(supabase, {
+              const upsertRes = await executeSanitizedProfileUpsert(supabase, {
                 id: userProfile.id,
                 ...columnToUpdate
               });
+              const cropUpdateErr = upsertRes?.error || null;
+              const cropUpdatedProf = upsertRes?.data || (!cropUpdateErr ? columnToUpdate : null);
 
               // If portal is band or user is linked to band, sync to bands table too
               if (portalRole === 'band' || userProfile?.band_id || band?.id) {
                 const targetBandId = band?.id || userProfile?.band_id || userProfile?.id;
                 if (targetBandId) {
-                  const bandImageField = cropperType === 'avatar' ? { logo_url: publicUrl } : { cover_url: publicUrl };
+                  const bandImageField = cropperType === 'avatar' ? { logo_url: finalUrl } : { cover_url: finalUrl };
                   const sanitized = sanitizeBandPayload({
                     id: targetBandId,
                     ...bandImageField
@@ -725,7 +749,7 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
               if (portalRole === 'creative' || userProfile?.creative_id) {
                 const targetCreativeId = userProfile?.creative_id || userProfile?.id;
                 if (targetCreativeId) {
-                  const creativeImageField = cropperType === 'avatar' ? { avatar_url: publicUrl } : { banner_url: publicUrl };
+                  const creativeImageField = cropperType === 'avatar' ? { avatar_url: finalUrl } : { banner_url: finalUrl };
                   const sanitized = sanitizeCreativePayload({
                     id: targetCreativeId,
                     ...creativeImageField
@@ -740,38 +764,37 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
               if (cropperType === 'avatar' && typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('nexus_avatar_updated', {
                   detail: {
-                    avatarUrl: publicUrl,
+                    avatarUrl: finalUrl,
                     authorName: userProfile?.full_name || userProfile?.name || 'Profile User',
                     authorRole: portalRole || 'User'
                   }
                 }));
               }
 
-              if (updateErr) {
-                console.error("Failed to update profile image in database:", updateErr.message);
-              } else if (updatedProf && setUserProfile) {
-                // Keep memory states synchronized, using only the updated columns to prevent overwriting computed app state
+              if (cropUpdateErr) {
+                console.error("Failed to update profile image in database:", cropUpdateErr.message);
+                triggerNotification?.("⚠️ Failed to persist image to database.");
+                return;
+              } else if (cropUpdatedProf && setUserProfile) {
                 queueMicrotask(() => { setUserProfile((prev: any) => ({ ...prev, ...columnToUpdate })); });
                 
-                // Write back to local cache
                 const profileCacheKey = `nexus_${portalRole}_profile_v1_${userProfile.id}`;
                 try {
                   const savedStr = localStorage.getItem(profileCacheKey);
                   if (savedStr) {
                     const savedData = JSON.parse(savedStr);
-                    if (cropperType === 'avatar') savedData.profileAvatarUrl = publicUrl;
-                    else savedData.profileCoverUrl = publicUrl;
+                    if (cropperType === 'avatar') savedData.profileAvatarUrl = finalUrl;
+                    else savedData.profileCoverUrl = finalUrl;
                     localStorage.setItem(profileCacheKey, JSON.stringify(savedData));
                   }
                 } catch (e) {}
 
-                // Save to IndexedDB too
                 try {
                   const indexedKey = `active_${portalRole}_${userProfile.id}`;
                   profileStore.getItem(indexedKey).then((savedData: any) => {
                     if (savedData) {
-                      if (cropperType === 'avatar') savedData.profileAvatarUrl = publicUrl;
-                      else savedData.profileCoverUrl = publicUrl;
+                      if (cropperType === 'avatar') savedData.profileAvatarUrl = finalUrl;
+                      else savedData.profileCoverUrl = finalUrl;
                       profileStore.setItem(indexedKey, savedData);
                     }
                   });

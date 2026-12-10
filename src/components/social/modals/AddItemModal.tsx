@@ -179,9 +179,13 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                                     const base64 = reader.result as string;
                                     const compressed = await compressImageInSocialFeed(base64, 800, 800, 0.75);
                                     const uploadedUrl = await uploadBase64ToStorage(compressed, 'shop-merch', 'user', 'marketplace-item');
-                                    setItemImages(prev => [...prev, uploadedUrl || compressed].slice(0, 4));
-                                  } catch (err) {
+                                    if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
+                                      throw new Error('Storage upload did not return a remote URL.');
+                                    }
+                                    setItemImages(prev => [...prev, uploadedUrl].slice(0, 4));
+                                  } catch (err: any) {
                                     console.error("Image upload failed:", err);
+                                    triggerNotification?.(err?.message || "⚠️ Image upload failed. Please try again.");
                                   }
                                 };
                                 reader.readAsDataURL(file);

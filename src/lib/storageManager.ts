@@ -1,5 +1,21 @@
 import { supabase, getRawSupabase, rawClient, getSupabase, ensureValidSupabaseAuthSession } from './supabaseClient';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
+import {
+  AVATAR_LOGO_MAX_DIMENSION,
+  GENERAL_IMAGE_MAX_DIMENSION,
+  IMAGE_COMPRESSION_QUALITY,
+  MAX_UPLOAD_SIZE_BYTES,
+  UploadSizeLimitError,
+  compressImageViaCanvas,
+  guardAndPrepareUpload,
+  isUploadSizeLimitError,
+} from './uploadGuard';
+
+export {
+  MAX_UPLOAD_SIZE_BYTES,
+  UploadSizeLimitError,
+  isUploadSizeLimitError,
+};
 
 /**
  * Canonical Storage & Read-Through Cache Manager
@@ -112,40 +128,17 @@ export function safeGetLocalStorageItem<T = string>(key: string, fallback: T | n
   }
 }
 
-export const compressImage = async (file: File | Blob, maxWidth = 2048, quality = 0.85): Promise<Blob> => {
-  if (file.type === 'image/gif' || file.type.startsWith('audio/') || !file.type.startsWith('image/')) return file;
-
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = (event) => {
-      const img = new Image();
-      img.src = event.target?.result as string;
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let { width, height } = img;
-
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-
-        canvas.toBlob(
-          (blob) => resolve(blob || file),
-          'image/jpeg',
-          quality
-        );
-      };
-      img.onerror = () => resolve(file);
-    };
-    reader.onerror = () => resolve(file);
+export const compressImage = async (
+  file: File | Blob,
+  maxWidth = GENERAL_IMAGE_MAX_DIMENSION,
+  quality = IMAGE_COMPRESSION_QUALITY
+): Promise<Blob> => {
+  if (!file || !file.type?.startsWith('image/')) return file;
+  const result = await compressImageViaCanvas(file, {
+    maxDimension: maxWidth,
+    quality,
   });
+  return result instanceof Blob ? result : file;
 };
 
 const getAudioContentType = (fileName: string, mimeType?: string): string => {
@@ -176,13 +169,20 @@ export const uploadAudioVault = async (
 ): Promise<string | null> => {
   try {
     const originalName = (file as File).name || customName || 'master_audio.wav';
-    const MAX_SIZE_BYTES = 100 * 1024 * 1024;
-    if (file.size > MAX_SIZE_BYTES) {
-      console.warn('File size exceeds 100MB vault limit.');
+    const guard = await guardAndPrepareUpload(file, {
+      bucketName: 'audio-vault',
+      pathOrToken: originalName,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
     }
+    const preparedFile = guard.payload;
 
     const cleanBaseName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const contentType = getAudioContentType(originalName, file.type);
+    const contentType = getAudioContentType(originalName, preparedFile?.type || file.type);
     const uniqueSalt = Math.random().toString(36).substring(2, 8);
     const timestamp = Date.now();
 
@@ -198,11 +198,15 @@ export const uploadAudioVault = async (
           try {
             const { data, error } = await supabase.storage
               .from(bucketName)
-              .upload(filePath, file, {
-                cacheControl: '3600',
+              .upload(filePath, preparedFile, {
+                cacheControl: '31536000',
                 upsert: true,
                 contentType
               });
+
+            if (isUploadSizeLimitError(error)) {
+              throw error;
+            }
 
             if (!error && data) {
               const { data: { publicUrl } } = supabase.storage
@@ -212,7 +216,9 @@ export const uploadAudioVault = async (
               onProgress?.(100);
               return publicUrl;
             }
-          } catch (_) {}
+          } catch (innerErr) {
+            if (isUploadSizeLimitError(innerErr)) throw innerErr;
+          }
         }
       }
 
@@ -223,6 +229,7 @@ export const uploadAudioVault = async (
 
     return null;
   } catch (err) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.error('[AUDIO-VAULT CRITICAL EXCEPTION]:', err);
     return null;
   }
@@ -233,17 +240,30 @@ export const uploadArtworkToVault = async (
   customName?: string
 ): Promise<string | null> => {
   try {
-    const originalName = (file as File).name || customName || 'artwork.jpg';
+    const originalName = (file as File).name || customName || 'artwork.webp';
     let userId = 'anonymous';
     try {
       const { data: { session } } = await supabase.auth.getSession();
       userId = session?.user?.id || 'anonymous';
     } catch (_) {}
 
-    const compressed = await compressImage(file);
-    const cleanBaseName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const contentType = getImageContentType(originalName, compressed.type);
-    const fileName = `artwork/${userId}/${Date.now()}_${cleanBaseName}`;
+    const guard = await guardAndPrepareUpload(file, {
+      bucketName: 'community-bands',
+      pathOrToken: originalName,
+      maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
+    }
+
+    const compressed = guard.payload;
+    const contentType = guard.contentType || getImageContentType(originalName, compressed.type);
+    const ext = contentType === 'image/webp' ? 'webp' : contentType === 'image/jpeg' ? 'jpg' : 'webp';
+    const baseRaw = originalName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileName = `artwork/${userId}/${Date.now()}_${baseRaw}.${ext}`;
 
     const targetBuckets = ['community-bands', 'audio-vault', 'public-assets', 'feed_media'];
 
@@ -252,10 +272,14 @@ export const uploadArtworkToVault = async (
         const { data, error } = await supabase.storage
           .from(bucketName)
           .upload(fileName, compressed, {
-            cacheControl: '3600',
+            cacheControl: '31536000',
             upsert: true,
             contentType
           });
+
+        if (isUploadSizeLimitError(error)) {
+          throw error;
+        }
 
         if (!error && data) {
           const { data: { publicUrl } } = supabase.storage
@@ -264,11 +288,14 @@ export const uploadArtworkToVault = async (
 
           return publicUrl;
         }
-      } catch (_) {}
+      } catch (innerErr) {
+        if (isUploadSizeLimitError(innerErr)) throw innerErr;
+      }
     }
 
     return null;
   } catch (err) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.error('[ARTWORK UPLOAD EXCEPTION]:', err);
     return null;
   }
@@ -281,10 +308,16 @@ export const uploadFeedMedia = async (file: File): Promise<string | null> => {
       return uploadAudioVault(file);
     }
 
-    const MAX_SIZE_BYTES = 50 * 1024 * 1024;
-    if (file.size > MAX_SIZE_BYTES) {
-      console.warn('File size exceeds the 50MB limit.');
-      return null;
+    const guard = await guardAndPrepareUpload(file, {
+      bucketName: 'feed_media',
+      pathOrToken: file.name,
+      maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
     }
 
     let userId = 'anonymous';
@@ -293,21 +326,31 @@ export const uploadFeedMedia = async (file: File): Promise<string | null> => {
       userId = session?.user?.id || 'anonymous';
     } catch (_) {}
 
-    const uploadPayload = await compressImage(file);
-    const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+    const uploadPayload = guard.payload;
+    const contentType = guard.contentType || file.type || 'image/webp';
+    const fileExt =
+      contentType === 'image/webp'
+        ? 'webp'
+        : contentType === 'image/jpeg'
+          ? 'jpg'
+          : file.name.split('.').pop()?.toLowerCase() || 'webp';
     const fileName = `${userId}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
 
     const { data, error } = await supabase.storage
       .from('feed_media')
       .upload(fileName, uploadPayload, {
-        cacheControl: '3600',
+        cacheControl: '31536000',
         upsert: true,
-        contentType: file.type || 'image/jpeg'
+        contentType
       });
+
+    if (isUploadSizeLimitError(error)) {
+      throw error;
+    }
 
     if (error) {
       console.error(`[STORAGE UPLOAD ERROR in feed_media]:`, error.message);
-      return uploadArtworkToVault(file);
+      return uploadArtworkToVault(uploadPayload, file.name);
     }
 
     const { data: { publicUrl } } = supabase.storage
@@ -316,99 +359,21 @@ export const uploadFeedMedia = async (file: File): Promise<string | null> => {
 
     return publicUrl;
   } catch (err) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.error('[STORAGE EXCEPTION]:', err);
     return null;
   }
 };
 
-export function compressAndTranscodeImageToWebP(file: any): Promise<any> {
-  return new Promise((resolve) => {
-    if (typeof window === 'undefined') {
-      resolve(file);
-      return;
-    }
-
-    const isImageObject =
-      file &&
-      typeof file === 'object' &&
-      'type' in file &&
-      typeof file.type === 'string' &&
-      file.type.startsWith('image/');
-    const isImageBase64 = typeof file === 'string' && file.startsWith('data:image/');
-
-    if (!isImageObject && !isImageBase64) {
-      resolve(file);
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      if (!dataUrl) {
-        resolve(file);
-        return;
-      }
-
-      const img = new Image();
-      img.src = dataUrl;
-      img.onload = () => {
-        let width = img.width;
-        let height = img.height;
-        const maxEdge = 1080;
-
-        if (width > maxEdge || height > maxEdge) {
-          if (width > height) {
-            height = Math.round((height * maxEdge) / width);
-            width = maxEdge;
-          } else {
-            width = Math.round((width * maxEdge) / height);
-            height = maxEdge;
-          }
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-
-          canvas.toBlob(
-            (blob) => {
-              if (blob) {
-                let originalName = 'image.webp';
-                if (file && typeof file === 'object' && 'name' in file && typeof (file as any).name === 'string') {
-                  const originalNameStr = (file as any).name;
-                  const baseName = originalNameStr.substring(0, originalNameStr.lastIndexOf('.')) || 'image';
-                  originalName = `${baseName}.webp`;
-                }
-                const webpFile = new File([blob], originalName, { type: 'image/webp' });
-                resolve(webpFile);
-              } else {
-                resolve(file);
-              }
-            },
-            'image/webp',
-            0.8
-          );
-        } else {
-          resolve(file);
-        }
-      };
-      img.onerror = () => resolve(file);
-    };
-    reader.onerror = () => resolve(file);
-
-    if (file && typeof file === 'object' && ('type' in file || 'size' in file)) {
-      reader.readAsDataURL(file as any);
-    } else if (typeof file === 'string' && file.startsWith('data:')) {
-      fetch(file)
-        .then((res) => res.blob())
-        .then((blob) => reader.readAsDataURL(blob))
-        .catch(() => resolve(file));
-    } else {
-      resolve(file);
-    }
+export function compressAndTranscodeImageToWebP(
+  file: any,
+  options?: { maxDimension?: number; bucketName?: string; pathOrToken?: string }
+): Promise<any> {
+  return compressImageViaCanvas(file, {
+    maxDimension: options?.maxDimension,
+    quality: IMAGE_COMPRESSION_QUALITY,
+    bucketName: options?.bucketName,
+    pathOrToken: options?.pathOrToken,
   });
 }
 
@@ -469,10 +434,9 @@ export async function uploadBase64ToStorage(
     return base64Str;
   }
 
-  const client = getRawSupabase() || rawClient || getSupabase();
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
   if (!client) {
-    console.warn('Supabase client not available, preserving base64.');
-    return base64Str;
+    throw new Error('Storage upload unavailable: Supabase client is not initialized.');
   }
 
   try {
@@ -573,8 +537,20 @@ export async function uploadBase64ToStorage(
     );
 
     const cleanAuthId = String(authUserId || userId || 'user').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const blob = base64ToBlob(base64Str);
-    const mimeType = blob.type || 'image/jpeg';
+    const guard = await guardAndPrepareUpload(base64Str, {
+      bucketName: primaryBucket,
+      pathOrToken: cleanToken,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
+    }
+
+    const blob: Blob =
+      guard.payload instanceof Blob ? guard.payload : base64ToBlob(base64Str);
+    const mimeType = guard.contentType || blob.type || 'image/webp';
     const fileExt = (mimeType.split('/')[1] || 'webp').toLowerCase().replace('jpeg', 'jpg');
     const timestamp = Date.now();
 
@@ -595,6 +571,10 @@ export async function uploadBase64ToStorage(
               contentType: mimeType,
             });
 
+          if (isUploadSizeLimitError(uploadError)) {
+            throw uploadError;
+          }
+
           if (!uploadError && uploadData) {
             const finalPath = uploadData.path || currentPath;
             const { data: publicUrlData } = client.storage.from(targetBucket).getPublicUrl(finalPath);
@@ -605,16 +585,19 @@ export async function uploadBase64ToStorage(
             lastErrorMessage = uploadError.message;
           }
         } catch (attemptErr: any) {
+          if (isUploadSizeLimitError(attemptErr)) throw attemptErr;
           lastErrorMessage = attemptErr?.message || String(attemptErr);
         }
       }
     }
 
-    console.warn(`[STORAGE UPLOAD NOTICE] Storage upload returned without remote URL (${lastErrorMessage || 'no matching bucket'}). Using local Base64 preview data.`);
-    return base64Str;
+    throw new Error(
+      `Storage upload failed (${lastErrorMessage || 'no matching bucket'}).`
+    );
   } catch (err: any) {
-    console.warn('[STORAGE HELPER WARNING] Exception uploading asset, using local Base64 data URI:', err?.message || err);
-    return base64Str;
+    if (isUploadSizeLimitError(err)) throw err;
+    console.warn('[STORAGE HELPER ERROR] Failed uploading asset:', err?.message || err);
+    throw err instanceof Error ? err : new Error(String(err || 'Storage upload failed'));
   }
 }
 
@@ -631,14 +614,24 @@ export async function uploadCommunityBandMedia(
   try {
     const resolvedBandId = bandId || 'band';
     const token = (mediaType === 'logo' || mediaType === 'avatar') ? 'band-logo' : 'band-cover';
+    const maxDimension =
+      mediaType === 'logo' || mediaType === 'avatar'
+        ? AVATAR_LOGO_MAX_DIMENSION
+        : GENERAL_IMAGE_MAX_DIMENSION;
 
-    let processedFile: any = imageInput;
-    if (typeof imageInput === 'string' && imageInput.startsWith('data:')) {
-      processedFile = await compressAndTranscodeImageToWebP(imageInput);
-    } else if (typeof imageInput === 'object' && imageInput instanceof File) {
-      processedFile = await compressAndTranscodeImageToWebP(imageInput);
+    const guard = await guardAndPrepareUpload(imageInput, {
+      bucketName: 'community-bands',
+      pathOrToken: token,
+      maxDimension,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
     }
 
+    const processedFile = guard.payload;
     let base64String = '';
     if (typeof processedFile === 'string') {
       base64String = processedFile;
@@ -652,7 +645,7 @@ export async function uploadCommunityBandMedia(
     }
 
     if (!base64String) {
-      return typeof imageInput === 'string' ? imageInput : '';
+      return typeof imageInput === 'string' && !imageInput.startsWith('data:') ? imageInput : '';
     }
 
     const publicUrl = await uploadBase64ToStorage(
@@ -676,10 +669,11 @@ export async function uploadCommunityBandMedia(
       return publicUrl;
     }
 
-    return typeof imageInput === 'string' ? imageInput : '';
+    return '';
   } catch (err) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.warn(`[uploadCommunityBandMedia] Error uploading ${mediaType}:`, err);
-    return typeof imageInput === 'string' ? imageInput : '';
+    return typeof imageInput === 'string' && !imageInput.startsWith('data:') ? imageInput : '';
   }
 }
 
@@ -697,13 +691,19 @@ export async function uploadArchiveFlyer(
     const resolvedShowId = showId || `show_${Date.now()}`;
     const cleanToken = `flyer_${customTitle.substring(0, 30).toLowerCase().replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
-    let processedFile: any = imageInput;
-    if (typeof imageInput === 'string' && imageInput.startsWith('data:')) {
-      processedFile = await compressAndTranscodeImageToWebP(imageInput);
-    } else if (typeof imageInput === 'object' && (imageInput instanceof File || imageInput instanceof Blob)) {
-      processedFile = await compressAndTranscodeImageToWebP(imageInput);
+    const guard = await guardAndPrepareUpload(imageInput, {
+      bucketName: 'archives',
+      pathOrToken: cleanToken,
+      maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
     }
 
+    const processedFile = guard.payload;
     let base64String = '';
     if (typeof processedFile === 'string') {
       base64String = processedFile;
@@ -717,7 +717,7 @@ export async function uploadArchiveFlyer(
     }
 
     if (!base64String) {
-      return typeof imageInput === 'string' ? imageInput : '';
+      return typeof imageInput === 'string' && !imageInput.startsWith('data:') ? imageInput : '';
     }
 
     const publicUrl = await uploadBase64ToStorage(
@@ -731,10 +731,11 @@ export async function uploadArchiveFlyer(
       return publicUrl;
     }
 
-    return publicUrl || (typeof imageInput === 'string' ? imageInput : '');
+    return '';
   } catch (err) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.warn(`[uploadArchiveFlyer] Error uploading archive flyer to 'archives' bucket:`, err);
-    return typeof imageInput === 'string' ? imageInput : '';
+    return typeof imageInput === 'string' && !imageInput.startsWith('data:') ? imageInput : '';
   }
 }
 
@@ -899,20 +900,26 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           if (val.startsWith('data:image/') || val.startsWith('data:')) {
             try {
               const publicUrl = await uploadBase64ToStorage(val, 'avatars', userId, 'creative-avatar');
-              if (publicUrl && typeof publicUrl === 'string') {
+              if (publicUrl && typeof publicUrl === 'string' && !publicUrl.startsWith('data:')) {
                 item[key] = publicUrl;
-                if (!uploadedAvatarUrl && !publicUrl.startsWith('data:')) {
+                if (!uploadedAvatarUrl) {
                   uploadedAvatarUrl = publicUrl;
                 }
+              } else {
+                item[key] = null;
               }
-            } catch (_) {}
+            } catch (_) {
+              item[key] = null;
+            }
           } else if (!existingAvatarUrl && !val.includes('Nexus%20Icon%20Circuits.png')) {
             existingAvatarUrl = val;
           }
         }
       }
 
-      item.avatar_url = uploadedAvatarUrl || existingAvatarUrl || item.avatar_url || item.creative_avatar || null;
+      const safeCreativeAvatar = typeof item.avatar_url === 'string' && !item.avatar_url.startsWith('data:') ? item.avatar_url : null;
+      const safeCreativeAltAvatar = typeof item.creative_avatar === 'string' && !item.creative_avatar.startsWith('data:') ? item.creative_avatar : null;
+      item.avatar_url = uploadedAvatarUrl || existingAvatarUrl || safeCreativeAvatar || safeCreativeAltAvatar || null;
 
       const creativeBannerKeys = ['banner_url', 'creative_banner', 'banner', 'cover_url'];
       let uploadedBannerUrl: string | null = null;
@@ -924,20 +931,26 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           if (val.startsWith('data:image/') || val.startsWith('data:')) {
             try {
               const publicUrl = await uploadBase64ToStorage(val, 'bannersv2', userId, 'creative-banner');
-              if (publicUrl && typeof publicUrl === 'string') {
+              if (publicUrl && typeof publicUrl === 'string' && !publicUrl.startsWith('data:')) {
                 item[key] = publicUrl;
-                if (!uploadedBannerUrl && !publicUrl.startsWith('data:')) {
+                if (!uploadedBannerUrl) {
                   uploadedBannerUrl = publicUrl;
                 }
+              } else {
+                item[key] = null;
               }
-            } catch (_) {}
+            } catch (_) {
+              item[key] = null;
+            }
           } else if (!existingBannerUrl) {
             existingBannerUrl = val;
           }
         }
       }
 
-      item.banner_url = uploadedBannerUrl || existingBannerUrl || item.banner_url || item.creative_banner || null;
+      const safeCreativeBanner = typeof item.banner_url === 'string' && !item.banner_url.startsWith('data:') ? item.banner_url : null;
+      const safeCreativeAltBanner = typeof item.creative_banner === 'string' && !item.creative_banner.startsWith('data:') ? item.creative_banner : null;
+      item.banner_url = uploadedBannerUrl || existingBannerUrl || safeCreativeBanner || safeCreativeAltBanner || null;
       delete item.cover_url;
       delete item.band_name;
       delete item.band_id;
@@ -952,20 +965,25 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           if (val.startsWith('data:image/') || val.startsWith('data:')) {
             try {
               const publicUrl = await uploadBase64ToStorage(val, 'community-bands', userId, 'band-logo');
-              if (publicUrl && typeof publicUrl === 'string') {
+              if (publicUrl && typeof publicUrl === 'string' && !publicUrl.startsWith('data:')) {
                 item[key] = publicUrl;
-                if (!uploadedLogoUrl && !publicUrl.startsWith('data:')) {
+                if (!uploadedLogoUrl) {
                   uploadedLogoUrl = publicUrl;
                 }
+              } else {
+                item[key] = null;
               }
-            } catch (_) {}
+            } catch (_) {
+              item[key] = null;
+            }
           } else if (!existingLogoUrl && !val.includes('Nexus%20Icon%20Circuits.png')) {
             existingLogoUrl = val;
           }
         }
       }
 
-      item.logo_url = uploadedLogoUrl || existingLogoUrl || item.logo_url || null;
+      const safeBandLogo = typeof item.logo_url === 'string' && !item.logo_url.startsWith('data:') ? item.logo_url : null;
+      item.logo_url = uploadedLogoUrl || existingLogoUrl || safeBandLogo || null;
 
       const bandCoverKeys = ['cover_url', 'cover', 'band_cover'];
       let uploadedCoverUrl: string | null = null;
@@ -977,20 +995,25 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           if (val.startsWith('data:image/') || val.startsWith('data:')) {
             try {
               const publicUrl = await uploadBase64ToStorage(val, 'community-bands', userId, 'band-cover');
-              if (publicUrl && typeof publicUrl === 'string') {
+              if (publicUrl && typeof publicUrl === 'string' && !publicUrl.startsWith('data:')) {
                 item[key] = publicUrl;
-                if (!uploadedCoverUrl && !publicUrl.startsWith('data:')) {
+                if (!uploadedCoverUrl) {
                   uploadedCoverUrl = publicUrl;
                 }
+              } else {
+                item[key] = null;
               }
-            } catch (_) {}
+            } catch (_) {
+              item[key] = null;
+            }
           } else if (!existingCoverUrl) {
             existingCoverUrl = val;
           }
         }
       }
 
-      item.cover_url = uploadedCoverUrl || existingCoverUrl || item.cover_url || null;
+      const safeBandCover = typeof item.cover_url === 'string' && !item.cover_url.startsWith('data:') ? item.cover_url : null;
+      item.cover_url = uploadedCoverUrl || existingCoverUrl || safeBandCover || null;
 
       delete item.avatar_url;
       delete item.avatarUrl;
@@ -1027,13 +1050,17 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           if (val.startsWith('data:image/') || val.startsWith('data:')) {
             try {
               const publicUrl = await uploadBase64ToStorage(val, 'avatars', userId, 'profile-avatar');
-              if (publicUrl && typeof publicUrl === 'string') {
+              if (publicUrl && typeof publicUrl === 'string' && !publicUrl.startsWith('data:')) {
                 item[key] = publicUrl;
-                if (!uploadedAvatarUrl && !publicUrl.startsWith('data:')) {
+                if (!uploadedAvatarUrl) {
                   uploadedAvatarUrl = publicUrl;
                 }
+              } else {
+                item[key] = null;
               }
-            } catch (_) {}
+            } catch (_) {
+              item[key] = null;
+            }
           } else if (!existingAvatarUrl && !val.includes('Nexus%20Icon%20Circuits.png')) {
             existingAvatarUrl = val;
           }
@@ -1041,7 +1068,9 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
       }
 
       if (uploadedAvatarUrl || existingAvatarUrl) {
-        item.avatar_url = uploadedAvatarUrl || existingAvatarUrl || item.avatar_url || null;
+        item.avatar_url = uploadedAvatarUrl || existingAvatarUrl || null;
+      } else if (typeof item.avatar_url === 'string' && item.avatar_url.startsWith('data:')) {
+        item.avatar_url = null;
       }
 
       const personalBannerKeys = [
@@ -1060,13 +1089,17 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           if (val.startsWith('data:image/') || val.startsWith('data:')) {
             try {
               const publicUrl = await uploadBase64ToStorage(val, 'bannersv2', userId, 'profile-banner');
-              if (publicUrl && typeof publicUrl === 'string') {
+              if (publicUrl && typeof publicUrl === 'string' && !publicUrl.startsWith('data:')) {
                 item[key] = publicUrl;
-                if (!uploadedBannerUrl && !publicUrl.startsWith('data:')) {
+                if (!uploadedBannerUrl) {
                   uploadedBannerUrl = publicUrl;
                 }
+              } else {
+                item[key] = null;
               }
-            } catch (_) {}
+            } catch (_) {
+              item[key] = null;
+            }
           } else if (!existingBannerUrl) {
             existingBannerUrl = val;
           }
@@ -1074,23 +1107,30 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
       }
 
       if (uploadedBannerUrl || existingBannerUrl) {
-        item.banner_url = uploadedBannerUrl || existingBannerUrl || item.banner_url || null;
+        item.banner_url = uploadedBannerUrl || existingBannerUrl || null;
+      } else if (typeof item.banner_url === 'string' && item.banner_url.startsWith('data:')) {
+        item.banner_url = null;
       }
       if (item.cover_url !== undefined && isProfile) {
-        item.cover_url = uploadedBannerUrl || existingBannerUrl || item.cover_url || null;
+        const safeCoverUrl = typeof item.cover_url === 'string' && !item.cover_url.startsWith('data:') ? item.cover_url : null;
+        item.cover_url = uploadedBannerUrl || existingBannerUrl || safeCoverUrl || null;
       }
 
       if (item.creative_avatar && typeof item.creative_avatar === 'string' && item.creative_avatar.startsWith('data:')) {
         try {
           const publicUrl = await uploadBase64ToStorage(item.creative_avatar, 'avatars', userId, 'creative-avatar');
-          if (publicUrl) item.creative_avatar = publicUrl;
-        } catch (_) {}
+          item.creative_avatar = publicUrl && !publicUrl.startsWith('data:') ? publicUrl : null;
+        } catch (_) {
+          item.creative_avatar = null;
+        }
       }
       if (item.creative_banner && typeof item.creative_banner === 'string' && item.creative_banner.startsWith('data:')) {
         try {
           const publicUrl = await uploadBase64ToStorage(item.creative_banner, 'bannersv2', userId, 'creative-banner');
-          if (publicUrl) item.creative_banner = publicUrl;
-        } catch (_) {}
+          item.creative_banner = publicUrl && !publicUrl.startsWith('data:') ? publicUrl : null;
+        } catch (_) {
+          item.creative_banner = null;
+        }
       }
     }
   }
@@ -1113,7 +1153,7 @@ export async function uploadClipVideoFile(
     }
   }
 
-  const client = getRawSupabase() || rawClient || getSupabase();
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
   if (!client) {
     console.warn('[STORAGE] Supabase client unavailable for clip upload.');
     return '';
@@ -1149,6 +1189,19 @@ export async function uploadClipVideoFile(
       return '';
     }
 
+    const rawPayload = uploadPayload;
+    const guard = await guardAndPrepareUpload(rawPayload, {
+      bucketName: 'clips',
+      pathOrToken: fileNameToken,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'Clip exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
+    }
+    uploadPayload = guard.payload;
+
     let rawName = 'clip.mp4';
     if (uploadPayload && typeof uploadPayload === 'object' && 'name' in uploadPayload && typeof (uploadPayload as any).name === 'string') {
       rawName = (uploadPayload as any).name;
@@ -1178,9 +1231,13 @@ export async function uploadClipVideoFile(
           .from(bName)
           .upload(flatPath, uploadPayload, {
             upsert: true,
-            cacheControl: '3600',
+            cacheControl: '31536000',
             contentType,
           });
+
+        if (isUploadSizeLimitError(uploadError)) {
+          throw uploadError;
+        }
 
         if (!uploadError && uploadData) {
           const finalPath = uploadData.path || flatPath;
@@ -1189,14 +1246,16 @@ export async function uploadClipVideoFile(
             return publicUrlData.publicUrl;
           }
         }
-      } catch (_) {}
+      } catch (innerErr) {
+        if (isUploadSizeLimitError(innerErr)) throw innerErr;
+      }
     }
 
     try {
       let base64String = '';
       if (typeof file === 'string' && file.startsWith('data:')) {
         base64String = file;
-      } else if (uploadPayload && uploadPayload.size < 250 * 1024 * 1024) {
+      } else if (uploadPayload && uploadPayload.size <= MAX_UPLOAD_SIZE_BYTES) {
         base64String = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onloadend = () => resolve(reader.result as string);
@@ -1232,6 +1291,7 @@ export async function uploadClipVideoFile(
 
     return '';
   } catch (err: any) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.error('[STORAGE HELPER ERROR] Failed uploading clip file:', err);
     return '';
   }
@@ -1244,9 +1304,9 @@ export async function uploadStoryMediaToStorage(
 ): Promise<string> {
   if (!media) return '';
 
-  const client = getRawSupabase() || rawClient || getSupabase();
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
   if (!client) {
-    return typeof media === 'string' ? media : '';
+    return typeof media === 'string' && !media.startsWith('data:') ? media : '';
   }
 
   try {
@@ -1255,27 +1315,35 @@ export async function uploadStoryMediaToStorage(
     const cleanAuthId = String(authUserId).replace(/[^a-zA-Z0-9_-]/g, '_');
     const timestamp = Date.now();
 
-    let uploadPayload: Blob;
-    let mimeType: string;
-    let fileExt: string;
-
-    if (typeof media === 'string') {
-      if (media.startsWith('http://') || media.startsWith('https://')) {
-        return media;
-      }
-      uploadPayload = base64ToBlob(media);
-      mimeType = uploadPayload.type || (mediaType === 'video' ? 'video/mp4' : 'image/jpeg');
-      fileExt = (mimeType.split('/')[1] || (mediaType === 'video' ? 'mp4' : 'jpg')).toLowerCase().replace('jpeg', 'jpg');
-    } else {
-      uploadPayload = media;
-      mimeType = media.type || (mediaType === 'video' ? 'video/mp4' : 'image/jpeg');
-      const nameExt = 'name' in media && typeof (media as any).name === 'string' ? (media as any).name.split('.').pop() : '';
-      fileExt = (nameExt || mimeType.split('/')[1] || (mediaType === 'video' ? 'mp4' : 'jpg')).toLowerCase().replace('jpeg', 'jpg');
+    if (typeof media === 'string' && (media.startsWith('http://') || media.startsWith('https://'))) {
+      return media;
     }
+
+    const cleanToken = `story_${timestamp}`;
+    const guard = await guardAndPrepareUpload(media, {
+      bucketName: 'stories',
+      pathOrToken: cleanToken,
+      maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+    });
+    if (!guard.ok) {
+      throw new UploadSizeLimitError(
+        guard.errorMessage || 'File exceeds 5 MB upload limit.',
+        guard.byteSize
+      );
+    }
+
+    const uploadPayload: Blob =
+      guard.payload instanceof Blob
+        ? guard.payload
+        : typeof media === 'string'
+          ? base64ToBlob(media)
+          : media;
+    const mimeType = guard.contentType || uploadPayload.type || (mediaType === 'video' ? 'video/mp4' : 'image/webp');
+    const nameExt = 'name' in uploadPayload && typeof (uploadPayload as any).name === 'string' ? (uploadPayload as any).name.split('.').pop() : '';
+    const fileExt = (nameExt || mimeType.split('/')[1] || (mediaType === 'video' ? 'mp4' : 'webp')).toLowerCase().replace('jpeg', 'jpg');
 
     const bucketCandidates = ['stories', 'photo-pit', 'clips', 'media', 'community-bands', 'public-assets'];
 
-    const cleanToken = `story_${timestamp}`;
     const folderPath = `${cleanAuthId}/${cleanToken}.${fileExt}`;
     const flatPath = `${cleanToken}_${cleanAuthId}.${fileExt}`;
     const directPath = `story_${cleanAuthId}_${timestamp}.${fileExt}`;
@@ -1287,9 +1355,13 @@ export async function uploadStoryMediaToStorage(
             .from(targetBucket)
             .upload(currentPath, uploadPayload, {
               upsert: true,
-              cacheControl: '3600',
+              cacheControl: '31536000',
               contentType: mimeType,
             });
+
+          if (isUploadSizeLimitError(uploadError)) {
+            throw uploadError;
+          }
 
           if (!uploadError && uploadData) {
             const finalPath = uploadData.path || currentPath;
@@ -1298,13 +1370,16 @@ export async function uploadStoryMediaToStorage(
               return `${publicUrlData.publicUrl}?t=${timestamp}`;
             }
           }
-        } catch (_) {}
+        } catch (innerErr) {
+          if (isUploadSizeLimitError(innerErr)) throw innerErr;
+        }
       }
     }
 
-    return typeof media === 'string' ? media : '';
+    return typeof media === 'string' && !media.startsWith('data:') ? media : '';
   } catch (err: any) {
+    if (isUploadSizeLimitError(err)) throw err;
     console.error('[STORIES STORAGE ERROR] Failed uploading story media:', err);
-    return typeof media === 'string' ? media : '';
+    return typeof media === 'string' && !media.startsWith('data:') ? media : '';
   }
 }

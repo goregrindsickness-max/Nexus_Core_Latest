@@ -174,26 +174,26 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
         </div>
       )}
 
-      {/* Main Nailed Paper Container with Natural Organic Rotation */}
+      {/* Main Nailed Industrial Flyer Card with Subtle Rotation */}
       <div className="p-3 sm:p-5 pb-3">
         <div 
-          className="relative bg-gradient-to-b from-[#fbf5e6] via-[#f2e7d0] to-[#e4d6b6] text-zinc-950 rounded-sm shadow-[0_16px_36px_rgba(0,0,0,0.7),0_3px_8px_rgba(0,0,0,0.4)] border border-[#d6c49c]/90 p-4 sm:p-5 transition-transform duration-200 hover:rotate-0"
+          className="relative bg-gradient-to-b from-[#16161b] via-[#121216] to-[#0d0d11] text-zinc-100 rounded-sm shadow-[0_16px_36px_rgba(0,0,0,0.8),0_3px_8px_rgba(0,0,0,0.5)] border border-zinc-700/80 p-4 sm:p-5 transition-transform duration-200 hover:rotate-0"
           style={{ transform: 'rotate(-0.4deg)' }}
         >
-          {/* 3D Forged Steel/Iron Nail Head Driven into Paper */}
+          {/* 3D Forged Steel/Iron Nail Head */}
           <div className="absolute -top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center pointer-events-none">
             {/* Nail head */}
-            <div className="w-5 h-5 rounded-full bg-gradient-to-br from-zinc-200 via-zinc-500 to-zinc-900 border border-zinc-400/80 shadow-[0_4px_8px_rgba(0,0,0,0.85),inset_0_1.5px_2px_rgba(255,255,255,0.7)] flex items-center justify-center">
-              <div className="w-2.5 h-0.5 bg-zinc-900/90 rotate-45 rounded-full shadow-inner" />
+            <div className="w-5 h-5 rounded-full bg-gradient-to-br from-zinc-300 via-zinc-600 to-zinc-950 border border-zinc-500/80 shadow-[0_4px_8px_rgba(0,0,0,0.9),inset_0_1.5px_2px_rgba(255,255,255,0.45)] flex items-center justify-center">
+              <div className="w-2.5 h-0.5 bg-zinc-950/90 rotate-45 rounded-full shadow-inner" />
             </div>
-            {/* Cast shadow onto parchment paper */}
-            <div className="w-1.5 h-3.5 bg-gradient-to-b from-black/80 via-black/40 to-transparent -mt-1 filter blur-[0.6px] -rotate-6" />
-            {/* Paper puncture hole with dark fray */}
-            <div className="w-2.5 h-1.5 bg-black/95 rounded-full -mt-3 filter blur-[0.4px]" />
+            {/* Cast shadow onto dark card */}
+            <div className="w-1.5 h-3.5 bg-gradient-to-b from-black/90 via-black/50 to-transparent -mt-1 filter blur-[0.6px] -rotate-6" />
+            {/* Puncture hole */}
+            <div className="w-2.5 h-1.5 bg-black rounded-full -mt-3 filter blur-[0.4px]" />
           </div>
 
-          {/* Top Paper Header: Metadata & Rubber Stamp */}
-          <div className="flex items-start justify-between gap-3 border-b-2 border-dashed border-[#cbb78d] pb-3 mb-3">
+          {/* Top Header: Metadata & Rubber Stamp */}
+          <div className="flex items-start justify-between gap-3 border-b-2 border-dashed border-zinc-700/80 pb-3 mb-3">
             {/* Author info in Typewriter Style */}
             <div 
               className="flex items-center gap-2.5 cursor-pointer group"
@@ -210,22 +210,22 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
                 {post.authorAvatar ? (
                   <img src={post.authorAvatar} alt={post.authorName} className="w-full h-full object-cover" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center font-mono text-[10px] font-bold text-amber-200">
+                  <div className="w-full h-full flex items-center justify-center font-mono text-[10px] font-bold text-purple-300">
                     {post.authorName?.substring(0, 2).toUpperCase() || 'TX'}
                   </div>
                 )}
               </div>
               <div className="flex flex-col text-left">
-                <span className="font-mono text-xs font-extrabold text-zinc-900 tracking-tight flex items-center gap-1 group-hover:text-red-800 transition-colors">
+                <span className="font-mono text-xs font-extrabold text-zinc-100 tracking-tight flex items-center gap-1 group-hover:text-purple-400 transition-colors">
                   {authorHandle}
                 </span>
-                <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-650 font-bold flex items-center gap-1">
+                <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-400 font-bold flex items-center gap-1">
                   <span>{post.timeAgo || 'Recent'}</span>
                   {data.location && (
                     <>
                       <span>·</span>
                       <span className="flex items-center gap-0.5">
-                        <MapPin className="w-2.5 h-2.5 text-zinc-600" />
+                        <MapPin className="w-2.5 h-2.5 text-zinc-400" />
                         {data.location}
                       </span>
                     </>
@@ -237,11 +237,11 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
             {/* Distressed Official Rubber Stamp */}
             <div className="flex items-center gap-2">
               {isGear ? (
-                <div className="border-2 border-dashed border-red-700/90 text-red-700 font-mono font-black uppercase text-[10px] sm:text-[11px] tracking-wider px-2.5 py-0.5 rounded shadow-sm rotate-[-3deg] bg-red-50/40 select-none">
+                <div className="border-2 border-dashed border-rose-500/80 text-rose-400 font-mono font-black uppercase text-[10px] sm:text-[11px] tracking-wider px-2.5 py-0.5 rounded shadow-sm rotate-[-3deg] bg-rose-950/40 select-none">
                   🎸 GEAR SWAP
                 </div>
               ) : (
-                <div className="border-2 border-dashed border-indigo-950/90 text-indigo-950 font-mono font-black uppercase text-[10px] sm:text-[11px] tracking-wider px-2.5 py-0.5 rounded shadow-sm rotate-[3deg] bg-indigo-50/40 select-none">
+                <div className="border-2 border-dashed border-purple-500/80 text-purple-300 font-mono font-black uppercase text-[10px] sm:text-[11px] tracking-wider px-2.5 py-0.5 rounded shadow-sm rotate-[3deg] bg-purple-950/40 select-none">
                   📋 CLASSIFIED NOTICE
                 </div>
               )}
@@ -250,7 +250,7 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
               <button
                 type="button"
                 onClick={onTogglePostMenu}
-                className="text-zinc-650 hover:text-zinc-950 p-1 rounded hover:bg-black/5 transition-colors cursor-pointer"
+                className="text-zinc-400 hover:text-zinc-100 p-1 rounded hover:bg-zinc-800/80 transition-colors cursor-pointer"
                 title="Notice options"
               >
                 <MoreVertical className="w-4 h-4" />
@@ -303,7 +303,7 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
 
           {/* Listing Headline Title */}
           <div className="mb-2.5">
-            <h3 className="text-base sm:text-lg font-black uppercase tracking-tight text-zinc-950 font-sans leading-snug">
+            <h3 className="text-base sm:text-lg font-black uppercase tracking-tight text-white font-sans leading-snug">
               {data.title || post.message}
             </h3>
           </div>
@@ -311,44 +311,44 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
           {/* Price & Attribute Chips */}
           <div className="flex flex-wrap items-center gap-2 mb-3">
             {isGear && price > 0 ? (
-              <div className="bg-[#7d1414] text-white font-mono font-black text-xs sm:text-sm px-2.5 py-1 rounded border border-[#9b1e1e] shadow-sm flex items-center gap-1">
+              <div className="bg-rose-600 text-white font-mono font-black text-xs sm:text-sm px-2.5 py-1 rounded border border-rose-500 shadow-sm flex items-center gap-1">
                 <span>${price.toLocaleString()}</span>
               </div>
             ) : isGear ? (
-              <div className="bg-zinc-900 text-amber-300 font-mono font-black text-xs px-2.5 py-1 rounded border border-zinc-800 shadow-sm">
+              <div className="bg-zinc-900 text-amber-300 font-mono font-black text-xs px-2.5 py-1 rounded border border-zinc-700 shadow-sm">
                 TRADE / OBO
               </div>
             ) : (
-              <div className="bg-zinc-900 text-emerald-300 font-mono font-black text-xs px-2.5 py-1 rounded border border-zinc-800 shadow-sm">
+              <div className="bg-zinc-900 text-[#00ffcc] font-mono font-black text-xs px-2.5 py-1 rounded border border-zinc-700 shadow-sm">
                 COMMUNITY LISTING
               </div>
             )}
 
             {data.condition && (
-              <div className="bg-white/80 text-zinc-900 border border-[#cbbb98] font-mono text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
-                Condition: <span className="font-black">{data.condition}</span>
+              <div className="bg-zinc-900 text-zinc-200 border border-zinc-700 font-mono text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
+                Condition: <span className="font-black text-white">{data.condition}</span>
               </div>
             )}
 
             {data.brand && (
-              <div className="bg-white/80 text-zinc-900 border border-[#cbbb98] font-mono text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
-                Brand: <span className="font-black">{data.brand}</span>
+              <div className="bg-zinc-900 text-zinc-200 border border-zinc-700 font-mono text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
+                Brand: <span className="font-black text-white">{data.brand}</span>
               </div>
             )}
 
             {data.year && data.year !== 'N/A' && (
-              <div className="bg-white/80 text-zinc-900 border border-[#cbbb98] font-mono text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
-                Year: <span className="font-black">{data.year}</span>
+              <div className="bg-zinc-900 text-zinc-200 border border-zinc-700 font-mono text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
+                Year: <span className="font-black text-white">{data.year}</span>
               </div>
             )}
           </div>
 
           {/* Taped Photo Frame (If present) */}
           {imageUrl && (
-            <div className="relative my-3 p-2 bg-white rounded-sm shadow-md border border-[#cbb78d] flex justify-center group overflow-hidden">
-              {/* Translucent Frosted Tape on Top Corners */}
-              <div className="absolute -top-1 left-4 w-10 h-3 bg-white/50 border border-white/60 shadow-xs backdrop-blur-[1px] -rotate-12 z-20 pointer-events-none" />
-              <div className="absolute -top-1 right-4 w-10 h-3 bg-white/50 border border-white/60 shadow-xs backdrop-blur-[1px] rotate-12 z-20 pointer-events-none" />
+            <div className="relative my-3 p-2 bg-[#09090b] rounded-sm shadow-md border border-zinc-800 flex justify-center group overflow-hidden">
+              {/* Translucent Industrial Tape on Top Corners */}
+              <div className="absolute -top-1 left-4 w-10 h-3 bg-zinc-700/40 border border-zinc-600/50 shadow-xs backdrop-blur-[1px] -rotate-12 z-20 pointer-events-none" />
+              <div className="absolute -top-1 right-4 w-10 h-3 bg-zinc-700/40 border border-zinc-600/50 shadow-xs backdrop-blur-[1px] rotate-12 z-20 pointer-events-none" />
 
               <img
                 src={imageUrl}
@@ -360,22 +360,22 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
           )}
 
           {/* Description Text in Clear Typewriter Typography */}
-          <div className="font-mono text-xs sm:text-[13px] text-zinc-900 leading-relaxed whitespace-pre-wrap select-text mb-3 pt-1">
+          <div className="font-mono text-xs sm:text-[13px] text-zinc-300 leading-relaxed whitespace-pre-wrap select-text mb-3 pt-1">
             {data.description || post.message}
           </div>
 
           {/* Note Footer Action: Quick Inquire / Contact */}
-          <div className="border-t border-[#d8c8a4] pt-2.5 mt-2 flex items-center justify-between gap-2">
-            <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-650 font-bold">
+          <div className="border-t border-zinc-800 pt-2.5 mt-2 flex items-center justify-between gap-2">
+            <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-500 font-bold">
               POSTED TO LIVE BULLETIN
             </span>
 
             <button
               type="button"
               onClick={onToggleComments}
-              className="px-3 py-1.5 rounded bg-zinc-900 hover:bg-black text-amber-200 font-mono text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+              className="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-mono text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
             >
-              <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+              <MessageSquare className="w-3.5 h-3.5 text-purple-100" />
               <span>Leave Reply / Inquire</span>
             </button>
           </div>

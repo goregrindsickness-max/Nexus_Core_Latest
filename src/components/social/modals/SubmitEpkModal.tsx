@@ -102,7 +102,7 @@ export const SubmitEpkModal: React.FC<SubmitEpkModalProps> = ({
                     }}
                     className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all"
                   >
-                    Close Terminal
+                    Close Window
                   </button>
                 </div>
               ) : (

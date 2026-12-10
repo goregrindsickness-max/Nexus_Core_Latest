@@ -1,7 +1,122 @@
 import { getSupabase } from './clientService';
 import { parseLocationFields } from './bandService';
 import { generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
+import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { hasRegisteredWorkspace } from '../types';
+
+export type CreativeCategoryEnum =
+  | 'GRAPHIC_DESIGN'
+  | 'AUDIO_ENGINEERING'
+  | 'PHOTOGRAPHY'
+  | 'VIDEO_PRODUCTION'
+  | 'SESSION_MUSICIAN_TECHS';
+
+export function normalizeCreativeCategoryEnum(raw?: string | null): CreativeCategoryEnum {
+  const val = String(raw || '').trim().toUpperCase();
+  if (!val) return 'GRAPHIC_DESIGN';
+  if (
+    val === 'GRAPHIC_DESIGN' ||
+    val === 'ARTIST/DESIGNER' ||
+    val === 'ARTIST_DESIGNER' ||
+    val.includes('DESIGN') ||
+    val.includes('ARTIST') ||
+    val.includes('VISUAL') ||
+    val.includes('ILLUSTRAT')
+  ) {
+    return 'GRAPHIC_DESIGN';
+  }
+  if (
+    val === 'AUDIO_ENGINEERING' ||
+    val === 'SOUND ENGINEER/RECORDING' ||
+    val.includes('AUDIO') ||
+    val.includes('SOUND') ||
+    val.includes('MIX') ||
+    val.includes('MASTER') ||
+    val.includes('RECORDING')
+  ) {
+    return 'AUDIO_ENGINEERING';
+  }
+  if (
+    val === 'VIDEO_PRODUCTION' ||
+    val.includes('VIDEO') ||
+    val.includes('FILM') ||
+    val.includes('MOTION')
+  ) {
+    return 'VIDEO_PRODUCTION';
+  }
+  if (
+    val === 'PHOTOGRAPHY' ||
+    val === 'MEDIA/PHOTOGRAPHY' ||
+    val.includes('PHOTO') ||
+    val.includes('MEDIA')
+  ) {
+    return 'PHOTOGRAPHY';
+  }
+  if (
+    val === 'SESSION_MUSICIAN_TECHS' ||
+    val === 'SESSION MUSICIAN/TECHS' ||
+    val.includes('SESSION') ||
+    val.includes('TECH') ||
+    val.includes('BACKLINE') ||
+    val.includes('MUSICIAN')
+  ) {
+    return 'SESSION_MUSICIAN_TECHS';
+  }
+  return 'GRAPHIC_DESIGN';
+}
+
+export function formatCreativeCategoryLabel(raw?: string | null): string {
+  if (!raw || !String(raw).trim()) return '';
+  const norm = normalizeCreativeCategoryEnum(raw);
+  switch (norm) {
+    case 'GRAPHIC_DESIGN':
+      return 'Graphic Design';
+    case 'AUDIO_ENGINEERING':
+      return 'Audio Engineering';
+    case 'PHOTOGRAPHY':
+      return 'Photography';
+    case 'VIDEO_PRODUCTION':
+      return 'Video Production';
+    case 'SESSION_MUSICIAN_TECHS':
+      return 'Session Musician / Tech';
+    default:
+      return String(raw)
+        .replace(/_/g, ' ')
+        .toLowerCase()
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+}
+
+export function creativeCategoryToProtocolKind(raw?: string | null): 'visual' | 'audio' | 'media' {
+  const norm = normalizeCreativeCategoryEnum(raw);
+  if (norm === 'GRAPHIC_DESIGN') return 'visual';
+  if (norm === 'AUDIO_ENGINEERING' || norm === 'SESSION_MUSICIAN_TECHS') return 'audio';
+  return 'media';
+}
+
+const CREATIVE_EXTENDED_COLUMNS =
+  'id, creator_id, user_id, business_name, creative_handle, primary_category, primary_skill, secondary_category, secondary_skill, skills, gear, genres, bio, day_rate, pricing_notes, city, state_province, country, portfolio_link, avatar_url, banner_url, instagram, artstation, top_song_title, top_song_artist, top_song_url, live_update_ticker, broadcast_bulletin, availability_status, max_active_slots, turnaround_estimate, payout_method, stripe_account_id, paypal_email, tax_id, legal_name, legal_entity_type, blocked_dates, portfolio_items, gallery_items, pitch_templates, created_at, updated_at';
+
+const CREATIVE_SAFE_CORE_COLUMNS =
+  'id, creator_id, user_id, business_name, creative_handle, primary_category, primary_skill, secondary_category, secondary_skill, bio, day_rate, pricing_notes, city, state_province, country, portfolio_link, avatar_url, banner_url, created_at, updated_at';
+
+function scrubLegacyBase64Fields(row: any): any {
+  if (!row || typeof row !== 'object') return row;
+  const cleaned = { ...row };
+  const MAX_INLINE_DATA_URL = 24_000;
+  for (const field of ['avatar_url', 'banner_url', 'creative_avatar', 'creative_banner', 'cover_url']) {
+    if (typeof cleaned[field] === 'string' && cleaned[field].startsWith('data:') && cleaned[field].length > MAX_INLINE_DATA_URL) {
+      cleaned[field] = null;
+    }
+  }
+  return cleaned;
+}
+
+export function invalidateCreativeProfileCache(userId?: string, creativeId?: string): void {
+  if (userId) invalidateSupabaseQueryCache(`creatives:profile:${userId}`);
+  if (creativeId) invalidateSupabaseQueryCache(`creatives:detail:${creativeId}`);
+  if (!userId && !creativeId) invalidateSupabaseQueryCache('creatives:');
+}
 
 export const VALID_CREATIVE_COLUMNS = new Set([
   'id',
@@ -33,12 +148,18 @@ export const VALID_CREATIVE_COLUMNS = new Set([
   'live_update_ticker',
   'broadcast_bulletin',
   'availability_status',
+  'max_active_slots',
+  'turnaround_estimate',
   'payout_method',
   'stripe_account_id',
   'paypal_email',
   'tax_id',
   'legal_name',
   'legal_entity_type',
+  'blocked_dates',
+  'portfolio_items',
+  'gallery_items',
+  'pitch_templates',
   'created_at',
   'updated_at',
 ]);
@@ -84,14 +205,16 @@ export function sanitizeCreativePayload(rawPayload: any): Record<string, any> {
   clean.bio = bio ? String(bio).trim() : null;
 
   // 6. Categories & Core Skills
-  const primaryCategory = clean.primary_category || clean.category || clean.specialty || 'GRAPHIC_DESIGN';
+  const primaryCategory = normalizeCreativeCategoryEnum(clean.primary_category || clean.category || clean.specialty || 'GRAPHIC_DESIGN');
   clean.primary_category = primaryCategory;
 
-  const primarySkill = clean.primary_skill || (Array.isArray(clean.skills) && clean.skills[0]) || (Array.isArray(clean.selected_skills) && clean.selected_skills[0]) || 'MERCH_DESIGN';
-  clean.primary_skill = primarySkill;
+  const primarySkill = clean.primary_skill || (Array.isArray(clean.skills) && clean.skills[0]) || (Array.isArray(clean.selected_skills) && clean.selected_skills[0]) || null;
+  if (primarySkill) {
+    clean.primary_skill = primarySkill;
+  }
 
   if (clean.secondary_category) {
-    clean.secondary_category = clean.secondary_category;
+    clean.secondary_category = normalizeCreativeCategoryEnum(clean.secondary_category);
   }
   if (clean.secondary_skill || (Array.isArray(clean.skills) && clean.skills[1])) {
     clean.secondary_skill = clean.secondary_skill || clean.skills[1];
@@ -221,15 +344,15 @@ export function formatCreativePayload(profile: any, creativeId?: string, userId?
     user_id: uId,
     business_name: cleanProfileInput.business_name || cleanProfileInput.creative_name || cleanProfileInput.name || 'Creative Studio',
     creative_handle: cleanProfileInput.creative_handle || cleanProfileInput.handle || cleanProfileInput.console_handle || 'creative_pro',
-    primary_category: cleanProfileInput.primary_category || cleanProfileInput.category || cleanProfileInput.specialty || 'GRAPHIC_DESIGN',
-    primary_skill: cleanProfileInput.primary_skill || (Array.isArray(cleanProfileInput.skills) ? cleanProfileInput.skills[0] : 'MERCH_DESIGN'),
-    secondary_category: cleanProfileInput.secondary_category || null,
+    primary_category: normalizeCreativeCategoryEnum(cleanProfileInput.primary_category || cleanProfileInput.category || cleanProfileInput.specialty || 'GRAPHIC_DESIGN'),
+    primary_skill: cleanProfileInput.primary_skill || (Array.isArray(cleanProfileInput.skills) ? cleanProfileInput.skills[0] : null),
+    secondary_category: cleanProfileInput.secondary_category ? normalizeCreativeCategoryEnum(cleanProfileInput.secondary_category) : null,
     secondary_skill: cleanProfileInput.secondary_skill || (Array.isArray(cleanProfileInput.skills) ? cleanProfileInput.skills[1] : null),
     skills: cleanProfileInput.skills || cleanProfileInput.selected_skills || [],
     gear: cleanProfileInput.gear || cleanProfileInput.gear_tags || (cleanProfileInput.primary_gear ? [cleanProfileInput.primary_gear] : []),
     genres: cleanProfileInput.genres || cleanProfileInput.genre_tags || cleanProfileInput.micro_genres || [],
     bio: cleanProfileInput.bio || cleanProfileInput.biography || cleanProfileInput.profileBlurb || null,
-    day_rate: cleanProfileInput.day_rate ? String(cleanProfileInput.day_rate) : (cleanProfileInput.base_rate_value ? String(cleanProfileInput.base_rate_value) : '350'),
+    day_rate: cleanProfileInput.day_rate ? String(cleanProfileInput.day_rate) : (cleanProfileInput.base_rate_value ? String(cleanProfileInput.base_rate_value) : null),
     pricing_notes: cleanProfileInput.pricing_notes || null,
     city: cleanProfileInput.city || null,
     state_province: cleanProfileInput.state_province || null,
@@ -333,8 +456,60 @@ export const mapCreativeData = (rows: any[] | null) => {
       country,
       base_location: compiledLocation,
       location: compiledLocation,
+      max_active_slots: Number(c.max_active_slots) > 0 ? Number(c.max_active_slots) : 3,
+      turnaround_estimate: c.turnaround_estimate || '3–7 Days',
     };
   });
+};
+
+export const fetchCreativeProfileCached = async (userProfile: any): Promise<any | null> => {
+  if (!userProfile?.id || userProfile.id === 'guest') return null;
+  const supabase = getSupabase();
+  if (!supabase) return null;
+
+  const upAny = userProfile as any;
+  let localProf: any = {};
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
+      if (raw) localProf = JSON.parse(raw);
+    }
+  } catch (_) {}
+
+  const creativeIdToQuery = upAny.creative_id || localProf.creative_id || upAny.registered_creative_id || '';
+  const cacheKey = `creatives:profile:${userProfile.id}:${creativeIdToQuery || 'self'}`;
+
+  return cachedSupabaseQuery<any | null>(
+    cacheKey,
+    async () => {
+      const buildFilter = (cols: string) => {
+        let q = supabase.from('creatives').select(cols);
+        if (creativeIdToQuery) {
+          q = q.or(`id.eq.${creativeIdToQuery},creator_id.eq.${userProfile.id},user_id.eq.${userProfile.id}`);
+        } else {
+          q = q.or(`creator_id.eq.${userProfile.id},user_id.eq.${userProfile.id}`);
+        }
+        return q.limit(1).maybeSingle();
+      };
+
+      // Try extended scalar columns first; if PostgREST rejects any missing optional column,
+      // gracefully retry with safe core columns instead of falling into an upsert loop.
+      let { data, error } = await buildFilter(CREATIVE_EXTENDED_COLUMNS);
+      if (error) {
+        const msg = String(error.message || '').toLowerCase();
+        if (msg.includes('column') || msg.includes('schema cache') || error.code === '42703' || error.code === 'PGRST204') {
+          const fallback = await buildFilter(CREATIVE_SAFE_CORE_COLUMNS);
+          data = fallback.data;
+          error = fallback.error;
+        }
+      }
+
+      if (error || !data) return null;
+      return scrubLegacyBase64Fields(data);
+    },
+    60_000,
+    (val) => Boolean(val)
+  );
 };
 
 export const fetchUserCreatives = async (userId: string) => {
@@ -342,23 +517,44 @@ export const fetchUserCreatives = async (userId: string) => {
   const supabase = getSupabase();
   if (!supabase) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('creatives')
-      .select('*')
-      .or(`creator_id.eq.${userId},user_id.eq.${userId}`)
-      .order('created_at', { ascending: false });
+  return cachedSupabaseQuery<any[]>(
+    `creatives:user:${userId}`,
+    async () => {
+      try {
+        const primaryRes = await supabase
+          .from('creatives')
+          .select(CREATIVE_EXTENDED_COLUMNS)
+          .or(`creator_id.eq.${userId},user_id.eq.${userId}`)
+          .order('created_at', { ascending: false })
+          .limit(25);
 
-    if (error) {
-      console.warn('Notice fetching creatives:', error.message);
-      return [];
-    }
+        let data: any[] | null = primaryRes.data as any[] | null;
+        let error: any = primaryRes.error;
 
-    return mapCreativeData(data);
-  } catch (err: any) {
-    console.warn('Notice fetching creatives exception:', err?.message || err);
-    return [];
-  }
+        if (error) {
+          const fallback = await supabase
+            .from('creatives')
+            .select(CREATIVE_SAFE_CORE_COLUMNS)
+            .or(`creator_id.eq.${userId},user_id.eq.${userId}`)
+            .order('created_at', { ascending: false })
+            .limit(25);
+          data = fallback.data as any[] | null;
+          error = fallback.error;
+        }
+
+        if (error) {
+          console.warn('Notice fetching creatives:', error.message);
+          return [];
+        }
+
+        return mapCreativeData((data || []).map(scrubLegacyBase64Fields));
+      } catch (err: any) {
+        console.warn('Notice fetching creatives exception:', err?.message || err);
+        return [];
+      }
+    },
+    60_000
+  );
 };
 
 export const autoSyncCreativeProfile = async (userProfile: any) => {
@@ -367,6 +563,13 @@ export const autoSyncCreativeProfile = async (userProfile: any) => {
   if (!supabase) return null;
 
   try {
+    const existingCreative = await fetchCreativeProfileCached(userProfile);
+
+    // If record exists in Supabase, RETURN IT directly and DO NOT OVERWRITE
+    if (existingCreative) {
+      return existingCreative;
+    }
+
     const upAny = userProfile as any;
     let localProf: any = {};
     try {
@@ -377,18 +580,6 @@ export const autoSyncCreativeProfile = async (userProfile: any) => {
     } catch (_) {}
 
     const creativeIdToQuery = upAny.creative_id || localProf.creative_id || upAny.registered_creative_id;
-    let query = supabase.from('creatives').select('*');
-    if (creativeIdToQuery) {
-      query = query.or(`id.eq.${creativeIdToQuery},creator_id.eq.${userProfile.id},user_id.eq.${userProfile.id}`);
-    } else {
-      query = query.or(`creator_id.eq.${userProfile.id},user_id.eq.${userProfile.id}`);
-    }
-    const { data: existingCreative } = await query.maybeSingle();
-
-    // If record exists in Supabase, RETURN IT directly and DO NOT OVERWRITE
-    if (existingCreative) {
-      return existingCreative;
-    }
 
     // Check if user is registered in creative workspace
     const isFanAcc = userProfile.account_type === 'fan' || userProfile.account_type === 'fan_only';
@@ -423,6 +614,7 @@ export const autoSyncCreativeProfile = async (userProfile: any) => {
       upAny.creative_business_name ||
       localProf.creative_business_name ||
       upAny.creative_name ||
+      userProfile.name ||
       'Creative Studio';
 
     const effectiveAvatar =
@@ -439,31 +631,27 @@ export const autoSyncCreativeProfile = async (userProfile: any) => {
       localProf.creative_banner ||
       null;
 
-    const effectiveBio =
-      meta.bio ||
-      localMeta.bio ||
-      'Visual artist, creative director, & audio specialist.';
-
+    const effectiveBio = meta.bio || localMeta.bio || null;
     const effectiveCity = meta.city || localMeta.city || null;
     const effectiveState = meta.state_province || localMeta.state_province || null;
     const effectiveCountry = meta.country || localMeta.country || 'USA';
 
-    const effectiveDayRate = meta.day_rate ? String(meta.day_rate) : localMeta.day_rate ? String(localMeta.day_rate) : '350';
-    const effectiveCategory = meta.primary_category || meta.category || localMeta.primary_category || 'GRAPHIC_DESIGN';
-    const effectivePrimarySkill = meta.primary_skill || (Array.isArray(meta.skills) && meta.skills[0]) || 'MERCH_DESIGN';
-    const effectiveSecondaryCategory = meta.secondary_category || localMeta.secondary_category || null;
+    const effectiveDayRate = meta.day_rate ? String(meta.day_rate) : localMeta.day_rate ? String(localMeta.day_rate) : null;
+    const effectiveCategory = normalizeCreativeCategoryEnum(meta.primary_category || meta.category || localMeta.primary_category || 'GRAPHIC_DESIGN');
+    const effectivePrimarySkill = meta.primary_skill || (Array.isArray(meta.skills) && meta.skills[0]) || null;
+    const effectiveSecondaryCategory = meta.secondary_category || localMeta.secondary_category ? normalizeCreativeCategoryEnum(meta.secondary_category || localMeta.secondary_category) : null;
     const effectiveSecondarySkill = meta.secondary_skill || (Array.isArray(meta.skills) && meta.skills[1]) || null;
-    const effectiveSkills = meta.skills || meta.selected_skills || localMeta.selected_skills || [effectivePrimarySkill, effectiveSecondarySkill].filter(Boolean);
-    const effectiveGear = meta.gear || meta.gear_tags || localMeta.gear_tags || ['Adobe Photoshop', 'Illustrator', 'Wacom Cintiq Pro', 'Canon EOS R5'];
+    const effectiveSkills = meta.skills || meta.selected_skills || localMeta.selected_skills || [];
+    const effectiveGear = meta.gear || meta.gear_tags || localMeta.gear_tags || [];
     const effectiveGenres = meta.genres || meta.genre_tags || localMeta.genres || [];
-    const effectiveTicker = meta.live_update_ticker || meta.broadcast_bulletin || meta.quick_broadcast || 'Ready for commissions & assignments.';
+    const effectiveTicker = meta.live_update_ticker || meta.broadcast_bulletin || meta.quick_broadcast || null;
 
     const payload = sanitizeCreativePayload({
       id: effectiveId,
       creator_id: userProfile.id,
       user_id: userProfile.id,
       business_name: effectiveBizName,
-      creative_handle: upAny.creative_handle || localProf.creative_handle || 'creative_pro',
+      creative_handle: upAny.creative_handle || localProf.creative_handle || userProfile.console_handle || 'creative_pro',
       primary_category: effectiveCategory,
       primary_skill: effectivePrimarySkill,
       secondary_category: effectiveSecondaryCategory,
@@ -476,45 +664,43 @@ export const autoSyncCreativeProfile = async (userProfile: any) => {
       country: effectiveCountry,
       portfolio_link: meta.portfolio_link || meta.website || localMeta.portfolio_link || null,
       day_rate: effectiveDayRate,
-      pricing_notes: meta.pricing_notes || localMeta.pricing_notes || 'Standard commission terms: 50% deposit required.',
+      pricing_notes: meta.pricing_notes || localMeta.pricing_notes || null,
       availability_status: meta.availability_status || localMeta.availability_status || 'Available',
       live_update_ticker: effectiveTicker,
       broadcast_bulletin: effectiveTicker,
       gear: effectiveGear,
       genres: effectiveGenres,
       skills: effectiveSkills,
-      payout_method: meta.payout_method || localMeta.payout_method || 'stripe',
+      payout_method: meta.payout_method || localMeta.payout_method || 'none',
       stripe_account_id: meta.stripe_account_id || localMeta.stripe_account_id || null,
       paypal_email: meta.paypal_email || localMeta.paypal_email || null,
     });
 
-    console.log('[Auto-Sync] Registering canonical creative record to Supabase:', payload);
     const { data: upsertData, error: upsertErr } = await executeWithSchemaResilience(
-      async (p) => supabase.from('creatives').upsert(p, { onConflict: 'id' }).select().maybeSingle(),
+      async (p) => supabase.from('creatives').upsert(p, { onConflict: 'id' }).select(CREATIVE_SAFE_CORE_COLUMNS).maybeSingle(),
       payload
     );
 
     if (upsertErr) {
       console.warn('[Auto-Sync] Warning saving to creatives table:', upsertErr);
     } else {
-      console.log('✓ [Auto-Sync] Successfully saved creative profile row into Supabase creatives table!');
+      invalidateCreativeProfileCache(userProfile.id, effectiveId);
     }
 
-    // Delay before updating profiles table to ensure PostgREST foreign key cache registers the creative row
-    await new Promise(r => setTimeout(r, 300));
+    await new Promise(r => setTimeout(r, 200));
 
     try {
-      await supabase
-        .from('profiles')
-        .update({
+      await executeWithSchemaResilience(
+        async (p) => supabase.from('profiles').update(p).eq('id', userProfile.id),
+        {
           creative_id: effectiveId,
           creative_name: effectiveBizName,
           allowed_workspaces: Array.from(new Set([...(userProfile.allowed_workspaces || []), 'creative'])),
-        })
-        .eq('id', userProfile.id);
+        }
+      );
     } catch (_) {}
 
-    return upsertData || payload;
+    return scrubLegacyBase64Fields(upsertData || payload);
   } catch (err: any) {
     console.warn('[Auto-Sync] Notice syncing existing creative profile:', err);
     return null;

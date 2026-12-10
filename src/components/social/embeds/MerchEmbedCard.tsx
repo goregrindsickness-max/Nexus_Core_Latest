@@ -432,7 +432,7 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                         sellerName: post.authorName || 'Seller',
                         buyerName: 'Scene Member',
                         amount: amt,
-                        fulfillmentPreference: 'escrow_shipping',
+                        fulfillmentPreference: 'protected_shipping',
                       });
 
                       const listP = post.merchData?.price || 50;

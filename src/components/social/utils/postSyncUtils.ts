@@ -202,23 +202,36 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
       post.youtube_url ||
       (ytId ? `https://www.youtube.com/watch?v=${ytId}` : null);
 
-    const tapeAudio = post.tapeData?.audioUrl || post.tapeData?.audio_url || post.tapeData?.audio;
-    const songAudio = post.songData?.audioUrl || post.songData?.audio_url || post.songData?.coverArt;
-    const directAudio = post.audioUrl || post.audio_url;
-    const attachmentUrl = Array.isArray(post.attachments) && post.attachments.length > 0
-      ? (typeof post.attachments[0] === 'string' ? post.attachments[0] : post.attachments[0]?.url)
-      : (post.attachment || post.attachment_url || null);
+    const stripDataUri = (val: any): string | null => {
+      if (typeof val !== 'string') return null;
+      const trimmed = val.trim();
+      if (!trimmed || trimmed.toLowerCase().startsWith('data:')) return null;
+      return trimmed;
+    };
 
-    const flyerUrl = post.eventData?.flyerUrl;
-    const merchUrl = post.merchData?.imageUrl;
+    const tapeAudio = stripDataUri(post.tapeData?.audioUrl || post.tapeData?.audio_url || post.tapeData?.audio);
+    const songAudio = stripDataUri(post.songData?.audioUrl || post.songData?.audio_url || post.songData?.coverArt);
+    const directAudio = stripDataUri(post.audioUrl || post.audio_url);
+    const attachmentUrl = stripDataUri(
+      Array.isArray(post.attachments) && post.attachments.length > 0
+        ? (typeof post.attachments[0] === 'string' ? post.attachments[0] : post.attachments[0]?.url)
+        : (post.attachment || post.attachment_url || null)
+    );
 
-    // Extract media URL reliably across images, video links, audio files, and attachments
+    const flyerUrl = stripDataUri(post.eventData?.flyerUrl);
+    const merchUrl = stripDataUri(post.merchData?.imageUrl);
+
+    const safePostImages = Array.isArray(post.images)
+      ? post.images.map(stripDataUri).filter((u: string | null): u is string => Boolean(u))
+      : [];
+
+    // Extract media URL reliably across images, video links, audio files, and attachments (never allow data: URIs)
     const mediaUrl =
-      post.mediaUrl ||
-      post.image ||
-      post.media_url ||
-      post.image_url ||
-      (Array.isArray(post.images) && post.images.length > 0 ? post.images[0] : null) ||
+      stripDataUri(post.mediaUrl) ||
+      stripDataUri(post.image) ||
+      stripDataUri(post.media_url) ||
+      stripDataUri(post.image_url) ||
+      (safePostImages.length > 0 ? safePostImages[0] : null) ||
       flyerUrl ||
       merchUrl ||
       ytUrl ||
@@ -228,8 +241,8 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
       attachmentUrl ||
       null;
 
-    const imagesArray = Array.isArray(post.images) && post.images.length > 0
-      ? post.images
+    const imagesArray = safePostImages.length > 0
+      ? safePostImages
       : (mediaUrl ? [mediaUrl] : []);
 
     // Resolve profile ID specifically tied to this user
@@ -247,9 +260,29 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
 
     const workspaceType = post.workspace_type || post.workspaceType || post.author?.workspace_type || post.author?.workspaceType || post.author?.portalRole || post.portalRole || post.account_type || 'social';
 
-    // Clean author object - never store client-relative isYou in the remote database
+    // Clean author object - never store client-relative isYou or base64 data URIs in the remote database
     const cleanAuthor = { ...(post.author || {}) };
     delete cleanAuthor.isYou;
+    if (typeof cleanAuthor.avatar === 'string' && cleanAuthor.avatar.trim().toLowerCase().startsWith('data:')) {
+      delete cleanAuthor.avatar;
+    }
+    if (typeof cleanAuthor.avatar_url === 'string' && cleanAuthor.avatar_url.trim().toLowerCase().startsWith('data:')) {
+      delete cleanAuthor.avatar_url;
+    }
+
+    const sanitizedEventData = post.eventData
+      ? {
+          ...post.eventData,
+          flyerUrl: stripDataUri(post.eventData.flyerUrl) || undefined,
+        }
+      : post.eventData;
+
+    const sanitizedMerchData = post.merchData
+      ? {
+          ...post.merchData,
+          imageUrl: stripDataUri(post.merchData.imageUrl) || undefined,
+        }
+      : post.merchData;
 
     const normalizedPost = {
       ...post,
@@ -265,15 +298,16 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
       bandcamp_data: post.bandcampData || post.bandcamp_data,
       mediaUrl: mediaUrl,
       media_url: mediaUrl,
-      image: post.image || mediaUrl,
+      image: stripDataUri(post.image) || mediaUrl,
+      image_url: stripDataUri(post.image_url) || mediaUrl || undefined,
       images: imagesArray,
       workspace_type: workspaceType,
       workspaceType: workspaceType,
       tapeData: post.tapeData,
       songData: post.songData,
       pollData: post.pollData,
-      merchData: post.merchData,
-      eventData: post.eventData,
+      merchData: sanitizedMerchData,
+      eventData: sanitizedEventData,
       author: {
         ...cleanAuthor,
         workspace_type: workspaceType,

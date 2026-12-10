@@ -6,7 +6,8 @@ export {
   LabelPingBandModal,
   LabelShipRoadStockModal,
   LabelReAuditSplitModal,
-  LabelWarehouseRestockModal
+  LabelWarehouseRestockModal,
+  type OnboardBandContractPayload
 } from './LabelBandModals';
 export { LabelMerchIntakeModal } from './LabelMerchIntakeModal';
 export { LabelOAuthModal } from './LabelOAuthModal';

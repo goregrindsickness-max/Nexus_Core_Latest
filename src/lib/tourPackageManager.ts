@@ -3,6 +3,7 @@ import { supabase } from './supabaseClient';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
 import { fetchCachedShowsList } from './supabaseQueryCache';
+import { TourRouteConfig } from '../types';
 
 export interface TourVehicle {
   id: string;
@@ -74,6 +75,9 @@ export interface TourPackageStop {
   advancingDone: boolean;
   advancingStatus?: string;
   blackBookVenueId?: string;
+  venueId?: string;
+  isOffDay?: boolean;
+  notes?: string;
   venue_lat?: number;
   venue_lng?: number;
 }
@@ -93,6 +97,7 @@ export interface TourPackageRecord {
     bassRigNotes?: string;
     trailerNotes?: string;
   };
+  routeConfig?: TourRouteConfig;
   createdAt: string;
   updatedAt: string;
 }
@@ -475,6 +480,26 @@ class TourPackageManagerService {
         bassRigNotes: raw.backlineNotes?.bassRigNotes || dataObj.backlineNotes?.bassRigNotes || DEFAULT_BACKLINE_CONFIG.bassRigNotes,
         trailerNotes: raw.backlineNotes?.trailerNotes || dataObj.backlineNotes?.trailerNotes || DEFAULT_BACKLINE_CONFIG.trailerNotes
       },
+      routeConfig: raw.routeConfig || raw.route_config || dataObj.routeConfig || dataObj.route_config || (
+        raw.tour_shape || raw.start_city || dataObj.tour_shape
+          ? {
+              tourShape: raw.tour_shape || dataObj.tour_shape || 'circle',
+              startCity: raw.start_city || dataObj.start_city || '',
+              flyOutCity: raw.fly_out_city || dataObj.fly_out_city || '',
+              startDate: raw.start_date || dataObj.start_date || '',
+              endDate: raw.end_date || dataObj.end_date || '',
+              idealMinMiles: Number(raw.ideal_min_miles ?? dataObj.ideal_min_miles ?? 250),
+              idealMaxMiles: Number(raw.ideal_max_miles ?? dataObj.ideal_max_miles ?? 310),
+              ceilingMiles: Number(raw.ceiling_miles ?? dataObj.ceiling_miles ?? 400),
+              offDayPolicy: raw.off_day_policy || dataObj.off_day_policy || 'max_1_per_week',
+              mustVisitCities: Array.isArray(raw.must_visit_cities)
+                ? raw.must_visit_cities
+                : Array.isArray(dataObj.must_visit_cities)
+                  ? dataObj.must_visit_cities
+                  : [],
+            }
+          : undefined
+      ),
       createdAt: raw.createdAt || raw.created_at || dataObj.createdAt || dataObj.created_at || new Date().toISOString(),
       updatedAt: raw.updatedAt || raw.updated_at || dataObj.updatedAt || dataObj.updated_at || new Date().toISOString()
     };
@@ -690,8 +715,9 @@ class TourPackageManagerService {
     try {
       const { data, error } = await supabase
         .from('tour_packages')
-        .select('*')
-        .order('updated_at', { ascending: false });
+        .select('id, title, headliner_client_name, publication_status, embargo_until_date, bands, stops, vehicles, backline_config, data, payload, created_at, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(100);
 
       if (!error && data && data.length > 0) {
         const dbTours = data.map((item: any) => this.normalizeTour(item));
@@ -1047,7 +1073,7 @@ class TourPackageManagerService {
 
     // 3. Attempt direct Supabase tour_packages table upsert
     try {
-      const fullPayload = {
+      const fullPayload: Record<string, any> = {
         id: tour.id,
         title: tour.title,
         headliner_client_name: tour.headlinerClientName,
@@ -1061,6 +1087,17 @@ class TourPackageManagerService {
         payload: tour,
         updated_at: tour.updatedAt || new Date().toISOString()
       };
+      if (tour.routeConfig) {
+        fullPayload.route_config = tour.routeConfig;
+        fullPayload.tour_shape = tour.routeConfig.tourShape;
+        fullPayload.start_city = tour.routeConfig.startCity;
+        fullPayload.fly_out_city = tour.routeConfig.flyOutCity;
+        fullPayload.ideal_min_miles = tour.routeConfig.idealMinMiles;
+        fullPayload.ideal_max_miles = tour.routeConfig.idealMaxMiles;
+        fullPayload.ceiling_miles = tour.routeConfig.ceilingMiles;
+        fullPayload.off_day_policy = tour.routeConfig.offDayPolicy;
+        fullPayload.must_visit_cities = tour.routeConfig.mustVisitCities;
+      }
 
       const { error } = await supabase
         .from('tour_packages')
@@ -1072,7 +1109,15 @@ class TourPackageManagerService {
           .upsert({
             id: tour.id,
             title: tour.title,
+            headliner_client_name: tour.headlinerClientName,
+            publication_status: tour.publicationStatus,
+            embargo_until_date: tour.embargoUntilDate,
+            bands: tour.bands,
+            stops: tour.stops,
+            vehicles: tour.vehicles,
+            backline_config: tour.backlineConfig,
             data: tour,
+            payload: tour,
             updated_at: tour.updatedAt || new Date().toISOString()
           }, { onConflict: 'id' });
       }

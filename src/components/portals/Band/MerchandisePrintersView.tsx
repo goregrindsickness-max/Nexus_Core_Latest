@@ -332,7 +332,10 @@ export default function MerchandisePrintersView({
 
       setPrintersSyncStatus('connecting');
       try {
-        const { data, error } = await supabase.from('community_printers_v1').select('*');
+        const { data, error } = await supabase
+          .from('community_printers_v1')
+          .select('id, name, location, website, specialty, turnaround, min_order, rating, likes, liked_by_user, verified, created_at')
+          .limit(50);
         if (error) {
           if (error.code === 'PGRST116' || error.code === '42P01' || error.message?.includes('relation') || error.message?.includes('does not exist')) {
             if (active) setPrintersSyncStatus('local_resilience');

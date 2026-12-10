@@ -7,7 +7,9 @@ import { useBandState } from "../../hooks/useBandState";
 import { useInventoryState } from "../../hooks/useInventoryState";
 import { useOffersManagement } from "../../hooks/useOffersManagement";
 import { LegacyMetricsCarousel } from "./LegacyMetricsCarousel";
-import { Calendar, ShoppingCart, Tag, TrendingUp, Globe, Settings, Sparkles, ChevronUp, ChevronDown, Lock, Mic } from "lucide-react";
+import { Calendar, ShoppingCart, Tag, TrendingUp, Globe, Sparkles, ChevronUp, ChevronDown, Lock, Mic, Compass } from "lucide-react";
+import { getSupabase } from "../../supabase";
+import CloudSyncBadge from "../CloudSyncBadge";
 
 const DevBandDistroDeck = React.lazy(() => import("../portals/Band/DevBandDistroDeck"));
 const MerchandisePrintersView = React.lazy(() => import("../portals/Band/MerchandisePrintersView"));
@@ -17,6 +19,7 @@ const SalesWorkspace = React.lazy(() => import("../portals/Band/SalesWorkspace")
 const MerchWorkspaceWrapper = React.lazy(() => import("../portals/Band/MerchWorkspaceWrapper"));
 const FinanceWorkspace = React.lazy(() => import("../portals/Band/FinanceWorkspace"));
 const SettingsWorkspace = React.lazy(() => import("../SettingsWorkspace"));
+const StudioView = React.lazy(() => import("../views/StudioView"));
 
 export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; renderCashDrawerLedgerSection: any; renderDecoupledLiveInventorySection: any; renderDecoupledLiveTeamActivitySection: any; renderRecentSalesFeed: any; renderDecoupledFinanceCards: any; supabaseUrl?: string; supabaseKey?: string; }) {
   const { bands, setBands, activeBandId, setActiveBandId, currentLoadedBandId, setCurrentLoadedBandId, editingBand, setEditingBand, deletingBandId, setDeletingBandId, bandLineup, setBandLineup, crewMembers, setCrewMembers, bandLogoUrl, setBandLogoUrl, bandCoverUrl, setBandCoverUrl, selectedMicroGenres, setSelectedMicroGenres, bandJoinRequests, setBandJoinRequests } = useBandState();
@@ -755,11 +758,64 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
     supabaseKey
   } = props;
 
+  const [bandViewMode, setBandViewMode] = React.useState<'simple' | 'full'>(() => {
+    if (userProfile?.band_view_mode === 'full' || userProfile?.band_view_mode === 'simple') {
+      return userProfile.band_view_mode;
+    }
+    try {
+      const saved = localStorage.getItem('nexus_band_view_mode');
+      if (saved === 'full' || saved === 'simple') return saved;
+    } catch (_) {}
+    return 'simple';
+  });
+
+  React.useEffect(() => {
+    if (userProfile?.band_view_mode === 'full' || userProfile?.band_view_mode === 'simple') {
+      setBandViewMode(userProfile.band_view_mode);
+      try {
+        localStorage.setItem('nexus_band_view_mode', userProfile.band_view_mode);
+      } catch (_) {}
+    }
+  }, [userProfile?.band_view_mode]);
+
+  const handleToggleBandViewMode = async (nextMode: 'simple' | 'full') => {
+    setBandViewMode(nextMode);
+    try {
+      localStorage.setItem('nexus_band_view_mode', nextMode);
+    } catch (_) {}
+
+    if (userProfile && setUserProfile) {
+      const updatedProfile = { ...userProfile, band_view_mode: nextMode };
+      setUserProfile(updatedProfile);
+      try {
+        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
+        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
+      } catch (_) {}
+
+      if (userProfile.id && navigator.onLine) {
+        try {
+          const supabase = getSupabase();
+          if (supabase) {
+            await supabase
+              .from('profiles')
+              .update({ band_view_mode: nextMode })
+              .eq('id', userProfile.id);
+          }
+        } catch (_) {}
+      }
+    }
+  };
+
+  const isTourManagerHeader = userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager';
+  const headerDisplayTitle = isTourManagerHeader
+    ? (userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'MIGUEL GOREGRINDER MEDINA')
+    : (activeBand?.name || 'Artist');
+
   return (
           <div id="v2-dashboard-scroll-container" className="flex-grow overflow-y-auto w-full h-full p-0 m-0 scrollbar-thin bg-[#050505] flex flex-col band-portal-theme">
             {/* Top Navigation Menu Bar */}
             <div className="sticky top-0 z-20 bg-[#0c0e12]/95 backdrop-blur-md border-b border-zinc-900 w-full shadow-[0_10px_30px_rgba(0,0,0,0.9)] flex flex-col">
-              {/* Glowing Icon Navigation Bar */}
+              {/* Glowing 6-Tab Icon Navigation Bar */}
               <div className="flex items-center justify-around px-2 py-[7px] relative w-full bg-[#0c0e12]">
                 {[
                   { id: 'EVENTS', label: 'Events', icon: Calendar },
@@ -767,11 +823,12 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                   { id: 'MERCH', label: 'Merch', icon: Tag },
                   { id: 'FINANCE', label: 'Finance', icon: TrendingUp },
                   { id: 'SOCIAL', label: 'Social', icon: Globe },
-                  { id: 'SETTINGS', label: 'Settings', icon: Settings },
                   { id: 'STUDIO', label: 'Studio', icon: Mic },
                 ].map((item, idx) => {
                   const IconComponent = item.icon;
-                  const isActive = item.id === 'STUDIO' ? activeTab === 'studio' : dashboardV2ActiveNav === item.id;
+                  const isActive = item.id === 'STUDIO'
+                    ? activeTab === 'studio'
+                    : (activeTab !== 'studio' && dashboardV2ActiveNav === item.id);
                   return (
                     <button
                       key={`${item.id}-${idx}`}
@@ -782,6 +839,9 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                         } else if (item.id === 'SOCIAL') {
                           setActiveTab('social');
                         } else {
+                          if (activeTab !== 'home-v2') {
+                            setActiveTab('home-v2');
+                          }
                           setDashboardV2ActiveNav(item.id as any);
                         }
                       }}
@@ -807,10 +867,99 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                   );
                 })}
               </div>
+
+              {/* Persistent Band Workspace Sub-Header Row: Band Name + Mode Toggle + Live Cloud Sync */}
+              <div className="w-full px-3 sm:px-6 py-[6px] bg-[#090b0e] border-t border-zinc-900/80 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 select-none shrink-0">
+                <div className="flex-1 min-w-0 overflow-hidden flex items-center gap-2 sm:gap-3">
+                  <div className="relative flex-1 min-w-0 max-w-2xl group overflow-hidden">
+                    <div className="overflow-hidden whitespace-nowrap">
+                      <span
+                        className={`inline-block text-[15px] sm:text-[18px] font-black tracking-tight uppercase select-text ${isTourManagerHeader ? 'text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.35)]' : 'text-[#39ff14]'}`}
+                        style={{
+                          display: 'inline-block',
+                          animation: headerDisplayTitle.length > 22 ? 'marquee 12s linear infinite' : 'none',
+                          paddingRight: headerDisplayTitle.length > 22 ? '2rem' : '0'
+                        }}
+                      >
+                        {isTourManagerHeader ? `TM: ${headerDisplayTitle}` : headerDisplayTitle}
+                      </span>
+                    </div>
+                  </div>
+
+                  {isTourManagerHeader ? (
+                    <div className="hidden sm:flex items-center gap-2 shrink-0">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-bold tracking-wider uppercase shadow-[0_0_12px_rgba(245,158,11,0.15)]">
+                        <Compass className="w-3 h-3 text-amber-400" />
+                        Executive Suite
+                      </span>
+                      {activeBand?.name && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900/90 border border-zinc-800 text-zinc-400 text-[9.5px] font-mono uppercase">
+                          <span className="text-zinc-500">Client / Roster:</span> <strong className="text-amber-300/90">{activeBand.name}</strong>
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-bold tracking-wider uppercase shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      {userProfile?.role || 'Band Member'}
+                    </span>
+                  )}
+                </div>
+
+                {/* Mode Toggle Pill + Live Cloud Sync */}
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  <div
+                    role="group"
+                    aria-label="Band workspace view mode"
+                    className="inline-flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 font-mono text-[8px] sm:text-[8.5px] font-black uppercase tracking-wider"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBandViewMode('simple')}
+                      className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
+                        bandViewMode === 'simple'
+                          ? 'bg-[#39ff14] text-black shadow-[0_0_10px_rgba(57,255,20,0.4)]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      SIMPLE
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBandViewMode('full')}
+                      className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
+                        bandViewMode === 'full'
+                          ? 'bg-[#00ffcc] text-black shadow-[0_0_10px_rgba(0,255,204,0.4)]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      FULL COMMAND
+                    </button>
+                  </div>
+
+                  <CloudSyncBadge
+                    accent="emerald"
+                    isOffline={Boolean(isOfflineSimActive || !isOnline)}
+                    onToggleOfflineSim={() => {
+                      setIsOfflineSimActive((prev: boolean) => {
+                        const next = !prev;
+                        if (next) {
+                          triggerNotification?.('⚠️ Local Buffer Mode Active. Simulated network disconnect.');
+                          addLog?.('Switched to simulated local offline cache buffer.');
+                        } else {
+                          triggerNotification?.('🟢 Back Online. Cloud databases fully synchronized!');
+                          addLog?.('Switched to simulated cloud synced mode.');
+                        }
+                        return next;
+                      });
+                    }}
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Story Creator (Full Width, Collapsed by Default with Glowing Green Border, Outside the Main Padded Container) */}
-            {dashboardV2ActiveNav === 'SOCIAL' && (
+            {activeTab !== 'studio' && dashboardV2ActiveNav === 'SOCIAL' && (
               <div className="w-full border-b border-[#39ff14]/30 bg-zinc-950/95 overflow-hidden shadow-[0_4px_25px_rgba(57,255,20,0.08)] z-30">
                 <button
                   type="button"
@@ -867,8 +1016,15 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
             )}
 
             {/* V2 Viewport / Workspace */}
-            <div className={`${dashboardV2ActiveNav === 'EVENTS' ? 'pb-2' : dashboardV2ActiveNav === 'MERCH' ? 'pb-20' : dashboardV2ActiveNav === 'FINANCE' ? 'pb-8' : 'pb-32'} flex-grow w-full`}>
-               {isSubNavRestricted(dashboardV2ActiveNav, activeClearanceLevel) ? (
+            <div className="pb-24 flex-grow w-full">
+               {activeTab === 'studio' ? (
+                 <Suspense fallback={null}>
+                   <StudioView
+                     onBack={() => setActiveTab('home-v2')}
+                     triggerNotification={triggerNotification}
+                   />
+                 </Suspense>
+               ) : isSubNavRestricted(dashboardV2ActiveNav, activeClearanceLevel) ? (
                  <div className="mx-5 my-6 p-8 bg-[#09090b] border border-zinc-850 rounded-2xl flex flex-col items-center justify-center text-center space-y-4">
                    <div className="w-12 h-12 rounded-full bg-rose-950/20 border border-rose-500/30 flex items-center justify-center text-rose-500">
                      <Lock className="w-6 h-6" />
@@ -1034,6 +1190,11 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   waypoints={waypoints}
   weatherError={weatherError}
   weatherLoading={weatherLoading}
+  bandViewMode={bandViewMode}
+  onSwitchToFullCommand={() => handleToggleBandViewMode('full')}
+  setEditingItem={setEditingItem}
+  filteredInventory={filteredInventory}
+  setSettingsExpandedSection={setSettingsExpandedSection}
 />
 )}
 
@@ -1042,6 +1203,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   activeBand={activeBand}
   addLog={addLog}
   bandCoverUrl={bandCoverUrl}
+  commitInventoryMutation={commitInventoryMutation}
   dashboardV2ActiveNav={dashboardV2ActiveNav}
   filteredInventory={filteredInventory}
   handleDataSubmit={handleDataSubmit}
@@ -1066,6 +1228,9 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   handleNewSalePointerUp={handleNewSalePointerUp}
   setActiveTab={setActiveTab}
   setDashboardV2ActiveNav={setDashboardV2ActiveNav}
+  setEditingItem={setEditingItem}
+  userProfile={userProfile}
+  bandViewMode={bandViewMode}
 />
 )}
 
@@ -1087,6 +1252,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                     setStagedDistroItems={setStagedDistroItems}
                     setEditingItem={setEditingItem}
                     setActiveTab={setActiveTab}
+                    bandViewMode={bandViewMode}
                   />
                )}
                {false && (
@@ -1131,6 +1297,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   setShows={setShows}
   shows={shows}
   triggerNotification={triggerNotification}
+  bandViewMode={bandViewMode}
 />
 )}
 

@@ -223,8 +223,9 @@ export default function GuestlistsView({
       try {
         const { data, error } = await supabase
           .from('guestlists')
-          .select('*')
-          .eq('show_id', activeShowId);
+          .select('id, show_id, name, additional_count, access_type, email, phone, confirmed_sent, confirmed_sent_at, confirmed_sent_via')
+          .eq('show_id', activeShowId)
+          .limit(150);
 
         if (!error && data) {
           const mappedGuests: GuestListItem[] = data.map((d: any) => ({

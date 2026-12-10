@@ -3,6 +3,7 @@ import { getRawSupabase, setQueryBuilderWrapper, ensureValidSupabaseAuthSession 
 import { generateUUID, ensureUUID, sanitizeShowForDb, sanitizeInventoryItemForDb } from './schemaResilienceService';
 import { sanitizeBandPayload } from './bandService';
 import { sanitizeReleaseForDb } from './releasesService';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export interface OfflineAction {
   id: string;
@@ -177,6 +178,8 @@ let isSyncing = false;
 
 export async function processOfflineQueue(): Promise<void> {
   if (isSyncing) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (isEgressCircuitBreakerActive()) return;
   const queue = getOfflineQueue();
   if (queue.length === 0) return;
 
@@ -544,18 +547,58 @@ export function saveToFailoverCache(tableName: string, freshData: any[]): void {
   // Disabled as per user request to remove fallback logic entirely
 }
 
+let offlineSyncIntervalId: ReturnType<typeof setInterval> | null = null;
+let offlineSyncStartupTimeoutId: ReturnType<typeof setTimeout> | null = null;
+let offlineSyncOnlineHandler: (() => void) | null = null;
+let offlineSyncVisibilityHandler: (() => void) | null = null;
+
+export function stopOfflineQueueSync(): void {
+  if (offlineSyncIntervalId) {
+    clearInterval(offlineSyncIntervalId);
+    offlineSyncIntervalId = null;
+  }
+  if (offlineSyncStartupTimeoutId) {
+    clearTimeout(offlineSyncStartupTimeoutId);
+    offlineSyncStartupTimeoutId = null;
+  }
+  if (typeof window !== 'undefined' && offlineSyncOnlineHandler) {
+    window.removeEventListener('online', offlineSyncOnlineHandler);
+    offlineSyncOnlineHandler = null;
+  }
+  if (typeof document !== 'undefined' && offlineSyncVisibilityHandler) {
+    document.removeEventListener('visibilitychange', offlineSyncVisibilityHandler);
+    offlineSyncVisibilityHandler = null;
+  }
+}
+
 // Background scheduling triggers for instant auto-resilience
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
+  offlineSyncOnlineHandler = () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     console.log('[Offline Sync Engine] Browser went online! Executing queue sync.');
     processOfflineQueue().then();
-  });
+  };
+  window.addEventListener('online', offlineSyncOnlineHandler);
 
-  setInterval(() => {
+  if (typeof document !== 'undefined') {
+    offlineSyncVisibilityHandler = () => {
+      if (!document.hidden && navigator.onLine) {
+        processOfflineQueue().then();
+      }
+    };
+    document.addEventListener('visibilitychange', offlineSyncVisibilityHandler);
+  }
+
+  offlineSyncIntervalId = setInterval(() => {
+    if ((typeof document !== 'undefined' && document.hidden) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      return;
+    }
     processOfflineQueue().then();
   }, 15000);
 
-  setTimeout(() => {
+  offlineSyncStartupTimeoutId = setTimeout(() => {
+    offlineSyncStartupTimeoutId = null;
+    if (typeof document !== 'undefined' && document.hidden) return;
     processOfflineQueue().then();
   }, 1000);
 }

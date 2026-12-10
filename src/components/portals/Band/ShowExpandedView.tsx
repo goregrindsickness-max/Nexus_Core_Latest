@@ -55,7 +55,70 @@ export default function ShowExpandedView({
   const [isPitWallOpen, setIsPitWallOpen] = useState(false);
   const [pitWallMessages, setPitWallMessages] = useState<any[]>([]);
   const [newPitWallMessage, setNewPitWallMessage] = useState('');
+  const [syncedDaySheet, setSyncedDaySheet] = useState<any | null>(() => (show as any)?.day_sheet || null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Sync Promoter-pushed Day Sheet from show record, localStorage mirrors, or Supabase
+  useEffect(() => {
+    let active = true;
+    const resolveLocalDaySheet = () => {
+      if ((show as any)?.day_sheet) return (show as any).day_sheet;
+      try {
+        if (show?.id) {
+          const direct = localStorage.getItem(`nexus_event_daysheet_${show.id}`);
+          if (direct) return JSON.parse(direct);
+        }
+        const bandKeys = [show?.band_id, bandName].filter(Boolean);
+        for (const bk of bandKeys) {
+          const raw = localStorage.getItem(`nexus_band_daysheets_${bk}`);
+          if (raw) {
+            const list = JSON.parse(raw);
+            if (Array.isArray(list)) {
+              const showDateKey = String(show?.date || '').slice(0, 10);
+              const found = list.find(
+                (ds: any) =>
+                  (ds?.event_id && ds.event_id === show?.id) ||
+                  (showDateKey && String(ds?.date || '').slice(0, 10) === showDateKey)
+              );
+              if (found) return found;
+            }
+          }
+        }
+      } catch {}
+      return null;
+    };
+
+    const initial = resolveLocalDaySheet();
+    if (initial && active) {
+      setSyncedDaySheet(initial);
+    }
+
+    const fetchRemoteDaySheet = async () => {
+      try {
+        const supabase = getSupabase();
+        if (!supabase || !show?.id) return;
+        const { data } = await supabase
+          .from('shows')
+          .select('day_sheet')
+          .eq('id', show.id)
+          .maybeSingle();
+        if (active && data?.day_sheet) {
+          setSyncedDaySheet(data.day_sheet);
+        }
+      } catch {}
+    };
+    fetchRemoteDaySheet();
+
+    const handleDaySheetEvent = () => {
+      const refreshed = resolveLocalDaySheet();
+      if (refreshed && active) setSyncedDaySheet(refreshed);
+    };
+    window.addEventListener('nexus_daysheet_pushed', handleDaySheetEvent);
+    return () => {
+      active = false;
+      window.removeEventListener('nexus_daysheet_pushed', handleDaySheetEvent);
+    };
+  }, [show?.id, show?.date, show?.band_id, (show as any)?.day_sheet, bandName]);
 
   // Load venue pit wall messages from backend
   useEffect(() => {
@@ -135,8 +198,9 @@ export default function ShowExpandedView({
         if (supabase) {
           const { data, error } = await supabase
             .from('itineraries')
-            .select('*')
-            .eq('show_id', show.id);
+            .select('id, show_id, time, activity')
+            .eq('show_id', show.id)
+            .limit(100);
             
           if (data && !error && data.length > 0) {
             const sorted = [...data].sort((a, b) => {
@@ -432,10 +496,96 @@ export default function ShowExpandedView({
               <div>
                 <span className="text-[11px] font-mono text-zinc-500 block mb-0.5">Promoter Contact</span>
                 <span className="text-[15px] font-medium text-white block leading-tight">
-                  {show.promoter_contact || 'None Recorded'}
+                  {syncedDaySheet?.promoter_name
+                    ? `${syncedDaySheet.promoter_name}${syncedDaySheet.promoter_phone ? ` • ${syncedDaySheet.promoter_phone}` : ''}${syncedDaySheet.promoter_email ? ` • ${syncedDaySheet.promoter_email}` : ''}`
+                    : (show.promoter_contact || 'None Recorded')}
                 </span>
+                {syncedDaySheet?.foh_contact && (
+                  <span className="text-[11px] font-mono text-zinc-400 block mt-0.5">
+                    FOH / Production: {syncedDaySheet.foh_contact}
+                  </span>
+                )}
               </div>
             </div>
+
+            {/* Promoter-Pushed Day Sheet & Tech Pack */}
+            {syncedDaySheet && (
+              <div className="bg-amber-950/20 border border-amber-500/40 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 pb-2">
+                  <div>
+                    <span className="text-[10px] font-mono font-black uppercase tracking-widest text-amber-400 block">
+                      📋 PROMOTER DAY SHEET SYNCED
+                    </span>
+                    <span className="text-[10px] font-mono text-zinc-400">
+                      {syncedDaySheet.venue_name} • Cap {syncedDaySheet.capacity || 'TBA'}
+                    </span>
+                  </div>
+                  <span className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+                    FINALIZED SCHEDULE
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                  <div className="bg-black/60 border border-zinc-800 rounded p-2">
+                    <div className="text-[9px] font-mono text-zinc-500 uppercase">Load-In</div>
+                    <div className="text-xs font-mono font-bold text-amber-300">{syncedDaySheet.load_in_time || 'TBA'}</div>
+                  </div>
+                  <div className="bg-black/60 border border-zinc-800 rounded p-2">
+                    <div className="text-[9px] font-mono text-zinc-500 uppercase">Soundcheck</div>
+                    <div className="text-xs font-mono font-bold text-amber-300">{syncedDaySheet.soundcheck_time || 'TBA'}</div>
+                  </div>
+                  <div className="bg-black/60 border border-zinc-800 rounded p-2">
+                    <div className="text-[9px] font-mono text-zinc-500 uppercase">Doors</div>
+                    <div className="text-xs font-mono font-bold text-white">{syncedDaySheet.doors_time || 'TBA'}</div>
+                  </div>
+                  <div className="bg-black/60 border border-zinc-800 rounded p-2">
+                    <div className="text-[9px] font-mono text-zinc-500 uppercase">Show</div>
+                    <div className="text-xs font-mono font-bold text-white">{syncedDaySheet.show_start_time || 'TBA'}</div>
+                  </div>
+                  <div className="bg-black/60 border border-zinc-800 rounded p-2 col-span-2 sm:col-span-1">
+                    <div className="text-[9px] font-mono text-zinc-500 uppercase">Curfew</div>
+                    <div className="text-xs font-mono font-bold text-rose-300">{syncedDaySheet.curfew_time || 'TBA'}</div>
+                  </div>
+                </div>
+
+                {Array.isArray(syncedDaySheet.running_order) && syncedDaySheet.running_order.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-400 font-bold">
+                      Running Set Order
+                    </div>
+                    <div className="space-y-1">
+                      {syncedDaySheet.running_order.map((slot: any, idx: number) => (
+                        <div
+                          key={`${slot.band_id || idx}-${idx}`}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-black/50 border border-zinc-800/80 rounded px-2.5 py-1.5 text-xs font-mono"
+                        >
+                          <span className="text-white font-bold">
+                            {idx + 1}. {slot.band_name}
+                            {slot.stage ? <span className="text-zinc-500 font-normal"> [{slot.stage}]</span> : null}
+                          </span>
+                          <span className="text-[#00ffcc]">{slot.set_time || 'TBA'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono text-zinc-300 pt-1">
+                  {(syncedDaySheet.wifi_network || syncedDaySheet.wifi_password) && (
+                    <div className="bg-black/40 border border-zinc-800 rounded p-2">
+                      <span className="text-zinc-500 block text-[9px] uppercase">Wi-Fi</span>
+                      {syncedDaySheet.wifi_network || 'Venue Wi-Fi'} / {syncedDaySheet.wifi_password || 'Ask FOH'}
+                    </div>
+                  )}
+                  {syncedDaySheet.parking_notes && (
+                    <div className="bg-black/40 border border-zinc-800 rounded p-2">
+                      <span className="text-zinc-500 block text-[9px] uppercase">Parking / Load-In</span>
+                      {syncedDaySheet.parking_notes}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Schedule */}
             <div className="flex gap-4 items-start">

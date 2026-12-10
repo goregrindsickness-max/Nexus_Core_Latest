@@ -29,13 +29,14 @@ import {
   UserPlus,
   LogOut,
 } from 'lucide-react';
-import { Band, UserProfile, normalizeRegisteredWorkspaces } from '../../types';
+import { Band, UserProfile, normalizeRegisteredWorkspaces, hasRegisteredWorkspace } from '../../types';
 import { 
   resolveEffectiveAvatar, 
   resolveCreativeName, 
   resolveCreativeHandle, 
   resolvePromoterName, 
   resolvePromoterHandle,
+  resolvePromoterLogo,
   resolveBandName,
   resolveBandHandle 
 } from '../../utils/bandProfileUtils';
@@ -210,7 +211,7 @@ export function AppNavigationBar({
                       items: [
                         { tab: 'home-v2', label: 'Dashboard', icon: Home },
                         { tab: 'studio', label: 'Song Studio & Stems', icon: Disc },
-                        { tab: 'new-sale', label: 'POS TERMINAL', icon: DollarSign },
+                        { tab: 'new-sale', label: 'Merch POS', icon: DollarSign },
                         { tab: 'social', label: 'Social & Feed', icon: Globe },
                         { tab: 'distro-deck', label: 'Audio & Merch Hub', icon: Radio },
                       ]
@@ -401,14 +402,25 @@ export function AppNavigationBar({
                     </button>
                     <button
                       onClick={() => {
+                        setIsNavMenuOpen(false);
+                        if (!hasRegisteredWorkspace(userProfile, 'label')) {
+                          try {
+                            localStorage.setItem('nexus_target_register_workspace', 'LABEL');
+                          } catch {}
+                          window.dispatchEvent(
+                            new CustomEvent('nexus_target_register_workspace', { detail: { target: 'label' } })
+                          );
+                          addLog?.("Prompted Label registration gate before entering Label Suite.");
+                          return;
+                        }
                         const updated = {
                           ...userProfile,
                           active_workspace: 'label',
-                          account_type: 'industry pro'
+                          account_type: 'industry_pro'
                         };
                         setUserProfile(updated as any);
                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                        setIsNavMenuOpen(false);
+                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
                         addLog?.("Switched user active session to Label administration mode.");
                       }}
                       className={`w-full flex items-center justify-between px-3 py-2 rounded font-medium text-xs font-mono tracking-wide transition-all duration-150 cursor-pointer text-left ${
@@ -419,7 +431,7 @@ export function AppNavigationBar({
                     >
                       <div className="flex items-center gap-3">
                         <Globe className="w-4 h-4 text-[#FF9900]" />
-                        <span>Record Label Terminal</span>
+                        <span>Record Label Suite</span>
                       </div>
                       {(userProfile?.active_workspace === 'label' || userProfile?.account_type === 'label') && (
                         <span className="text-[7px] uppercase bg-amber-950 border border-[#FF9900]/50 text-[#FF9900] px-1.5 py-0.5 rounded leading-none font-black animate-pulse">
@@ -516,11 +528,16 @@ export function AppNavigationBar({
                               handle: isOwnerMiguel ? '@NexusLive' : `@${updated?.console_handle || 'promoter'}`,
                               console_handle: isOwnerMiguel ? '@NexusLive' : `@${updated?.console_handle || 'promoter'}`,
                               username: isOwnerMiguel ? '@NexusLive' : `@${updated?.console_handle || 'promoter'}`,
-                              avatar: (updated as any)?.promoter_logo || (updated as any)?.promoter_metadata?.logo_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : updated?.avatar_url || null),
-                              avatar_url: (updated as any)?.promoter_logo || (updated as any)?.promoter_metadata?.logo_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : updated?.avatar_url || null),
-                              logo: (updated as any)?.promoter_logo || (updated as any)?.promoter_metadata?.logo_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : updated?.avatar_url || null),
-                              logo_url: (updated as any)?.promoter_logo || (updated as any)?.promoter_metadata?.logo_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : updated?.avatar_url || null),
-                              promoter_logo: (updated as any)?.promoter_logo || (updated as any)?.promoter_metadata?.logo_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601' : updated?.avatar_url || null),
+                              ...(() => {
+                                const resolvedPLogo = resolvePromoterLogo(updated);
+                                return {
+                                  avatar: resolvedPLogo,
+                                  avatar_url: resolvedPLogo,
+                                  logo: resolvedPLogo,
+                                  logo_url: resolvedPLogo,
+                                  promoter_logo: resolvedPLogo,
+                                };
+                              })(),
                               banner: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
                               banner_url: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
                               cover: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),

@@ -59,6 +59,7 @@ interface InventoryViewProps {
   stagedDistroItems: StagedDistroItem[];
   setStagedDistroItems: React.Dispatch<React.SetStateAction<StagedDistroItem[]>>;
   activeClearanceLevel?: number;
+  bandViewMode?: 'simple' | 'full';
 }
 
 export default function InventoryView({
@@ -77,7 +78,8 @@ export default function InventoryView({
   onGoToPublicStore,
   stagedDistroItems = [],
   setStagedDistroItems,
-  activeClearanceLevel = 5
+  activeClearanceLevel = 5,
+  bandViewMode = 'full',
 }: InventoryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list' | 'audit'>('grid');
@@ -240,7 +242,11 @@ export default function InventoryView({
 
       setPrintersSyncStatus('connecting');
       try {
-        const { data, error } = await supabase.from('community_printers_v1').select('*');
+        const { data, error } = await supabase
+          .from('community_printers_v1')
+          .select('id, name, city, state, country, specialties, website, email, phone, rating, likes, notes, created_at')
+          .order('created_at', { ascending: false })
+          .limit(50);
         if (error) {
           if (error.code === 'PGRST116' || error.code === '42P01' || error.message?.includes('relation') || error.message?.includes('does not exist')) {
             console.info('[Community Database] community_printers_v1 table not found in Supabase. Falling back to robust local resilience storage.');
@@ -397,61 +403,7 @@ export default function InventoryView({
       } catch (_) {}
     }
   };
-  // Bandcamp Integration Hub States
-  const [showBandcampPanel, setShowBandcampPanel] = useState(false);
-  const [bcConnected, setBcConnected] = useState(() => {
-    return localStorage.getItem('nexus_core_bc_connected') === 'true';
-  });
-  const [bcAccountType, setBcAccountType] = useState(() => {
-    return localStorage.getItem('nexus_core_bc_acct_type') || 'sandbox';
-  });
-  const [bcClientId, setBcClientId] = useState(() => {
-    return localStorage.getItem('nexus_core_bc_client_id') || '';
-  });
-  const [bcClientSecret, setBcClientSecret] = useState(() => {
-    return localStorage.getItem('nexus_core_bc_client_secret') || '';
-  });
-  const [bcBandId, setBcBandId] = useState(() => {
-    return localStorage.getItem('nexus_core_bc_band_id') || '';
-  });
-  const [isConnectingBc, setIsConnectingBc] = useState(false);
-  const [isSyncingBc, setIsSyncingBc] = useState(false);
-  const [isImportingBc, setIsImportingBc] = useState(false);
-
-  // Bandcamp mock catalogue items that can be imported to the core inventory
-  const [bcCatalog, setBcCatalog] = useState<any[]>(() => {
-    const saved = localStorage.getItem('nexus_core_bc_catalog');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (_) {}
-    }
-    return [
-      { id: 'bc-1', name: 'Acts of Sadistic Cruelty LP', stock: 80, price: 25, item_type: 'Vinyl', border_color: '#a855f7', imported: false, sku: 'BC-SAD-LP' },
-      { id: 'bc-2', name: 'Relic of Desolation Cassette', stock: 40, price: 10, item_type: 'Audio Cassette', border_color: '#10b981', imported: false, sku: 'BC-REL-CAS' },
-      { id: 'bc-3', name: 'Morbid Inverted Logo Tee', stock: 45, price: 20, item_type: 'One Size', border_color: '#3b82f6', imported: false, sku: 'BC-LOGO-TEE' },
-      { id: 'bc-4', name: 'Sadistic Overlord Pullover Hoodie', stock: 25, price: 45, item_type: 'One Size', border_color: '#ef4444', imported: false, sku: 'BC-OVR-HDY' },
-      { id: 'bc-5', name: 'Logo Embroidered Beanie', stock: 30, price: 15, item_type: 'One Size', border_color: '#f59e0b', imported: false, sku: 'BC-LOGO-BEN' }
-    ];
-  });
-
-  const [bcSyncLogs, setBcSyncLogs] = useState<string[]>(() => {
-    const saved = localStorage.getItem('nexus_core_bc_sync_logs');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (_) {}
-    }
-    return ['[SYSTEM] Bandcamp telemetry pipeline standby. Ready to bind artist account.'];
-  });
-  
-  const [selectedBcImports, setSelectedBcImports] = useState<string[]>([]);
-
-  const addBcLog = (msg: string) => {
-    const time = new Date().toLocaleTimeString();
-    const logLine = `[${time}] ${msg}`;
-    setBcSyncLogs(prev => {
-      const updated = [logLine, ...prev].slice(0, 45);
-      localStorage.setItem('nexus_core_bc_sync_logs', JSON.stringify(updated));
-      return updated;
-    });
-  };
+  // Inline "Add New Merch" form state
 
   const [showAddNewInline, setShowAddNewInline] = useState(false);
   const [newItemForm, setNewItemForm] = useState({
@@ -742,16 +694,22 @@ export default function InventoryView({
       return;
     }
 
+    const initialTableStock = Math.max(0, Number(newItemForm.table_stock) || 0);
+    const initialVanStock = Math.max(0, Number(newItemForm.van_stock) || 0);
+    const totalInitStock = initialTableStock + initialVanStock;
+    const defaultThreshold = 10;
+
     const brandNew: InventoryItem = {
        id: generateUUID(),
        name: newItemForm.name,
        item_type: newItemForm.item_type,
        price: Number(newItemForm.price) || 10,
-       table_stock: 0,
-       van_stock: Number(newItemForm.van_stock) || 0,
-       status: (Number(newItemForm.van_stock) || 0) <= 18 ? 'Critical' : (Number(newItemForm.van_stock) || 0) <= 25 ? 'Warning' : 'Healthy',
+       table_stock: initialTableStock,
+       van_stock: initialVanStock,
+       low_threshold: defaultThreshold,
+       status: totalInitStock <= defaultThreshold ? 'Critical' : totalInitStock <= defaultThreshold * 2 ? 'Warning' : 'Healthy',
        border_color: newItemForm.border_color,
-       image_url: 'https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5?q=80&w=200&auto=format&fit=crop',
+       image_url: '',
        band_id: activeBandId
      };
 
@@ -815,9 +773,11 @@ export default function InventoryView({
     const newTable = auditForm.stock_type === 'table_stock' ? itemToUpdate.table_stock - auditForm.quantity_lost : itemToUpdate.table_stock;
     const newVan = auditForm.stock_type === 'van_stock' ? itemToUpdate.van_stock - auditForm.quantity_lost : itemToUpdate.van_stock;
     
+    const lowThreshold = Math.max(1, Number((itemToUpdate as any).low_threshold) || 10);
+    const warnThreshold = Math.max(lowThreshold + 5, Math.round(lowThreshold * 1.5));
     let newStatus: 'Critical' | 'Warning' | 'Healthy' = 'Healthy';
-    if (newTable <= 18) newStatus = 'Critical';
-    else if (newTable <= 25) newStatus = 'Warning';
+    if (newTable <= lowThreshold) newStatus = 'Critical';
+    else if (newTable <= warnThreshold) newStatus = 'Warning';
 
     // Deduct stock locally
     setInventory(prev => prev.map(item => {
@@ -828,37 +788,39 @@ export default function InventoryView({
     }));
 
     const newAudit: InventoryAudit = {
-      id: 'aud_' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
       item_id: itemToUpdate.id,
       item_name: itemToUpdate.name,
       quantity_change: -Math.abs(auditForm.quantity_lost),
       reason: auditForm.reason,
       notes: auditForm.notes,
-      band_id: activeBandId
+      band_id: activeBandId || itemToUpdate.band_id
     };
 
-    // Record audit locally
     if (setInventoryAudits) {
       setInventoryAudits(prev => [newAudit, ...prev]);
     }
 
-    // Write to Supabase with background try/catch
     const supabase = getSupabase();
     if (supabase) {
        (async() => {
           try {
-             // Update stock
              await supabase.from('inventory').update({ 
                table_stock: newTable, 
                van_stock: newVan, 
                status: newStatus 
              }).eq('id', itemToUpdate.id);
              
-             // Insert audit
-             const dbAudit = { ...newAudit };
-             delete (dbAudit as any).band_id;
-             await supabase.from('inventory_audits').insert([dbAudit]);
+             // Keep band_id intact so RLS policies validate band ownership
+             const { error: auditErr } = await executeWithSchemaResilience(
+               async (payload) => supabase.from('inventory_audits').insert([payload]),
+               newAudit
+             );
+             if (auditErr) {
+               console.error("Audit write DB error:", auditErr);
+               triggerNotification('Warning: Database connection issue. Audit saved locally.');
+             }
           } catch(err) {
              console.error("Audit write DB error:", err);
              triggerNotification('Warning: Database connection issue. Audit saved locally.');
@@ -900,56 +862,60 @@ export default function InventoryView({
               Inventory<br />Manager
             </h1>
           </motion.div>
-          <p 
-            className="text-[10px] text-zinc-400 font-mono tracking-wide max-w-[320px] mx-auto leading-relaxed text-center"
-            style={{ marginTop: '-4px', fontSize: '10px' }}
-          >
-            Your frontline merchandise counting house. Lock down physical stock controls, trace complete audit histories, execute immediate van-to-table transfers to ensure you are always fully stocked, and deploy precise low-stock alerts before a sell-out.
-          </p>
+          {bandViewMode === 'full' && (
+            <p 
+              className="text-[10px] text-zinc-400 font-mono tracking-wide max-w-[320px] mx-auto leading-relaxed text-center"
+              style={{ marginTop: '-4px', fontSize: '10px' }}
+            >
+              Your frontline merchandise counting house. Lock down physical stock controls, trace complete audit histories, execute immediate van-to-table transfers to ensure you are always fully stocked, and deploy precise low-stock alerts before a sell-out.
+            </p>
+          )}
         </div>
       </div>
 
-      {/* STATS TILES ROW - COMPACT LAYOUT */}
-      <div className="w-full overflow-x-auto scrollbar-none">
-        <div className="px-5 py-4 flex gap-3 min-w-[560px]">
+      {/* STATS TILES ROW - RESPONSIVE GRID (NO CLIPPING ON NARROW MOBILE) */}
+      <div className="w-full">
+        <div className="px-4 sm:px-5 py-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
           {/* TOTAL VALUE STAT CARD */}
-          <div className="bg-[#121c16]/70 border border-[#00d195]/30 rounded-xl p-3 flex-1 flex flex-col justify-between relative group hover:border-[#00d195]/60 transition-all min-w-[130px]">
+          <div className="bg-[#121c16]/70 border border-[#00d195]/30 rounded-xl p-3 flex flex-col justify-between relative group hover:border-[#00d195]/60 transition-all min-w-0">
             <div>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
+              <span className="text-[9.5px] sm:text-[10px] font-mono text-emerald-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
                 <span className="text-emerald-400 text-xs font-bold">$</span> TOTAL VALUE
               </span>
               <div className="flex items-baseline mt-1 gap-2 whitespace-nowrap">
-                <span className="text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
+                <span className="text-[20px] sm:text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
                   ${stats.totalValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                 </span>
               </div>
             </div>
-            <span className="text-[9px] text-[#00ffcc] font-mono flex items-center justify-center gap-1 mt-2 bg-[#00ffcc]/10 self-center px-1.5 py-0.5 rounded whitespace-nowrap shadow-[0_0_8px_rgba(0,255,204,0.08)]">
-              <TrendingUp className="w-3 h-3 text-[#00ffcc]" />
-              +12% vs last month
-            </span>
+            {stats.totalValue > 0 && (
+              <span className="text-[9px] text-[#00ffcc] font-mono flex items-center justify-center gap-1 mt-2 bg-[#00ffcc]/10 self-start px-1.5 py-0.5 rounded whitespace-nowrap shadow-[0_0_8px_rgba(0,255,204,0.08)]">
+                <TrendingUp className="w-3 h-3 text-[#00ffcc]" />
+                +12% vs last month
+              </span>
+            )}
           </div>
 
           {/* LOW STOCK CARD */}
           <div 
             onClick={() => setStatusFilter(statusFilter === 'Warning' ? 'all' : 'Warning')}
-            className={`cursor-pointer hover:scale-[1.02] active:scale-95 bg-[#241c0e]/70 rounded-xl p-3 flex-1 flex flex-col justify-between relative transition-all min-w-[130px] border ${
+            className={`cursor-pointer hover:scale-[1.02] active:scale-95 bg-[#241c0e]/70 rounded-xl p-3 flex flex-col justify-between relative transition-all min-w-0 border ${
               statusFilter === 'Warning' 
                 ? 'border-amber-400 ring-4 ring-amber-400/20 shadow-[0_0_20px_rgba(245,158,11,0.35)] font-bold' 
                 : 'border-amber-600/30 hover:border-amber-500/60'
             }`}
           >
             <div>
-              <span className="text-[10px] font-mono text-amber-500 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> LOW STOCK
+              <span className="text-[9.5px] sm:text-[10px] font-mono text-amber-500 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" /> LOW STOCK
               </span>
               <div className="flex items-baseline mt-1 whitespace-nowrap">
-                <span className="text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
+                <span className="text-[20px] sm:text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
                   {stats.lowStockCount}
                 </span>
               </div>
             </div>
-            <span className="text-[9px] text-amber-400 font-mono mt-2 block whitespace-nowrap">
+            <span className="text-[9px] text-amber-400 font-mono mt-2 block truncate">
               {stats.lowStockCount} items need reorder {statusFilter === 'Warning' ? '• ACTIVE' : ''}
             </span>
           </div>
@@ -957,41 +923,41 @@ export default function InventoryView({
           {/* CRITICAL CARD */}
           <div 
             onClick={() => setStatusFilter(statusFilter === 'Critical' ? 'all' : 'Critical')}
-            className={`cursor-pointer hover:scale-[1.02] active:scale-95 bg-[#2a1315]/70 rounded-xl p-3 flex-1 flex flex-col justify-between relative transition-all min-w-[130px] border ${
+            className={`cursor-pointer hover:scale-[1.02] active:scale-95 bg-[#2a1315]/70 rounded-xl p-3 flex flex-col justify-between relative transition-all min-w-0 border ${
               statusFilter === 'Critical' 
                 ? 'border-red-500 ring-4 ring-red-500/20 shadow-[0_0_20px_rgba(239,68,68,0.35)] font-bold' 
                 : 'border-red-600/30 hover:border-red-500/60'
             }`}
           >
             <div>
-              <span className="text-[10px] font-mono text-red-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
-                <AlertCircle className="w-3.5 h-3.5 text-red-500" /> CRITICAL
+              <span className="text-[9.5px] sm:text-[10px] font-mono text-red-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
+                <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" /> CRITICAL
               </span>
               <div className="flex items-baseline mt-1 whitespace-nowrap">
-                <span className="text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
+                <span className="text-[20px] sm:text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
                   {stats.criticalCount}
                 </span>
               </div>
             </div>
-            <span className="text-[9px] text-red-400 font-mono mt-2 block whitespace-nowrap">
+            <span className="text-[9px] text-red-400 font-mono mt-2 block truncate">
               {stats.criticalCount} items urgent {statusFilter === 'Critical' ? '• ACTIVE' : ''}
             </span>
           </div>
 
           {/* TOTAL ITEMS CARD */}
-          <div className="bg-[#13161d]/70 border border-zinc-800 rounded-xl p-3 flex-1 flex flex-col justify-between hover:border-zinc-700 transition-all min-w-[130px]">
+          <div className="bg-[#13161d]/70 border border-zinc-800 rounded-xl p-3 flex flex-col justify-between hover:border-zinc-700 transition-all min-w-0">
             <div>
-              <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
-                <Star className="w-3.5 h-3.5 text-zinc-400" /> TOTAL ITEMS
+              <span className="text-[9.5px] sm:text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
+                <Star className="w-3.5 h-3.5 text-zinc-400 shrink-0" /> TOTAL ITEMS
               </span>
               <div className="flex items-baseline mt-1 whitespace-nowrap">
-                <span className="text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
+                <span className="text-[20px] sm:text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
                   {stats.totalItemsCount}
                 </span>
               </div>
             </div>
-            <span className="text-[9px] text-zinc-400 font-mono mt-2 truncate block whitespace-nowrap" title={stats.topItem}>
-              Top: {stats.topItem.substring(0, 15)}...
+            <span className="text-[9px] text-zinc-400 font-mono mt-2 truncate block" title={stats.topItem}>
+              Top: {stats.topItem.substring(0, 15)}{stats.topItem.length > 15 ? '...' : ''}
             </span>
           </div>
         </div>
@@ -1117,7 +1083,7 @@ export default function InventoryView({
 
       {/* CORE CONTROL ACTION BUTTONS */}
       <div className="px-5 py-3 space-y-2">
-        <div className="grid grid-cols-2 gap-2">
+        <div className={`grid ${bandViewMode === 'full' ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
           <button 
             onClick={() => {
               if (onAddNew) onAddNew();
@@ -1132,35 +1098,41 @@ export default function InventoryView({
             <span className="text-[10px] uppercase tracking-wider font-bold">Add Item</span>
           </button>
 
-          <button 
-            onClick={() => {
-              if (onOpenTransferModal) {
-                onOpenTransferModal();
-              }
-            }}
-            className="w-full bg-amber-500/10 border border-amber-500/30 text-amber-500 hover:bg-amber-500/25 hover:border-amber-500/60 hover:shadow-[0_0_18px_rgba(245,158,11,0.25)] active:scale-95 transition-all font-semibold rounded-xl py-2 flex flex-col items-center justify-center gap-1 cursor-pointer flash-glow-amber"
-          >
-            <TrendingUp className="w-5 h-5" />
-            <span className="text-[10px] uppercase tracking-wider font-bold">Van Transfer</span>
-          </button>
+          {bandViewMode === 'full' && (
+            <button 
+              onClick={() => {
+                if (onOpenTransferModal) {
+                  onOpenTransferModal();
+                }
+              }}
+              className="w-full bg-amber-500/10 border border-amber-500/30 text-amber-500 hover:bg-amber-500/25 hover:border-amber-500/60 hover:shadow-[0_0_18px_rgba(245,158,11,0.25)] active:scale-95 transition-all font-semibold rounded-xl py-2 flex flex-col items-center justify-center gap-1 cursor-pointer flash-glow-amber"
+            >
+              <TrendingUp className="w-5 h-5" />
+              <span className="text-[10px] uppercase tracking-wider font-bold">Van Transfer</span>
+            </button>
+          )}
         </div>
 
-        <button 
-          onClick={() => { setShowAuditInline(!showAuditInline); setShowAddNewInline(false); }}
-          className="w-full bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500/20 active:scale-95 transition-all font-semibold rounded-xl py-2 flex items-center justify-center gap-2 cursor-pointer cursor-pointer"
-        >
-          <AlertTriangle className="w-4 h-4" />
-          <span className="text-[11px] uppercase tracking-wider font-mono font-bold">Log Inventory Discrepancy (Audit)</span>
-        </button>
+        {bandViewMode === 'full' && (
+          <>
+            <button 
+              onClick={() => { setShowAuditInline(!showAuditInline); setShowAddNewInline(false); }}
+              className="w-full bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500/20 active:scale-95 transition-all font-semibold rounded-xl py-2 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <AlertTriangle className="w-4 h-4" />
+              <span className="text-[11px] uppercase tracking-wider font-mono font-bold">Log Inventory Discrepancy (Audit)</span>
+            </button>
 
-        <button 
-          type="button"
-          onClick={() => onNavigateToPrinters ? onNavigateToPrinters() : setIsPrintersModalOpen(true)}
-          className="w-full bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc]/17 hover:shadow-[0_0_12px_rgba(0,255,204,0.15)] active:scale-95 transition-all font-semibold rounded-xl py-2.5 flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <Printer className="w-4 h-4" />
-          <span className="text-[11px] uppercase tracking-wider font-mono font-bold">Need to re-stock? click here!</span>
-        </button>
+            <button 
+              type="button"
+              onClick={() => onNavigateToPrinters ? onNavigateToPrinters() : setIsPrintersModalOpen(true)}
+              className="w-full bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc]/17 hover:shadow-[0_0_12px_rgba(0,255,204,0.15)] active:scale-95 transition-all font-semibold rounded-xl py-2.5 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span className="text-[11px] uppercase tracking-wider font-mono font-bold">Need to re-stock? click here!</span>
+            </button>
+          </>
+        )}
 
         <button 
           type="button"
@@ -1372,517 +1344,6 @@ export default function InventoryView({
         )}
       </AnimatePresence>
 
-      {/* BANDCAMP INTEGRATION HUB PANEL */}
-      <AnimatePresence>
-        {false && showBandcampPanel && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="px-5 overflow-hidden"
-          >
-            <div className="bg-[#11141a] border border-purple-500/25 rounded-2xl p-4.5 mt-2 mb-4 space-y-4">
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-[#252830] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#1ca8a2]/15 flex items-center justify-center border border-[#1cb0a9]/30">
-                    <Disc className="w-4 h-4 text-[#1cb0a9] animate-spin" style={{ animationDuration: '4s' }} />
-                  </div>
-                  <div className="text-left">
-                    <span className="text-xs font-mono font-black text-purple-400 uppercase tracking-widest block">Bandcamp Sync Engine</span>
-                    <span className="text-[9.5px] text-zinc-400 font-mono">Two-Way Inventory & Merch Catalog Importer</span>
-                  </div>
-                </div>
-                <button 
-                  type="button" 
-                  onClick={() => setShowBandcampPanel(false)} 
-                  className="text-xs text-zinc-500 hover:text-white bg-black/20 p-1.5 rounded-lg border border-zinc-800 transition-colors"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {/* Status Banner / Unconnected Setup Form */}
-              {!bcConnected ? (
-                <div className="space-y-3.5 bg-black/20 p-3.5 rounded-xl border border-[#252830]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono tracking-wider text-[#1cb0a9] uppercase font-bold">Integration Method:</span>
-                    <div className="flex gap-1.5">
-                      {(['sandbox', 'partner_api'] as const).map((mode, idx) => (
-                        <button
-                          key={`${mode}-${idx}`}
-                          type="button"
-                          onClick={() => setBcAccountType(mode)}
-                          className={`px-2 py-0.5 rounded text-[8.5px] font-mono font-bold uppercase transition-all cursor-pointer ${
-                            bcAccountType === mode 
-                              ? 'bg-[#1ca8a2] text-black shadow-sm' 
-                              : 'bg-[#181d26] text-zinc-400 border border-zinc-800'
-                          }`}
-                        >
-                          {mode === 'sandbox' ? 'Sandbox Mode' : 'Merchant API Key'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {bcAccountType === 'partner_api' ? (
-                    <div className="space-y-2.5 pt-1.5 text-left">
-                      <div>
-                        <label className="block text-[8.5px] font-mono text-zinc-400 uppercase tracking-wider mb-1">Bandcamp Client ID</label>
-                        <input 
-                          type="text" 
-                          value={bcClientId}
-                          onChange={(e) => { setBcClientId(e.target.value); localStorage.setItem('nexus_core_bc_client_id', e.target.value); }}
-                          placeholder="e.g. 52391" 
-                          className="w-full bg-[#13161d] border border-zinc-700 rounded-lg p-2 text-xs text-white placeholder-zinc-650 focus:outline-none focus:border-purple-400"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[8.5px] font-mono text-zinc-400 uppercase tracking-wider mb-1">Client Secret</label>
-                          <input 
-                            type="password" 
-                            value={bcClientSecret}
-                            onChange={(e) => { setBcClientSecret(e.target.value); localStorage.setItem('nexus_core_bc_client_secret', e.target.value); }}
-                            placeholder="••••••••" 
-                            className="w-full bg-[#13161d] border border-zinc-700 rounded-lg p-2 text-xs text-white placeholder-zinc-650 focus:outline-none focus:border-purple-400"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[8.5px] font-mono text-zinc-400 uppercase tracking-wider mb-1">Artist Band ID</label>
-                          <input 
-                            type="text" 
-                            value={bcBandId}
-                            onChange={(e) => { setBcBandId(e.target.value); localStorage.setItem('nexus_core_bc_band_id', e.target.value); }}
-                            placeholder="e.g. 8942201" 
-                            className="w-full bg-[#13161d] border border-zinc-700 rounded-lg p-2 text-xs text-white placeholder-zinc-650 focus:outline-none focus:border-purple-400"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="bg-[#1ca8a2]/5 border border-[#1ca8a2]/25 rounded-md p-3 text-[10.5px] leading-relaxed text-zinc-300 text-left">
-                      ⚡ <span className="font-bold text-[#1ca8a2]">Instant Sandbox Connection:</span> Test and experience catalog imports and live 2-way syncing instantly with simulated store datasets, custom logs, and real database write interactions!
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isConnectingBc}
-                    onClick={async () => {
-                      setIsConnectingBc(true);
-                      addBcLog(`[AUTH] Contacting Bandcamp OAuth Server at https://bandcamp.com/oauth/token...`);
-                      if (bcAccountType === 'partner_api') {
-                        if (!bcClientId.trim() || !bcClientSecret.trim() || !bcBandId.trim()) {
-                          triggerNotification('Credentials missing. Fill out all client credentials keys.');
-                          addBcLog(`[ERROR] Connection failed: client details are incomplete.`);
-                          setIsConnectingBc(false);
-                          return;
-                        }
-                        addBcLog(`[AUTH] Authenticating Client credentials Grant: query client_id: "${bcClientId.slice(0, 4)}***"`);
-                      }
-                      
-                      // Realistic server transition delay
-                      await new Promise(r => setTimeout(r, 1400));
-                      
-                      setBcConnected(true);
-                      localStorage.setItem('nexus_core_bc_connected', 'true');
-                      localStorage.setItem('nexus_core_bc_acct_type', bcAccountType);
-                      setIsConnectingBc(false);
-                      triggerNotification('🦊 Bandcamp Account Linked & Authenticated Successfully!');
-                      addBcLog(`[AUTH] Grant type client_credentials authorized by Bandcamp.`);
-                      addBcLog(`[SUCCESS] Connected to Bandcamp Merchant Profile ID: '${bcAccountType === 'partner_api' ? bcBandId : '8942201'}'.`);
-                    }}
-                    className="w-full mt-1.5 py-2.5 bg-[#1cb0a9] text-black font-black uppercase tracking-wider font-mono text-[10px] rounded-xl hover:bg-[#1fa19c] active:scale-97 cursor-pointer transition-all flex items-center justify-center gap-2 shadow-md shadow-[#1ca8a2]/10"
-                  >
-                    {isConnectingBc ? (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        Linking Bandcamp Account...
-                      </>
-                    ) : (
-                      <>
-                        <Link2 className="w-4 h-4 text-black" />
-                        Link Bandcamp Account
-                      </>
-                    )}
-                  </button>
-                </div>
-              ) : (
-                /* Connected Dashboard */
-                <div className="space-y-4">
-                  {/* Connected Info Header */}
-                  <div className="bg-black/20 p-3 rounded-xl border border-zinc-800/80 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                      <div className="leading-tight text-left">
-                        <span className="text-[10px] font-mono text-zinc-400 block">CONNECTED ACCOUNT</span>
-                        <span className="text-xs font-black text-white hover:text-[#1cb0a9] transition-colors flex items-center gap-1 cursor-pointer">
-                          Bandcamp ID: {bcAccountType === 'partner_api' ? bcBandId : '8942201'} ({bcAccountType === 'partner_api' ? 'Prod API' : 'Sandbox'})
-                          <ExternalLink className="w-3 h-3 text-zinc-500" />
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBcConnected(false);
-                        localStorage.setItem('nexus_core_bc_connected', 'false');
-                        triggerNotification('Bandcamp account unlinked.');
-                        addBcLog(`[SYSTEM] Account integration manually disconnected.`);
-                      }}
-                      className="px-2.5 py-1 bg-red-950/20 hover:bg-red-950/45 text-red-400 hover:text-red-300 rounded-lg text-[9px] font-mono border border-red-900/40 hover:border-red-800/60 uppercase transition-all cursor-pointer font-extrabold"
-                    >
-                      Unlink Account
-                    </button>
-                  </div>
-
-                  {/* Segment: Catalogue Importer */}
-                  <div className="bg-black/20 p-3.5 border border-purple-500/10 rounded-2xl space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <h5 className="text-[10px] font-mono font-black text-purple-300 uppercase tracking-widest flex items-center gap-1.5">
-                        <Download className="w-3.5 h-3.5 text-purple-400" /> 1. Import Merch Catalogue
-                      </h5>
-                      <span className="text-[9px] font-mono text-zinc-500 font-extrabold">
-                        {bcCatalog.filter(c => {
-                          return (inventory || []).some(i => i.name.toLowerCase() === c.name.toLowerCase() || i.sku === c.sku);
-                        }).length} / {bcCatalog.length} Linked
-                      </span>
-                    </div>
-                    <p className="text-[9.5px] leading-relaxed text-zinc-400 text-left">
-                      Import active merchandise items listed on your Bandcamp profile store into this app's live inventory to bypass manual listing entries:
-                    </p>
-
-                    <div className="max-h-[145px] overflow-y-auto border border-zinc-800 rounded-xl bg-black/15 divide-y divide-[#1e222b] text-left">
-                      {bcCatalog.map((item, idx) => {
-                        const isAlreadyImported = (inventory || []).some(i => i.name.toLowerCase() === item?.name.toLowerCase() || i.sku === item.sku);
-                        const isChecked = selectedBcImports.includes(item.id);
-
-                        return (
-                          <div key={`${item.id}-${idx}`} className="p-2 py-2.5 flex items-center justify-between gap-2 hover:bg-black/10 transition-all">
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                              {isAlreadyImported ? (
-                                <div className="w-4.5 h-4.5 rounded bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                </div>
-                              ) : (
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => {
-                                    if (isChecked) {
-                                      setSelectedBcImports(prev => prev.filter(id => id !== item.id));
-                                    } else {
-                                      setSelectedBcImports(prev => [...prev, item.id]);
-                                    }
-                                  }}
-                                  className="w-4 h-4 accent-purple-500 cursor-pointer"
-                                />
-                              )}
-                              <div className="min-w-0">
-                                <span className="text-[11.5px] font-bold text-zinc-250 block truncate">{item?.name}</span>
-                                <div className="flex items-center gap-2 mt-0.5 text-[8.5px] font-mono text-zinc-500 font-bold uppercase">
-                                  <span>SKU: {item.sku}</span>
-                                  <span>•</span>
-                                  <span className="text-purple-400">{item.item_type}</span>
-                                  <span>•</span>
-                                  <span className="text-[#1ca8a2]">BC Stock: {item.stock}</span>
-                                </div>
-                              </div>
-                            </div>
-                            <div className="shrink-0 text-right pr-1">
-                              <span className="text-xs font-black text-white font-mono">${item.price}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={selectedBcImports.length === 0 || isImportingBc}
-                      onClick={async () => {
-                        setIsImportingBc(true);
-                        addBcLog(`[IMPORT] Beginning batch catalog import for ${selectedBcImports.length} items...`);
-                        
-                        await new Promise(r => setTimeout(r, 1100));
-
-                        let importCount = 0;
-                        const finalUpdatedInventory = [...inventory];
-                        const supabase = getSupabase();
-
-                        for (const importId of selectedBcImports) {
-                          const catalogueItem = bcCatalog.find(bc => bc.id === importId);
-                          if (catalogueItem) {
-                            const newUuid = generateUUID();
-                            const brandNew: InventoryItem = {
-                              id: newUuid,
-                              name: catalogueItem.name,
-                              item_type: catalogueItem.item_type === 'Vinyl' ? 'Vinyl' : catalogueItem.item_type === 'Audio Cassette' ? 'Audio Cassette' : 'One Size',
-                              price: catalogueItem.price,
-                              table_stock: catalogueItem.stock,
-                              van_stock: 0,
-                              status: catalogueItem.stock <= 18 ? 'Critical' : catalogueItem.stock <= 25 ? 'Warning' : 'Healthy',
-                              border_color: catalogueItem.border_color,
-                              image_url: 'https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5?q=80&w=200&auto=format&fit=crop',
-                              band_id: activeBandId,
-                              sku: catalogueItem.sku,
-                              cost: Math.round(catalogueItem.price * 0.45)
-                            };
-
-                            finalUpdatedInventory.push(brandNew);
-                            importCount++;
-
-                            // Async DB Save if Supabase is connected
-                            if (supabase) {
-                              try {
-                                const dbItem = sanitizeInventoryItemForDb(brandNew);
-                                await supabase.from('inventory').insert([dbItem]);
-                              } catch (e) {
-                                console.error('Error importing item to Supabase table:', e);
-                              }
-                            }
-                          }
-                        }
-
-                        setInventory(finalUpdatedInventory);
-                        addBcLog(`[SUCCESS] Imported ${importCount} new products from Bandcamp to current tour stocks.`);
-                        
-                        // Show all catalog items as imported internally in state
-                        setBcCatalog(prev => prev.map(c => selectedBcImports.includes(c.id) ? { ...c, imported: true } : c));
-                        setSelectedBcImports([]);
-                        setIsImportingBc(false);
-                        triggerNotification(`Successfully imported ${importCount} catalog items!`);
-                      }}
-                      className="w-full py-2 bg-purple-650 hover:bg-purple-550 disabled:bg-zinc-800 disabled:text-zinc-600 disabled:border-transparent text-white font-black uppercase text-[10px] tracking-wider font-mono rounded-xl active:scale-95 transition-all shadow-md shadow-purple-650/15 cursor-pointer flex items-center justify-center gap-2 border border-purple-500/20"
-                    >
-                      {isImportingBc ? (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          Importing Selected Assets...
-                        </>
-                      ) : (
-                        <>
-                          <Download className="w-3.5 h-3.5" />
-                          Import Selected Catalogs ({selectedBcImports.length})
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Segment: Two-Way Synchronization Management */}
-                  <div className="bg-black/20 p-3.5 border border-teal-500/10 rounded-2xl space-y-2.5">
-                    <div className="flex items-center justify-between font-bold">
-                      <h5 className="text-[10px] font-mono font-black text-teal-300 uppercase tracking-widest flex items-center gap-1.5">
-                        <Upload className="w-3.5 h-3.5 text-teal-400" /> 2. Two-Way Sync Dashboard
-                      </h5>
-                      <span className="text-[9px] font-mono text-zinc-500 font-extrabold uppercase">Live Alignment</span>
-                    </div>
-                    <p className="text-[9.5px] leading-relaxed text-zinc-400 text-left">
-                      Below are mapped items matching Bandcamp catalogues by SKU details. Select how to align stock discrepancies:
-                    </p>
-
-                    {/* Mapped Synchronization Table */}
-                    <div className="border border-zinc-800 rounded-xl overflow-hidden bg-black/15 text-left text-xs">
-                      {/* Table Header */}
-                      <div className="grid grid-cols-12 gap-1 px-3 py-2 bg-black/35 border-b border-zinc-800 text-[8.5px] font-mono text-zinc-500 uppercase font-black tracking-widest">
-                        <div className="col-span-4">PRODUCT (SKU)</div>
-                        <div className="col-span-2 text-center">APP tour</div>
-                        <div className="col-span-2 text-center">BANDCAMP</div>
-                        <div className="col-span-4 text-right">DISCREPANCY ACTION</div>
-                      </div>
-
-                      {/* Display matched items */}
-                      {(() => {
-                        const matched = bcCatalog.map(bcItem => {
-                          const appItem = inventory.find(invItem => invItem.name.toLowerCase() === bcItem.name.toLowerCase() || invItem.sku === bcItem.sku);
-                          return { bcItem, appItem };
-                        }).filter(pair => pair.appItem !== undefined);
-
-                        if (matched.length === 0) {
-                          return (
-                            <div className="py-6 text-center text-[10px] text-zinc-500 font-mono">
-                              No synced core inventory items found.<br/>Import catalog items above to sync!
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div className="divide-y divide-[#1d222b] max-h-[190px] overflow-y-auto">
-                            {matched.map(({ bcItem, appItem }, idx) => {
-                              if (!appItem) return null;
-                              const appTotalStock = appItem.table_stock + appItem.van_stock;
-                              const isInSync = appTotalStock === bcItem.stock;
-
-                              return (
-                                <div key={`${bcItem.id}-${idx}`} className="grid grid-cols-12 gap-1 px-3 py-2.5 items-center hover:bg-black/10 transition-colors">
-                                  {/* Title SKU column */}
-                                  <div className="col-span-4 min-w-0 pr-1.5 leading-tight">
-                                    <span className="text-[11px] font-bold text-zinc-250 block truncate">{appItem.name}</span>
-                                    <span className="text-[8.5px] font-mono text-zinc-650 block truncate uppercase">{bcItem.sku}</span>
-                                  </div>
-
-                                  {/* App Stock Column */}
-                                  <div className="col-span-2 text-center font-mono">
-                                    <span className="text-white font-extrabold">{appTotalStock}</span>
-                                    <span className="text-[8px] text-zinc-550 block">sum: {appItem.table_stock}t/{appItem.van_stock}v</span>
-                                  </div>
-
-                                  {/* Bandcamp Stock Column */}
-                                  <div className="col-span-2 text-center font-mono font-bold text-[#1ca8a2]">
-                                    {bcItem.stock}
-                                  </div>
-
-                                  {/* Mapped Align action column */}
-                                  <div className="col-span-4 flex items-center justify-end gap-1 select-none pr-1">
-                                    {isInSync ? (
-                                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[8.5px] font-mono uppercase tracking-wide">
-                                        ✓ Synced
-                                      </span>
-                                    ) : (
-                                      <div className="flex gap-1">
-                                        <button
-                                          type="button"
-                                          title="Overwrite Bandcamp online stock with our current local tour stock count"
-                                          onClick={async () => {
-                                            const originalBcStock = bcItem.stock;
-                                            setBcCatalog(prev => prev.map(bc => bc.id === bcItem.id ? { ...bc, stock: appTotalStock } : bc));
-                                            
-                                            addBcLog(`[SYNC] Pushed tour stock of '${appItem.name}' (${appTotalStock}) to Bandcamp API.`);
-                                            addBcLog(`[SYNC] Bandcamp inventory updated: ${originalBcStock} ➔ ${appTotalStock}`);
-                                            triggerNotification(`Pushed ${appItem.name} stock level to Bandcamp!`);
-                                          }}
-                                          className="px-1.5 py-0.5 bg-[#1cb0a9]/15 hover:bg-[#1cb0a9]/35 border border-[#1cb0a9]/40 text-[#1cb0a9] text-[8px] font-mono font-bold uppercase rounded cursor-pointer transition-colors"
-                                        >
-                                          Push App
-                                        </button>
-                                        <button
-                                          type="button"
-                                          title="Pull online web sales from Bandcamp to update tour quantities"
-                                          onClick={async () => {
-                                            const originalAppTable = appItem.table_stock;
-                                            setInventory(prev => prev.map(inv => {
-                                              if (inv.id === appItem.id) {
-                                                const diff = bcItem.stock - appTotalStock;
-                                                const finalTable = Math.max(0, inv.table_stock + diff);
-                                                return { ...inv, table_stock: finalTable };
-                                              }
-                                              return inv;
-                                            }));
-
-                                            addBcLog(`[SYNC] Pulled Bandcamp web sales stock for '${appItem.name}' into App table stock.`);
-                                            addBcLog(`[SYNC] Local assets stock alignment: ${originalAppTable} ➔ ${Math.max(0, appItem.table_stock + (bcItem.stock - appTotalStock))}`);
-                                            triggerNotification(`Pulled online sales for ${appItem.name}!`);
-                                          }}
-                                          className="px-1.5 py-0.5 bg-indigo-500/15 hover:bg-indigo-500/35 border border-indigo-400/40 text-[#a5b4fc] text-[8px] font-mono font-bold uppercase rounded cursor-pointer transition-colors"
-                                        >
-                                          Pull online
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()}
-                    </div>
-
-                    {/* Run full master alignment check */}
-                    <button
-                      type="button"
-                      disabled={isSyncingBc || !(bcCatalog || []).some(bc => (inventory || []).some(i => i.name.toLowerCase() === bc.name.toLowerCase() || i.sku === bc.sku))}
-                      onClick={async () => {
-                        setIsSyncingBc(true);
-                        addBcLog(`[ALIGN] Invoking bulk two-way harmonization pipeline...`);
-                        addBcLog(`[ALIGN] Analysing database lock schemas and syncing items...`);
-                        
-                        await new Promise(r => setTimeout(r, 1500));
-
-                        let updatedCount = 0;
-                        const finalUpdatedBcCatalog = [...bcCatalog];
-                        const finalUpdatedInventory = [...inventory];
-                        const supabase = getSupabase();
-
-                        finalUpdatedBcCatalog.forEach((bcItem, idx) => {
-                          const appItemIndex = finalUpdatedInventory.findIndex(inv => inv.name.toLowerCase() === bcItem.name.toLowerCase() || inv.sku === bcItem.sku);
-                          if (appItemIndex !== -1) {
-                            const appItem = finalUpdatedInventory[appItemIndex];
-                            const appTotalStock = appItem.table_stock + appItem.van_stock;
-
-                            if (appTotalStock !== bcItem.stock) {
-                              const originalBc = bcItem.stock;
-                              bcItem.stock = appTotalStock;
-                              finalUpdatedBcCatalog[idx] = { ...bcItem };
-                              updatedCount++;
-
-                              addBcLog(`[ALIGN] Force Synchronized: '${appItem.name}' online stock aligned matching App tour stock (${appTotalStock}).`);
-                              
-                              if (supabase) {
-                                (async () => {
-                                  try {
-                                    await supabase.from('inventory').update({
-                                      table_stock: appItem.table_stock,
-                                      status: appItem.status
-                                    }).eq('id', appItem.id);
-                                  } catch (e) {
-                                    console.error('Error in multi-item sync update:', e);
-                                  }
-                                })();
-                              }
-                            }
-                          }
-                        });
-
-                        setBcCatalog(finalUpdatedBcCatalog);
-                        setIsSyncingBc(false);
-                        triggerNotification(`Catalog Alignment Successful. Updated ${updatedCount} products.`);
-                        addBcLog(`[SUCCESS] Full two-way alignment sync finished. Locked down quantities: ${updatedCount} altered.`);
-                      }}
-                      className="w-full py-2.5 bg-[#f59e0b] hover:bg-[#d97706] disabled:bg-zinc-850 disabled:text-zinc-650 disabled:border-transparent text-black font-black uppercase text-[10.5px] tracking-wider font-mono rounded-xl active:scale-97 transition-all shadow-md shadow-amber-500/15 cursor-pointer flex items-center justify-center gap-2 border border-[#483a21] font-bold"
-                    >
-                      {isSyncingBc ? (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          Comparing & Syncing Items...
-                        </>
-                      ) : (
-                        <>
-                          <RefreshCw className="w-4 h-4 text-black" />
-                          Push Remaining Tour Counts to Bandcamp
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Operational Telemetry Terminal Log Container */}
-                  <div className="space-y-1 text-left">
-                    <span className="text-[10px] font-mono text-purple-300 font-bold uppercase tracking-widest pl-1">Live Integration Terminal Telemetry</span>
-                    <div className="bg-black/85 border border-purple-500/15 p-3 rounded-xl font-mono text-[9px] leading-relaxed text-zinc-300 overflow-y-auto max-h-[110px] block space-y-1 select-text scrollbar-thin">
-                      {bcSyncLogs.map((log, i) => {
-                        let colorClass = 'text-zinc-400';
-                        if (log.includes('[SUCCESS]')) colorClass = 'text-emerald-400 font-bold';
-                        else if (log.includes('[ERROR]')) colorClass = 'text-rose-400 font-bold';
-                        else if (log.includes('[AUTH]')) colorClass = 'text-cyan-400 font-bold';
-                        else if (log.includes('[SYNC]')) colorClass = 'text-amber-400';
-                        else if (log.includes('[IMPORT]')) colorClass = 'text-purple-400';
-
-                        return (
-                          <div key={`inv-col-item-${i}`} className={`${colorClass} truncate`}>
-                            {log}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* PRIMARY GRID / LIST CONTAINER */}
       <div className="px-5 pb-12 mt-2">
         {viewMode === 'audit' ? (
@@ -1919,9 +1380,12 @@ export default function InventoryView({
             )}
           </div>
         ) : filteredAndSortedInventory.length === 0 ? (
-          <div className="py-12 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/10 flex flex-col items-center justify-center space-y-2">
+          <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/10 flex flex-col items-center justify-center space-y-2">
             <span className="text-2xl">📦</span>
-            <p className="text-zinc-500 font-mono text-xs">No merchandise matches your current view filters.</p>
+            <p className="text-zinc-400 font-mono text-xs">No merchandise matches your current view filters.</p>
+            <p className="text-zinc-500 font-sans text-[11px] max-w-xs">
+              Items added here automatically populate your live POS &amp; Public Storefront.
+            </p>
           </div>
         ) : viewMode === 'grid' ? (
           

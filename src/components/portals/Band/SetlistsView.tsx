@@ -330,8 +330,9 @@ export default function SetlistsView({
         // Load repertoire songs
         const { data: repData, error: repErr } = await supabase
           .from('repertoire_songs')
-          .select('*')
-          .order('name', { ascending: true });
+          .select('id, name, minutes, seconds, band_id')
+          .order('name', { ascending: true })
+          .limit(100);
         
         if (!repErr && repData && repData.length > 0) {
           const mappedRep: MasterSong[] = repData.map((d: any) => ({
@@ -347,7 +348,8 @@ export default function SetlistsView({
         // Load setlists
         const { data: setlistsData, error: setlistsErr } = await supabase
           .from('setlists')
-          .select('*');
+          .select('id, show_id, allotted_minutes, allotted_seconds, songs, band_id')
+          .limit(60);
 
         if (!setlistsErr && setlistsData && setlistsData.length > 0) {
           const mappedLists: Record<string, Setlist> = {};

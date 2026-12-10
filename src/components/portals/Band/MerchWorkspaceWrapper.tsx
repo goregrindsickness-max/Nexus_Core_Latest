@@ -21,6 +21,7 @@ interface MerchWorkspaceWrapperProps {
   setStagedDistroItems: React.Dispatch<React.SetStateAction<any[]>>;
   setEditingItem: (item: any) => void;
   setActiveTab: (tab: any) => void;
+  bandViewMode?: 'simple' | 'full';
 }
 
 export default function MerchWorkspaceWrapper({
@@ -36,7 +37,8 @@ export default function MerchWorkspaceWrapper({
   stagedDistroItems,
   setStagedDistroItems,
   setEditingItem,
-  setActiveTab
+  setActiveTab,
+  bandViewMode = 'simple'
 }: MerchWorkspaceWrapperProps) {
   const [labelRosterData, setLabelRosterData] = useState<any[]>([
     {
@@ -333,6 +335,7 @@ export default function MerchWorkspaceWrapper({
           }}
           stagedDistroItems={stagedDistroItems}
           setStagedDistroItems={setStagedDistroItems}
+          bandViewMode={bandViewMode}
         />
       </div>
 
