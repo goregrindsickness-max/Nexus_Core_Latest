@@ -3,12 +3,14 @@ import TeamBillingTab from './TeamBillingTab';
 import AddItemView from '../Band/AddItemView';
 import React, { useState, useEffect, useRef } from 'react';
 import { UserProfile, hasRegisteredWorkspace } from '../../../types';
-import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu } from 'lucide-react';
+import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, Building2, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Archive, FolderKanban, ArrowRight, ExternalLink, Headphones, Copy, Download, FileText, Ticket, Music, Wrench, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ErrorBoundary } from '../../ErrorBoundary';
 import ReleasesCatalogTab from './ReleasesCatalogTab';
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
+import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
+import { formatCaseSensitiveEntityName } from '../../social/navigation/SwipableWorkspaceEntityCard';
 import { FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
 import CashDrawerView from '../Band/CashDrawerView';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
@@ -23,8 +25,13 @@ import {
   LabelWarehouseRestockModal,
   LabelMerchIntakeModal,
   LabelOAuthModal,
+  LabelBandAssetVaultModal,
+  LabelSyncDiscographyModal,
+  LabelRoyaltyStatementModal,
   type OnboardBandContractPayload,
+  type OnboardBandDraft,
 } from './modals';
+import { resolveLabelSubscriptionSummary } from '../../../config/labelBilling';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip as RechartsTooltip, CartesianGrid } from 'recharts';
 import { labelCatalogStore, profileStore } from "../../../utils/indexedDB";
 import { getSupabase, uploadBase64ToStorage } from '../../../supabase';
@@ -39,10 +46,19 @@ import {
   sendLabelInboxMessageToSupabase,
   getScopedLabelCatalogKey,
   persistLabelRosterBandAndOffer,
+  updateLabelRosterBandInSupabase,
+  fetchIncomingLabelDemoPitches,
+  persistLabelDemoSubmissionToSupabase,
+  fetchBandCommunityDiscography,
+  importCommunityReleasesToLabelCatalog,
   formatCatalogNumber,
+  sanitizeSlug,
+  upsertWarehouseCatalogItemToSupabase,
+  RELEASE_PIPELINE_STAGES,
   LabelWorkspaceSnapshot,
   LabelTeamMember,
   LabelRosterBand,
+  LabelDemoSubmission,
 } from '../../../services/labelService';
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
@@ -187,6 +203,15 @@ export default function LabelDashboardViewV2({
   const [specsDraft, setSpecsDraft] = useState<UserProfile>(userProfile);
   const [isSavingSpecs, setIsSavingSpecs] = useState(false);
   const [isChecklistCollapsed, setIsChecklistCollapsed] = useState(false);
+  const [isChecklistDismissed, setIsChecklistDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexus_label_checklist_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [statementBand, setStatementBand] = useState<LabelRosterBand | null>(null);
+  const [isQuickOpsOpen, setIsQuickOpsOpen] = useState(false);
   const [v2RoleMenuOpen, setV2RoleMenuOpen] = useState(false);
   const [teamMembers, setTeamMembers] = useState<LabelTeamMember[]>([]);
   const [activePosShowId, setActivePosShowId] = useState<string>('');
@@ -409,8 +434,28 @@ export default function LabelDashboardViewV2({
   const [selectedCatalogBandId, setSelectedCatalogBandId] = useState<string | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
 
-  // ONBOARD NEW BAND CONTRACT MODAL STATE
+  // ONBOARD NEW BAND CONTRACT MODAL & ROSTER FULL COMMAND STATES
   const [isOnboardModalOpen, setIsOnboardModalOpen] = useState(false);
+  const [onboardBandDraft, setOnboardBandDraft] = useState<OnboardBandDraft | null>(null);
+  const [syncDiscographyModalState, setSyncDiscographyModalState] = useState<{
+    isOpen: boolean;
+    bandId?: string | null;
+    postOnboardContext?: { bandName: string; autoImportedCount: number } | null;
+  }>({ isOpen: false });
+  const [imprintFilter, setImprintFilter] = useState<string>('ALL');
+  const [activeVaultBand, setActiveVaultBand] = useState<LabelRosterBand | null>(null);
+  const [activeVaultTab, setActiveVaultTab] = useState<'deal' | 'vault'>('deal');
+  const [demoSubmissions, setDemoSubmissions] = useState<LabelDemoSubmission[]>([]);
+  const [isDemosCollapsed, setIsDemosCollapsed] = useState(false);
+  const [isLoggingDemo, setIsLoggingDemo] = useState(false);
+  const [demoForm, setDemoForm] = useState({
+    bandName: '',
+    demoTitle: '',
+    demoUrl: '',
+    contactEmail: '',
+    genre: '',
+    pitchNotes: '',
+  });
 
   // Operational states
   const [activePingBand, setActivePingBand] = useState<any | null>(null);
@@ -666,7 +711,8 @@ export default function LabelDashboardViewV2({
   const [taxCollapsed, setTaxCollapsed] = useState(true);
   const [shippingCollapsed, setShippingCollapsed] = useState(true);
 
-  const [storefrontAccentColor, setStorefrontAccentColor] = useState('#00ffcc');
+  const [storefrontAccentColor, setStorefrontAccentColor] = useState('#f97316');
+  const [copiedStorefrontUrl, setCopiedStorefrontUrl] = useState(false);
   const [storefrontFontPreset, setStorefrontFontPreset] = useState('mono');
   const [storefrontThemePreset, setStorefrontThemePreset] = useState('dark');
 
@@ -797,20 +843,38 @@ export default function LabelDashboardViewV2({
   const [newTrackIsrc, setNewTrackIsrc] = useState('');
 
   // State: Real Financial Ledger Variables (hydrated from /api/payments/ledger)
+  const FINANCE_INCOME_CATEGORIES = [
+    'Festival / Merch Booth Cash',
+    'Wholesale / Distro Payment',
+    'Direct PayPal / Venmo',
+    'Digital / Bandcamp Payout',
+  ] as const;
+  const FINANCE_EXPENSE_CATEGORIES = [
+    'Vinyl / CD Pressing Run',
+    'Recording / Mastering Advance',
+    'Artwork & Layout Fee',
+    'Shipping & Packaging',
+  ] as const;
+
   const [vaultBalance, setVaultBalance] = useState<number>(0);
   const [disbursingRoster, setDisbursingRoster] = useState<boolean>(false);
+  const [newTxnType, setNewTxnType] = useState<'income' | 'expense'>('income');
   const [newTxnGross, setNewTxnGross] = useState('');
-  const [newTxnSource, setNewTxnSource] = useState('Storefront Web (LP)');
+  const [newTxnSource, setNewTxnSource] = useState<string>(FINANCE_INCOME_CATEGORIES[0]);
   const [newTxnBandId, setNewTxnBandId] = useState('');
   const [transactions, setTransactions] = useState<Array<{
     id: string;
     bandId: string;
     bandName: string;
     source: string;
+    category?: string;
+    entryType?: 'income' | 'expense';
     gross: number;
     timestamp: string;
     splitPct: number;
-    status?: 'SETTLED' | 'PROCESSING' | string;
+    recoupApplied?: number;
+    recoupmentBalanceAfter?: number;
+    status?: 'SETTLED' | 'PROCESSING' | 'POSTED' | string;
     payment_method?: string;
   }>>([]);
 
@@ -876,11 +940,14 @@ export default function LabelDashboardViewV2({
   }>>({});
 
   const [pendingSyncEvents, setPendingSyncEvents] = useState<any[]>([]);
+  const lastSyncedSnapshotHashRef = useRef<string>('');
+  const skipNextAutoPersistRef = useRef<boolean>(true);
 
   // Hydrate full Label operational workspace snapshot from Supabase (scoped to label_id)
   useEffect(() => {
     let active = true;
     isSnapshotHydratedRef.current = false;
+    skipNextAutoPersistRef.current = true;
     fetchLabelWorkspaceSnapshot(userProfile?.id, effectiveLabelId)
       .then((snap) => {
         if (!active) return;
@@ -900,6 +967,7 @@ export default function LabelDashboardViewV2({
           if (snap.vanApparelStocks && typeof snap.vanApparelStocks === 'object') setVanApparelStocks(snap.vanApparelStocks);
           if (snap.bandTaxProfiles && typeof snap.bandTaxProfiles === 'object') setBandTaxProfiles(snap.bandTaxProfiles);
           if (Array.isArray(snap.teamMembers)) setTeamMembers(snap.teamMembers);
+          if (Array.isArray(snap.demoSubmissions)) setDemoSubmissions(snap.demoSubmissions);
           if (snap.podItems && typeof snap.podItems === 'object') setPodItems(snap.podItems);
           if (snap.storefrontSettings) {
             const ss = snap.storefrontSettings;
@@ -928,6 +996,21 @@ export default function LabelDashboardViewV2({
       .catch(() => {
         if (active) isSnapshotHydratedRef.current = true;
       });
+
+    // Also hydrate incoming Nexus Core A&R demo submissions
+    if (userProfile?.id) {
+      fetchIncomingLabelDemoPitches(userProfile.id, effectiveLabelId)
+        .then((incoming) => {
+          if (!active || !Array.isArray(incoming) || incoming.length === 0) return;
+          setDemoSubmissions((prev) => {
+            const seen = new Set(prev.map((d) => d.id));
+            const additions = incoming.filter((d) => !seen.has(d.id));
+            return additions.length > 0 ? [...additions, ...prev] : prev;
+          });
+        })
+        .catch(() => {});
+    }
+
     return () => {
       active = false;
     };
@@ -936,41 +1019,61 @@ export default function LabelDashboardViewV2({
   // Debounced auto-persistence of operational snapshot to Supabase + scoped localStorage
   useEffect(() => {
     if (!isSnapshotHydratedRef.current || !userProfile?.id) return;
-    const timer = setTimeout(() => {
-      const snapshot: LabelWorkspaceSnapshot = {
-        roster: labelRosterData,
-        catalogReleases,
-        catalogApparel,
-        storefrontSyncRecord,
-        storefrontSettings: {
-          heroBanner: storefrontHeroBanner,
-          marquee: storefrontMarquee,
-          config: storefrontConfig,
-          promoCodes,
-          taxRate,
-          isTaxInclusive,
-          flatShippingRate,
-          freeShippingThreshold,
-          carriers: {
-            uspsMediaMail: shippingMethods.mediaMail,
-            uspsGroundAdvantage: shippingMethods.groundAdvantage,
-            dhlExpressWorldwide: shippingMethods.dhlExpress,
-          },
-          accentColor: storefrontAccentColor,
-          fontPreset: storefrontFontPreset,
-          themePreset: storefrontThemePreset,
+    const snapshot: LabelWorkspaceSnapshot = {
+      roster: labelRosterData,
+      catalogReleases,
+      catalogApparel,
+      storefrontSyncRecord,
+      storefrontSettings: {
+        heroBanner: storefrontHeroBanner,
+        marquee: storefrontMarquee,
+        config: storefrontConfig,
+        promoCodes,
+        taxRate,
+        isTaxInclusive,
+        flatShippingRate,
+        freeShippingThreshold,
+        carriers: {
+          uspsMediaMail: shippingMethods.mediaMail,
+          uspsGroundAdvantage: shippingMethods.groundAdvantage,
+          dhlExpressWorldwide: shippingMethods.dhlExpress,
         },
-        orders: storefrontOrders,
-        orderTracking,
-        transactions: transactions as any,
-        productionEvents,
-        vanApparelStocks,
-        bandTaxProfiles,
-        teamMembers,
-        podItems,
-      };
+        accentColor: storefrontAccentColor,
+        fontPreset: storefrontFontPreset,
+        themePreset: storefrontThemePreset,
+      },
+      orders: storefrontOrders,
+      orderTracking,
+      transactions: transactions as any,
+      productionEvents,
+      vanApparelStocks,
+      bandTaxProfiles,
+      teamMembers,
+      demoSubmissions,
+      podItems,
+    };
+
+    let serialized = '';
+    try {
+      serialized = JSON.stringify(snapshot);
+    } catch {
+      serialized = '';
+    }
+
+    if (skipNextAutoPersistRef.current) {
+      skipNextAutoPersistRef.current = false;
+      if (serialized) lastSyncedSnapshotHashRef.current = serialized;
+      return;
+    }
+
+    if (serialized && serialized === lastSyncedSnapshotHashRef.current) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (serialized) lastSyncedSnapshotHashRef.current = serialized;
       persistLabelWorkspaceSnapshot(userProfile, effectiveLabelId, snapshot).catch(() => {});
-    }, 650);
+    }, 2000);
     return () => clearTimeout(timer);
   }, [
     labelRosterData,
@@ -996,6 +1099,7 @@ export default function LabelDashboardViewV2({
     vanApparelStocks,
     bandTaxProfiles,
     teamMembers,
+    demoSubmissions,
     podItems,
   ]);
 
@@ -1049,20 +1153,50 @@ export default function LabelDashboardViewV2({
       return next;
     });
 
-    // 2. Log financial transaction & update ledger balance
+    // 2. Log financial transaction & update ledger balance + band recoupment
     const primaryBandId = posCart[0]?.bandId || labelRosterData[0]?.id || 'general';
     const matchedBand = labelRosterData.find(b => b.id === primaryBandId);
     const splitPct = matchedBand?.revenue_split ?? (userProfile.label_default_contract_split ?? 50);
     const activeShowObj = productionEvents.find(e => e.id === activePosShowId);
     const txnId = `POS-${Date.now().toString().slice(-6)}`;
+
+    let posRecoupApplied = 0;
+    let posNextUnrecouped = Number(matchedBand?.unrecouped_balance || 0);
+    let updatedPosBand: LabelRosterBand | null = null;
+
+    if (matchedBand) {
+      const artistCut = Number((total * (splitPct / 100)).toFixed(2));
+      const currentUnrecouped = Math.max(0, Number(matchedBand.unrecouped_balance || 0));
+      posRecoupApplied = Number(Math.min(currentUnrecouped, artistCut).toFixed(2));
+      const netPayableCut = Number(Math.max(0, artistCut - posRecoupApplied).toFixed(2));
+      posNextUnrecouped = Number((currentUnrecouped - posRecoupApplied).toFixed(2));
+      const nextRecouped = Number(((matchedBand.recouped_amount || 0) + posRecoupApplied).toFixed(2));
+      const nextPending = Number(((matchedBand.pending_ledger || 0) + netPayableCut).toFixed(2));
+
+      updatedPosBand = {
+        ...matchedBand,
+        recouped_amount: nextRecouped,
+        unrecouped_balance: posNextUnrecouped,
+        pending_ledger: nextPending,
+      };
+      setLabelRosterData(prev =>
+        prev.map(b => (b.id === matchedBand.id && updatedPosBand ? updatedPosBand : b))
+      );
+      void updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updatedPosBand).catch(() => {});
+    }
+
     const newTxn = {
       id: txnId,
       bandId: primaryBandId,
       bandName: matchedBand?.name || labelDisplayName.toUpperCase(),
       source: `Festival POS (${method.toUpperCase()})${activeShowObj ? ` • ${activeShowObj.title}` : ''}`,
+      category: 'Festival / Merch Booth Cash',
+      entryType: 'income' as const,
       gross: total,
       timestamp: nowStamp,
       splitPct,
+      recoupApplied: posRecoupApplied,
+      recoupmentBalanceAfter: posNextUnrecouped,
       status: 'SETTLED' as const,
       payment_method: method,
     };
@@ -1082,15 +1216,6 @@ export default function LabelDashboardViewV2({
       ]);
     }
 
-    if (matchedBand) {
-      const artistCut = total * (splitPct / 100);
-      setLabelRosterData(prev =>
-        prev.map(b =>
-          b.id === matchedBand.id ? { ...b, pending_ledger: Number((b.pending_ledger + artistCut).toFixed(2)) } : b
-        )
-      );
-    }
-
     setPosCart([]);
     setIsPosCheckoutOpen(false);
     showLocalToast(
@@ -1104,10 +1229,27 @@ export default function LabelDashboardViewV2({
     const targetBandId = warehouseBandFilter !== 'ALL_ROSTER' && warehouseBandFilter !== 'LABEL_ONLY'
       ? warehouseBandFilter
       : (labelRosterData[0]?.id || 'label_general');
-    const newItemId = `intake-${Date.now()}`;
+    const targetBandName = labelRosterData.find(b => b.id === targetBandId)?.name || labelDisplayName;
+    const trimmedTitle = entry.title.trim();
+    const existingList = catalogApparel[targetBandId] || [];
+    const existingItem = existingList.find(item => item.title.toLowerCase() === trimmedTitle.toLowerCase());
+    const newItemId = existingItem?.id || `intake-${Date.now()}`;
+    const perSize = Math.floor(entry.qty / 5);
+    const remainder = entry.qty - perSize * 5;
+    const computedSizes = existingItem?.sizes || {
+      S: perSize,
+      M: perSize + remainder,
+      L: perSize,
+      XL: perSize,
+      '2XL': perSize,
+    };
+    const nextQty = existingItem ? (existingItem.warehouse_qty || 0) + entry.qty : entry.qty;
+    const nextPrice = existingItem?.price || Math.max(20, Math.round((entry.cost || 10) * 2.5));
+    const nextCost = entry.cost || existingItem?.wholesale_cost || 0;
+
     setCatalogApparel(prev => {
       const list = prev[targetBandId] || [];
-      const existingIdx = list.findIndex(item => item.title.toLowerCase() === entry.title.trim().toLowerCase());
+      const existingIdx = list.findIndex(item => item.title.toLowerCase() === trimmedTitle.toLowerCase());
       if (existingIdx !== -1) {
         const updated = [...list];
         updated[existingIdx] = {
@@ -1117,20 +1259,18 @@ export default function LabelDashboardViewV2({
         };
         return { ...prev, [targetBandId]: updated };
       }
-      const perSize = Math.floor(entry.qty / 5);
-      const remainder = entry.qty - perSize * 5;
       return {
         ...prev,
         [targetBandId]: [
           {
             id: newItemId,
-            title: entry.title.trim(),
+            title: trimmedTitle,
             type: 'T-Shirt',
             warehouse_qty: entry.qty,
             band_id: targetBandId,
             wholesale_cost: entry.cost,
-            sizes: { S: perSize, M: perSize + remainder, L: perSize, XL: perSize, '2XL': perSize },
-            price: Math.max(20, Math.round((entry.cost || 10) * 2.5)),
+            sizes: computedSizes,
+            price: nextPrice,
           },
           ...list,
         ],
@@ -1142,10 +1282,26 @@ export default function LabelDashboardViewV2({
         timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
         operator: userProfile?.name || 'Label Admin',
         type: 'INTAKE',
-        message: `Received ${entry.qty}x "${entry.title.trim()}" @ $${entry.cost.toFixed(2)}/unit`,
+        message: `Received ${entry.qty}x "${trimmedTitle}" @ $${entry.cost.toFixed(2)}/unit`,
       },
       ...prev,
     ]);
+    void upsertWarehouseCatalogItemToSupabase({
+      userProfile,
+      labelId: effectiveLabelId,
+      bandId: targetBandId,
+      bandName: targetBandName,
+      item: {
+        id: newItemId,
+        title: trimmedTitle,
+        type: existingItem?.type || 'T-Shirt',
+        warehouse_qty: nextQty,
+        wholesale_cost: nextCost,
+        price: nextPrice,
+        sizes: computedSizes,
+        isStorefrontActive: storefrontSyncRecord[newItemId] ?? true,
+      },
+    }).catch(() => {});
   };
 
   const handleStorefrontBannerUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1263,57 +1419,210 @@ export default function LabelDashboardViewV2({
     showLocalToast(`SUCCESS: ${qty} ${format.toUpperCase()} SAVED TO TOURING VEHICLE INDEXEDDB STOCK`);
   };
 
-  // Handler for logging offline cash/external transactions
+  // Handler for logging manual Income (+) or Recoupable Expense (-) ledger entries
   const handleAddTransaction = (e: React.FormEvent) => {
     e.preventDefault();
-    const grossVal = parseFloat(newTxnGross);
-    if (isNaN(grossVal) || grossVal <= 0) {
-      showLocalToast("INVALID TRANSACTION VALUE");
+    const amount = parseFloat(newTxnGross);
+    if (isNaN(amount) || amount <= 0) {
+      showLocalToast("ENTER A VALID POSITIVE AMOUNT");
       return;
     }
 
-    const bandId = newTxnBandId || labelRosterData[0]?.id || 'general';
-    const bandObj = labelRosterData.find(b => b.id === bandId);
-    const splitPct = bandObj?.revenue_split ?? (userProfile.label_default_contract_split ?? 50);
+    const bandId = newTxnBandId || 'general';
+    const bandObj = bandId !== 'general' ? labelRosterData.find(b => b.id === bandId) : undefined;
+    const nowStamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
+    if (newTxnType === 'expense') {
+      const newId = `EXP-${Math.floor(10000 + Math.random() * 90000)}`;
+      let nextUnrecouped = 0;
+
+      if (bandObj) {
+        nextUnrecouped = Number(((bandObj.unrecouped_balance || 0) + amount).toFixed(2));
+        const nextAdvance = Number(((bandObj.advance_amount || 0) + amount).toFixed(2));
+        const updatedBand: LabelRosterBand = {
+          ...bandObj,
+          advance_amount: nextAdvance,
+          unrecouped_balance: nextUnrecouped,
+        };
+        setLabelRosterData(prev => prev.map(m => (m.id === bandObj.id ? updatedBand : m)));
+        void updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updatedBand).catch(() => {});
+      }
+
+      const expenseRecord = {
+        id: newId,
+        bandId,
+        bandName: bandObj ? bandObj.name : labelDisplayName.toUpperCase(),
+        source: newTxnSource,
+        category: newTxnSource,
+        entryType: 'expense' as const,
+        gross: amount,
+        timestamp: nowStamp,
+        splitPct: bandObj ? 100 : 0,
+        recoupApplied: 0,
+        recoupmentBalanceAfter: bandObj ? nextUnrecouped : 0,
+        status: 'POSTED' as const,
+        payment_method: 'offline',
+      };
+
+      setTransactions(prev => [expenseRecord, ...prev]);
+      setVaultBalance(prev => Number((prev - amount).toFixed(2)));
+      setNewTxnGross('');
+      showLocalToast(
+        bandObj
+          ? `LOGGED EXPENSE ${newId} ($${amount.toFixed(2)}) — ADDED TO ${bandObj.name.toUpperCase()} RECOUPABLE BALANCE`
+          : `LOGGED LABEL EXPENSE ${newId} (-$${amount.toFixed(2)} USD)`
+      );
+      return;
+    }
+
+    const splitPct = bandObj ? (bandObj.revenue_split ?? (userProfile.label_default_contract_split ?? 50)) : 0;
     const newId = `TXN-${Math.floor(10000 + Math.random() * 90000)}`;
-    const newRecord = {
+    let recoupApplied = 0;
+    let netPayableCut = 0;
+    let nextUnrecouped = 0;
+
+    if (bandObj) {
+      const artistCut = Number((amount * (splitPct / 100)).toFixed(2));
+      const currentUnrecouped = Math.max(0, Number(bandObj.unrecouped_balance || 0));
+      recoupApplied = Number(Math.min(currentUnrecouped, artistCut).toFixed(2));
+      netPayableCut = Number(Math.max(0, artistCut - recoupApplied).toFixed(2));
+      nextUnrecouped = Number((currentUnrecouped - recoupApplied).toFixed(2));
+      const nextRecouped = Number(((bandObj.recouped_amount || 0) + recoupApplied).toFixed(2));
+      const nextPending = Number(((bandObj.pending_ledger || 0) + netPayableCut).toFixed(2));
+
+      const updatedBand: LabelRosterBand = {
+        ...bandObj,
+        recouped_amount: nextRecouped,
+        unrecouped_balance: nextUnrecouped,
+        pending_ledger: nextPending,
+      };
+      setLabelRosterData(prev => prev.map(m => (m.id === bandObj.id ? updatedBand : m)));
+      void updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updatedBand).catch(() => {});
+    }
+
+    const incomeRecord = {
       id: newId,
       bandId,
       bandName: bandObj ? bandObj.name : labelDisplayName.toUpperCase(),
       source: newTxnSource,
-      gross: grossVal,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
+      category: newTxnSource,
+      entryType: 'income' as const,
+      gross: amount,
+      timestamp: nowStamp,
       splitPct,
+      recoupApplied,
+      recoupmentBalanceAfter: bandObj ? nextUnrecouped : 0,
       status: 'SETTLED' as const,
       payment_method: 'offline',
     };
 
-    setTransactions(prev => [newRecord, ...prev]);
-    setVaultBalance(prev => Number((prev + grossVal).toFixed(2)));
-    
-    if (bandObj) {
-      setLabelRosterData(prev => {
-        return prev.map(member => {
-          if (member.id === bandId) {
-            const artistCut = grossVal * (member.revenue_split / 100);
-            const currentUnrecouped = Math.max(0, Number(member.unrecouped_balance || 0));
-            const recoupApplied = Math.min(currentUnrecouped, artistCut);
-            const netPayableCut = Math.max(0, artistCut - recoupApplied);
-            return {
-              ...member,
-              recouped_amount: Number(((member.recouped_amount || 0) + recoupApplied).toFixed(2)),
-              unrecouped_balance: Number((currentUnrecouped - recoupApplied).toFixed(2)),
-              pending_ledger: Number((member.pending_ledger + netPayableCut).toFixed(2))
-            };
-          }
-          return member;
-        });
-      });
-    }
-
+    setTransactions(prev => [incomeRecord, ...prev]);
+    setVaultBalance(prev => Number((prev + amount).toFixed(2)));
     setNewTxnGross('');
-    showLocalToast(`LOGGED ${newId} ($${grossVal.toFixed(2)} USD) TO LABEL LEDGER`);
+    showLocalToast(
+      bandObj && recoupApplied > 0
+        ? `LOGGED ${newId} ($${amount.toFixed(2)}) — $${recoupApplied.toFixed(2)} RECOUPED, $${netPayableCut.toFixed(2)} TO PAYOUTS`
+        : `LOGGED ${newId} (+$${amount.toFixed(2)} USD) TO LABEL LEDGER`
+    );
+  };
+
+  const handleExportLedgerCsv = () => {
+    if (transactions.length === 0) {
+      showLocalToast("NO LEDGER ENTRIES AVAILABLE TO EXPORT");
+      return;
+    }
+    const csvCell = (val: string | number | undefined) => {
+      const s = String(val ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      'Date',
+      'Band/Imprint',
+      'Type',
+      'Category',
+      'Gross/Expense Amount',
+      'Split Applied',
+      'Recoupment Balance',
+      'Status',
+    ];
+    const rows = transactions.map((txn) => {
+      const matchedBand = labelRosterData.find(b => b.id === txn.bandId);
+      const bandImprint = matchedBand?.imprint?.trim();
+      const bandDisplay = matchedBand
+        ? (bandImprint && bandImprint.toLowerCase() !== labelDisplayName.toLowerCase()
+            ? `${matchedBand.name} (${bandImprint})`
+            : matchedBand.name)
+        : (txn.bandName || labelDisplayName);
+      const isExpense = txn.entryType === 'expense';
+      const typeLabel = isExpense ? 'Expense (-)' : 'Income (+)';
+      const categoryLabel = txn.category || txn.source;
+      const signedAmount = isExpense
+        ? (-Math.abs(txn.gross || 0)).toFixed(2)
+        : Math.abs(txn.gross || 0).toFixed(2);
+      const splitApplied = isExpense
+        ? (matchedBand ? '100% Recoupable Advance' : 'General Overhead')
+        : `${txn.splitPct}% Artist / ${100 - txn.splitPct}% Label${
+            txn.recoupApplied && txn.recoupApplied > 0 ? ` ($${txn.recoupApplied.toFixed(2)} recouped)` : ''
+          }`;
+      const recoupBalance =
+        txn.recoupmentBalanceAfter !== undefined
+          ? Number(txn.recoupmentBalanceAfter).toFixed(2)
+          : Number(matchedBand?.unrecouped_balance ?? 0).toFixed(2);
+      const statusLabel = txn.status || (isExpense ? 'POSTED' : 'SETTLED');
+      return [
+        txn.timestamp,
+        bandDisplay,
+        typeLabel,
+        categoryLabel,
+        signedAmount,
+        splitApplied,
+        recoupBalance,
+        statusLabel,
+      ].map(csvCell).join(',');
+    });
+
+    const csvContent = [headers.map(csvCell).join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const slug = sanitizeSlug(labelDisplayName || 'label') || 'label';
+    link.href = url;
+    link.setAttribute('download', `nexus-royalty-ledger-${slug}-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showLocalToast(`EXPORTED ${transactions.length} LEDGER ENTRIES TO CSV`);
+  };
+
+  const handleReleasesImportedFromDiscography = (bandId: string, imported: any[]) => {
+    if (!imported || imported.length === 0) return;
+    setCatalogReleases((prev) => {
+      const existing = prev[bandId] || [];
+      const seenIds = new Set(existing.map((r: any) => r.id));
+      const seenSourceIds = new Set(
+        existing
+          .map((r: any) => r.source_release_id || r.formats?.meta?.sourceReleaseId)
+          .filter(Boolean)
+      );
+      const uniqueAdditions = imported.filter(
+        (r) =>
+          !seenIds.has(r.id) &&
+          (!r.source_release_id || !seenSourceIds.has(r.source_release_id))
+      );
+      if (uniqueAdditions.length === 0) return prev;
+      return {
+        ...prev,
+        [bandId]: [...uniqueAdditions, ...existing],
+      };
+    });
+    setStorefrontSyncRecord((prev) => {
+      const next = { ...prev };
+      imported.forEach((r) => {
+        if (r?.id) next[r.id] = true;
+      });
+      return next;
+    });
   };
 
   // ONBOARD NEW BAND CONTRACT (REAL NEXUS SEARCH + OFF-PLATFORM INVITE + SUPABASE OFFER PERSISTENCE)
@@ -1349,21 +1658,24 @@ export default function LabelDashboardViewV2({
       advance_amount: advanceVal,
       recouped_amount: 0,
       unrecouped_balance: advanceVal,
+      release_pipeline_stage: 0,
       created_at: new Date().toISOString(),
     };
 
     // Persist new custom sub-imprint onto profile if not already listed
     const cleanImprint = (payload.imprint || '').trim();
     const existingSubLabels = Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels : [];
-    if (
+    const nextSubLabels =
       cleanImprint &&
       cleanImprint.toLowerCase() !== labelDisplayName.toLowerCase() &&
-      !existingSubLabels.some((s) => s.toLowerCase() === cleanImprint.toLowerCase()) &&
-      setUserProfile
-    ) {
+      !existingSubLabels.some((s) => s.toLowerCase() === cleanImprint.toLowerCase())
+        ? [...existingSubLabels, cleanImprint]
+        : existingSubLabels;
+
+    if (nextSubLabels !== existingSubLabels && setUserProfile) {
       const updatedProfile: UserProfile = {
         ...userProfile,
-        label_sub_labels: [...existingSubLabels, cleanImprint],
+        label_sub_labels: nextSubLabels,
         active_workspace: 'label',
       };
       setUserProfile(updatedProfile);
@@ -1377,7 +1689,24 @@ export default function LabelDashboardViewV2({
       return [...prev, newBand];
     });
 
+    // If converted from an A&R demo submission, mark that demo as converted
+    const convertedDemoId = onboardBandDraft?.sourceDemoId;
+    if (convertedDemoId) {
+      let updatedSubmission: LabelDemoSubmission | undefined;
+      setDemoSubmissions((prev) =>
+        prev.map((d) => {
+          if (d.id !== convertedDemoId) return d;
+          updatedSubmission = { ...d, status: 'converted' };
+          return updatedSubmission;
+        })
+      );
+      if (updatedSubmission) {
+        void persistLabelDemoSubmissionToSupabase(userProfile, effectiveLabelId, updatedSubmission);
+      }
+    }
+
     setIsOnboardModalOpen(false);
+    setOnboardBandDraft(null);
 
     const { notificationSent } = await persistLabelRosterBandAndOffer(
       userProfile,
@@ -1385,17 +1714,186 @@ export default function LabelDashboardViewV2({
       newBand
     );
 
+    // Imprint-matched auto-import from community discography + optional selective picker
+    let autoImportedCount = 0;
+    let communityCandidatesCount = 0;
+    try {
+      const candidates = await fetchBandCommunityDiscography({
+        bandId: payload.bandId || newBand.id,
+        bandName: newBand.name,
+        parentLabelName: labelDisplayName,
+        subImprints: nextSubLabels,
+      });
+      communityCandidatesCount = candidates.length;
+      const imprintMatches = candidates.filter((c) => c.isImprintMatch);
+      if (imprintMatches.length > 0) {
+        const existingForBand = catalogReleases[newBand.id] || [];
+        const { importedReleases } = await importCommunityReleasesToLabelCatalog({
+          userProfile,
+          labelId: effectiveLabelId,
+          parentLabelName: labelDisplayName,
+          bandId: newBand.id,
+          bandName: newBand.name,
+          bandImprint: newBand.imprint,
+          existingReleases: existingForBand,
+          candidates: imprintMatches,
+        });
+        if (importedReleases.length > 0) {
+          autoImportedCount = importedReleases.length;
+          handleReleasesImportedFromDiscography(newBand.id, importedReleases);
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
     if (payload.isMatchedNexusBand) {
       showLocalToast(
-        notificationSent
+        autoImportedCount > 0
+          ? `ONBOARDED ${newBand.name} (${formattedCat}) — AUTO-IMPORTED ${autoImportedCount} IMPRINT-MATCHED RELEASE${autoImportedCount === 1 ? '' : 'S'}`
+          : notificationSent
           ? `ROSTER OFFER SENT TO ${newBand.name} (${formattedCat}) — PENDING BAND ACCEPTANCE`
           : `ADDED ${newBand.name} (${formattedCat}) — PENDING BAND ACCEPTANCE`
       );
+      if (communityCandidatesCount > 0) {
+        setSyncDiscographyModalState({
+          isOpen: true,
+          bandId: newBand.id,
+          postOnboardContext: {
+            bandName: newBand.name,
+            autoImportedCount,
+          },
+        });
+      }
     } else {
       showLocalToast(
-        `ONBOARDED ${newBand.name} (${formattedCat}) — INVITE LOGGED FOR ${payload.contactEmail || 'BAND'}`
+        autoImportedCount > 0
+          ? `ONBOARDED ${newBand.name} (${formattedCat}) — AUTO-IMPORTED ${autoImportedCount} RELEASE${autoImportedCount === 1 ? '' : 'S'}`
+          : `ONBOARDED ${newBand.name} (${formattedCat}) — INVITE LOGGED FOR ${payload.contactEmail || 'BAND'}`
       );
     }
+  };
+
+  // ADVANCE OR SET RELEASE PIPELINE STAGE (FULL COMMAND)
+  const handleAdvancePipelineStage = async (band: LabelRosterBand, targetStage?: number) => {
+    const currentStage = Math.max(0, Math.min(RELEASE_PIPELINE_STAGES.length - 1, Number(band.release_pipeline_stage ?? 0)));
+    const nextStage =
+      typeof targetStage === 'number'
+        ? Math.max(0, Math.min(RELEASE_PIPELINE_STAGES.length - 1, targetStage))
+        : (currentStage + 1) % RELEASE_PIPELINE_STAGES.length;
+
+    const updatedBand: LabelRosterBand = {
+      ...band,
+      release_pipeline_stage: nextStage,
+    };
+
+    setLabelRosterData((prev) => prev.map((b) => (b.id === band.id ? updatedBand : b)));
+    await updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updatedBand);
+    showLocalToast(
+      `PIPELINE UPDATED: ${band.name} → ${RELEASE_PIPELINE_STAGES[nextStage].toUpperCase()}`
+    );
+  };
+
+  // SAVE BAND DEAL TERMS & ASSET VAULT (FULL COMMAND)
+  const handleSaveBandDealAndVault = async (updatedBand: LabelRosterBand) => {
+    setLabelRosterData((prev) => prev.map((b) => (b.id === updatedBand.id ? updatedBand : b)));
+    await updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updatedBand);
+    showLocalToast(`SAVED DEAL TERMS & ASSET VAULT FOR ${updatedBand.name}`);
+  };
+
+  // JUMP DIRECTLY TO BAND CATALOG RELEASES
+  const handleJumpToBandCatalog = (band: LabelRosterBand) => {
+    setSelectedCatalogBandId(band.id);
+    setActiveTab('CATALOG');
+    setSubTab('releases');
+  };
+
+  // JUMP DIRECTLY TO BAND MESSAGE THREAD
+  const handleOpenBandMessageThread = (band: LabelRosterBand) => {
+    const targetPartnerId = band.owner_user_id || band.id;
+    const existing = INBOX_CHANNELS.find(
+      (c) =>
+        c.id === targetPartnerId ||
+        c.partnerId === targetPartnerId ||
+        c.name.toLowerCase() === band.name.toLowerCase()
+    );
+    const chanId = existing?.id || targetPartnerId;
+    if (!existing) {
+      const initials =
+        band.name
+          .split(/\s+/)
+          .map((w) => w[0] || '')
+          .join('')
+          .toUpperCase()
+          .slice(0, 2) || 'BD';
+      setInboxChannels((prev) => [
+        {
+          id: chanId,
+          name: band.name,
+          category: band.imprint ? `${band.imprint} Roster` : 'Signed Roster Band',
+          avatarText: initials,
+          badgeColor: 'text-[#f97316] bg-orange-950/30 border-[#f97316]/30',
+          partnerId: targetPartnerId,
+        },
+        ...prev,
+      ]);
+    }
+    setActiveInboxChatId(chanId);
+    setInboxSubTab('chat');
+    setIsInboxOpen(true);
+  };
+
+  // LOG MANUAL A&R DEMO SUBMISSION
+  const handleLogManualDemo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!demoForm.bandName.trim() || !demoForm.demoTitle.trim()) {
+      showLocalToast('ENTER BAND NAME AND DEMO TITLE.');
+      return;
+    }
+    const newDemo: LabelDemoSubmission = {
+      id: `demo-${Date.now()}`,
+      band_name: demoForm.bandName.trim().toUpperCase(),
+      handle: sanitizeSlug(demoForm.bandName),
+      genre: demoForm.genre.trim() || undefined,
+      contact_email: demoForm.contactEmail.trim() || undefined,
+      demo_title: demoForm.demoTitle.trim(),
+      demo_url: demoForm.demoUrl.trim(),
+      pitch_notes: demoForm.pitchNotes.trim() || undefined,
+      source: 'manual',
+      status: 'pending',
+      submitted_at: new Date().toISOString(),
+    };
+    setDemoSubmissions((prev) => [newDemo, ...prev]);
+    setDemoForm({ bandName: '', demoTitle: '', demoUrl: '', contactEmail: '', genre: '', pitchNotes: '' });
+    setIsLoggingDemo(false);
+    await persistLabelDemoSubmissionToSupabase(userProfile, effectiveLabelId, newDemo);
+    showLocalToast(`LOGGED A&R DEMO PITCH FROM ${newDemo.band_name}`);
+  };
+
+  // CONVERT DEMO PITCH TO PRE-FILLED ROSTER CONTRACT OFFER
+  const handleConvertDemoToOffer = (demo: LabelDemoSubmission) => {
+    setOnboardBandDraft({
+      sourceDemoId: demo.id,
+      isMatchedNexusBand: Boolean(demo.band_id),
+      bandId: demo.band_id,
+      ownerUserId: demo.owner_user_id,
+      avatarUrl: demo.avatar_url,
+      city: demo.city,
+      state: demo.state,
+      genre: demo.genre,
+      bandName: demo.band_name,
+      handle: demo.handle || sanitizeSlug(demo.band_name),
+      contactEmail: demo.contact_email,
+    });
+    setIsOnboardModalOpen(true);
+  };
+
+  // ARCHIVE A&R DEMO SUBMISSION
+  const handleArchiveDemo = async (demo: LabelDemoSubmission) => {
+    const updated: LabelDemoSubmission = { ...demo, status: 'archived' };
+    setDemoSubmissions((prev) => prev.map((d) => (d.id === demo.id ? updated : d)));
+    await persistLabelDemoSubmissionToSupabase(userProfile, effectiveLabelId, updated);
+    showLocalToast(`ARCHIVED DEMO PITCH FROM ${demo.band_name}`);
   };
 
   // PING BAND
@@ -1459,19 +1957,16 @@ export default function LabelDashboardViewV2({
   };
 
   // RE-AUDIT SPLIT PERCENT
-  const handleReAuditSubmit = (e: React.FormEvent) => {
+  const handleReAuditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeReAuditBand) return;
-    setLabelRosterData(prev => prev.map(b => {
-      if (b.id === activeReAuditBand.id) {
-        return {
-          ...b,
-          revenue_split: Number(newPhysicalSplit) || 50,
-          digital_split: Number(newDigitalSplit) || 70
-        };
-      }
-      return b;
-    }));
+    const updatedBand: LabelRosterBand = {
+      ...activeReAuditBand,
+      revenue_split: Number(newPhysicalSplit) || 50,
+      digital_split: Number(newDigitalSplit) || 70
+    };
+    setLabelRosterData(prev => prev.map(b => (b.id === activeReAuditBand.id ? updatedBand : b)));
+    await updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updatedBand);
     showLocalToast(`RE-AUDITED CONTRACT SPLITS FOR ${activeReAuditBand.name}. PHYSICAL: ${newPhysicalSplit}%, DIGITAL: ${newDigitalSplit}%.`);
     setActiveReAuditBand(null);
   };
@@ -1737,7 +2232,7 @@ export default function LabelDashboardViewV2({
     if (isInboxOpen) {
       interval = setInterval(() => {
         if (!document.hidden) loadRealInbox();
-      }, 20000);
+      }, 45000);
     }
     return () => {
       active = false;
@@ -1776,12 +2271,38 @@ export default function LabelDashboardViewV2({
     );
   };
 
+  // Dynamic Subscription, Trial & Executive KPI metrics
+  const labelSubscription = resolveLabelSubscriptionSummary(userProfile);
+  const totalCatalogReleaseCount = Object.values(catalogReleases).reduce(
+    (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+    0
+  );
+  const totalWarehouseUnits =
+    Object.values(catalogReleases).reduce((sum, list) => {
+      if (!Array.isArray(list)) return sum;
+      return (
+        sum +
+        list.reduce((relAcc, rel: any) => {
+          const vQty = Array.isArray(rel?.formats?.vinyl?.variants)
+            ? rel.formats.vinyl.variants.reduce((vSum: number, v: any) => vSum + Math.max(0, Number(v?.qty || 0)), 0)
+            : Math.max(0, Number(rel?.formats?.vinyl?.warehouse_qty || 0));
+          const cdQty = Math.max(0, Number(rel?.formats?.cd?.warehouse_qty || 0));
+          const tapeQty = Math.max(0, Number(rel?.formats?.cassette?.warehouse_qty || 0));
+          return relAcc + vQty + cdQty + tapeQty;
+        }, 0)
+      );
+    }, 0) +
+    Object.values(catalogApparel).reduce((sum, list) => {
+      if (!Array.isArray(list)) return sum;
+      return sum + list.reduce((aAcc, item: any) => aAcc + Math.max(0, Number(item?.warehouse_qty || 0)), 0);
+    }, 0);
+
   return (
     <div className="min-h-screen bg-black font-sans text-zinc-100 flex flex-col items-center selection:bg-orange-500/30 selection:text-orange-400">
       {/* STICKY TOP HEADER ROW */}
       <div className="sticky top-0 z-20 bg-[#0c0e12]/95 backdrop-blur-md border-b border-zinc-900 w-full shadow-[0_10px_30px_rgba(0,0,0,0.9)] flex flex-col pt-[env(safe-area-inset-top)]">
         {/* Row 1: BRAND NAVIGATION HEADER */}
-        <div className="px-5 py-3 flex items-center justify-between border-b border-[#1b1e25] bg-black">
+        <div className="px-4 sm:px-5 py-2 flex items-center justify-between border-b border-[#1b1e25] bg-black">
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
@@ -1795,7 +2316,7 @@ export default function LabelDashboardViewV2({
                 src="https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Nexus%20Core%20Long%20Logo%20copy.png" 
                 alt="Nexus Core" 
                 className="object-contain"
-                style={{ width: '154.791px', height: '57.9957px' }}
+                style={{ width: '142px', height: '50px' }}
                 referrerPolicy="no-referrer"
               />
             </button>
@@ -1807,19 +2328,19 @@ export default function LabelDashboardViewV2({
                 setActiveTab('SETTINGS');
                 setSubTab('team_subscription');
               }}
-              className="rounded-full px-2 py-0.5 flex items-center gap-1.5 transition text-[7.5px] sm:text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer shadow-sm active:scale-95 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/30 shadow-orange-500/5 shadow-[0_0_6px_rgba(249,115,22,0.1)]"
+              className="rounded-full px-2.5 py-1 flex items-center gap-1.5 transition text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer shadow-sm active:scale-95 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/35 shadow-[0_0_8px_rgba(249,115,22,0.15)]"
             >
-              <span className="w-1 h-1 rounded-full animate-pulse bg-orange-500 shadow-[0_0_4px_rgba(249,115,22,0.8)] shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full animate-pulse bg-orange-500 shadow-[0_0_5px_rgba(249,115,22,0.85)] shrink-0" />
               <span className="hidden sm:inline">{activeClearanceLevel === 5 ? 'Owner' : `Level ${activeClearanceLevel}`}</span>
               <span className="sm:hidden font-mono">{activeClearanceLevel === 5 ? 'OWNER' : `L${activeClearanceLevel}`}</span>
-              <span className="text-orange-500/40 text-[7.5px]">•</span>
-              <span className="text-orange-400">LEVEL {activeClearanceLevel} CLEARANCE</span>
+              <span className="text-orange-500/40">•</span>
+              <span className="text-orange-400">LVL {activeClearanceLevel}</span>
             </button>
           </div>
         </div>
 
         {/* Row 2: V2 Header Row */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-900/60">
+        <div className="flex items-center justify-between px-4 py-1.5 border-b border-zinc-900/60">
           {/* Active stats pill */}
           <button
             type="button"
@@ -1827,22 +2348,22 @@ export default function LabelDashboardViewV2({
               setActiveTab('ROSTER');
               setSubTab('roster');
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-zinc-800 text-[8.5px] font-bold uppercase tracking-wider font-mono shrink-0 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-850 hover:border-orange-500/40 text-zinc-300 shadow-md"
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-zinc-800 text-[9.5px] font-bold uppercase tracking-wider font-mono shrink-0 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-850 hover:border-orange-500/40 text-zinc-300 shadow-md"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse shadow-[0_0_8px_#f97316]" />
-            <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5">LABELS HQ:</span>
+            <span className="text-[9.5px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5">HQ:</span>
             <span className="truncate max-w-[150px] text-orange-400 font-black uppercase tabular-nums">
               {labelRosterData.length} BANDS
             </span>
           </button>
           
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {/* Notifications Button */}
             {onOpenNotifications && (
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-all text-[8.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-all text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
               >
                 <div className="relative">
                   <Bell className="w-3.5 h-3.5" />
@@ -1872,10 +2393,10 @@ export default function LabelDashboardViewV2({
                 {v2RoleMenuOpen && (
                   <>
                     <div className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
-                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
                       <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-zinc-300 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
                       
-                      <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
+                      <div className="flex items-center gap-3 pb-3 pr-8 border-b border-zinc-800/80">
                         <label className="relative shrink-0 cursor-pointer group">
                           <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-orange-500 text-sm font-mono uppercase relative">
                             {userProfile.label_avatar ? (
@@ -1890,8 +2411,8 @@ export default function LabelDashboardViewV2({
                           </div>
                         </label>
                         <div className="flex-grow min-w-0">
-                          <p className="text-xs font-black text-zinc-100 truncate uppercase tracking-tight">
-                            {labelDisplayName}
+                          <p className="text-xs font-black text-zinc-100 truncate tracking-tight">
+                            {formatCaseSensitiveEntityName(labelDisplayName)}
                           </p>
                           <p className="text-[8.5px] text-zinc-500 font-mono truncate">
                             slug: {userProfile.label_url_slug || 'label'}
@@ -1903,159 +2424,14 @@ export default function LabelDashboardViewV2({
                       </div>
 
                       <div className="pt-3 pb-3 border-b border-zinc-800/80">
-                        <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase mb-1.5">CONSOLE ARCHITECTURE</span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            disabled
-                            className="flex items-center justify-center py-2 rounded-xl bg-orange-950/20 border border-orange-500/50 text-orange-400 font-black font-mono tracking-wider text-[9px]"
-                          >
-                            ⚙️ V2 CONSOLE
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (setPortalActiveTab) {
-                                setPortalActiveTab('social');
-                              } else {
-                                setActiveTab('SOCIAL');
-                              }
-                              if (typeof setSubTab === 'function') {
-                                setSubTab('social');
-                              }
-                              setV2RoleMenuOpen(false);
-                              
-                              const profilePayload = {
-                                id: userProfile?.id,
-                                name: labelDisplayName,
-                                avatar: userProfile.label_avatar || userProfile.avatar_url || '',
-                                role: 'label',
-                                isYou: true
-                              };
-
-                              // Dispatch immediately
-                              window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: profilePayload }));
-                              
-                              // Also dispatch with a short timeout to handle lazy rendering of the social feed component
-                              setTimeout(() => {
-                                window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: profilePayload }));
-                              }, 200);
-                            }}
-                            className="flex items-center justify-center py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-neutral-950 font-black font-mono tracking-wider text-[9px] cursor-pointer shadow-[0_0_8px_rgba(249,115,22,0.3)] transition-all"
-                          >
-                            🌐 VIEW PROFILE
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="pt-3 pb-3 border-b border-zinc-800/80 space-y-2">
-                        <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase">SWITCH ACTIVE PORTAL</span>
-                        <div className="grid grid-cols-1 gap-1">
-                          {[
-                            { key: 'industry_pro', icon: '🎟️', name: 'Industry Pro', desc: 'Active social environment', bgClass: 'bg-rose-950/40 text-rose-400 border-rose-500/30', hoverBorderClass: 'hover:border-rose-500/50', textClass: 'text-rose-400', activeIndicator: 'bg-rose-500 shadow-[0_0_8px_#f43f5e]' },
-                            { key: 'fan_only', icon: '💙', name: 'Fan-Only Profile', desc: 'Royal Blue fan community', bgClass: 'bg-blue-950/40 text-blue-400 border-blue-500/30', hoverBorderClass: 'hover:border-blue-500/50', textClass: 'text-blue-400', activeIndicator: 'bg-cyan-500 shadow-[0_0_8px_#06b6d4]' },
-                            { key: 'band', icon: '🎸', name: 'Band / Artist Workspace', desc: 'Lineup, repertoire & presets', bgClass: 'bg-[#39ff14]/10 text-[#39ff14] border-[#39ff14]/30', hoverBorderClass: 'hover:border-[#39ff14]/50', textClass: 'text-[#39ff14]', activeIndicator: 'bg-[#39ff14] shadow-[0_0_8px_#39ff14]' },
-                            { key: 'promoter', icon: '🏟️', name: 'Venue Promoter Gateway', desc: 'Calendars, lineups & finance', bgClass: 'bg-yellow-950/40 text-yellow-400 border-yellow-500/30', hoverBorderClass: 'hover:border-yellow-500/50', textClass: 'text-yellow-400', activeIndicator: 'bg-yellow-500 shadow-[0_0_8px_#eab308]' },
-                            { key: 'creative', icon: '🛠️', name: 'Creative Hub & Crew', desc: 'Contracts, portfolio & sound crew', bgClass: 'bg-fuchsia-950/40 text-fuchsia-400 border-fuchsia-500/30', hoverBorderClass: 'hover:border-fuchsia-500/50', textClass: 'text-fuchsia-400', activeIndicator: 'bg-fuchsia-500 shadow-[0_0_8px_#d946ef]' },
-                            { key: 'label', icon: '💿', name: 'Record Label Console', desc: 'Oversee rosters & releases', bgClass: 'bg-orange-950/40 text-orange-400 border-orange-500/30', hoverBorderClass: 'hover:border-orange-500/50', textClass: 'text-orange-400', activeIndicator: 'bg-orange-500 shadow-[0_0_8px_#f97316]' }
-                          ].map((portal, idx) => {
-                            const registeredWorkspaces = userProfile?.registered_workspaces || [];
-                            const allowedWorkspaces = userProfile?.allowed_workspaces || [];
-                            const currentRole = userProfile?.active_workspace || userProfile?.account_type;
-                            const isActive = currentRole === portal.key || (portal.key === 'fan_only' && (currentRole === 'fan' || currentRole === 'fan_only')) || (portal.key === 'industry_pro' && (currentRole === 'industry_pro' || currentRole === 'industry pro'));
-                            const isIndustryPro = userProfile?.account_type === 'industry_pro' ||
-                              ['band', 'promoter', 'creative', 'label'].includes(userProfile?.account_type) ||
-                              ['band', 'promoter', 'creative', 'label'].some(w => hasRegisteredWorkspace(userProfile, w));
-
-                            if (portal.key === 'fan_only' && isIndustryPro) {
-                              return (
-                                <div key={`portal-locked-${portal.key}-${idx}`} className="w-full flex items-center justify-between p-2 rounded-xl bg-zinc-950/20 border border-zinc-900/30 text-zinc-650 opacity-40 select-none cursor-not-allowed">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs grayscale opacity-50">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">{portal.name}</p>
-                                      <p className="text-[8px] font-mono leading-none text-zinc-600">downgrade not possible</p>
-                                    </div>
-                                  </div>
-                                  <span className="text-[9px] font-mono text-zinc-700">LOCKED</span>
-                                </div>
-                              );
-                            }
-                            const isAllowed = (portal.key === 'industry_pro' || portal.key === 'fan' || portal.key === 'fan_only') || (
-                              hasRegisteredWorkspace(userProfile, portal.key) || 
-                              (userProfile?.email === 'admin@nexus.com' || userProfile?.account_type === 'admin')
-                            );
-
-                            if (isActive) {
-                              return (
-                                <div key={`portal-active-${portal.key}-${idx}`} className={`w-full flex items-center justify-between p-2 rounded-xl ${portal.bgClass} border ${portal.hoverBorderClass.replace('hover:', '')} ${portal.textClass}`}>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                      <p className="text-[8px] opacity-80 font-mono leading-none">Active Environment</p>
-                                    </div>
-                                  </div>
-                                  <span className={`w-1.5 h-1.5 rounded-full ${portal.activeIndicator} animate-pulse`} />
-                                </div>
-                              );
-                            }
-
-                            if (isAllowed) {
-                              return (
-                                <button
-                                  key={`portal-btn-${portal.key}-${idx}`}
-                                  type="button"
-                                  onClick={() => {
-                                    setV2RoleMenuOpen(false);
-                                    const targetAcc = (portal.key === 'fan' || portal.key === 'fan_only') ? 'fan_only' : (portal.key === 'industry_pro') ? 'industry_pro' : portal.key;
-                                    const updated = { ...userProfile, account_type: targetAcc as any, active_workspace: portal.key as any };
-                                    setUserProfile(updated);
-                                    try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch (_) {}
-                                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                                    const supabase = getSupabase();
-                                    if (supabase && userProfile.id) {
-                                      supabase.from('profiles').update({ account_type: targetAcc, active_workspace: portal.key }).eq('id', userProfile.id).then(() => {});
-                                    }
-                                  }}
-                                  className={`w-full flex items-center justify-between p-2 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 ${portal.hoverBorderClass} text-zinc-400 hover:text-white transition-all cursor-pointer group`}
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs group-hover:scale-110 transition-transform">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                      <p className="text-[8px] text-zinc-500 font-mono leading-none">{portal.desc}</p>
-                                    </div>
-                                  </div>
-                                </button>
-                              );
-                            }
-
-                            // Not allowed/locked — launch workspace registration wizard
-                            return (
-                              <button
-                                key={`${portal.key}-${idx}`}
-                                type="button"
-                                onClick={() => {
-                                  setV2RoleMenuOpen(false);
-                                  window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', {
-                                    detail: { target: portal.key.toUpperCase() }
-                                  }));
-                                }}
-                                className="w-full flex items-center justify-between p-2 rounded-xl bg-black/40 border border-zinc-950 text-zinc-550 hover:text-zinc-300 hover:border-orange-500/40 transition-all cursor-pointer group"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span className="text-xs group-hover:scale-110 transition-transform">{portal.icon}</span>
-                                  <div className="text-left">
-                                    <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                    <p className="text-[8px] text-zinc-650 font-mono leading-none">Register to Unlock</p>
-                                  </div>
-                                </div>
-                                <Lock className="w-3.5 h-3.5 text-zinc-700 group-hover:text-orange-400 shrink-0" />
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <UnifiedPortalSwitcher
+                          userProfile={userProfile}
+                          setUserProfile={setUserProfile}
+                          portalRole="label"
+                          setActiveTab={setPortalActiveTab}
+                          onClose={() => setV2RoleMenuOpen(false)}
+                          onTriggerNotification={triggerNotification}
+                        />
                       </div>
 
                       <div className="pt-3">
@@ -2208,14 +2584,16 @@ export default function LabelDashboardViewV2({
             {activeTab === 'FINANCE' && (
               <>
                 <button
+                  type="button"
                   onClick={() => setSubTab('royalties')}
-                  className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all ${(!subTab || subTab === 'royalties') ? 'bg-orange-500 text-white shadow-md' : 'text-zinc-500 hover:text-zinc-300'}`}
+                  className={`px-3 py-1.5 text-[10px] font-mono font-black uppercase tracking-wider rounded-md transition-colors whitespace-nowrap cursor-pointer ${(!subTab || subTab === 'royalties') ? 'bg-[#f97316] text-black' : 'text-zinc-400 hover:text-white'}`}
                 >
                   Revenue Ledger
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSubTab('analytics')}
-                  className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all ${subTab === 'analytics' ? 'bg-orange-500 text-white shadow-md' : 'text-zinc-500 hover:text-zinc-300'}`}
+                  className={`px-3 py-1.5 text-[10px] font-mono font-black uppercase tracking-wider rounded-md transition-colors whitespace-nowrap cursor-pointer ${subTab === 'analytics' ? 'bg-[#f97316] text-black' : 'text-zinc-400 hover:text-white'}`}
                 >
                   Global Telemetry
                 </button>
@@ -2293,49 +2671,102 @@ export default function LabelDashboardViewV2({
                         <span>{labelDisplayName}</span>
                       </h1>
                       
-                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[10px] sm:text-xs text-zinc-450 font-mono leading-relaxed">
-                        <span className="lowercase text-zinc-400 bg-zinc-950/60 px-2.5 py-1 rounded-xl border border-zinc-850 font-sans">
+                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[10px] sm:text-xs text-zinc-400 font-mono leading-relaxed">
+                        <span className="lowercase text-zinc-300 bg-zinc-950/70 px-2.5 py-1 rounded-xl border border-zinc-800 font-sans">
                           nexus-core.app/{userProfile.label_url_slug || 'label'}
                         </span>
                         <span className="text-zinc-800">•</span>
-                        <span className="text-[#f97316] uppercase tracking-wider font-extrabold flex items-center gap-1">
-                          🛡️ LLC VERIFIED SECURE NODE
-                        </span>
-                        <span className="text-zinc-805">•</span>
-                        <span className="text-[#00ffcc] font-black flex items-center gap-1 uppercase tracking-wide animate-pulse">
-                          <span className="relative flex h-2 w-2">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
-                          </span>
-                          ONLINE
+                        <span className="text-[#f97316] uppercase tracking-wider font-extrabold inline-flex items-center gap-1.5">
+                          <Shield className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                          <span>{(userProfile.label_legal_entity_type || 'LLC').replace(/_/g, ' ')} VERIFIED NODE</span>
                         </span>
                       </div>
 
                       {/* Active Operator info */}
-                      <div className="pt-2 flex justify-center sm:justify-start">
-                        <div className="inline-flex items-center gap-1.5 text-zinc-450 bg-black/40 border border-orange-500/20 px-2.5 py-1 rounded-lg font-mono text-[9px] uppercase tracking-wider">
-                          <span className="text-zinc-555">Active Operator:</span>
-                          <span className="text-white font-bold">({userProfile?.name || 'Guest'})</span>
-                          <span className="text-[#f97316] font-bold">/ {userProfile?.role || 'Operator'}</span>
+                      <div className="pt-1.5 flex justify-center sm:justify-start">
+                        <div className="inline-flex items-center gap-1.5 text-zinc-400 bg-black/50 border border-orange-500/25 px-2.5 py-1 rounded-lg font-mono text-[9.5px] uppercase tracking-wider">
+                          <span className="text-zinc-500">Operator:</span>
+                          <span className="text-white font-bold">{userProfile?.name || 'Guest'}</span>
+                          <span className="text-[#f97316] font-bold">/ {userProfile?.role || 'Label Exec'}</span>
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  {/* Centered Subscription/Roster details for mobile view */}
-                  <div className="flex flex-wrap items-center justify-center gap-4 mt-2 w-full text-[10px] font-mono tracking-wider uppercase z-10">
-                    <div className="flex flex-col items-center">
-                      <span className="text-[#f97316] font-bold">{userProfile.label_plan_tier === 'APEX' ? 'APEX COMMAND' : userProfile.label_plan_tier === 'SYNDICATE' ? 'SYNDICATE FLEET' : 'DISTRO SEED'}</span>
-                      <span className="text-zinc-500 text-[8px]">SUBSCRIPTION TIER</span>
+                  {/* Dynamic Subscription Tier, Roster Cap & Live Billing/Trial Status (Mobile) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('SETTINGS');
+                      setSubTab('team_subscription');
+                    }}
+                    className="w-full grid grid-cols-3 gap-2 pt-3 border-t border-zinc-900/90 text-[10px] font-mono tracking-wider uppercase z-10 cursor-pointer group"
+                    title="Manage Label Subscription & Billing"
+                  >
+                    <div className="flex flex-col items-center text-center bg-black/40 border border-zinc-800/80 group-hover:border-orange-500/40 rounded-lg py-2 px-1.5 transition-colors">
+                      <span className="text-[#f97316] font-black truncate max-w-full">{labelSubscription.tierName}</span>
+                      <span className="text-zinc-500 text-[9px] mt-0.5">PLAN TIER</span>
                     </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{labelRosterData.length} / {userProfile.label_plan_tier === 'APEX' ? 'UNLIMITED' : userProfile.label_plan_tier === 'SYNDICATE' ? '20' : '5'}</span>
-                      <span className="text-zinc-500 text-[8px]">ROSTER CAP</span>
+                    <div className="flex flex-col items-center text-center bg-black/40 border border-zinc-800/80 group-hover:border-orange-500/40 rounded-lg py-2 px-1.5 transition-colors">
+                      <span className="text-zinc-200 font-black tabular-nums">{labelRosterData.length} / {labelSubscription.rosterLimitLabel}</span>
+                      <span className="text-zinc-500 text-[9px] mt-0.5">ROSTER CAP</span>
                     </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{userProfile.label_trial_period_days || 30} DAYS REMAINING</span>
-                      <span className="text-zinc-500 text-[8px]">TRIAL PERIOD</span>
+                    <div className="flex flex-col items-center text-center bg-black/40 border border-zinc-800/80 group-hover:border-orange-500/40 rounded-lg py-2 px-1.5 transition-colors">
+                      <span
+                        className={`font-black tabular-nums truncate max-w-full ${
+                          labelSubscription.statusTone === 'emerald'
+                            ? 'text-emerald-400'
+                            : labelSubscription.statusTone === 'rose'
+                            ? 'text-rose-400'
+                            : labelSubscription.statusTone === 'amber'
+                            ? 'text-[#fb923c]'
+                            : 'text-zinc-300'
+                        }`}
+                      >
+                        {labelSubscription.statusLabel}
+                      </span>
+                      <span className="text-zinc-500 text-[9px] mt-0.5 truncate max-w-full">
+                        {labelSubscription.statusSublabel}
+                      </span>
                     </div>
+                  </button>
+
+                  {/* Executive KPI Ribbon (Mobile) */}
+                  <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2 z-10 font-mono">
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('ROSTER'); setSubTab('roster'); }}
+                      className="bg-black/60 hover:bg-zinc-950 border border-orange-500/20 hover:border-orange-500/50 rounded-xl p-2.5 text-left transition-all cursor-pointer"
+                    >
+                      <div className="text-[9px] text-zinc-500 uppercase tracking-widest">Signed Bands</div>
+                      <div className="text-base font-black text-white tabular-nums mt-0.5">{labelRosterData.length}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('CATALOG'); setSubTab('releases'); }}
+                      className="bg-black/60 hover:bg-zinc-950 border border-orange-500/20 hover:border-orange-500/50 rounded-xl p-2.5 text-left transition-all cursor-pointer"
+                    >
+                      <div className="text-[9px] text-zinc-500 uppercase tracking-widest">Releases</div>
+                      <div className="text-base font-black text-[#f97316] tabular-nums mt-0.5">{totalCatalogReleaseCount}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('SALES'); setSubTab('warehouse'); }}
+                      className="bg-black/60 hover:bg-zinc-950 border border-orange-500/20 hover:border-orange-500/50 rounded-xl p-2.5 text-left transition-all cursor-pointer"
+                    >
+                      <div className="text-[9px] text-zinc-500 uppercase tracking-widest">Warehouse Units</div>
+                      <div className="text-base font-black text-amber-300 tabular-nums mt-0.5">{totalWarehouseUnits.toLocaleString()}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('FINANCE'); setSubTab('royalties'); }}
+                      className="bg-black/60 hover:bg-zinc-950 border border-emerald-500/25 hover:border-emerald-500/60 rounded-xl p-2.5 text-left transition-all cursor-pointer"
+                    >
+                      <div className="text-[9px] text-zinc-500 uppercase tracking-widest">Net Ledger</div>
+                      <div className={`text-base font-black tabular-nums mt-0.5 truncate ${vaultBalance < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                    </button>
                   </div>
 
                   {/* Real-time Message Center Card (Mobile) */}
@@ -2345,17 +2776,17 @@ export default function LabelDashboardViewV2({
                       setIsInboxOpen(true);
                       setInboxSubTab('conversations');
                     }}
-                    className="w-full mt-2 py-3 px-4 rounded-xl border border-orange-500/25 hover:border-orange-500/55 bg-orange-950/20 hover:bg-orange-950/40 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group focus:outline-none cursor-pointer"
+                    className="w-full py-3 px-4 rounded-xl border border-orange-500/25 hover:border-orange-500/55 bg-orange-950/20 hover:bg-orange-950/40 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group focus:outline-none cursor-pointer"
                   >
-                    <div className="flex items-center gap-2.5">
-                      <MessageSquare className="w-4 h-4 text-[#f97316] group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250 animate-pulse" />
-                      <div>
-                        <span className="block font-bold text-white text-[10px] tracking-wider uppercase">Label Message Center</span>
-                        <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 View and reply to direct band discussions</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <MessageSquare className="w-4 h-4 text-[#f97316] group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="block font-bold text-white text-[10.5px] tracking-wider uppercase">Label Message Center</span>
+                        <span className="text-[9.5px] text-zinc-400 block uppercase font-bold mt-0.5 truncate">Direct band discussions &amp; booking threads</span>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-orange-950/80 text-orange-400 border border-orange-500/40 animate-pulse">
-                      Active
+                    <span className="px-2.5 py-1 rounded text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-orange-950/80 text-orange-400 border border-orange-500/40 shrink-0 tabular-nums">
+                      {INBOX_CHANNELS.length > 0 ? `${INBOX_CHANNELS.length} Open` : 'Inbox'}
                     </span>
                   </button>
                 </div>
@@ -2363,7 +2794,7 @@ export default function LabelDashboardViewV2({
 
               {/* DESKTOP ONLY PROFILE HEADER */}
               <div className="hidden lg:block orange-chase-border pulse-glow-orange w-full shadow-2xl relative mb-6">
-                <div className="backdrop-blur-md rounded-[calc(1.5rem-2.2px)] bg-[#090b0e]/95 flex flex-col items-center justify-between gap-6 relative overflow-hidden p-8 w-full animate-fade-in" id="label-profile-card-desktop-v2">
+                <div className="backdrop-blur-md rounded-[calc(1.5rem-2.2px)] bg-[#090b0e]/95 flex flex-col items-center justify-between gap-5 relative overflow-hidden p-7 w-full animate-fade-in" id="label-profile-card-desktop-v2">
                   {/* Optional Cover Image in Top Half with bottom fade-out */}
                   {userProfile.label_banner && (
                     <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
@@ -2381,7 +2812,7 @@ export default function LabelDashboardViewV2({
 
                   {/* Action buttons - Administration Tools */}
                   <div className="absolute top-4 right-4 flex items-center gap-2.5 z-20">
-                    <label className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider uppercase">
+                    <label className="bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider uppercase">
                       <Upload className="w-4 h-4" />
                       <span>CHANGE BANNER</span>
                       <input type="file" accept="image/*" className="sr-only" onChange={handleCoverImageUpload} />
@@ -2390,7 +2821,7 @@ export default function LabelDashboardViewV2({
                     <button 
                       type="button"
                       onClick={openSpecsDrawer}
-                      className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black group"
+                      className="bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black group"
                       title="REDEFINE LABEL SPECS"
                     >
                       <Settings className="w-5 h-5 transition-transform duration-300 group-hover:rotate-90" />
@@ -2398,10 +2829,10 @@ export default function LabelDashboardViewV2({
                   </div>
 
                   {/* Central Column Profile Avatar & Visual details */}
-                  <div className="flex max-w-7xl flex-col items-center gap-5 text-center relative z-10 w-full animate-fade-in mt-2">
+                  <div className="flex max-w-5xl flex-col items-center gap-4 text-center relative z-10 w-full animate-fade-in mt-1">
                     <label className="relative group shrink-0 cursor-pointer mx-auto" title="Click to upload/change corporate avatar">
                       <div className="absolute -inset-0.5 bg-gradient-to-r from-[#f97316] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 orange-pulse-glow" />
-                      <div className="relative w-48 h-48 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#f97316] transition-colors orange-pulse-glow">
+                      <div className="relative w-40 h-40 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#f97316] transition-colors orange-pulse-glow">
                         {userProfile.label_avatar ? (
                           <img 
                             src={userProfile.label_avatar} 
@@ -2410,74 +2841,131 @@ export default function LabelDashboardViewV2({
                             referrerPolicy="no-referrer"
                           />
                         ) : (
-                          <Globe className="w-16 h-16 text-[#f97316] group-hover:scale-110 transition-transform duration-300" />
+                          <Globe className="w-14 h-14 text-[#f97316] group-hover:scale-110 transition-transform duration-300" />
                         )}
                         {/* Real file upload input triggers on label click */}
                         <input type="file" accept="image/*" className="sr-only" onChange={handleImageUpload} />
                         <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <span className="text-[8px] font-mono font-bold text-white uppercase bg-black/80 px-1.5 py-1 rounded border border-[#f97316]/30">Upload</span>
+                          <span className="text-[9.5px] font-mono font-bold text-white uppercase bg-black/80 px-2 py-1 rounded border border-[#f97316]/40">Upload</span>
                         </div>
                       </div>
                     </label>
 
                     {/* Label Specifications Stack */}
-                    <div className="flex flex-col items-center text-center space-y-3 w-full">
+                    <div className="flex flex-col items-center text-center space-y-2.5 w-full">
                       <h1 className="text-2xl sm:text-3xl font-black font-mono uppercase tracking-tight text-white flex items-center justify-center gap-2">
                         <span>{labelDisplayName}</span>
                       </h1>
 
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs font-mono w-full">
-                        <div className="lowercase bg-zinc-950/60 px-3.5 py-1.5 rounded-xl border border-zinc-900/50 font-bold text-zinc-400 font-sans">
+                      <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs font-mono w-full">
+                        <div className="lowercase bg-zinc-950/70 px-3.5 py-1.5 rounded-xl border border-zinc-800/80 font-bold text-zinc-300 font-sans">
                           nexus-core.app/{userProfile.label_url_slug || 'label'}
                         </div>
 
                         <span className="hidden sm:inline text-zinc-800 font-black">•</span>
 
-                        <div className="text-xs text-zinc-350 font-mono flex items-center justify-center gap-1.5 p-1.5 px-3 bg-[#101319]/80 border border-zinc-900/80 rounded-xl shrink-0">
-                          <span className="text-[#f97316] uppercase tracking-wider font-extrabold flex items-center gap-1">
-                            🛡️ {(userProfile.label_legal_entity_type || 'LLC').replace(/_/g, ' ')} NODE
-                          </span>
-                        </div>
-
-                        <span className="hidden sm:inline text-zinc-800 font-black">•</span>
-
-                        <div className="flex items-center gap-1.5 text-zinc-450 bg-zinc-950/40 px-3 py-1.5 rounded-xl border border-zinc-900/50">
-                          <span className="text-[#00ffcc] font-black flex items-center gap-1.5 uppercase tracking-wide animate-pulse">
-                            <span className="relative flex h-2 w-2">
-                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-                              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
-                            </span>
-                            ONLINE
+                        <div className="text-xs text-zinc-300 font-mono flex items-center justify-center gap-1.5 py-1.5 px-3 bg-[#101319]/90 border border-orange-500/25 rounded-xl shrink-0">
+                          <Shield className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                          <span className="text-[#f97316] uppercase tracking-wider font-extrabold">
+                            {(userProfile.label_legal_entity_type || 'LLC').replace(/_/g, ' ')} VERIFIED NODE
                           </span>
                         </div>
 
                         <span className="hidden sm:inline text-zinc-800 font-black">•</span>
 
                         {/* Active Operator info */}
-                        <div className="flex items-center gap-1.5 text-zinc-450 bg-black border border-orange-500/25 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase shadow-[0_2px_10px_rgba(249,115,22,0.1)]">
-                          <span className="text-zinc-555">Active Operator:</span>
-                          <span className="text-white font-black">({userProfile?.name || 'Guest'})</span>
-                          <span className="text-[#f97316] font-bold">/ {userProfile?.role || 'Operator'}</span>
+                        <div className="flex items-center gap-1.5 text-zinc-400 bg-black/80 border border-orange-500/25 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase shadow-[0_2px_10px_rgba(249,115,22,0.12)]">
+                          <span className="text-zinc-500">Operator:</span>
+                          <span className="text-white font-black">{userProfile?.name || 'Guest'}</span>
+                          <span className="text-[#f97316] font-bold">/ {userProfile?.role || 'Label Exec'}</span>
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  {/* Custom Subscription caps & metadata */}
-                  <div className="flex flex-wrap items-center justify-center gap-6 mt-2 text-[11px] font-mono tracking-widest uppercase z-10 w-full">
-                    <div className="flex flex-col items-center">
-                      <span className="text-[#f97316] font-extrabold">{userProfile.label_plan_tier === 'APEX' ? 'APEX COMMAND' : userProfile.label_plan_tier === 'SYNDICATE' ? 'SYNDICATE FLEET' : 'DISTRO SEED'}</span>
-                      <span className="text-zinc-500 text-[9px] mt-0.5">SUBSCRIPTION TIER</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{labelRosterData.length} / {userProfile.label_plan_tier === 'APEX' ? 'UNLIMITED' : userProfile.label_plan_tier === 'SYNDICATE' ? '20' : '5'}</span>
-                      <span className="text-zinc-500 text-[9px] mt-0.5">ROSTER CAP</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{userProfile.label_trial_period_days || 30} DAYS REMAINING</span>
-                      <span className="text-zinc-500 text-[9px] mt-0.5">TRIAL PERIOD</span>
-                    </div>
+                  {/* Executive KPI Ribbon (Desktop) */}
+                  <div className="w-full max-w-4xl grid grid-cols-4 gap-3 z-10 font-mono">
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('ROSTER'); setSubTab('roster'); }}
+                      className="bg-black/65 hover:bg-zinc-950 border border-orange-500/25 hover:border-orange-500/60 rounded-xl p-3 text-left transition-all cursor-pointer group"
+                    >
+                      <div className="text-[9.5px] text-zinc-500 uppercase tracking-widest">Signed Bands</div>
+                      <div className="text-xl font-black text-white group-hover:text-[#f97316] transition-colors tabular-nums mt-0.5">
+                        {labelRosterData.length}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('CATALOG'); setSubTab('releases'); }}
+                      className="bg-black/65 hover:bg-zinc-950 border border-orange-500/25 hover:border-orange-500/60 rounded-xl p-3 text-left transition-all cursor-pointer group"
+                    >
+                      <div className="text-[9.5px] text-zinc-500 uppercase tracking-widest">Catalog Releases</div>
+                      <div className="text-xl font-black text-[#f97316] tabular-nums mt-0.5">
+                        {totalCatalogReleaseCount}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('SALES'); setSubTab('warehouse'); }}
+                      className="bg-black/65 hover:bg-zinc-950 border border-orange-500/25 hover:border-orange-500/60 rounded-xl p-3 text-left transition-all cursor-pointer group"
+                    >
+                      <div className="text-[9.5px] text-zinc-500 uppercase tracking-widest">Warehouse Units</div>
+                      <div className="text-xl font-black text-amber-300 tabular-nums mt-0.5">
+                        {totalWarehouseUnits.toLocaleString()}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('FINANCE'); setSubTab('royalties'); }}
+                      className="bg-black/65 hover:bg-zinc-950 border border-emerald-500/25 hover:border-emerald-500/60 rounded-xl p-3 text-left transition-all cursor-pointer group"
+                    >
+                      <div className="text-[9.5px] text-zinc-500 uppercase tracking-widest">Net Ledger</div>
+                      <div className={`text-xl font-black tabular-nums mt-0.5 truncate ${vaultBalance < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                    </button>
                   </div>
+
+                  {/* Dynamic Subscription Tier, Roster Cap & Live Billing/Trial Status (Desktop) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('SETTINGS');
+                      setSubTab('team_subscription');
+                    }}
+                    className="flex flex-wrap items-center justify-center gap-8 text-[11px] font-mono tracking-widest uppercase z-10 w-full max-w-3xl py-2.5 px-5 rounded-xl bg-black/50 border border-zinc-800/80 hover:border-orange-500/45 transition-colors cursor-pointer"
+                    title="Manage Label Subscription & Billing"
+                  >
+                    <div className="flex flex-col items-center">
+                      <span className="text-[#f97316] font-extrabold">{labelSubscription.tierName}</span>
+                      <span className="text-zinc-500 text-[9.5px] mt-0.5">SUBSCRIPTION TIER</span>
+                    </div>
+                    <div className="h-6 w-px bg-zinc-800" />
+                    <div className="flex flex-col items-center">
+                      <span className="text-zinc-200 font-bold tabular-nums">
+                        {labelRosterData.length} / {labelSubscription.rosterLimitLabel}
+                      </span>
+                      <span className="text-zinc-500 text-[9.5px] mt-0.5">ROSTER CAP</span>
+                    </div>
+                    <div className="h-6 w-px bg-zinc-800" />
+                    <div className="flex flex-col items-center">
+                      <span
+                        className={`font-extrabold tabular-nums ${
+                          labelSubscription.statusTone === 'emerald'
+                            ? 'text-emerald-400'
+                            : labelSubscription.statusTone === 'rose'
+                            ? 'text-rose-400'
+                            : labelSubscription.statusTone === 'amber'
+                            ? 'text-[#fb923c]'
+                            : 'text-zinc-300'
+                        }`}
+                      >
+                        {labelSubscription.statusLabel}
+                      </span>
+                      <span className="text-zinc-500 text-[9.5px] mt-0.5">{labelSubscription.statusSublabel}</span>
+                    </div>
+                  </button>
 
                   {/* Real-time Message Center Card (Desktop) */}
                   <button
@@ -2486,23 +2974,23 @@ export default function LabelDashboardViewV2({
                       setIsInboxOpen(true);
                       setInboxSubTab('conversations');
                     }}
-                    className="w-full max-w-2xl mx-auto mt-2 py-3.5 px-5 rounded-2xl border border-orange-500/20 hover:border-orange-500/55 bg-orange-950/20 hover:bg-orange-950/35 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group cursor-pointer focus:outline-none"
+                    className="w-full max-w-2xl mx-auto py-3 px-5 rounded-2xl border border-orange-500/25 hover:border-orange-500/55 bg-orange-950/20 hover:bg-orange-950/35 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group cursor-pointer focus:outline-none"
                   >
                     <div className="flex items-center gap-3.5">
-                      <MessageSquare className="w-5 h-5 text-orange-400 group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250 animate-pulse" />
+                      <MessageSquare className="w-5 h-5 text-orange-400 group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250 shrink-0" />
                       <div>
                         <span className="block font-bold text-white text-[11px] tracking-wider uppercase">Label Message Center</span>
-                        <span className="text-[9px] text-[#f97316] block uppercase font-bold mt-0.5">💬 Direct band discussions &amp; booking inquiries ({INBOX_CHANNELS.length} threads)</span>
+                        <span className="text-[9.5px] text-[#f97316] block uppercase font-bold mt-0.5">Direct band discussions &amp; booking inquiries ({INBOX_CHANNELS.length} threads)</span>
                       </div>
                     </div>
-                    <span className="px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-orange-950/80 text-orange-400 border border-orange-500/40">
+                    <span className="px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-orange-950/80 text-orange-400 border border-orange-500/40 tabular-nums">
                       {INBOX_CHANNELS.length > 0 ? `${INBOX_CHANNELS.length} Open` : 'Inbox'}
                     </span>
                   </button>
                 </div>
               </div>
 
-              {/* COLLAPSIBLE 4-STEP LABEL LAUNCH CHECKLIST */}
+              {/* COLLAPSIBLE & AUTO-DISMISSIBLE 4-STEP LABEL LAUNCH CHECKLIST */}
               {(() => {
                 const totalCatalogCount =
                   Object.values(catalogReleases).reduce((s, arr) => s + (Array.isArray(arr) ? arr.length : 0), 0) +
@@ -2538,27 +3026,57 @@ export default function LabelDashboardViewV2({
                   },
                 ];
                 const completedCount = steps.filter(s => s.done).length;
+                const allComplete = completedCount === steps.length;
+                if (allComplete && isChecklistDismissed) return null;
+                const effectiveCollapsed = allComplete ? !isChecklistCollapsed : isChecklistCollapsed;
+
+                const dismissChecklist = (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  setIsChecklistDismissed(true);
+                  try {
+                    localStorage.setItem('nexus_label_checklist_dismissed', '1');
+                  } catch {}
+                };
+
                 return (
-                  <div className="bg-[#090b0e] border border-orange-500/30 rounded-2xl overflow-hidden shadow-lg">
-                    <button
-                      type="button"
+                  <div className={`bg-[#090b0e] border rounded-2xl overflow-hidden shadow-lg transition-colors ${allComplete ? 'border-emerald-500/35' : 'border-orange-500/30'}`}>
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() => setIsChecklistCollapsed(!isChecklistCollapsed)}
-                      className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-zinc-900/40 transition-colors cursor-pointer"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setIsChecklistCollapsed(!isChecklistCollapsed);
+                        }
+                      }}
+                      className="w-full px-5 py-3 flex items-center justify-between text-left hover:bg-zinc-900/40 transition-colors cursor-pointer"
                     >
-                      <div className="flex items-center gap-3">
-                        <CheckSquare className="w-4 h-4 text-orange-400 shrink-0" />
-                        <div>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <CheckSquare className={`w-4 h-4 shrink-0 ${allComplete ? 'text-emerald-400' : 'text-orange-400'}`} />
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-xs font-black uppercase tracking-widest text-white">
-                            Label Launch Checklist
+                            {allComplete ? 'Launch Ready' : 'Label Launch Checklist'}
                           </span>
-                          <span className="ml-2 font-mono text-[10px] font-bold text-orange-400">
+                          <span className={`font-mono text-[10px] font-bold tabular-nums ${allComplete ? 'text-emerald-400' : 'text-orange-400'}`}>
                             {completedCount} / {steps.length} COMPLETE
                           </span>
                         </div>
                       </div>
-                      <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform ${isChecklistCollapsed ? '' : 'rotate-180'}`} />
-                    </button>
-                    {!isChecklistCollapsed && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {allComplete && (
+                          <button
+                            type="button"
+                            onClick={dismissChecklist}
+                            className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[9.5px] font-mono font-bold text-zinc-400 hover:text-white uppercase cursor-pointer transition-colors"
+                          >
+                            Dismiss
+                          </button>
+                        )}
+                        <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform ${effectiveCollapsed ? '' : 'rotate-180'}`} />
+                      </div>
+                    </div>
+                    {!effectiveCollapsed && (
                       <div className="px-5 pb-4 pt-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 border-t border-zinc-900">
                         {steps.map((step, sIdx) => (
                           <div
@@ -2622,18 +3140,84 @@ export default function LabelDashboardViewV2({
             </div>
           )}
 
-          {activeTab === 'ROSTER' && (!subTab || subTab === 'roster') && (
+          {activeTab === 'ROSTER' && (!subTab || subTab === 'roster') && (() => {
+            const rosterImprints = Array.from(
+              new Set([
+                labelDisplayName,
+                ...(Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels : []),
+                ...labelRosterData.map((b) => b.imprint || labelDisplayName),
+              ].map((s) => String(s || '').trim()).filter(Boolean))
+            );
+            const activeImprintSelection =
+              viewMode === 'full' &&
+              imprintFilter !== 'ALL' &&
+              rosterImprints.some((i) => i.toLowerCase() === imprintFilter.toLowerCase())
+                ? imprintFilter
+                : 'ALL';
+
+            const filteredRosterBands =
+              activeImprintSelection === 'ALL'
+                ? labelRosterData
+                : labelRosterData.filter(
+                    (b) => (b.imprint || labelDisplayName).trim().toLowerCase() === activeImprintSelection.toLowerCase()
+                  );
+
+            const pendingDemos = demoSubmissions.filter((d) => d.status === 'pending');
+
+            return (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                 <h2 className="text-base sm:text-lg font-black tracking-widest text-[#FF9900] uppercase">Active Roster Matrix</h2>
-                <button 
-                  type="button"
-                  onClick={() => setIsOnboardModalOpen(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/35 rounded-lg text-[10px] font-mono hover:bg-[#FF9900]/20 transition-all font-bold tracking-wider uppercase whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  + ONBOARD BAND
-                </button>
+                {(labelRosterData.length > 0 || viewMode === 'full') && labelRosterData.length > 0 && (
+                  <button 
+                    type="button"
+                    onClick={() => {
+                      setOnboardBandDraft(null);
+                      setIsOnboardModalOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/35 rounded-lg text-[10px] font-mono hover:bg-[#FF9900]/20 transition-all font-bold tracking-wider uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    + ONBOARD BAND
+                  </button>
+                )}
               </div>
+
+              {/* FULL COMMAND: IMPRINT / DIVISION FILTER STRIP */}
+              {viewMode === 'full' && rosterImprints.length > 0 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setImprintFilter('ALL')}
+                    className={`px-3 py-1.5 rounded-lg border text-[9.5px] font-mono font-black uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                      activeImprintSelection === 'ALL'
+                        ? 'bg-[#FF9900] text-black border-[#FF9900] shadow-[0_0_12px_rgba(255,153,0,0.25)]'
+                        : 'bg-[#090b0e] text-zinc-400 border-zinc-800 hover:border-[#FF9900]/40 hover:text-zinc-200'
+                    }`}
+                  >
+                    ALL IMPRINTS ({labelRosterData.length})
+                  </button>
+                  {rosterImprints.map((impName) => {
+                    const count = labelRosterData.filter(
+                      (b) => (b.imprint || labelDisplayName).trim().toLowerCase() === impName.toLowerCase()
+                    ).length;
+                    const isSelected = activeImprintSelection.toLowerCase() === impName.toLowerCase();
+                    return (
+                      <button
+                        key={impName}
+                        type="button"
+                        onClick={() => setImprintFilter(impName)}
+                        className={`px-3 py-1.5 rounded-lg border text-[9.5px] font-mono font-bold uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-all tabular-nums ${
+                          isSelected
+                            ? 'bg-amber-500/20 text-[#FF9900] border-[#FF9900]'
+                            : 'bg-[#090b0e] text-zinc-400 border-zinc-800 hover:border-amber-500/40 hover:text-zinc-200'
+                        }`}
+                      >
+                        {impName} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4">
                 {labelRosterData.length === 0 ? (
@@ -2645,14 +3229,28 @@ export default function LabelDashboardViewV2({
                     </p>
                     <button
                       type="button"
-                      onClick={() => setIsOnboardModalOpen(true)}
+                      onClick={() => {
+                        setOnboardBandDraft(null);
+                        setIsOnboardModalOpen(true);
+                      }}
                       className="mt-4 px-4 py-2 bg-[#FF9900] hover:bg-orange-400 text-black font-mono font-black text-[10px] uppercase tracking-wider rounded-lg whitespace-nowrap cursor-pointer"
                     >
                       + ONBOARD FIRST BAND
                     </button>
                   </div>
+                ) : filteredRosterBands.length === 0 ? (
+                  <div className="border border-zinc-800 border-dashed rounded-xl p-6 text-center bg-[#05080c]">
+                    <p className="text-[11px] font-mono text-zinc-400 uppercase">NO BANDS ASSIGNED TO "{activeImprintSelection}"</p>
+                    <button
+                      type="button"
+                      onClick={() => setImprintFilter('ALL')}
+                      className="mt-3 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-[10px] font-mono font-bold text-[#FF9900] uppercase cursor-pointer whitespace-nowrap"
+                    >
+                      SHOW ALL IMPRINTS
+                    </button>
+                  </div>
                 ) : (
-                  [...labelRosterData]
+                  [...filteredRosterBands]
                     .sort((a, b) => a.name.localeCompare(b.name))
                     .map((band, index) => {
                     const isExpanded = !!expandedBands[band.id];
@@ -2681,6 +3279,11 @@ export default function LabelDashboardViewV2({
                       index + 1
                     );
                     const isPendingAcceptance = band.contract_status === 'pending_acceptance';
+                    const pipelineStage = Math.max(
+                      0,
+                      Math.min(RELEASE_PIPELINE_STAGES.length - 1, Number(band.release_pipeline_stage ?? 0))
+                    );
+                    const hasVaultAssets = Boolean(band.master_files_url || band.artwork_files_url || band.pressing_plant);
 
                     // Advance Recoupment & 1099 YTD progress math
                     const totalAdvance = Math.max(
@@ -2696,16 +3299,33 @@ export default function LabelDashboardViewV2({
                       .reduce((sum, t) => sum + (t.gross ?? 0) * ((t.splitPct ?? band.revenue_split) / 100), 0);
                     const ytd1099Pct = Math.min(100, Math.round((bandYtdPayout / 600) * 100));
 
+                    const bandReleasesCount = Array.isArray(catalogReleases[band.id])
+                      ? catalogReleases[band.id].length
+                      : 0;
+
                     return (
-                      <div key={`${band.id}-${index}`} className="relative bg-[#000000] border border-[#FF9900]/40 hover:border-[#FF9900] shadow-[0_0_10px_rgba(255,153,0,0.03)] transition-colors rounded-xl flex flex-col overflow-hidden">
+                      <div key={`${band.id}-${index}`} className="relative bg-[#000000] border border-[#FF9900]/40 hover:border-[#FF9900] shadow-[0_0_14px_rgba(255,153,0,0.06)] transition-all rounded-xl flex flex-col overflow-hidden">
+                        {/* Subtle atmospheric artwork tint backdrop */}
+                        {band.avatar_url && (
+                          <div className="absolute top-0 inset-x-0 h-24 overflow-hidden pointer-events-none z-0">
+                            <img
+                              src={band.avatar_url}
+                              alt=""
+                              aria-hidden="true"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover opacity-[0.09] blur-md scale-110"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/75 to-black" />
+                          </div>
+                        )}
                         {/* Card Top Row */}
-                        <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="relative z-10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                           <div
                             className="min-w-0 flex-1 flex items-center gap-3 cursor-pointer select-none group"
                             onClick={() => setExpandedBands(prev => ({ ...prev, [band.id]: !prev[band.id] }))}
                           >
                             {band.avatar_url && (
-                              <div className="w-10 h-10 rounded-lg bg-zinc-950 border border-zinc-800 overflow-hidden shrink-0">
+                              <div className="w-11 h-11 rounded-lg bg-zinc-950 border border-[#FF9900]/35 overflow-hidden shrink-0 shadow-md">
                                 <img
                                   src={band.avatar_url}
                                   alt={band.name}
@@ -2748,7 +3368,9 @@ export default function LabelDashboardViewV2({
                                 setLabelRosterData(prev => prev.map(b => {
                                   if (b.id !== band.id) return b;
                                   const nextIndex = (states.indexOf(b.status || 'OFF-CYCLE') + 1) % states.length;
-                                  return { ...b, status: states[nextIndex] };
+                                  const updated = { ...b, status: states[nextIndex] };
+                                  void updateLabelRosterBandInSupabase(userProfile, effectiveLabelId, updated);
+                                  return updated;
                                 }));
                               }}
                               className={`px-3 py-1.5 rounded-lg cursor-pointer transition-all text-[9.5px] font-bold font-mono tracking-wider border shrink-0 whitespace-nowrap active:scale-95 ${
@@ -2776,59 +3398,100 @@ export default function LabelDashboardViewV2({
                           </div>
                         </div>
 
-                        <div className="w-full h-px bg-[#1A1A1A]" />
+                        <div className="relative z-10 w-full h-px bg-[#1A1A1A]" />
+
+                        {/* Always-visible 3-Stat Strip: Releases · Recoupment · Pending Payout */}
+                        <div className="relative z-10 grid grid-cols-3 divide-x divide-zinc-900 bg-zinc-950/65 border-b border-[#1A1A1A] font-mono">
+                          <div className="px-3.5 py-2">
+                            <div className="text-[8.5px] text-zinc-500 uppercase tracking-widest">Releases</div>
+                            <div className="text-xs font-black text-white tabular-nums mt-0.5">
+                              {bandReleasesCount} <span className="text-[9.5px] text-zinc-500 font-bold">SKU{bandReleasesCount === 1 ? '' : 's'}</span>
+                            </div>
+                          </div>
+                          <div className="px-3.5 py-2">
+                            <div className="flex items-center justify-between gap-1 text-[8.5px] uppercase tracking-widest">
+                              <span className="text-zinc-500">Recoupment</span>
+                              <span className={`font-black tabular-nums ${totalAdvance === 0 || recoupPct >= 100 ? 'text-emerald-400' : 'text-[#fb923c]'}`}>
+                                {totalAdvance > 0 ? `${recoupPct}%` : 'CLEAR'}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full bg-zinc-900 rounded-full overflow-hidden mt-1.5 border border-zinc-800/80">
+                              <div
+                                className={`h-full transition-all ${totalAdvance === 0 || recoupPct >= 100 ? 'bg-emerald-500' : 'bg-[#f97316]'}`}
+                                style={{ width: `${totalAdvance > 0 ? recoupPct : 100}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div className="px-3.5 py-2 text-right">
+                            <div className="text-[8.5px] text-zinc-500 uppercase tracking-widest">Pending Payout</div>
+                            <div className="text-xs font-black text-emerald-400 tabular-nums mt-0.5 truncate">
+                              ${band.pending_ledger.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        </div>
 
                         {/* Always-visible metrics across all cards */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-4 py-3 text-[10px] font-mono items-center">
+                        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-4 px-4 py-3 text-[10px] font-mono items-center">
                           <div className="min-w-0">
                             <div className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold">NEXT MILESTONE</div>
                             <div className="text-zinc-200 font-bold tracking-wider leading-tight mt-0.5 text-[11px] truncate">{nextMilestoneString}</div>
                           </div>
                           {viewMode === 'full' ? (
-                            <div>
+                            <div className="space-y-1.5">
                               <div className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold flex items-center justify-between gap-2">
-                                <span>VAN STOCK</span>
-                                <button 
+                                <span className="whitespace-nowrap">
+                                  RELEASE PIPELINE · <span className="text-[#FF9900]">{RELEASE_PIPELINE_STAGES[pipelineStage].toUpperCase()}</span>
+                                </span>
+                                <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setActiveRestockBand(band);
-                                    const releases = catalogReleases[band.id] || [];
-                                    const apparel = catalogApparel[band.id] || [];
-                                    if (releases.length > 0) {
-                                      setSelectedRestockItemId(releases[0].id);
-                                      setSelectedRestockFormat('vinyl');
-                                    } else if (apparel.length > 0) {
-                                      setSelectedRestockItemId(apparel[0].id);
-                                      setSelectedRestockFormat('apparel');
-                                    } else {
-                                      setSelectedRestockItemId('');
-                                      setSelectedRestockFormat('vinyl');
-                                    }
-                                    setRestockQty(25);
+                                    void handleAdvancePipelineStage(band);
                                   }}
-                                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#FF9900]/10 text-[#FF9900] hover:bg-[#FF9900]/25 hover:text-white transition-colors border border-[#FF9900]/30 text-[8.5px] active:scale-95 leading-none cursor-pointer font-bold font-mono uppercase whitespace-nowrap"
+                                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#FF9900]/15 text-[#FF9900] hover:bg-[#FF9900] hover:text-black transition-colors border border-[#FF9900]/35 text-[8.5px] active:scale-95 leading-none cursor-pointer font-black font-mono uppercase whitespace-nowrap"
                                 >
-                                  <Plus className="w-2.5 h-2.5 text-[#FF9900]" />
-                                  RESTOCK
+                                  {pipelineStage >= RELEASE_PIPELINE_STAGES.length - 1 ? 'RESET' : 'ADVANCE'}
+                                  <ArrowRight className="w-2.5 h-2.5" />
                                 </button>
                               </div>
-                              <div className="flex flex-col gap-1.5 mt-1">
-                                <div className="flex items-center gap-2">
-                                  <div className="flex-1 h-2.5 bg-zinc-900 rounded-sm overflow-hidden flex border border-zinc-800">
-                                    {Array.from({length: 10}).map((_, i) => (
-                                      <div key={`inv-bar-${band.id || band.name || "inv"}-${i}`} className={`flex-1 border-r border-[#000000] last:border-r-0 ${i < Math.round(band.inventory_level / 10) ? 'bg-[#FF9900]' : 'bg-transparent'}`} />
-                                    ))}
-                                  </div>
-                                  <span className="text-zinc-400 font-bold whitespace-nowrap text-[9.5px] tabular-nums">{band.inventory_level}%</span>
-                                </div>
-                                {(band.vehicle_id || band.location_label) && (
-                                  <div className="text-[9px] text-[#00ffcc] font-mono tracking-wider uppercase bg-[#00ffcc]/10 border border-[#00ffcc]/20 px-2 py-1 rounded w-full block text-left">
-                                    {band.vehicle_id && <span>FLEET: {band.vehicle_id}</span>}
-                                    {band.vehicle_id && band.location_label && <span> · </span>}
-                                    {band.location_label && <span>{band.location_label}</span>}
-                                  </div>
-                                )}
+                              <div className="grid grid-cols-5 gap-1">
+                                {RELEASE_PIPELINE_STAGES.map((stageLabel, sIdx) => {
+                                  const isReached = sIdx <= pipelineStage;
+                                  const isCurrent = sIdx === pipelineStage;
+                                  return (
+                                    <button
+                                      key={`${band.id}-stage-${stageLabel}`}
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleAdvancePipelineStage(band, sIdx);
+                                      }}
+                                      title={`Set stage: ${stageLabel}`}
+                                      className="flex flex-col gap-1 text-left cursor-pointer group/stage"
+                                    >
+                                      <div
+                                        className={`h-2 w-full rounded-sm transition-all border ${
+                                          isCurrent
+                                            ? 'bg-[#FF9900] border-[#FF9900] shadow-[0_0_8px_rgba(255,153,0,0.45)]'
+                                            : isReached
+                                            ? 'bg-amber-500/60 border-amber-500/40'
+                                            : 'bg-zinc-900 border-zinc-800 group-hover/stage:border-zinc-600'
+                                        }`}
+                                      />
+                                      <span
+                                        className={`text-[7.5px] font-mono uppercase tracking-tight truncate ${
+                                          isCurrent
+                                            ? 'text-[#FF9900] font-black'
+                                            : isReached
+                                            ? 'text-zinc-300 font-bold'
+                                            : 'text-zinc-600'
+                                        }`}
+                                      >
+                                        {stageLabel}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
                               </div>
                             </div>
                           ) : (
@@ -2844,6 +3507,54 @@ export default function LabelDashboardViewV2({
                             </div>
                           )}
                         </div>
+
+                        {/* FULL COMMAND: COMPACT QUICK-ACTION CHIPS (DEAL TERMS, ASSET VAULT, CATALOG, THREAD) */}
+                        {viewMode === 'full' && (
+                          <div className="px-4 py-2.5 border-t border-[#141414] bg-zinc-950/50 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveVaultBand(band);
+                                setActiveVaultTab('deal');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black hover:bg-zinc-900 border border-[#FF9900]/30 hover:border-[#FF9900] text-[9.5px] font-mono font-bold text-[#FF9900] uppercase tracking-wider cursor-pointer whitespace-nowrap tabular-nums transition-colors"
+                            >
+                              <DollarSign className="w-3 h-3" />
+                              Deal Terms ({band.revenue_split}/{band.digital_split ?? 70})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveVaultBand(band);
+                                setActiveVaultTab('vault');
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap transition-colors ${
+                                hasVaultAssets
+                                  ? 'bg-emerald-950/25 border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/40'
+                                  : 'bg-black hover:bg-zinc-900 border-zinc-800 hover:border-zinc-600 text-zinc-300'
+                              }`}
+                            >
+                              <FolderKanban className="w-3 h-3" />
+                              {hasVaultAssets ? 'Asset Vault (Linked)' : 'Asset Vault'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleJumpToBandCatalog(band)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black hover:bg-zinc-900 border border-zinc-800 hover:border-amber-400/50 text-[9.5px] font-mono font-bold text-zinc-300 hover:text-amber-300 uppercase tracking-wider cursor-pointer whitespace-nowrap tabular-nums transition-colors"
+                            >
+                              <Layers className="w-3 h-3" />
+                              Catalog ({(catalogReleases[band.id] || []).length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenBandMessageThread(band)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black hover:bg-zinc-900 border border-zinc-800 hover:border-orange-500/50 text-[9.5px] font-mono font-bold text-zinc-300 hover:text-orange-300 uppercase tracking-wider cursor-pointer whitespace-nowrap transition-colors"
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              Message Thread
+                            </button>
+                          </div>
+                        )}
 
                         {isExpanded && (
                           <>
@@ -2991,13 +3702,215 @@ export default function LabelDashboardViewV2({
                   })
                 )}
               </div>
+
+              {/* FULL COMMAND: COLLAPSIBLE A&R / DEMO SUBMISSIONS QUEUE */}
+              {viewMode === 'full' && (
+                <div className="bg-[#090b0e] border border-[#FF9900]/30 rounded-2xl overflow-hidden shadow-lg">
+                  <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 border-b border-zinc-900/80">
+                    <button
+                      type="button"
+                      onClick={() => setIsDemosCollapsed((prev) => !prev)}
+                      className="flex items-center gap-3 text-left cursor-pointer min-w-0 flex-1"
+                    >
+                      <Headphones className="w-4 h-4 text-[#FF9900] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-xs font-black uppercase tracking-widest text-white">
+                            A&amp;R / DEMO SUBMISSIONS
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[#FF9900]/15 border border-[#FF9900]/35 text-[#FF9900] font-mono text-[9.5px] font-black tabular-nums whitespace-nowrap">
+                            {pendingDemos.length} IN QUEUE
+                          </span>
+                        </div>
+                        <p className="text-[9.5px] font-mono text-zinc-500 mt-0.5 truncate">
+                          Incoming Nexus Core demo pitches and manually logged A&amp;R links
+                        </p>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDemosCollapsed(false);
+                          setIsLoggingDemo((prev) => !prev);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#FF9900]/10 hover:bg-[#FF9900]/20 border border-[#FF9900]/35 text-[#FF9900] font-mono text-[9.5px] font-black uppercase tracking-wider cursor-pointer whitespace-nowrap"
+                      >
+                        {isLoggingDemo ? 'CLOSE FORM' : '+ LOG DEMO'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsDemosCollapsed((prev) => !prev)}
+                        className="p-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+                        aria-label="Toggle A&R submissions"
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform ${isDemosCollapsed ? '' : 'rotate-180'}`} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isDemosCollapsed && (
+                    <div className="p-4 sm:p-5 space-y-4">
+                      {isLoggingDemo && (
+                        <form
+                          onSubmit={handleLogManualDemo}
+                          className="bg-black border border-[#FF9900]/30 rounded-xl p-4 space-y-3 font-mono text-xs"
+                        >
+                          <div className="text-[10px] font-black uppercase tracking-widest text-[#FF9900]">
+                            Log Demo Pitch Link
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <input
+                              type="text"
+                              required
+                              placeholder="Band Name *"
+                              value={demoForm.bandName}
+                              onChange={(e) => setDemoForm((p) => ({ ...p, bandName: e.target.value }))}
+                              className="bg-[#090b0e] border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                            />
+                            <input
+                              type="text"
+                              required
+                              placeholder="Demo / Advance Track Title *"
+                              value={demoForm.demoTitle}
+                              onChange={(e) => setDemoForm((p) => ({ ...p, demoTitle: e.target.value }))}
+                              className="bg-[#090b0e] border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                            />
+                            <input
+                              type="url"
+                              placeholder="Private Audio / Bandcamp / Drive URL"
+                              value={demoForm.demoUrl}
+                              onChange={(e) => setDemoForm((p) => ({ ...p, demoUrl: e.target.value }))}
+                              className="bg-[#090b0e] border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                            />
+                            <input
+                              type="email"
+                              placeholder="Band Contact Email (optional)"
+                              value={demoForm.contactEmail}
+                              onChange={(e) => setDemoForm((p) => ({ ...p, contactEmail: e.target.value }))}
+                              className="bg-[#090b0e] border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Genre / Subgenre"
+                              value={demoForm.genre}
+                              onChange={(e) => setDemoForm((p) => ({ ...p, genre: e.target.value }))}
+                              className="bg-[#090b0e] border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                            />
+                            <input
+                              type="text"
+                              placeholder="A&R Notes (RIYL, pressing inquiry...)"
+                              value={demoForm.pitchNotes}
+                              onChange={(e) => setDemoForm((p) => ({ ...p, pitchNotes: e.target.value }))}
+                              className="bg-[#090b0e] border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                            />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setIsLoggingDemo(false)}
+                              className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 text-[10px] uppercase cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-4 py-1.5 rounded-lg bg-[#FF9900] hover:bg-orange-400 text-black font-black text-[10px] uppercase cursor-pointer whitespace-nowrap"
+                            >
+                              SAVE DEMO PITCH
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {pendingDemos.length === 0 ? (
+                        <div className="border border-zinc-800 border-dashed rounded-xl p-5 text-center bg-black/60">
+                          <p className="text-[10.5px] font-mono text-zinc-400 uppercase">
+                            NO PENDING A&amp;R DEMO SUBMISSIONS
+                          </p>
+                          <p className="text-[9.5px] font-mono text-zinc-600 mt-1">
+                            Demo pitches from Nexus Core bands or manually logged demo links will appear here for roster review.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {pendingDemos.map((demo) => (
+                            <div
+                              key={demo.id}
+                              className="bg-black border border-zinc-800 hover:border-[#FF9900]/45 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-black font-mono text-white uppercase">
+                                    {demo.band_name}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[8.5px] font-mono font-bold text-[#FF9900] uppercase whitespace-nowrap">
+                                    {demo.source === 'nexus_pitch' ? 'NEXUS PITCH' : 'MANUAL LOG'}
+                                  </span>
+                                  {demo.genre && (
+                                    <span className="text-[9px] font-mono text-zinc-400 uppercase">
+                                      · {demo.genre}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-mono font-bold text-amber-300 truncate">
+                                  "{demo.demo_title}"
+                                </div>
+                                {demo.pitch_notes && (
+                                  <p className="text-[10px] font-mono text-zinc-400 line-clamp-2">
+                                    {demo.pitch_notes}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-3 pt-0.5 flex-wrap text-[9.5px] font-mono">
+                                  {demo.demo_url && (
+                                    <a
+                                      href={demo.demo_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 underline underline-offset-2"
+                                    >
+                                      <ExternalLink className="w-3 h-3" /> Listen / Open Demo Link
+                                    </a>
+                                  )}
+                                  <span className="text-zinc-600 tabular-nums">
+                                    {demo.submitted_at ? new Date(demo.submitted_at).toLocaleDateString() : 'Recent'}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleConvertDemoToOffer(demo)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#FF9900] hover:bg-orange-400 text-black font-mono font-black text-[9.5px] uppercase tracking-wider cursor-pointer whitespace-nowrap"
+                                >
+                                  Convert to Roster Offer
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleArchiveDemo(demo)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white font-mono font-bold text-[9.5px] uppercase tracking-wider cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                                >
+                                  <Archive className="w-3 h-3" /> Archive
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          )}
+            );
+          })()}
              {activeTab === 'CATALOG' && (!subTab || subTab === 'releases') && (
             <ReleasesCatalogTab
               labelId={effectiveLabelId}
               labelName={labelDisplayName}
               viewMode={viewMode}
+              forcedBandId={selectedCatalogBandId || undefined}
               labelRosterData={labelRosterData}
               setLabelRosterData={setLabelRosterData}
               catalogReleases={catalogReleases}
@@ -3014,6 +3927,18 @@ export default function LabelDashboardViewV2({
               setEditingApparelId={setEditingApparelId}
               highlightItemId={highlightItemId}
               setHighlightItemId={setHighlightItemId}
+              storefrontSyncRecord={storefrontSyncRecord}
+              setStorefrontSyncRecord={setStorefrontSyncRecord}
+              transactions={transactions}
+              userProfile={userProfile}
+              subImprints={Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels : []}
+              onOpenSyncDiscography={(targetBandId) =>
+                setSyncDiscographyModalState({
+                  isOpen: true,
+                  bandId: targetBandId || selectedCatalogBandId || labelRosterData[0]?.id || null,
+                  postOnboardContext: null,
+                })
+              }
             />
           )}
 
@@ -3594,55 +4519,70 @@ export default function LabelDashboardViewV2({
             </div>
           )}
 
-          {activeTab === 'FINANCE' && (!subTab || subTab === 'royalties') && (
-             <div className="space-y-6">
+          {activeTab === 'FINANCE' && (!subTab || subTab === 'royalties') && (() => {
+            const totalRecoupableAdvances = labelRosterData.reduce(
+              (sum, b) => sum + Math.max(0, Number(b.unrecouped_balance || 0)),
+              0
+            );
+            const totalPendingPayouts = labelRosterData.reduce(
+              (sum, b) => sum + Math.max(0, Number(b.pending_ledger || 0)),
+              0
+            );
+            const selectedExpenseBand =
+              newTxnBandId && newTxnBandId !== 'general'
+                ? labelRosterData.find(b => b.id === newTxnBandId)
+                : undefined;
+
+            return (
+             <div className="space-y-5">
               {/* Toast banner inside viewport context */}
               {localToast && (
-                <div className="bg-[#FF9900]/10 border border-[#FF9900]/40 text-[#FF9900] font-mono p-3 rounded-lg text-[10px] tracking-wider uppercase flex items-center justify-between animate-pulse">
-                  <div className="flex items-center gap-2">
-                    <Radio className="w-3.5 h-3.5 animate-spin" />
-                    <span>LEDGER NOTIFY: {localToast}</span>
+                <div className="bg-[#f97316]/10 border border-[#f97316]/40 text-[#fb923c] font-mono p-3 rounded-lg text-[10px] tracking-wider uppercase flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Radio className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                    <span className="truncate">{localToast}</span>
                   </div>
-                  <button onClick={() => setLocalToast(null)} className="text-[#FF9900] hover:text-white text-xs font-bold font-mono">⨉</button>
+                  <button type="button" onClick={() => setLocalToast(null)} className="text-[#f97316] hover:text-white text-xs font-bold font-mono shrink-0 cursor-pointer">⨉</button>
                 </div>
               )}
 
-              {/* SYMMETRICAL METRIC SNAPSHOT STRIP */}
-              <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div 
-                  className="bg-[#000000] rounded-xl p-4 flex flex-col items-center justify-center text-center shadow-lg"
-                  style={{ borderWidth: '1.3px', borderColor: '#ff8900', borderStyle: 'solid' }}
-                >
-                   <div className="text-[12px] font-mono font-bold tracking-widest text-zinc-300 uppercase tabular-nums whitespace-nowrap">
-                     {storefrontOrders.filter(o => o.status !== 'UNFULFILLED').length} ACTIVE DISTRO
-                   </div>
-                   <div className="text-[9px] font-mono text-zinc-600 tracking-wider mt-1.5">REAL-TIME SHIPPING LOGISTICS</div>
+              {/* COMPACT SINGLE-ROW 3-COLUMN KPI STRIP */}
+              <div className="w-full grid grid-cols-3 gap-2 sm:gap-4">
+                <div className="bg-[#050505] border border-[#f97316]/60 rounded-xl px-2.5 py-2.5 sm:p-3.5 flex flex-col justify-center text-center">
+                  <span className="text-[8px] sm:text-[9px] font-mono font-bold tracking-widest text-zinc-400 uppercase truncate">
+                    NET LEDGER
+                  </span>
+                  <span className={`text-sm sm:text-lg font-mono font-black tabular-nums mt-0.5 truncate ${vaultBalance < 0 ? 'text-rose-400' : 'text-[#10b981]'}`}>
+                    {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
                 </div>
-                <div 
-                  className="bg-[#000000] rounded-xl p-4 flex flex-col items-center justify-center text-center shadow-lg"
-                  style={{ borderWidth: '1.3px', borderColor: '#ff8900', borderStyle: 'solid' }}
-                >
-                   <div className="text-[12px] font-mono font-bold tracking-widest text-zinc-300 uppercase tabular-nums whitespace-nowrap">
-                     ${vaultBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD NET
-                   </div>
-                   <div className="text-[9px] font-mono text-zinc-600 tracking-wider mt-1.5">GLOBAL SYSTEM GROSS LEDGER</div>
+                <div className="bg-[#050505] border border-[#f97316]/60 rounded-xl px-2.5 py-2.5 sm:p-3.5 flex flex-col justify-center text-center">
+                  <span className="text-[8px] sm:text-[9px] font-mono font-bold tracking-widest text-zinc-400 uppercase truncate">
+                    RECOUPABLE ADVANCES
+                  </span>
+                  <span className="text-sm sm:text-lg font-mono font-black text-[#fb923c] tabular-nums mt-0.5 truncate">
+                    ${totalRecoupableAdvances.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
                 </div>
-                <div 
-                  className="bg-[#000000] rounded-xl p-4 flex flex-col items-center justify-center text-center shadow-lg"
-                  style={{ borderWidth: '1.3px', borderColor: '#ff8900', borderStyle: 'solid' }}
-                >
-                   <div className="text-[12px] font-mono font-bold tracking-widest text-zinc-300 uppercase tabular-nums whitespace-nowrap">
-                     {pendingOrders.length} PENDING ORDERS
-                   </div>
-                   <div className="text-[9px] font-mono text-zinc-600 tracking-wider mt-1.5">UNFULFILLED MAILORDER QUEUE</div>
+                <div className="bg-[#050505] border border-[#f97316]/60 rounded-xl px-2.5 py-2.5 sm:p-3.5 flex flex-col justify-center text-center">
+                  <span className="text-[8px] sm:text-[9px] font-mono font-bold tracking-widest text-zinc-400 uppercase truncate">
+                    PENDING PAYOUTS
+                  </span>
+                  <span className="text-sm sm:text-lg font-mono font-black text-[#10b981] tabular-nums mt-0.5 truncate">
+                    ${totalPendingPayouts.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
                 </div>
               </div>
 
-              {/* MODULE 2: REVENUE LEDGER & COMPLIANCE SPLIT MATRIX */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-[#1A1A1A] pb-4 gap-4">
-                <div>
-                  <h2 className="text-sm font-black tracking-widest text-[#FF9900] uppercase font-mono">Financial Ledger & Split Settlements</h2>
-                  <p className="text-[10px] font-mono text-zinc-500 tracking-wider uppercase mt-1">Split calculations • Realtime Payout Audits • 1099 Tax Indicators</p>
+              {/* MODULE 2: FINANCIAL LEDGER & SPLIT SETTLEMENTS HEADER */}
+              <div className="flex items-center justify-between border-b border-[#1A1A1A] pb-3.5 gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-black tracking-widest text-[#f97316] uppercase font-mono">
+                    Financial Ledger &amp; Split Settlements
+                  </h2>
+                  <p className="text-[10px] font-mono text-zinc-500 tracking-wider uppercase mt-0.5 truncate">
+                    Split calculations • Realtime Payout Audits • 2026 1099-NEC Compliance
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -3650,23 +4590,25 @@ export default function LabelDashboardViewV2({
                     refreshLabelFinancialLedger();
                     showLocalToast("LEDGER SYNCHRONIZED FROM SERVER");
                   }}
-                  className="p-2 border border-zinc-800 rounded bg-[#0c0e12] hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all text-xs font-mono cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-800 hover:border-[#f97316] rounded-lg bg-[#050505] hover:bg-zinc-900 text-zinc-300 hover:text-white transition-colors text-[10px] font-mono font-bold uppercase tracking-widest whitespace-nowrap shrink-0 cursor-pointer"
                   title="Refresh financial ledger"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-3.5 h-3.5 text-[#f97316]" />
+                  <span>REFRESH</span>
                 </button>
               </div>
 
-              {/* MASTER VAULT BALANCE & TRANSACTION ENTRY INTRA-GRID */}
-              <div className="grid grid-cols-1 xl:grid-cols-[1fr_450px] gap-6 items-stretch">
+              {/* MASTER VAULT BALANCE & MANUAL LEDGER ENTRY INTRA-GRID */}
+              <div className="grid grid-cols-1 xl:grid-cols-[1fr_460px] gap-6 items-stretch">
                 {/* LIVE LABEL LEDGER BALANCE */}
-                <div className="bg-zinc-950/40 border border-zinc-850 rounded-2xl p-6 shadow-xl relative overflow-hidden flex flex-col justify-center gap-4">
-                  <div className="space-y-2 z-10">
-                    <div className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest font-black flex items-center gap-1.5">
-                      <span>SETTLED &amp; CLEARING LEDGER BALANCE</span>
+                <div className="bg-[#050505] border border-zinc-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-center gap-4">
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest font-black">
+                      SETTLED &amp; CLEARING LEDGER BALANCE
                     </div>
-                    <div className="text-4xl sm:text-5xl font-black text-emerald-400 font-sans tracking-tight tabular-nums select-all mb-4">
-                      ${vaultBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })} <span className="text-xs text-emerald-600 font-mono tracking-widest font-black inline-block ml-1">USD</span>
+                    <div className={`text-4xl sm:text-5xl font-black font-sans tracking-tight tabular-nums select-all ${vaultBalance < 0 ? 'text-rose-400' : 'text-[#10b981]'}`}>
+                      {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                      <span className={`text-xs font-mono tracking-widest font-black inline-block ml-1 ${vaultBalance < 0 ? 'text-rose-600' : 'text-[#10b981]/80'}`}>USD</span>
                     </div>
                     <button
                       type="button"
@@ -3678,7 +4620,7 @@ export default function LabelDashboardViewV2({
                             labelId: effectiveLabelId,
                           });
                           if (res.error) {
-                            showLocalToast(`⚠️ DISBURSEMENT ERROR: ${res.error}`);
+                            showLocalToast(`DISBURSEMENT ERROR: ${res.error}`);
                             return;
                           }
                           const count = res.disbursedCount || 0;
@@ -3690,7 +4632,7 @@ export default function LabelDashboardViewV2({
                             })));
                             showLocalToast(`DISBURSED $${totalUsd} ACROSS ${count} ROSTER PAYOUT(S) VIA STRIPE CONNECT`);
                           } else if (res.skipped && res.skipped.length > 0) {
-                            showLocalToast(`⚠️ ${res.skipped[0].reason}`);
+                            showLocalToast(res.skipped[0].reason);
                           } else {
                             showLocalToast("NO READY-FOR-PAYOUT ROSTER BALANCES PENDING");
                           }
@@ -3699,7 +4641,7 @@ export default function LabelDashboardViewV2({
                           setDisbursingRoster(false);
                         }
                       }}
-                      className="w-full mt-4 py-2.5 px-4 bg-zinc-900 text-emerald-400 border border-emerald-500/30 font-black text-[10px] font-mono rounded-lg hover:bg-emerald-500/10 transition-colors uppercase cursor-pointer tracking-wider disabled:opacity-50 whitespace-nowrap truncate"
+                      className="w-full mt-4 py-2.5 px-4 bg-[#10b981]/10 hover:bg-[#10b981] text-[#10b981] hover:text-black border border-[#10b981]/35 font-black text-[10px] font-mono rounded-lg transition-colors uppercase cursor-pointer tracking-wider disabled:opacity-50 whitespace-nowrap truncate"
                     >
                       {disbursingRoster
                         ? 'DISBURSING PAYOUTS...'
@@ -3708,42 +4650,81 @@ export default function LabelDashboardViewV2({
                   </div>
                 </div>
 
-                {/* Live transaction recording form to ensure interactive data updating */}
-                <form onSubmit={handleAddTransaction} className="bg-zinc-950/40 border border-zinc-850 rounded-2xl p-6 space-y-4 shadow-xl flex flex-col justify-between">
-                  <div className="text-[10px] font-mono font-black uppercase text-[#FF9900] tracking-widest border-b border-zinc-900 pb-2 flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#FF9900] animate-pulse" />
-                    <span>LOG OFFLINE CASH TRANSACTION</span>
+                {/* UPGRADED LOG MANUAL LEDGER ENTRY (INCOME + RECOUPABLE EXPENSES) */}
+                <form onSubmit={handleAddTransaction} className="bg-[#050505] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-4 flex flex-col justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900 pb-3">
+                    <span className="text-[10px] font-mono font-black uppercase text-[#f97316] tracking-widest">
+                      LOG MANUAL LEDGER ENTRY
+                    </span>
+                    <div className="inline-flex items-center bg-black border border-zinc-800 rounded-lg p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewTxnType('income');
+                          setNewTxnSource(FINANCE_INCOME_CATEGORIES[0]);
+                        }}
+                        className={`px-2.5 py-1 rounded text-[9px] font-mono font-black uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer ${
+                          newTxnType === 'income'
+                            ? 'bg-[#10b981] text-black'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        INCOME (+)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewTxnType('expense');
+                          setNewTxnSource(FINANCE_EXPENSE_CATEGORIES[0]);
+                        }}
+                        className={`px-2.5 py-1 rounded text-[9px] font-mono font-black uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer ${
+                          newTxnType === 'expense'
+                            ? 'bg-[#f97316] text-black'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        EXPENSE (-)
+                      </button>
+                    </div>
                   </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1.5">
-                      <label className="text-[8px] text-zinc-500 uppercase font-bold font-mono tracking-wider block">Gross Income ($)</label>
-                      <input 
-                        type="text"
-                        placeholder="e.g. 500.00"
+                      <label className="text-[8.5px] text-zinc-400 uppercase font-bold font-mono tracking-wider block">
+                        {newTxnType === 'expense' ? 'Expense Amount ($)' : 'Gross Income ($)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
                         value={newTxnGross}
                         onChange={(e) => setNewTxnGross(e.target.value)}
-                        className="bg-black border border-zinc-800 focus:border-[#FF9900] text-zinc-200 rounded-md py-1.5 px-2.5 text-[10px] font-mono w-full focus:outline-none focus:ring-1 focus:ring-[#FF9900]/20"
+                        className="bg-black border border-zinc-800 focus:border-[#f97316] text-white rounded-md py-2 px-2.5 text-[11px] font-mono w-full focus:outline-none tabular-nums"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[8px] text-zinc-500 uppercase font-bold font-mono tracking-wider block">Payment Source</label>
+                      <label className="text-[8.5px] text-zinc-400 uppercase font-bold font-mono tracking-wider block">
+                        {newTxnType === 'expense' ? 'Expense Category' : 'Income Category'}
+                      </label>
                       <select
                         value={newTxnSource}
                         onChange={(e) => setNewTxnSource(e.target.value)}
-                        className="bg-black border border-zinc-800 text-zinc-400 rounded-md py-1.5 px-2 text-[10px] font-mono w-full focus:outline-none focus:text-white"
+                        className="bg-black border border-zinc-800 focus:border-[#f97316] text-zinc-200 rounded-md py-2 px-2 text-[10.5px] font-mono w-full focus:outline-none"
                       >
-                        <option value="Storefront Web (LP)">Storefront Web (LP)</option>
-                        <option value="Streaming Platform Link">Streaming Link</option>
-                        <option value="Merch Table POS">Merch POS</option>
-                        <option value="Bandcamp Web Portal">Bandcamp</option>
+                        {(newTxnType === 'expense' ? FINANCE_EXPENSE_CATEGORIES : FINANCE_INCOME_CATEGORIES).map((cat) => (
+                          <option key={cat} value={cat}>{cat}</option>
+                        ))}
                       </select>
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[8px] text-zinc-500 uppercase font-bold font-mono tracking-wider block">Artist Split Profile</label>
+                      <label className="text-[8.5px] text-zinc-400 uppercase font-bold font-mono tracking-wider block">
+                        Band / Imprint Scope
+                      </label>
                       <select
                         value={newTxnBandId || 'general'}
                         onChange={(e) => setNewTxnBandId(e.target.value)}
-                        className="bg-black border border-zinc-800 text-zinc-400 rounded-md py-1.5 px-2 text-[10px] font-mono w-full focus:outline-none focus:text-white"
+                        className="bg-black border border-zinc-800 focus:border-[#f97316] text-zinc-200 rounded-md py-2 px-2 text-[10.5px] font-mono w-full focus:outline-none"
                       >
                         <option value="general">GENERAL LABEL ({labelDisplayName})</option>
                         {labelRosterData.map((b, bIdx) => (
@@ -3752,12 +4733,21 @@ export default function LabelDashboardViewV2({
                       </select>
                     </div>
                   </div>
-                  <div className="pt-2">
+
+                  {newTxnType === 'expense' && selectedExpenseBand && (
+                    <p className="text-[9.5px] font-mono text-[#fb923c] bg-[#f97316]/10 border border-[#f97316]/25 rounded-lg px-3 py-1.5">
+                      Adds directly to {selectedExpenseBand.name.toUpperCase()} recoupable balance before future royalties pay out.
+                    </p>
+                  )}
+
+                  <div className="pt-1">
                     <button
                       type="submit"
-                      className="w-full py-2 bg-[#FF9900] text-black font-black text-[10px] font-mono rounded-md hover:bg-white transition-colors uppercase active:scale-98 cursor-pointer text-center tracking-wider"
+                      className="w-full py-2.5 bg-[#f97316] hover:bg-[#fb923c] text-black font-black text-[10px] font-mono rounded-lg transition-colors uppercase cursor-pointer text-center tracking-widest whitespace-nowrap"
                     >
-                      [ INGEST TRANSACTION ACTION ➜ ]
+                      {newTxnType === 'expense'
+                        ? (selectedExpenseBand ? 'LOG RECOUPABLE EXPENSE' : 'LOG LABEL EXPENSE')
+                        : 'LOG INCOME ENTRY'}
                     </button>
                   </div>
                 </form>
@@ -3766,25 +4756,35 @@ export default function LabelDashboardViewV2({
               {/* Split compliance check section (Module 2 part 2 - Full Command) */}
               {viewMode === 'full' ? (
               <div className="space-y-6">
-                
+
                 {/* Real-time transaction history ledger table */}
-                <div className="w-full bg-zinc-950/40 border border-zinc-850 rounded-2xl p-6 space-y-4 shadow-xl">
-                  <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
-                    <span className="text-[10px] font-mono font-black text-zinc-400 uppercase tracking-widest">
-                      LIVE PAYOUT STREAM
-                    </span>
-                    <span className="text-[8px] font-mono text-zinc-650 uppercase tracking-widest bg-zinc-900 px-2 py-0.5 rounded font-bold">
-                      INGESTED: {transactions.length} ACTIONS
-                    </span>
+                <div className="w-full bg-[#050505] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[10px] font-mono font-black text-white uppercase tracking-widest">
+                        LIVE PAYOUT STREAM
+                      </span>
+                      <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest tabular-nums">
+                        {transactions.length} {transactions.length === 1 ? 'ENTRY' : 'ENTRIES'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportLedgerCsv}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 hover:border-[#f97316] bg-black hover:bg-zinc-900 text-zinc-200 hover:text-white text-[9.5px] font-mono font-black uppercase tracking-widest transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#f97316]" />
+                      <span>EXPORT CSV</span>
+                    </button>
                   </div>
 
                   {transactions.length === 0 ? (
-                    <div className="py-10 text-center border border-dashed border-zinc-900 rounded-xl bg-black/40">
-                      <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest">
-                        No transactions logged yet.
+                    <div className="py-10 text-center border border-dashed border-zinc-800 rounded-xl bg-black/40">
+                      <p className="text-xs font-mono text-zinc-400 uppercase tracking-widest">
+                        No ledger transactions logged yet.
                       </p>
                       <p className="text-[10px] font-mono text-zinc-600 mt-1">
-                        Log an offline cash sale above or complete POS/storefront checkouts to populate your payout ledger.
+                        Log income or recoupable expenses above, or complete POS/storefront checkouts to populate your ledger.
                       </p>
                     </div>
                   ) : (
@@ -3792,45 +4792,71 @@ export default function LabelDashboardViewV2({
                     <table className="w-full text-left border-collapse text-[10.5px] font-mono tabular-nums">
                       <thead>
                         <tr className="border-b border-zinc-900 text-zinc-500 uppercase text-[9px]">
-                          <th className="py-3 font-bold tracking-wider">ID / SOURCE</th>
-                          <th className="py-3 font-bold tracking-wider w-28">GROSS FUNDS</th>
-                          <th className="py-3 font-bold tracking-wider text-right">ROUTED SPLIT STATS</th>
+                          <th className="py-3 font-bold tracking-wider">ID / CATEGORY</th>
+                          <th className="py-3 font-bold tracking-wider w-28">AMOUNT</th>
+                          <th className="py-3 font-bold tracking-wider text-right">SPLIT / RECOUPMENT</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-900/60 text-zinc-300">
                         {transactions.map((txn, idx) => {
-                          const gross = txn.gross ?? 0;
-                          const netValue = gross;
-                          
+                          const isExpense = txn.entryType === 'expense';
+                          const amountVal = Math.abs(txn.gross ?? 0);
                           const artistPct = txn.splitPct ?? 0;
                           const labelPct = 100 - artistPct;
-                          
-                          const artistPayout = netValue * (artistPct / 100);
-                          const labelPayout = netValue * (labelPct / 100);
-                          const isSettled = String((txn as any).status || 'SETTLED').toUpperCase() === 'SETTLED';
+                          const artistPayout = amountVal * (artistPct / 100);
+                          const labelPayout = amountVal * (labelPct / 100);
+                          const recoupApplied = Number(txn.recoupApplied || 0);
+                          const isSettled = String(txn.status || 'SETTLED').toUpperCase() === 'SETTLED';
 
                           return (
-                            <tr key={`${txn.id}-${idx}`} className="hover:bg-zinc-900/10 transition-colors">
-                              <td className="py-4">
-                                <div className="text-[#FF9900] font-black">{txn.id}</div>
-                                <div className="text-zinc-200 font-bold mt-1">{txn.source}</div>
-                                <div className="text-[8px] text-zinc-500 uppercase font-normal mt-0.5">{txn.bandName} • {txn.timestamp}</div>
+                            <tr key={`${txn.id}-${idx}`} className="hover:bg-zinc-900/20 transition-colors">
+                              <td className="py-3.5 pr-3">
+                                <div className={isExpense ? 'text-rose-400 font-black' : 'text-[#f97316] font-black'}>
+                                  {txn.id}
+                                </div>
+                                <div className="text-zinc-100 font-bold mt-0.5">{txn.category || txn.source}</div>
+                                <div className="text-[8.5px] text-zinc-500 uppercase mt-0.5">
+                                  {txn.bandName} · {txn.timestamp}
+                                </div>
                               </td>
-                              <td className="py-4 font-black text-zinc-150 tabular-nums whitespace-nowrap">${gross.toFixed(2)}</td>
-                              <td className="py-4 text-right tabular-nums">
-                                <div className="text-zinc-400 font-bold whitespace-nowrap">
-                                  ARTIST ({artistPct}%): <span className="text-emerald-400 font-black">${artistPayout.toFixed(2)}</span>
-                                </div>
-                                <div className="text-[8px] text-zinc-500 mt-0.5 mb-1.5 border-b border-zinc-900/50 pb-1.5 inline-block whitespace-nowrap">
-                                  LABEL ({labelPct}%): ${labelPayout.toFixed(2)}
-                                </div>
-                                <div className="mt-1">
-                                  {isSettled ? (
-                                    <span className="text-[8.5px] font-mono tracking-widest text-emerald-500 font-bold whitespace-nowrap">SETTLED</span>
-                                  ) : (
-                                    <span className="text-[8.5px] font-mono tracking-widest text-zinc-500 font-bold whitespace-nowrap">PROCESSING</span>
-                                  )}
-                                </div>
+                              <td className={`py-3.5 font-black tabular-nums whitespace-nowrap ${isExpense ? 'text-rose-400' : 'text-[#10b981]'}`}>
+                                {isExpense ? '-' : '+'}${amountVal.toFixed(2)}
+                              </td>
+                              <td className="py-3.5 text-right tabular-nums">
+                                {isExpense ? (
+                                  <>
+                                    <div className="text-[#fb923c] font-bold whitespace-nowrap">
+                                      {txn.bandId && txn.bandId !== 'general' ? 'ADDED TO RECOUPABLE BALANCE' : 'GENERAL LABEL EXPENSE'}
+                                    </div>
+                                    {txn.recoupmentBalanceAfter !== undefined && txn.bandId !== 'general' && (
+                                      <div className="text-[8.5px] text-zinc-500 mt-0.5 whitespace-nowrap">
+                                        BALANCE: ${Number(txn.recoupmentBalanceAfter).toFixed(2)}
+                                      </div>
+                                    )}
+                                    <div className="mt-1">
+                                      <span className="text-[8.5px] font-mono tracking-widest text-zinc-400 font-bold whitespace-nowrap">
+                                        {txn.status || 'POSTED'}
+                                      </span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="text-zinc-300 font-bold whitespace-nowrap">
+                                      ARTIST ({artistPct}%): <span className="text-[#10b981] font-black">${artistPayout.toFixed(2)}</span>
+                                    </div>
+                                    <div className="text-[8.5px] text-zinc-500 mt-0.5 whitespace-nowrap">
+                                      LABEL ({labelPct}%): ${labelPayout.toFixed(2)}
+                                      {recoupApplied > 0 ? ` · RECOUPED $${recoupApplied.toFixed(2)}` : ''}
+                                    </div>
+                                    <div className="mt-1">
+                                      {isSettled ? (
+                                        <span className="text-[8.5px] font-mono tracking-widest text-[#10b981] font-bold whitespace-nowrap">SETTLED</span>
+                                      ) : (
+                                        <span className="text-[8.5px] font-mono tracking-widest text-zinc-500 font-bold whitespace-nowrap">PROCESSING</span>
+                                      )}
+                                    </div>
+                                  </>
+                                )}
                               </td>
                             </tr>
                           );
@@ -3841,28 +4867,28 @@ export default function LabelDashboardViewV2({
                   )}
                 </div>
 
-                {/* RECOUPMENT & 1099-NEC COMPLIANCE AUDIT MONITORING PANEL */}
+                {/* RECOUPMENT & 2026 1099-NEC COMPLIANCE AUDIT MONITORING PANEL */}
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                    <div className="flex items-center gap-1.5 text-[#FF9900]">
+                    <div className="flex items-center gap-1.5 text-[#f97316]">
                       <Shield className="w-3.5 h-3.5" />
                       <h3 className="text-xs font-black tracking-widest uppercase font-mono">Advance Recoupment &amp; 1099-NEC Monitor</h3>
                     </div>
-                    <span className="text-[8.5px] font-mono text-zinc-500 uppercase bg-zinc-900/40 border border-zinc-800 px-2 py-0.5 rounded font-bold whitespace-nowrap">
-                      IRS $600 Threshold &amp; Recoupment Ledger
+                    <span className="text-[8.5px] font-mono text-zinc-300 uppercase bg-[#050505] border border-zinc-800 px-2.5 py-1 rounded font-bold whitespace-nowrap">
+                      2026 IRS $2,000 Threshold &amp; Recoupment Ledger
                     </span>
                   </div>
 
                   {labelRosterData.length === 0 ? (
-                    <div className="py-8 px-4 text-center border border-dashed border-zinc-900 rounded-2xl bg-zinc-950/30">
-                      <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest">No roster artists signed yet.</p>
+                    <div className="py-8 px-4 text-center border border-dashed border-zinc-800 rounded-2xl bg-[#050505]">
+                      <p className="text-xs font-mono text-zinc-400 uppercase tracking-widest">No roster artists signed yet.</p>
                       <p className="text-[10px] font-mono text-zinc-600 mt-1">Onboard bands in ROSTER to track advance recoupment, YTD payouts, and 1099-NEC EIN compliance.</p>
                     </div>
                   ) : (
                   <div className="space-y-4">
                     {labelRosterData.map((band, idx) => {
                       const cumulativeArtistPayout = transactions
-                        .filter(t => t.bandId === band.id)
+                        .filter(t => t.bandId === band.id && (t.entryType || 'income') !== 'expense')
                         .reduce((sum, t) => {
                           const net = (t.gross ?? 0) * (1 - 0.0777);
                           const artistCut = net * ((t.splitPct ?? 0) / 100);
@@ -3876,22 +4902,22 @@ export default function LabelDashboardViewV2({
                       const unrecouped = Math.max(0, Number(band.unrecouped_balance ?? 0));
                       const recouped = Math.max(0, totalAdvance - unrecouped);
                       const recoupPct = totalAdvance > 0 ? Math.min(100, Math.round((recouped / totalAdvance) * 100)) : 100;
-                      const ytd1099Pct = Math.min(100, Math.round((cumulativeArtistPayout / 600) * 100));
+                      const ytd1099Pct = Math.min(100, Math.round((cumulativeArtistPayout / 2000) * 100));
 
                       const taxProfile = bandTaxProfiles[band.id] || { company_ein: "", taxIdCaptured: false };
-                      const isOverExceedLimit = cumulativeArtistPayout >= 600;
+                      const isOverExceedLimit = cumulativeArtistPayout >= 2000;
                       const isEditingThisEin = editingEinBandId === band.id;
                       const bandImprint = band.imprint?.trim();
                       const isSubImprint = Boolean(bandImprint) && bandImprint!.toLowerCase() !== labelDisplayName.toLowerCase();
 
                       return (
-                        <div key={`tax-mon-${band.id}-${idx}`} className="bg-zinc-950/40 border border-zinc-850 p-4 sm:p-5 rounded-2xl shadow-xl space-y-4 transition-all hover:border-zinc-750">
+                        <div key={`tax-mon-${band.id}-${idx}`} className="bg-[#050505] border border-zinc-800 p-4 sm:p-5 rounded-2xl space-y-4 transition-colors hover:border-[#f97316]/50">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-zinc-100 font-black uppercase text-sm font-mono">{band.name}</span>
+                                <span className="text-white font-black uppercase text-sm font-mono">{band.name}</span>
                                 {isSubImprint && (
-                                  <span className="px-2 py-0.5 rounded bg-amber-950/40 border border-amber-500/30 text-[8.5px] font-mono font-bold text-amber-300 uppercase whitespace-nowrap">
+                                  <span className="px-2 py-0.5 rounded bg-[#f97316]/15 border border-[#f97316]/35 text-[8.5px] font-mono font-bold text-[#fb923c] uppercase whitespace-nowrap">
                                     {bandImprint}
                                   </span>
                                 )}
@@ -3906,7 +4932,7 @@ export default function LabelDashboardViewV2({
                             <div className="flex items-center gap-3 shrink-0 font-mono">
                               <div className="text-left sm:text-right">
                                 <div className="text-[8.5px] text-zinc-500 uppercase tracking-wider">YTD Payout</div>
-                                <div className="text-zinc-100 font-black text-sm tabular-nums whitespace-nowrap">${cumulativeArtistPayout.toFixed(2)}</div>
+                                <div className="text-[#10b981] font-black text-sm tabular-nums whitespace-nowrap">${cumulativeArtistPayout.toFixed(2)}</div>
                               </div>
 
                               <div className="min-w-[160px]">
@@ -3917,7 +4943,7 @@ export default function LabelDashboardViewV2({
                                       value={einDraftInput}
                                       onChange={(e) => setEinDraftInput(e.target.value)}
                                       placeholder="XX-XXXXXXX"
-                                      className="w-full bg-black border border-[#FF9900] text-white px-2.5 py-1.5 rounded-lg text-[10px] font-mono focus:outline-none"
+                                      className="w-full bg-black border border-[#f97316] text-white px-2.5 py-1.5 rounded-lg text-[10px] font-mono focus:outline-none"
                                     />
                                     <div className="flex gap-1.5">
                                       <button
@@ -3936,7 +4962,7 @@ export default function LabelDashboardViewV2({
                                           setEinDraftInput('');
                                           showLocalToast(`SAVED 1099 TAX EIN FOR ${band.name}`);
                                         }}
-                                        className="flex-1 py-1 bg-[#FF9900] text-black font-black text-[9px] rounded uppercase cursor-pointer whitespace-nowrap"
+                                        className="flex-1 py-1 bg-[#f97316] text-black font-black text-[9px] rounded uppercase cursor-pointer whitespace-nowrap"
                                       >
                                         SAVE EIN
                                       </button>
@@ -3954,7 +4980,7 @@ export default function LabelDashboardViewV2({
                                   </div>
                                 ) : isOverExceedLimit ? (
                                   taxProfile.taxIdCaptured ? (
-                                    <span className="px-3 py-1.5 rounded-lg bg-emerald-950/30 text-emerald-400 border border-emerald-500/20 font-bold block text-center uppercase text-[9px] tracking-wider whitespace-nowrap">
+                                    <span className="px-3 py-1.5 rounded-lg bg-[#10b981]/10 text-[#10b981] border border-[#10b981]/30 font-bold block text-center uppercase text-[9px] tracking-wider whitespace-nowrap">
                                       1099-NEC COMPLIANT
                                     </span>
                                   ) : (
@@ -3968,7 +4994,7 @@ export default function LabelDashboardViewV2({
                                           setEditingEinBandId(band.id);
                                           setEinDraftInput(taxProfile.company_ein || '');
                                         }}
-                                        className="w-full text-center py-1.5 px-2 bg-[#FF9900]/10 border border-[#FF9900]/35 hover:border-[#FF9900] text-[#FF9900] hover:bg-[#FF9900] hover:text-black rounded-lg text-[8.5px] font-bold block uppercase cursor-pointer whitespace-nowrap transition-all"
+                                        className="w-full text-center py-1.5 px-2 bg-[#f97316]/15 border border-[#f97316]/40 hover:border-[#f97316] text-[#f97316] hover:bg-[#f97316] hover:text-black rounded-lg text-[8.5px] font-bold block uppercase cursor-pointer whitespace-nowrap transition-colors"
                                       >
                                         ENTER TAX EIN
                                       </button>
@@ -3976,8 +5002,8 @@ export default function LabelDashboardViewV2({
                                   )
                                 ) : (
                                   <div className="space-y-1.5">
-                                    <span className="px-2.5 py-1 rounded-lg bg-zinc-900/60 text-zinc-400 border border-zinc-800 font-bold block text-center uppercase text-[9px] tracking-wider whitespace-nowrap">
-                                      {taxProfile.taxIdCaptured ? 'EIN ON FILE' : 'UNDER $600'}
+                                    <span className="px-2.5 py-1 rounded-lg bg-zinc-900/60 text-zinc-300 border border-zinc-800 font-bold block text-center uppercase text-[9px] tracking-wider whitespace-nowrap">
+                                      {taxProfile.taxIdCaptured ? 'EIN ON FILE' : 'UNDER $2,000'}
                                     </span>
                                     {!taxProfile.taxIdCaptured && (
                                       <button
@@ -3986,7 +5012,7 @@ export default function LabelDashboardViewV2({
                                           setEditingEinBandId(band.id);
                                           setEinDraftInput('');
                                         }}
-                                        className="w-full text-center py-1 px-2 bg-zinc-950 border border-zinc-800 hover:border-[#FF9900]/60 text-zinc-400 hover:text-[#FF9900] rounded text-[8.5px] font-bold uppercase cursor-pointer whitespace-nowrap"
+                                        className="w-full text-center py-1 px-2 bg-black border border-zinc-800 hover:border-[#f97316]/60 text-zinc-400 hover:text-[#f97316] rounded text-[8.5px] font-bold uppercase cursor-pointer whitespace-nowrap"
                                       >
                                         + ADD EIN
                                       </button>
@@ -3997,12 +5023,12 @@ export default function LabelDashboardViewV2({
                             </div>
                           </div>
 
-                          {/* Segmented Recoupment & 1099 Threshold Bars */}
+                          {/* Segmented Recoupment & 2026 1099 Threshold Bars */}
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-900 font-mono">
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
                                 <span className="text-zinc-500 font-bold whitespace-nowrap">ADVANCE RECOUPMENT</span>
-                                <span className="text-[#FF9900] font-black tabular-nums whitespace-nowrap">
+                                <span className="text-[#fb923c] font-black tabular-nums whitespace-nowrap">
                                   {totalAdvance > 0
                                     ? `$${recouped.toLocaleString('en-US', { minimumFractionDigits: 2 })} / $${totalAdvance.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
                                     : '$0.00 ADVANCE'}
@@ -4014,9 +5040,9 @@ export default function LabelDashboardViewV2({
                                     key={`fin-recoup-${band.id}-${segIdx}`}
                                     className={`flex-1 border-r border-black last:border-r-0 ${
                                       totalAdvance === 0
-                                        ? 'bg-emerald-500/35'
+                                        ? 'bg-[#10b981]/35'
                                         : segIdx < Math.round(recoupPct / 10)
-                                        ? 'bg-[#FF9900]'
+                                        ? 'bg-[#f97316]'
                                         : 'bg-zinc-900'
                                     }`}
                                   />
@@ -4026,9 +5052,9 @@ export default function LabelDashboardViewV2({
 
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
-                                <span className="text-zinc-500 font-bold whitespace-nowrap">1099-NEC THRESHOLD</span>
-                                <span className={`font-black tabular-nums whitespace-nowrap ${isOverExceedLimit ? 'text-rose-400' : 'text-emerald-400'}`}>
-                                  ${cumulativeArtistPayout.toFixed(2)} / $600.00
+                                <span className="text-zinc-500 font-bold whitespace-nowrap">2026 1099-NEC THRESHOLD</span>
+                                <span className={`font-black tabular-nums whitespace-nowrap ${isOverExceedLimit ? 'text-rose-400' : 'text-[#10b981]'}`}>
+                                  ${cumulativeArtistPayout.toFixed(2)} / $2,000.00
                                 </span>
                               </div>
                               <div className="h-2 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
@@ -4040,14 +5066,26 @@ export default function LabelDashboardViewV2({
                                         ? isOverExceedLimit
                                           ? 'bg-rose-500'
                                           : ytd1099Pct >= 75
-                                          ? 'bg-amber-400'
-                                          : 'bg-emerald-500'
+                                          ? 'bg-[#fb923c]'
+                                          : 'bg-[#10b981]'
                                         : 'bg-zinc-900'
                                     }`}
                                   />
                                 ))}
                               </div>
                             </div>
+                          </div>
+
+                          {/* Per-Band Official Royalty Statement Action */}
+                          <div className="pt-2 border-t border-zinc-900/80 flex items-center justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setStatementBand(band)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#f97316]/12 hover:bg-[#f97316] text-[#fb923c] hover:text-black border border-[#f97316]/40 text-[9.5px] font-mono font-black uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Royalty Statement</span>
+                            </button>
                           </div>
                         </div>
                       );
@@ -4059,11 +5097,11 @@ export default function LabelDashboardViewV2({
               </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Compact Signed Band Recoupment & 1099 Summary in Simple View */}
+                  {/* Compact Signed Band Recoupment & 2026 1099-NEC Summary in Simple View */}
                   {labelRosterData.length > 0 && (
                     <div className="space-y-3">
-                      <div className="text-[10px] font-mono font-black uppercase tracking-widest text-[#FF9900]">
-                        Roster Advance Recoupment &amp; 1099 Progress
+                      <div className="text-[10px] font-mono font-black uppercase tracking-widest text-[#f97316]">
+                        Roster Advance Recoupment &amp; 2026 1099-NEC Progress
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {labelRosterData.map((band, idx) => {
@@ -4075,22 +5113,22 @@ export default function LabelDashboardViewV2({
                           const recouped = Math.max(0, totalAdvance - unrecouped);
                           const recoupPct = totalAdvance > 0 ? Math.min(100, Math.round((recouped / totalAdvance) * 100)) : 100;
                           const ytd = transactions
-                            .filter((t) => t.bandId === band.id)
+                            .filter((t) => t.bandId === band.id && (t.entryType || 'income') !== 'expense')
                             .reduce((s, t) => s + (t.gross ?? 0) * ((t.splitPct ?? band.revenue_split) / 100), 0);
-                          const ytdPct = Math.min(100, Math.round((ytd / 600) * 100));
+                          const ytdPct = Math.min(100, Math.round((ytd / 2000) * 100));
 
                           return (
-                            <div key={`simple-fin-${band.id}-${idx}`} className="bg-zinc-950/50 border border-zinc-900 rounded-xl p-3.5 space-y-2.5 font-mono">
+                            <div key={`simple-fin-${band.id}-${idx}`} className="bg-[#050505] border border-zinc-800 rounded-xl p-3.5 space-y-2.5 font-mono">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-black text-white uppercase truncate">{band.name}</span>
-                                <span className="text-[10px] font-black text-emerald-400 tabular-nums whitespace-nowrap">
+                                <span className="text-[10px] font-black text-[#10b981] tabular-nums whitespace-nowrap">
                                   Pending ${band.pending_ledger.toFixed(2)}
                                 </span>
                               </div>
                               <div className="space-y-1">
                                 <div className="flex justify-between text-[9px] text-zinc-400">
                                   <span>RECOUPMENT</span>
-                                  <span className="tabular-nums text-[#FF9900] font-bold">
+                                  <span className="tabular-nums text-[#fb923c] font-bold">
                                     {totalAdvance > 0 ? `$${recouped.toFixed(0)} / $${totalAdvance.toFixed(0)}` : 'NO ADVANCE'}
                                   </span>
                                 </div>
@@ -4099,7 +5137,7 @@ export default function LabelDashboardViewV2({
                                     <div
                                       key={`sf-rec-${band.id}-${sIdx}`}
                                       className={`flex-1 border-r border-black last:border-r-0 ${
-                                        totalAdvance === 0 ? 'bg-emerald-500/35' : sIdx < Math.round(recoupPct / 10) ? 'bg-[#FF9900]' : 'bg-zinc-900'
+                                        totalAdvance === 0 ? 'bg-[#10b981]/35' : sIdx < Math.round(recoupPct / 10) ? 'bg-[#f97316]' : 'bg-zinc-900'
                                       }`}
                                     />
                                   ))}
@@ -4107,19 +5145,29 @@ export default function LabelDashboardViewV2({
                               </div>
                               <div className="space-y-1">
                                 <div className="flex justify-between text-[9px] text-zinc-400">
-                                  <span>1099-NEC YTD</span>
-                                  <span className="tabular-nums text-zinc-200 font-bold">${ytd.toFixed(2)} / $600</span>
+                                  <span>2026 1099-NEC YTD</span>
+                                  <span className="tabular-nums text-zinc-200 font-bold">${ytd.toFixed(2)} / $2,000</span>
                                 </div>
                                 <div className="h-1.5 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
                                   {Array.from({ length: 10 }).map((_, sIdx) => (
                                     <div
                                       key={`sf-1099-${band.id}-${sIdx}`}
                                       className={`flex-1 border-r border-black last:border-r-0 ${
-                                        sIdx < Math.round(ytdPct / 10) ? (ytd >= 600 ? 'bg-rose-500' : 'bg-emerald-500') : 'bg-zinc-900'
+                                        sIdx < Math.round(ytdPct / 10) ? (ytd >= 2000 ? 'bg-rose-500' : 'bg-[#10b981]') : 'bg-zinc-900'
                                       }`}
                                     />
                                   ))}
                                 </div>
+                              </div>
+                              <div className="pt-1.5 border-t border-zinc-900 flex items-center justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => setStatementBand(band)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#f97316]/12 hover:bg-[#f97316] text-[#fb923c] hover:text-black border border-[#f97316]/35 text-[9.5px] font-mono font-black uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Royalty Statement</span>
+                                </button>
                               </div>
                             </div>
                           );
@@ -4128,19 +5176,19 @@ export default function LabelDashboardViewV2({
                     </div>
                   )}
 
-                  <div className="bg-zinc-950/40 border border-zinc-900 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div className="bg-[#050505] border border-zinc-800 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div>
-                      <div className="text-[10px] font-mono font-black text-[#FF9900] uppercase tracking-widest tabular-nums">
+                      <div className="text-[10px] font-mono font-black text-[#f97316] uppercase tracking-widest tabular-nums">
                         {transactions.length} LEDGER {transactions.length === 1 ? 'ENTRY' : 'ENTRIES'} RECORDED
                       </div>
                       <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
-                        Switch to FULL COMMAND to inspect line-by-line payout streams, EIN entry, and global analytics.
+                        Switch to FULL COMMAND to inspect line-by-line payout streams, CSV export, EIN entry, and global telemetry.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleToggleViewMode('full')}
-                      className="px-3 py-1.5 bg-[#FF9900]/15 hover:bg-[#FF9900] text-[#FF9900] hover:text-black border border-[#FF9900]/40 rounded-lg text-[9.5px] font-mono font-black uppercase tracking-widest transition-all cursor-pointer shrink-0 whitespace-nowrap"
+                      className="px-3 py-1.5 bg-[#f97316]/15 hover:bg-[#f97316] text-[#f97316] hover:text-black border border-[#f97316]/40 rounded-lg text-[9.5px] font-mono font-black uppercase tracking-widest transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       OPEN FULL COMMAND →
                     </button>
@@ -4148,7 +5196,8 @@ export default function LabelDashboardViewV2({
                 </div>
               )}
              </div>
-          )}
+            );
+          })()}
 
           {activeTab === 'FINANCE' && subTab === 'analytics' && viewMode === 'full' && (
             <div className="space-y-6">
@@ -4270,13 +5319,14 @@ export default function LabelDashboardViewV2({
               {/* REAL SALES & REVENUE VELOCITY CHART */}
               {(() => {
                 const revenueByBand: Record<string, { label: string; gross: number; count: number }> = {};
-                transactions.forEach((t) => {
+                const incomeTransactions = transactions.filter(t => (t.entryType || 'income') !== 'expense');
+                incomeTransactions.forEach((t) => {
                   const key = t.bandName || labelDisplayName;
                   if (!revenueByBand[key]) revenueByBand[key] = { label: key, gross: 0, count: 0 };
                   revenueByBand[key].gross += Number(t.gross || 0);
                   revenueByBand[key].count += 1;
                 });
-                const chartSeries = transactions.slice(0, 12).reverse().map((t, idx) => ({
+                const chartSeries = incomeTransactions.slice(0, 12).reverse().map((t, idx) => ({
                   point: t.timestamp ? String(t.timestamp).slice(0, 10) : `#${idx + 1}`,
                   gross: Number(t.gross || 0),
                 }));
@@ -4370,55 +5420,116 @@ export default function LabelDashboardViewV2({
             </div>
           )}
 
-          {activeTab === 'SALES' && (!subTab || subTab === 'storefront') && (
+          {activeTab === 'SALES' && (!subTab || subTab === 'storefront') && (() => {
+            const labelSlug = userProfile.label_url_slug || (userProfile.label_company_name ? sanitizeSlug(userProfile.label_company_name) : 'hq') || 'hq';
+            const storefrontPath = `nexus-core.app/label/${labelSlug}`;
+            const liveSyncedCount = Object.values(storefrontSyncRecord || {}).filter(Boolean).length;
+            const isStorefrontLive = liveSyncedCount > 0;
+            const previewBgClass =
+              storefrontThemePreset === 'light'
+                ? 'bg-zinc-100 text-black border-zinc-300'
+                : storefrontThemePreset === 'zinc'
+                ? 'bg-zinc-900 text-zinc-100 border-zinc-700'
+                : 'bg-[#000000] text-white border-zinc-800';
+            const previewFontClass =
+              storefrontFontPreset === 'sans'
+                ? 'font-sans'
+                : storefrontFontPreset === 'serif'
+                ? 'font-serif'
+                : 'font-mono';
+
+            return (
             <div className="space-y-6">
-              <div className="flex flex-col border-b border-zinc-900 pb-6 gap-6 items-center text-center">
+              <div className="flex flex-col border-b border-zinc-900 pb-6 gap-5 items-center text-center">
                 <div>
-                  <h2 className="font-black tracking-widest text-[#00ffcc] uppercase flex items-center justify-center gap-2" style={{ fontSize: '26px' }}>
-                    <ShoppingBag className="w-6 h-6 text-[#00ffcc]" />
-                    {isPosMode ? 'LABEL MACRO POS ENGINE' : 'LABEL STOREFRONT'}
+                  <h2 className="font-black tracking-widest text-white uppercase flex items-center justify-center gap-2.5 text-2xl sm:text-[26px]">
+                    <ShoppingBag className="w-6 h-6 text-[#f97316]" />
+                    <span>{isPosMode ? 'LABEL MACRO POS' : 'LABEL STOREFRONT'}</span>
                   </h2>
-                  <p className="text-[10px] font-mono text-zinc-500 tracking-wider uppercase mt-1">
-                    {isPosMode ? 'Mobile Festival POS Terminal' : 'Direct to Consumer Retail Command Center'}
+                  <p className="text-[10px] font-mono text-zinc-400 tracking-widest uppercase mt-1">
+                    {isPosMode ? 'Mobile Festival POS Terminal' : 'Direct-to-Consumer Retail Command Center'}
                   </p>
                 </div>
-                <div className="flex flex-col w-full gap-3 items-center">
-                  {activeClearanceLevel > 1 && (
-                    <button
-                      onClick={() => {
-                          setIsPosMode(!isPosMode);
-                          setPosCart([]);
-                      }}
-                      className="w-full bg-[#000000] hover:bg-[#1A1A1A] px-3 py-3 rounded-lg border border-[#FF9900]/30 hover:border-[#FF9900] text-[#FF9900] shadow-[0_0_15px_rgba(255,153,0,0.15)] font-mono font-bold text-xs tracking-widest uppercase transition-colors"
-                    >
-                      {isPosMode ? 'RETURN TO STOREFRONT ADMIN' : 'ACCESS MOBILE FESTIVAL POS TERMINAL'}
-                    </button>
-                  )}
-                  {!isPosMode && (
+
+                {!isPosMode && (
+                  <div className="w-full max-w-2xl bg-[#050505] border border-zinc-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-3 text-left">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Globe className="w-4 h-4 text-[#f97316] shrink-0" />
+                        <span className="text-[10px] font-mono font-bold tracking-widest uppercase text-zinc-400">PUBLIC RETAIL URL</span>
+                      </div>
+                      <span
+                        className={`text-[9px] font-mono font-black uppercase tracking-widest px-2.5 py-0.5 rounded border tabular-nums ${
+                          isStorefrontLive
+                            ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/40'
+                            : 'bg-zinc-900 text-zinc-400 border-zinc-700'
+                        }`}
+                      >
+                        {isStorefrontLive ? `LIVE • ${liveSyncedCount} SYNCED` : 'DRAFT'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsPublicStorefrontOpen(true)}
+                        className="flex-1 min-w-0 bg-black hover:bg-zinc-950 border border-zinc-800 hover:border-[#f97316]/60 rounded-lg px-3 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer text-left"
+                        title="Open storefront preview"
+                      >
+                        <span className="text-xs font-mono font-bold text-white truncate">{storefrontPath}</span>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (navigator.clipboard?.writeText) {
+                            navigator.clipboard.writeText(`https://${storefrontPath}`).catch(() => {});
+                          }
+                          setCopiedStorefrontUrl(true);
+                          showLocalToast('STOREFRONT URL COPIED');
+                          window.setTimeout(() => setCopiedStorefrontUrl(false), 2000);
+                        }}
+                        className={`px-3.5 py-2.5 rounded-lg border font-mono font-black text-[10px] tracking-widest uppercase transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                          copiedStorefrontUrl
+                            ? 'bg-[#10b981]/15 border-[#10b981]/50 text-[#10b981]'
+                            : 'bg-zinc-950 hover:bg-zinc-900 border-zinc-800 hover:border-zinc-700 text-zinc-200'
+                        }`}
+                      >
+                        {copiedStorefrontUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5 text-[#f97316]" />}
+                        {copiedStorefrontUrl ? 'COPIED' : 'COPY URL'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activeClearanceLevel > 1 && (
+                  <div className="w-full max-w-2xl">
                     <button
                       type="button"
-                      onClick={() => setIsPublicStorefrontOpen(true)}
-                      className="bg-[#00ffcc] hover:bg-[#00e6b8] text-black px-4 py-3 rounded-lg flex items-center justify-center gap-2.5 w-full max-w-md transition-all duration-200 cursor-pointer shadow-[0_0_20px_rgba(0,255,204,0.3)] hover:shadow-[0_0_30px_rgba(0,255,204,0.6)] border-none font-black overflow-hidden"
+                      onClick={() => {
+                        setIsPosMode(!isPosMode);
+                        setPosCart([]);
+                      }}
+                      className={`w-full px-4 py-3 rounded-xl font-mono font-black text-xs tracking-widest uppercase transition-colors whitespace-nowrap cursor-pointer ${
+                        isPosMode
+                          ? 'bg-[#050505] hover:bg-zinc-900 border border-[#f97316]/40 hover:border-[#f97316] text-[#f97316]'
+                          : 'bg-[#f97316] hover:bg-[#fb923c] text-black'
+                      }`}
                     >
-                      <Globe className="w-4 h-4 text-black shrink-0" />
-                      <span className="text-[11px] font-mono font-black tracking-wider uppercase min-w-0 flex-1 text-center">
-                        <span className="block whitespace-nowrap">PUBLIC RETAIL PATH</span>
-                        <span className="underline decoration-2 tracking-normal lowercase mt-0.5 block text-[11px] truncate max-w-full">
-                          nexus-core.app/label/{userProfile.label_url_slug || (userProfile.label_company_name ? userProfile.label_company_name.toLowerCase().replace(/[^a-z0-9]/g, '') : 'hq')}
-                        </span>
-                      </span>
+                      {isPosMode ? 'RETURN TO STOREFRONT ADMIN' : 'OPEN MOBILE FESTIVAL POS'}
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               {isPosMode ? (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                  {/* POS TOP OPTIONS AND WARNINGS */}
+                  {/* POS TOP OPTIONS */}
                   <div className="space-y-6 md:space-y-8 max-w-2xl">
-                    {/* ACTIVE CAMPAIGN SHOW SELECTOR (REAL PRODUCTION EVENTS) */}
+                    {/* ACTIVE CAMPAIGN SHOW SELECTOR */}
                     <div>
-                      <div className="flex items-center justify-between mb-2 px-1">
+                      <div className="flex items-center justify-between mb-2 px-1 gap-2">
                         <div className="text-[10px] font-mono text-zinc-500 font-bold uppercase tracking-widest">
                           ACTIVE CAMPAIGN SHOW
                           <br />
@@ -4427,13 +5538,13 @@ export default function LabelDashboardViewV2({
                         <button
                           type="button"
                           onClick={() => setIsCashDrawerOpen(true)}
-                          className="bg-[#FF9900]/15 text-[#FF9900] border border-[#FF9900]/40 px-3 py-1.5 rounded text-[10px] font-black uppercase tracking-widest hover:bg-[#FF9900]/30 transition-colors flex items-center gap-1.5 cursor-pointer"
+                          className="bg-[#f97316]/15 text-[#f97316] border border-[#f97316]/40 px-3 py-1.5 rounded text-[10px] font-black uppercase tracking-widest hover:bg-[#f97316]/25 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                         >
                           SETTLE DRAWER <Banknote className="w-3 h-3" />
                         </button>
                       </div>
-                      <div className="w-full bg-[#0D0D0D] border border-zinc-800 rounded-xl p-3 flex items-center gap-3">
-                        <Calendar className="w-5 h-5 text-[#00ffcc] shrink-0" />
+                      <div className="w-full bg-[#050505] border border-zinc-800 rounded-xl p-3 flex items-center gap-3">
+                        <Calendar className="w-5 h-5 text-[#f97316] shrink-0" />
                         <select
                           value={activePosShowId}
                           onChange={(e) => setActivePosShowId(e.target.value)}
@@ -4451,78 +5562,81 @@ export default function LabelDashboardViewV2({
 
                     {/* ACTION CARDS */}
                     <div className="flex flex-col gap-3">
-                      {/* CASH DRAWER AUDIT */}
-                      <button 
+                      <button
+                        type="button"
                         onClick={() => setIsCashDrawerOpen(true)}
-                        className="w-full bg-[#00ffcc]/5 border border-[#00ffcc]/20 hover:border-[#00ffcc]/40 rounded-xl flex items-center gap-4 p-4 md:p-5 transition-all text-left group overflow-hidden relative"
+                        className="w-full bg-[#050505] border border-zinc-800 hover:border-[#f97316]/60 rounded-xl flex items-center gap-4 p-4 md:p-5 transition-colors text-left group cursor-pointer"
                       >
-                        <div className="absolute inset-0 bg-gradient-to-r from-[#00ffcc]/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                        <div className="bg-[#00ffcc]/10 p-3 rounded-lg flex-shrink-0 relative z-10">
-                          <Banknote className="w-5 h-5 text-[#00ffcc]" />
+                        <div className="bg-[#f97316]/15 border border-[#f97316]/30 p-3 rounded-lg flex-shrink-0">
+                          <Banknote className="w-5 h-5 text-[#f97316]" />
                         </div>
-                        <div className="flex-1 relative z-10 pr-2">
-                          <div className="flex items-center justify-between">
-                             <h3 className="font-mono font-black text-[11px] md:text-xs text-[#00ffcc] tracking-widest uppercase">ACCESS CASH DRAWER AUDIT SYSTEM</h3>
-                             <span className="text-[9px] bg-[#00ffcc]/20 text-[#00ffcc] px-2 py-0.5 rounded font-black tracking-widest hidden sm:block">DRAWER</span>
+                        <div className="flex-1 pr-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-mono font-black text-[11px] md:text-xs text-[#f97316] tracking-widest uppercase">CASH DRAWER AUDIT</h3>
+                            <span className="text-[9px] bg-[#f97316]/15 text-[#f97316] border border-[#f97316]/30 px-2 py-0.5 rounded font-black tracking-widest hidden sm:block">DRAWER</span>
                           </div>
-                          <p className="text-zinc-400 text-[11px] md:text-xs font-sans mt-1">Easily audit cash on hand, quickly set starting bank, or record payouts and expenses</p>
+                          <p className="text-zinc-400 text-[11px] md:text-xs font-sans mt-1">Audit cash on hand, set starting bank, or record payouts and expenses</p>
                         </div>
                       </button>
 
-                      {/* CREATE A BUNDLE */}
-                      <button 
+                      <button
+                        type="button"
                         onClick={() => setIsBundleModalOpen(true)}
-                        className="w-full bg-purple-500/5 border border-purple-500/20 hover:border-purple-500/40 rounded-xl flex items-center gap-4 p-4 md:p-5 transition-all text-left group overflow-hidden relative"
+                        className="w-full bg-[#050505] border border-zinc-800 hover:border-[#fb923c]/60 rounded-xl flex items-center gap-4 p-4 md:p-5 transition-colors text-left group cursor-pointer"
                       >
-                        <div className="absolute inset-0 bg-gradient-to-r from-purple-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                        <div className="bg-purple-500/10 p-3 rounded-lg flex-shrink-0 relative z-10">
-                          <Package className="w-5 h-5 text-purple-500" />
+                        <div className="bg-[#fb923c]/15 border border-[#fb923c]/30 p-3 rounded-lg flex-shrink-0">
+                          <Package className="w-5 h-5 text-[#fb923c]" />
                         </div>
-                        <div className="flex-1 relative z-10">
-                          <h3 className="font-mono font-black text-[11px] md:text-xs text-purple-400 tracking-widest uppercase">CREATE A BUNDLE</h3>
+                        <div className="flex-1">
+                          <h3 className="font-mono font-black text-[11px] md:text-xs text-[#fb923c] tracking-widest uppercase">CREATE A BUNDLE</h3>
                           <p className="text-zinc-400 text-[11px] md:text-xs font-sans mt-1">Sell two or more items together for one price</p>
                         </div>
                       </button>
                     </div>
                   </div>
 
-                  <div className="w-full h-px bg-zinc-900 my-8"></div>
+                  <div className="w-full h-px bg-zinc-900 my-8" />
 
-                  {/* MOBILE FESTIVAL POS TERMINAL INVENTORY MARQUEE (CATEGORY FILTER) */}
+                  {/* MOBILE FESTIVAL POS TERMINAL CATEGORY FILTER */}
                   <div className="flex items-center gap-2 overflow-x-auto pb-4 scrollbar-hide">
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setPosCategory('ALL ITEMS')}
-                      className={`shrink-0 px-6 py-2 rounded-full border text-[10px] font-black font-mono tracking-widest uppercase transition-all ${posCategory === 'ALL ITEMS' ? 'bg-[#FF9900]/10 text-[#FF9900] border-[#FF9900] shadow-[0_0_15px_rgba(255,153,0,0.4)]' : 'bg-[#000000] text-zinc-500 border-[#1A1A1A] hover:border-zinc-700'}`}
+                      className={`shrink-0 px-6 py-2 rounded-lg border text-[10px] font-black font-mono tracking-widest uppercase transition-colors whitespace-nowrap cursor-pointer ${posCategory === 'ALL ITEMS' ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#000000] text-zinc-400 border-zinc-800 hover:border-zinc-600'}`}
                     >
                       ALL ITEMS
                     </button>
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setPosCategory('APPAREL')}
-                      className={`shrink-0 px-6 py-2 rounded-full border text-[10px] font-black font-mono tracking-widest uppercase transition-all ${posCategory === 'APPAREL' ? 'bg-[#FF9900]/10 text-[#FF9900] border-[#FF9900] shadow-[0_0_15px_rgba(255,153,0,0.4)]' : 'bg-[#000000] text-zinc-500 border-[#1A1A1A] hover:border-zinc-700'}`}
+                      className={`shrink-0 px-6 py-2 rounded-lg border text-[10px] font-black font-mono tracking-widest uppercase transition-colors whitespace-nowrap cursor-pointer ${posCategory === 'APPAREL' ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#000000] text-zinc-400 border-zinc-800 hover:border-zinc-600'}`}
                     >
                       APPAREL
                     </button>
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setPosCategory('VINYL / MEDIA')}
-                      className={`shrink-0 px-6 py-2 rounded-full border text-[10px] font-black font-mono tracking-widest uppercase transition-all ${posCategory === 'VINYL / MEDIA' ? 'bg-[#FF9900]/10 text-[#FF9900] border-[#FF9900] shadow-[0_0_15px_rgba(255,153,0,0.4)]' : 'bg-[#000000] text-zinc-500 border-[#1A1A1A] hover:border-zinc-700'}`}
+                      className={`shrink-0 px-6 py-2 rounded-lg border text-[10px] font-black font-mono tracking-widest uppercase transition-colors whitespace-nowrap cursor-pointer ${posCategory === 'VINYL / MEDIA' ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#000000] text-zinc-400 border-zinc-800 hover:border-zinc-600'}`}
                     >
                       VINYL / MEDIA
                     </button>
                   </div>
 
-                  {/* HORIZONTAL ROSTER BAND FILTER SLIDER */}
+                  {/* HORIZONTAL ROSTER BAND FILTER */}
                   <div className="flex items-center gap-2 overflow-x-auto pb-6 mb-2 border-b border-[#1A1A1A] scrollbar-hide">
                     <button
+                      type="button"
                       onClick={() => setPosBandFilter('ALL ROSTER')}
-                      className={`shrink-0 px-5 py-1.5 rounded-full border text-[10px] font-black font-sans tracking-wide uppercase transition-all ${posBandFilter === 'ALL ROSTER' ? 'bg-[#1A1A1A] text-white border-zinc-600' : 'bg-transparent text-zinc-600 border-zinc-800 hover:border-zinc-700 hover:text-zinc-400'}`}
+                      className={`shrink-0 px-5 py-1.5 rounded-lg border text-[10px] font-black font-sans tracking-wide uppercase transition-colors whitespace-nowrap cursor-pointer ${posBandFilter === 'ALL ROSTER' ? 'bg-zinc-900 text-white border-[#f97316]' : 'bg-transparent text-zinc-500 border-zinc-800 hover:border-zinc-700 hover:text-zinc-300'}`}
                     >
                       ALL ROSTER
                     </button>
                     {labelRosterData.map((band, idx) => (
                       <button
+                        type="button"
                         key={`${band.id}-${idx}`}
                         onClick={() => setPosBandFilter(band.name)}
-                        className={`shrink-0 px-5 py-1.5 rounded-full border text-[10px] font-black font-sans tracking-wide uppercase transition-all ${posBandFilter === band.name ? 'bg-[#1A1A1A] text-white border-zinc-600' : 'bg-transparent text-zinc-600 border-zinc-800 hover:border-zinc-700 hover:text-zinc-400'}`}
+                        className={`shrink-0 px-5 py-1.5 rounded-lg border text-[10px] font-black font-sans tracking-wide uppercase transition-colors whitespace-nowrap cursor-pointer ${posBandFilter === band.name ? 'bg-zinc-900 text-white border-[#f97316]' : 'bg-transparent text-zinc-500 border-zinc-800 hover:border-zinc-700 hover:text-zinc-300'}`}
                       >
                         {band.name}
                       </button>
@@ -4531,15 +5645,20 @@ export default function LabelDashboardViewV2({
 
                   {/* ACTIVE GRID & CART CONTAINER */}
                   <div className="flex flex-col mb-32">
-                    {/* INVENTORY GRID MATRIX */}
                     <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 auto-rows-max">
-                      {(posCategory === 'ALL ITEMS' || posCategory === 'VINYL / MEDIA') && (Object.values(catalogReleases).flat() as any[]).filter(r => posBandFilter === 'ALL ROSTER' || r.band_id === labelRosterData.find(b => b.name === posBandFilter)?.id).map((release, idx) => (
+                      {(posCategory === 'ALL ITEMS' || posCategory === 'VINYL / MEDIA') && (Object.values(catalogReleases).flat() as any[]).filter(r => posBandFilter === 'ALL ROSTER' || r.band_id === labelRosterData.find(b => b.name === posBandFilter)?.id).map((release, idx) => {
+                        const coverSrc = release.coverImage || release.coverUrl || release.cover_url || release.image_url;
+                        return (
                         <ErrorBoundary key={`${release.id}-${idx}`}>
-                          <div className="bg-[#0D0D0D] border border-[#1A1A1A] rounded-xl flex flex-col justify-between hover:border-zinc-800 transition-colors overflow-hidden h-full">
-                            <div className="relative aspect-square bg-zinc-900 w-full flex items-center justify-center p-4">
-                              <Disc className="w-16 h-16 text-zinc-800" />
-                              <div className="absolute top-2 right-2 bg-black/80 backdrop-blur-md rounded-lg px-2.5 py-1 z-10 border border-zinc-800/50">
-                                <span className="text-[#00ffcc] font-black font-sans tracking-tight">${Number(release.price || 0).toFixed(0)}</span>
+                          <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl flex flex-col justify-between hover:border-[#f97316]/60 transition-colors overflow-hidden h-full">
+                            <div className="relative aspect-square bg-[#0A0A0C] w-full flex items-center justify-center overflow-hidden">
+                              {coverSrc ? (
+                                <img src={coverSrc} alt={release.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              ) : (
+                                <Disc className="w-16 h-16 text-zinc-700" />
+                              )}
+                              <div className="absolute top-2 right-2 bg-black/85 rounded-lg px-2.5 py-1 z-10 border border-zinc-800">
+                                <span className="text-[#10b981] font-black font-mono tracking-tight tabular-nums">${Number(release.price || 0).toFixed(0)}</span>
                               </div>
                             </div>
                             <div className="p-3">
@@ -4547,10 +5666,11 @@ export default function LabelDashboardViewV2({
                               <span className="text-[9px] font-bold text-zinc-500 font-mono tracking-widest uppercase">{release.type}</span>
                             </div>
                             <div className="p-3 pt-0 mt-auto">
-                              <button 
+                              <button
+                                type="button"
                                 onClick={() => {
                                   if (navigator.vibrate) navigator.vibrate(50);
-                                  showLocalToast(`ADDED [ ${release.title} ] TO CART`);
+                                  showLocalToast(`ADDED ${release.title} TO CART`);
                                   setPosCart(prev => {
                                     const exists = prev.find(i => i.id === release.id && i.variant === 'Standard');
                                     if (exists) {
@@ -4559,24 +5679,29 @@ export default function LabelDashboardViewV2({
                                     return [...prev, { id: release.id, title: release.title, variant: 'Standard', price: release.price ?? 0, type: release.type, qty: 1, bandId: release.band_id }];
                                   });
                                 }}
-                                className="w-full bg-[#1A1A1A] hover:bg-[#FF9900] text-zinc-300 hover:text-white font-black tracking-widest uppercase font-sans text-[11px] py-3 rounded-lg transition-colors border border-transparent"
+                                className="w-full bg-[#1A1A1A] hover:bg-[#f97316] text-zinc-200 hover:text-black font-black tracking-widest uppercase font-sans text-[11px] py-3 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                               >
                                 + ADD TO BASKET
                               </button>
                             </div>
                           </div>
                         </ErrorBoundary>
-                      ))}
+                        );
+                      })}
 
                       {(posCategory === 'ALL ITEMS' || posCategory === 'APPAREL') && (Object.values(catalogApparel).flat() as any[]).filter(a => posBandFilter === 'ALL ROSTER' || a.band_id === labelRosterData.find(b => b.name === posBandFilter)?.id).map((apparel, idx) => (
                         <ErrorBoundary key={`${apparel.id}-${idx}`}>
-                          <div className="bg-[#0D0D0D] border border-[#1A1A1A] rounded-xl flex flex-col justify-between hover:border-zinc-800 transition-colors overflow-hidden h-full">
-                            <div className="relative aspect-square bg-zinc-900 w-full flex items-center justify-center p-4">
-                              <div className="absolute inset-0 flex items-center justify-center opacity-30">
-                                {apparel.type === 'T-Shirt' ? <Layers size={48} /> : apparel.type === 'Hoodie' ? <Users size={48} /> : apparel.type === 'Cap' ? <Shield size={48} /> : <Tag size={48} />}
-                              </div>
-                              <div className="absolute top-2 right-2 bg-black/80 backdrop-blur-md rounded-lg px-2.5 py-1 z-10 border border-zinc-800/50">
-                                <span className="text-[#00ffcc] font-black font-sans tracking-tight">${Number(apparel.price || 0).toFixed(0)}</span>
+                          <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl flex flex-col justify-between hover:border-[#f97316]/60 transition-colors overflow-hidden h-full">
+                            <div className="relative aspect-square bg-[#0A0A0C] w-full flex items-center justify-center overflow-hidden">
+                              {apparel.image_url ? (
+                                <img src={apparel.image_url} alt={apparel.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              ) : (
+                                <div className="flex items-center justify-center text-zinc-700">
+                                  {apparel.type === 'T-Shirt' ? <Layers size={48} /> : apparel.type === 'Hoodie' ? <Users size={48} /> : apparel.type === 'Cap' ? <Shield size={48} /> : <Tag size={48} />}
+                                </div>
+                              )}
+                              <div className="absolute top-2 right-2 bg-black/85 rounded-lg px-2.5 py-1 z-10 border border-zinc-800">
+                                <span className="text-[#10b981] font-black font-mono tracking-tight tabular-nums">${Number(apparel.price || 0).toFixed(0)}</span>
                               </div>
                             </div>
                             <div className="p-3">
@@ -4586,12 +5711,13 @@ export default function LabelDashboardViewV2({
                             <div className="p-3 pt-0 mt-auto relative">
                               {activeSizeSelector === apparel.id ? (
                                 <div className="grid grid-cols-5 gap-1.5 h-10">
-                                  {['S', 'M', 'L', 'XL', '2XL'].map((size, idx) => (
-                                    <button 
-                                      key={`${size}-${idx}`}
+                                  {['S', 'M', 'L', 'XL', '2XL'].map((size, sIdx) => (
+                                    <button
+                                      type="button"
+                                      key={`${size}-${sIdx}`}
                                       onClick={() => {
                                         if (navigator.vibrate) navigator.vibrate(50);
-                                        showLocalToast(`ADDED [ ${apparel.title} - ${size} ] TO CART`);
+                                        showLocalToast(`ADDED ${apparel.title} (${size}) TO CART`);
                                         setPosCart(prev => {
                                           const exists = prev.find(i => i.id === apparel.id && i.variant === size);
                                           if (exists) {
@@ -4601,16 +5727,17 @@ export default function LabelDashboardViewV2({
                                         });
                                         setActiveSizeSelector(null);
                                       }}
-                                      className="w-full h-full flex items-center justify-center bg-[#1A1A1A] hover:bg-[#FF9900] hover:text-white text-zinc-400 font-black tracking-widest uppercase font-mono text-[9px] rounded transition-colors"
+                                      className="w-full h-full flex items-center justify-center bg-[#1A1A1A] hover:bg-[#f97316] hover:text-black text-zinc-300 font-black tracking-widest uppercase font-mono text-[9px] rounded transition-colors cursor-pointer"
                                     >
                                       {size}
                                     </button>
                                   ))}
                                 </div>
                               ) : (
-                                <button 
+                                <button
+                                  type="button"
                                   onClick={() => setActiveSizeSelector(apparel.id)}
-                                  className="w-full bg-[#1A1A1A] hover:bg-zinc-800 text-zinc-300 font-black tracking-widest uppercase font-sans text-[10px] py-3 rounded-lg transition-colors border border-transparent"
+                                  className="w-full bg-[#1A1A1A] hover:bg-zinc-800 text-zinc-200 font-black tracking-widest uppercase font-sans text-[10px] py-3 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                                 >
                                   SELECT SIZE OPTIONS
                                 </button>
@@ -4624,18 +5751,19 @@ export default function LabelDashboardViewV2({
                   {/* FLOATING FIXED BASKET BAR */}
                   <div className="fixed bottom-0 left-0 w-full bg-[#000000] border-t border-[#1A1A1A] z-50 p-4 md:px-8 flex items-center justify-between shadow-[0_-20px_40px_rgba(0,0,0,0.8)]">
                     <div className="flex flex-col gap-1">
-                      <div className="text-xs font-sans text-zinc-400 font-bold uppercase tracking-widest">
+                      <div className="text-xs font-sans text-zinc-400 font-bold uppercase tracking-widest tabular-nums">
                         TOTAL ITEMS: <span className="text-white">{posCart.reduce((sum, item) => sum + item.qty, 0)}</span>
                       </div>
-                      <div className="text-lg font-black font-sans text-[#00ffcc] tracking-widest uppercase items-center flex gap-3 drop-shadow-[0_0_8px_rgba(0,255,204,0.3)]">
+                      <div className="text-lg font-black font-mono text-[#10b981] tracking-widest uppercase items-center flex gap-3 tabular-nums">
                         <span>NET TOTAL:</span>
                         <span>${(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0) * (1 + posTaxRate/100)).toFixed(2)}</span>
                       </div>
                     </div>
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setIsPosCheckoutOpen(true)}
                       disabled={posCart.length === 0}
-                      className="bg-[#FF9900] disabled:bg-zinc-800 disabled:text-zinc-600 hover:bg-[#ffaa22] text-black font-black uppercase text-sm tracking-wider font-sans px-10 py-4 rounded-xl transition-all shadow-[0_0_15px_rgba(255,153,0,0.2)] active:scale-95"
+                      className="bg-[#f97316] disabled:bg-zinc-800 disabled:text-zinc-600 hover:bg-[#fb923c] text-black font-black uppercase text-sm tracking-wider font-sans px-10 py-4 rounded-xl transition-all active:scale-95 whitespace-nowrap cursor-pointer"
                     >
                       CHECKOUT &gt;
                     </button>
@@ -4647,14 +5775,14 @@ export default function LabelDashboardViewV2({
                       <div className="bg-[#000000] w-full max-w-2xl border-t border-x border-[#1A1A1A] rounded-t-3xl shadow-[0_-10px_50px_rgba(0,0,0,1)] flex flex-col h-[85vh] animate-in slide-in-from-bottom-full duration-300">
                         <div className="p-4 border-b border-[#1A1A1A] flex items-center justify-between sticky top-0 bg-[#000000] z-10 rounded-t-3xl">
                           <h3 className="text-sm font-black font-sans text-white tracking-widest uppercase flex items-center gap-2">
-                            <ShoppingCart className="w-5 h-5 text-[#FF9900]" />
+                            <ShoppingCart className="w-5 h-5 text-[#f97316]" />
                             TRANSACTION SUMMARY
                           </h3>
-                          <button onClick={() => setIsPosCheckoutOpen(false)} className="p-2 bg-zinc-900 rounded-full hover:bg-zinc-800 transition-colors">
+                          <button type="button" onClick={() => setIsPosCheckoutOpen(false)} className="p-2 bg-zinc-900 rounded-full hover:bg-zinc-800 transition-colors cursor-pointer">
                             <X className="w-5 h-5 text-zinc-400" />
                           </button>
                         </div>
-                        
+
                         <div className="flex-1 overflow-y-auto p-6 space-y-8">
                           <div className="space-y-4">
                             <h4 className="text-[10px] font-black font-sans text-zinc-500 uppercase tracking-widest border-b border-[#1A1A1A] pb-2">CART MANIFEST</h4>
@@ -4665,11 +5793,11 @@ export default function LabelDashboardViewV2({
                                   <div className="text-[10px] font-sans text-zinc-500 tracking-widest uppercase mt-1">VARIANT: {item.variant}</div>
                                 </div>
                                 <div className="shrink-0 text-right">
-                                  <div className="text-base font-sans font-black text-[#FF9900]">${((item.price ?? 0) * item.qty).toFixed(2)}</div>
-                                  <div className="text-[11px] font-sans font-bold text-zinc-500 uppercase mt-1 tracking-wider flex items-center justify-end gap-3">
-                                    <button onClick={() => { if (navigator.vibrate) navigator.vibrate(50); setPosCart(prev => prev.map(i => i.id === item.id && i.variant === item.variant ? {...i, qty: Math.max(1, i.qty - 1)} : i).filter(i => i.qty > 0)) }} className="hover:text-white w-6 h-6 flex items-center justify-center bg-zinc-900 rounded-md hover:bg-zinc-800 text-sm">-</button>
+                                  <div className="text-base font-mono font-black text-[#f97316] tabular-nums">${((item.price ?? 0) * item.qty).toFixed(2)}</div>
+                                  <div className="text-[11px] font-sans font-bold text-zinc-500 uppercase mt-1 tracking-wider flex items-center justify-end gap-3 tabular-nums">
+                                    <button type="button" onClick={() => { if (navigator.vibrate) navigator.vibrate(50); setPosCart(prev => prev.map(i => i.id === item.id && i.variant === item.variant ? {...i, qty: Math.max(1, i.qty - 1)} : i).filter(i => i.qty > 0)) }} className="hover:text-white w-6 h-6 flex items-center justify-center bg-zinc-900 rounded-md hover:bg-zinc-800 text-sm cursor-pointer">-</button>
                                     <span className="w-8 text-center">{item.qty} QTY</span>
-                                    <button onClick={() => { if (navigator.vibrate) navigator.vibrate(50); setPosCart(prev => prev.map(i => i.id === item.id && i.variant === item.variant ? {...i, qty: i.qty + 1} : i)) }} className="hover:text-white w-6 h-6 flex items-center justify-center bg-zinc-900 rounded-md hover:bg-zinc-800 text-sm">+</button>
+                                    <button type="button" onClick={() => { if (navigator.vibrate) navigator.vibrate(50); setPosCart(prev => prev.map(i => i.id === item.id && i.variant === item.variant ? {...i, qty: i.qty + 1} : i)) }} className="hover:text-white w-6 h-6 flex items-center justify-center bg-zinc-900 rounded-md hover:bg-zinc-800 text-sm cursor-pointer">+</button>
                                   </div>
                                 </div>
                               </div>
@@ -4679,34 +5807,34 @@ export default function LabelDashboardViewV2({
                           <div className="space-y-4">
                              <h4 className="text-[10px] font-black font-sans text-zinc-500 uppercase tracking-widest border-b border-[#1A1A1A] pb-2">CALCULATION</h4>
                             <div className="space-y-3 bg-zinc-950 p-4 rounded-xl border border-zinc-900">
-                              <div className="flex items-center justify-between text-sm font-sans text-zinc-400 font-bold tracking-widest uppercase">
+                              <div className="flex items-center justify-between text-sm font-sans text-zinc-400 font-bold tracking-widest uppercase tabular-nums">
                                 <span>GROSS BASE:</span>
                                 <span>${posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0).toFixed(2)}</span>
                               </div>
                               <div className="flex items-center justify-between gap-4">
                                 <span className="text-sm font-sans text-zinc-400 font-bold tracking-widest uppercase shrink-0">TAX RATE:</span>
-                                <select 
+                                <select
                                   value={posTaxRate}
                                   onChange={(e) => setPosTaxRate(Number(e.target.value))}
-                                  className="bg-[#1A1A1A] border border-zinc-800 rounded px-2 py-1.5 text-xs font-sans font-bold tracking-wide uppercase text-zinc-300 focus:outline-none focus:border-[#FF9900]"
+                                  className="bg-[#1A1A1A] border border-zinc-800 rounded px-2 py-1.5 text-xs font-sans font-bold tracking-wide uppercase text-zinc-300 focus:outline-none focus:border-[#f97316]"
                                 >
                                   <option value="0">0.00% (TAX EXEMPT)</option>
                                   <option value="6.5">6.50% (STATE SALES TAX)</option>
                                   <option value="8.25">8.25% (COUNTY SALES TAX)</option>
                                 </select>
                               </div>
-                              <div className="flex items-center justify-between pt-4 border-t border-[#1A1A1A] mt-4">
-                                <span className="text-lg font-sans text-[#00ffcc] font-black tracking-widest uppercase">NET TOTAL:</span>
-                                <span className="text-3xl font-sans text-[#00ffcc] font-black tracking-widest drop-shadow-[0_0_12px_rgba(0,255,204,0.3)]">
+                              <div className="flex items-center justify-between pt-4 border-t border-[#1A1A1A] mt-4 tabular-nums">
+                                <span className="text-lg font-sans text-[#10b981] font-black tracking-widest uppercase">NET TOTAL:</span>
+                                <span className="text-3xl font-mono text-[#10b981] font-black tracking-widest">
                                   ${(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0) * (1 + posTaxRate/100)).toFixed(2)}
                                 </span>
                               </div>
                             </div>
                           </div>
                         </div>
-                        
+
                         <div className="p-6 bg-[#0A0A0A] border-t border-[#1A1A1A] sticky bottom-0 z-10 grid grid-cols-2 gap-4">
-                          <button 
+                          <button
                             type="button"
                             disabled={posCart.length === 0}
                             onClick={() => handleCompletePosCheckout('cash')}
@@ -4714,11 +5842,11 @@ export default function LabelDashboardViewV2({
                           >
                             LOG CASH SALE
                           </button>
-                          <button 
+                          <button
                             type="button"
                             disabled={posCart.length === 0}
                             onClick={() => handleCompletePosCheckout('stripe')}
-                            className="bg-[#FF9900] hover:bg-[#ffaa22] disabled:opacity-50 disabled:cursor-not-allowed text-black font-black uppercase text-sm tracking-widest font-sans py-4 rounded-xl transition-colors shadow-[0_0_20px_rgba(255,153,0,0.2)] active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                            className="bg-[#f97316] hover:bg-[#fb923c] disabled:opacity-50 disabled:cursor-not-allowed text-black font-black uppercase text-sm tracking-widest font-sans py-4 rounded-xl transition-colors active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                           >
                             <CreditCard className="w-5 h-5 flex-shrink-0" />
                             SEND TO STRIPE
@@ -4732,24 +5860,24 @@ export default function LabelDashboardViewV2({
               ) : (
                 <>
 
-
               {/* LAYER 01: DIRECT MAILORDER FULFILLMENT */}
               <div className="space-y-4">
                 <div className="flex flex-col gap-3 border-b border-zinc-900 pb-4">
                   <div className="flex flex-col items-center justify-center text-center gap-3 border-b border-zinc-900 pb-5 pt-2">
-                    <h3 className="font-black font-sans tracking-wider uppercase animate-pulse" style={{ fontSize: '28px', color: '#00aaff', textShadow: '0 0 15px rgba(0, 170, 255, 0.6), 0 0 30px rgba(0, 170, 255, 0.4)' }}>
-                      DIRECT MAILORDER FULFILLMENT
+                    <h3 className="font-black font-sans tracking-wider uppercase text-white flex items-center gap-2 text-2xl sm:text-[26px]">
+                      <Truck className="w-5 h-5 text-[#f97316]" />
+                      <span>DIRECT MAILORDER FULFILLMENT</span>
                     </h3>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      <span className="text-[10px] font-mono bg-zinc-950 text-zinc-400 px-3 py-1 rounded border border-zinc-850 uppercase font-bold tracking-widest">
-                        [ {storefrontOrders.filter(o => o.status === 'UNFULFILLED').length} UNFULFILLED ]
+                    <div className="flex flex-wrap items-center justify-center gap-2 tabular-nums">
+                      <span className="text-[10px] font-mono bg-zinc-950 text-[#fb923c] px-3 py-1 rounded border border-[#f97316]/30 uppercase font-bold tracking-widest">
+                        {storefrontOrders.filter(o => o.status === 'UNFULFILLED').length} UNFULFILLED
                       </span>
-                      <span className="text-[10px] font-mono bg-[#00ffcc]/10 text-[#00ffcc] border border-[#00ffcc]/20 px-3 py-1 rounded uppercase font-bold tracking-widest">
-                        [ {storefrontOrders.filter(o => o.status !== 'UNFULFILLED').length} SHIPPED / TRACKING LOGGED ]
+                      <span className="text-[10px] font-mono bg-[#10b981]/10 text-[#10b981] border border-[#10b981]/30 px-3 py-1 rounded uppercase font-bold tracking-widest">
+                        {storefrontOrders.filter(o => o.status !== 'UNFULFILLED').length} SHIPPED / TRACKING LOGGED
                       </span>
                     </div>
                   </div>
-                  
+
                   {/* BATCH FULFILLMENT UTILITY BAR */}
                   <div className="bg-[#050505] border border-zinc-850 rounded-xl p-3 flex flex-col gap-3">
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
@@ -4759,30 +5887,31 @@ export default function LabelDashboardViewV2({
                         className="flex items-center gap-3 cursor-pointer group select-none bg-transparent border-none text-left focus:outline-none"
                       >
                         <div className={`w-4.5 h-4.5 rounded border flex items-center justify-center transition-all ${
-                          isAllPendingSelected 
-                            ? 'bg-[#00ffcc] border-[#00ffcc] shadow-[0_0_8px_rgba(0,255,204,0.3)]' 
-                            : 'border-zinc-750 bg-zinc-950 group-hover:border-[#00ffcc]'
+                          isAllPendingSelected
+                            ? 'bg-[#f97316] border-[#f97316]'
+                            : 'border-zinc-700 bg-zinc-950 group-hover:border-[#f97316]'
                         }`}>
                           <Check className={`w-3 h-3 transition-colors ${isAllPendingSelected ? 'text-black font-black' : 'text-transparent'}`} />
                         </div>
-                        <span className="text-[10px] font-mono font-black text-zinc-300 tracking-widest uppercase">
+                        <span className="text-[10px] font-mono font-black text-zinc-300 tracking-widest uppercase tabular-nums">
                           SELECT ALL PENDING ({pendingOrders.length})
                         </span>
                       </button>
-                      
+
                       <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
-                        <button 
+                        <button
+                          type="button"
                           onClick={handleBatchFulfill}
                           disabled={selectedOrderIds.length === 0}
-                          className="flex-1 sm:flex-none bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 disabled:bg-zinc-950 disabled:text-zinc-600 disabled:border-zinc-900 disabled:shadow-none text-[#00ffcc] border border-[#00ffcc]/30 px-4 py-2 rounded text-[10px] font-mono font-black tracking-widest uppercase transition-all duration-300 shadow-[0_0_15px_rgba(0,255,204,0.1)] active:scale-95 cursor-pointer"
+                          className="flex-1 sm:flex-none bg-[#f97316]/15 hover:bg-[#f97316] hover:text-black disabled:bg-zinc-950 disabled:text-zinc-600 disabled:border-zinc-900 text-[#f97316] border border-[#f97316]/40 px-4 py-2 rounded text-[10px] font-mono font-black tracking-widest uppercase transition-colors active:scale-95 cursor-pointer tabular-nums"
                         >
-                          BATCH GENERATE LABELS & MARK AS SHIPPED ({selectedOrderIds.length})
+                          BATCH GENERATE LABELS & MARK SHIPPED ({selectedOrderIds.length})
                         </button>
-                        <a 
-                          href="https://www.pirateship.com" 
-                          target="_blank" 
+                        <a
+                          href="https://www.pirateship.com"
+                          target="_blank"
                           rel="noopener noreferrer"
-                          className="flex-1 sm:flex-none text-center bg-[#FF9900]/10 hover:bg-[#FF9900]/20 text-[#FF9900] border border-[#FF9900]/30 hover:border-[#FF9900]/60 px-4 py-2 rounded text-[10px] font-mono font-black tracking-widest uppercase transition-all duration-300 flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 sm:flex-none text-center bg-zinc-950 hover:bg-zinc-900 text-[#fb923c] border border-zinc-800 hover:border-[#f97316]/60 px-4 py-2 rounded text-[10px] font-mono font-black tracking-widest uppercase transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                           title="Open Pirate Ship to import orders or purchase postage labels"
                         >
                           <Truck className="w-3.5 h-3.5" />
@@ -4792,25 +5921,25 @@ export default function LabelDashboardViewV2({
                     </div>
 
                     <div className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider text-left border-t border-zinc-900/60 pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <span>INFO: BATCH FULFILLMENT GENERATES PRINT-READY USPS POSTAGE LABELS + AUTO-PULLS TRACKING IDS TO BUYERS.</span>
+                      <span>BATCH FULFILLMENT GENERATES PRINT-READY USPS POSTAGE LABELS AND PUSHES TRACKING IDS TO BUYERS.</span>
                       {selectedOrderIds.length > 0 && (
                         <button
                           type="button"
                           onClick={() => {
                             showLocalToast("DOWNLOADING PRINTABLE BATCH POSTAGE LABELS (PDF)...");
                           }}
-                          className="text-[9px] font-mono text-[#00ffcc] hover:underline uppercase bg-transparent border-none p-0 cursor-pointer font-bold flex items-center gap-1"
+                          className="text-[9px] font-mono text-[#f97316] hover:underline uppercase bg-transparent border-none p-0 cursor-pointer font-bold flex items-center gap-1 whitespace-nowrap tabular-nums"
                         >
-                          [ DOWNLOAD PRINT FILE ({selectedOrderIds.length}) ]
+                          DOWNLOAD PRINT FILE ({selectedOrderIds.length})
                         </button>
                       )}
                     </div>
                   </div>
                 </div>
-                
+
                 <div className="space-y-3">
                   {storefrontOrders.length === 0 ? (
-                    <div className="py-10 px-4 text-center rounded-xl border border-dashed border-zinc-850 bg-zinc-950/30">
+                    <div className="py-10 px-4 text-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/30">
                       <Package className="w-7 h-7 text-zinc-700 mx-auto mb-2" />
                       <p className="text-xs font-mono text-zinc-400 uppercase tracking-widest font-bold">
                         No mailorder shipments in queue yet.
@@ -4825,38 +5954,36 @@ export default function LabelDashboardViewV2({
                     const isPending = order.status === 'UNFULFILLED';
                     const isExpanded = !!expandedOrders[order.id];
                     const itemsList = order.items.split(',').map((item) => item.trim());
-                    
+
                     return (
-                      <div 
-                        key={`${order.id || ''}-${index}`} 
+                      <div
+                        key={`${order.id || ''}-${index}`}
                         className={`border p-5 rounded-xl shadow-xl relative overflow-hidden transition-all duration-300 group ${
-                          isSelected ? 'ring-2 ring-[#00ffcc]' : ''
+                          isSelected ? 'ring-2 ring-[#f97316]' : ''
                         } ${ageInfo.bgClass}`}
                       >
-                        {/* Decorative Left status strip */}
-                        <div 
+                        <div
                           className="absolute left-0 top-0 bottom-0 w-1.5 transition-all"
                           style={{ backgroundColor: ageInfo.statusColor }}
                         />
-                        
+
                         <div className="flex flex-col gap-3.5">
-                          {/* Top row with selection and ID */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2.5 min-w-0">
                               {isPending && (
-                                <button 
+                                <button
                                   type="button"
                                   onClick={() => toggleSelectOrder(order.id)}
-                                  className={`w-4.5 h-4.5 rounded border flex items-center justify-center transition-all shrink-0 ${
-                                    isSelected 
-                                      ? 'bg-[#00ffcc] border-[#00ffcc]' 
-                                      : 'border-zinc-700 bg-zinc-950 hover:border-[#00ffcc]'
+                                  className={`w-4.5 h-4.5 rounded border flex items-center justify-center transition-all shrink-0 cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#f97316] border-[#f97316]'
+                                      : 'border-zinc-700 bg-zinc-950 hover:border-[#f97316]'
                                   }`}
                                 >
                                   <Check className={`w-3 h-3 ${isSelected ? 'text-black font-black' : 'text-transparent'}`} />
                                 </button>
                               )}
-                              <span className="text-[11px] font-mono font-black tracking-wider text-[#00ffcc] tabular-nums truncate">{order.id}</span>
+                              <span className="text-[11px] font-mono font-black tracking-wider text-[#fb923c] tabular-nums truncate">{order.id}</span>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <span className={`text-[9px] font-mono px-2 py-0.5 rounded font-black uppercase tracking-wider border border-current whitespace-nowrap ${ageInfo.textClass}`}>
@@ -4872,8 +5999,7 @@ export default function LabelDashboardViewV2({
                               </button>
                             </div>
                           </div>
-                          
-                          {/* Item line items and details */}
+
                           <div>
                             <div className="text-[12px] font-mono tracking-wider text-zinc-200 uppercase leading-relaxed font-black truncate max-w-full">
                               {order.items}
@@ -4898,31 +6024,29 @@ export default function LabelDashboardViewV2({
                                   href="https://www.pirateship.com"
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[9px] font-mono bg-zinc-950 text-[#00ffcc] hover:bg-zinc-900 border border-[#00ffcc]/30 hover:border-[#00ffcc]/60 px-2.5 py-1 rounded transition-all flex items-center gap-1 cursor-pointer font-black whitespace-nowrap"
+                                  className="text-[9px] font-mono bg-zinc-950 text-[#f97316] hover:bg-zinc-900 border border-[#f97316]/30 hover:border-[#f97316]/60 px-2.5 py-1 rounded transition-all flex items-center gap-1 cursor-pointer font-black whitespace-nowrap"
                                   title="Open Pirate Ship to buy postage"
                                 >
-                                  <Truck className="w-3 h-3 text-[#00ffcc]" /> SHIP
+                                  <Truck className="w-3 h-3 text-[#f97316]" /> SHIP
                                 </a>
                               </div>
                             </div>
                           </div>
-                          
-                          {/* EVERYTHING BELOW ADDRESS IS HIDDEN INITIALLY (UNLESS EXPANDED) */}
+
                           {isExpanded && (
                             <>
-                              {/* Expanded detailed multi-item list breakdown */}
-                              <div className="bg-[#030508] border border-zinc-900 rounded-lg p-3 space-y-2">
+                              <div className="bg-[#050505] border border-zinc-900 rounded-lg p-3 space-y-2">
                                 <div className="text-[8.5px] font-mono uppercase text-zinc-500 font-black tracking-widest flex items-center gap-1.5">
-                                  <Package className="w-3 h-3 text-[#00ffcc]" />
+                                  <Package className="w-3 h-3 text-[#f97316]" />
                                   ORDERED LINE ITEMS BREAKDOWN ({itemsList.length})
                                 </div>
                                 <div className="divide-y divide-zinc-900/40">
                                   {itemsList.map((item, idx) => (
                                     <div key={`label-feed-item-${idx}`} className="py-1.5 flex items-start gap-2.5 text-[11px] font-mono text-zinc-300 leading-normal">
                                       {item.toLowerCase().includes('lp') || item.toLowerCase().includes('vinyl') || item.toLowerCase().includes('cd') || item.toLowerCase().includes('cassette') ? (
-                                        <Disc className="w-3.5 h-3.5 text-[#00ffcc] shrink-0 mt-0.5" />
+                                        <Disc className="w-3.5 h-3.5 text-[#f97316] shrink-0 mt-0.5" />
                                       ) : (
-                                        <Layers className="w-3.5 h-3.5 text-[#FF9900] shrink-0 mt-0.5" />
+                                        <Layers className="w-3.5 h-3.5 text-[#fb923c] shrink-0 mt-0.5" />
                                       )}
                                       <span className="flex-1 uppercase font-bold text-zinc-200">{item}</span>
                                     </div>
@@ -4930,27 +6054,23 @@ export default function LabelDashboardViewV2({
                                 </div>
                               </div>
 
-                              {/* TRACKING INPUT & ACTION BUTTON */}
                               <div className="pt-3.5 border-t border-zinc-900/60 flex flex-col sm:flex-row gap-4">
                                 <div className="flex-1 flex flex-col justify-end">
-                                  <label className="text-[8px] font-mono font-black uppercase text-zinc-500 block mb-1">TRACKING NUMBER ID: [ INPUT ]</label>
-                                  <input 
+                                  <label className="text-[8px] font-mono font-black uppercase text-zinc-500 block mb-1">TRACKING NUMBER ID</label>
+                                  <input
                                     type="text"
                                     value={orderTracking[order.id] || ''}
                                     onChange={(e) => setOrderTracking(prev => ({ ...prev, [order.id]: e.target.value }))}
                                     placeholder="ENTER TRACKING ID OR GENERATE..."
-                                    className="w-full bg-zinc-950 border border-zinc-850 rounded px-3 py-2 text-[10.5px] font-mono text-[#00ffcc] tracking-widest uppercase focus:outline-none focus:border-[#FF9900] focus:ring-1 focus:ring-[#FF9900]/20 transition-all"
+                                    className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-[10.5px] font-mono text-[#fb923c] tracking-widest uppercase focus:outline-none focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/20 transition-all"
                                   />
                                 </div>
                                 <div className="sm:w-1/3 flex items-end">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      // Toggle status
                                       const wasUnfulfilled = order.status === 'UNFULFILLED';
                                       setStorefrontOrders(prev => prev.map((o, i) => i === index ? { ...o, status: o.status === 'UNFULFILLED' ? 'SHIPPED / TRACKING LOGGED' : 'UNFULFILLED' } : o));
-                                      
-                                      // If toggled to shipped and tracking is empty, generate one
                                       if (wasUnfulfilled) {
                                         if (!orderTracking[order.id]) {
                                           setOrderTracking(prev => ({
@@ -4963,13 +6083,13 @@ export default function LabelDashboardViewV2({
                                         showLocalToast(`ORDER ${order.id} MARKED UNFULFILLED`);
                                       }
                                     }}
-                                    className={`w-full h-[36px] rounded text-[10px] font-mono font-black tracking-widest uppercase transition-all duration-300 cursor-pointer ${
-                                      order.status === 'UNFULFILLED' 
-                                        ? 'bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/30 hover:bg-[#FF9900]/20 hover:border-[#FF9900]' 
-                                        : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
+                                    className={`w-full h-[36px] rounded text-[10px] font-mono font-black tracking-widest uppercase transition-colors cursor-pointer ${
+                                      order.status === 'UNFULFILLED'
+                                        ? 'bg-[#f97316]/15 text-[#f97316] border border-[#f97316]/40 hover:bg-[#f97316]/25 hover:border-[#f97316]'
+                                        : 'bg-[#10b981]/10 text-[#10b981] border border-[#10b981]/30 hover:bg-[#10b981]/20'
                                     }`}
                                   >
-                                    {order.status === 'UNFULFILLED' ? 'UNFULFILLED' : 'SHIPPED / TRACKING'}
+                                    {order.status === 'UNFULFILLED' ? 'MARK SHIPPED' : 'SHIPPED / TRACKING'}
                                   </button>
                                 </div>
                               </div>
@@ -4986,39 +6106,38 @@ export default function LabelDashboardViewV2({
               {viewMode === 'full' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
                 <div className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-6 space-y-6 shadow-xl relative overflow-hidden group">
-                  {/* PUBLIC STOREFRONT THEME & LAYOUT CONFIGURATOR HEADER */}
                   <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
-                    <h3 className="text-xs font-black font-mono text-zinc-300 tracking-widest uppercase">PUBLIC STOREFRONT THEME & LAYOUT CONFIGURATOR</h3>
-                    <span className="text-[9px] font-mono bg-zinc-900 text-zinc-400 px-2 py-0.5 rounded uppercase font-bold tracking-widest">Global Settings</span>
+                    <h3 className="text-xs font-black font-mono text-white tracking-widest uppercase">PUBLIC STOREFRONT THEME & LAYOUT CONFIGURATOR</h3>
+                    <span className="text-[9px] font-mono bg-zinc-900 text-[#f97316] border border-[#f97316]/30 px-2 py-0.5 rounded uppercase font-bold tracking-widest">Global Settings</span>
                   </div>
-                  
+
                   {/* VISUAL ASSETS */}
                   <div className="space-y-4">
                     <div>
                       <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-500 block mb-1">Storefront Hero Banner (1920x600 recommended)</label>
-                      <label className="border border-dashed border-zinc-800 bg-[#0A0A0C] hover:bg-[#111115] transition-colors rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer group/upload overflow-hidden relative">
+                      <label className="border border-dashed border-zinc-800 bg-[#050505] hover:border-[#f97316]/50 transition-colors rounded-lg p-4 flex flex-col items-center justify-center cursor-pointer group/upload overflow-hidden relative">
                         {storefrontHeroBanner ? (
                           <div className="w-full space-y-2">
                             <img src={storefrontHeroBanner} alt="Storefront Hero" className="w-full h-24 object-cover rounded border border-zinc-800" referrerPolicy="no-referrer" />
-                            <span className="text-[9px] font-mono text-[#00ffcc] font-bold tracking-widest block text-center">CLICK TO REPLACE MASTER BANNER</span>
+                            <span className="text-[9px] font-mono text-[#f97316] font-bold tracking-widest block text-center">CLICK TO REPLACE MASTER BANNER</span>
                           </div>
                         ) : (
                           <>
-                            <Upload className="w-5 h-5 text-zinc-600 group-hover/upload:text-[#00ffcc] mb-2 transition-colors" />
+                            <Upload className="w-5 h-5 text-zinc-600 group-hover/upload:text-[#f97316] mb-2 transition-colors" />
                             <span className="text-[10px] font-mono text-zinc-400 font-bold tracking-widest">UPLOAD MASTER BANNER</span>
                           </>
                         )}
                         <input type="file" accept="image/*" className="sr-only" onChange={handleStorefrontBannerUpload} />
                       </label>
                     </div>
-                    
+
                     <div>
                       <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-500 block mb-1">Global Scrolling Marquee String</label>
-                      <input 
+                      <input
                         type="text"
                         value={storefrontMarquee}
                         onChange={(e) => setStorefrontMarquee(e.target.value)}
-                        className="w-full bg-[#0D0D0D] border border-zinc-800 rounded px-3 py-2 text-[10px] font-mono text-[#00ffcc] tracking-widest uppercase focus:outline-none focus:border-[#FF9900] transition-colors"
+                        className="w-full bg-[#050505] border border-zinc-800 rounded px-3 py-2 text-[10px] font-mono text-[#fb923c] tracking-widest uppercase focus:outline-none focus:border-[#f97316] transition-colors"
                         placeholder="ENTER GLOBAL MARQUEE TEXT..."
                       />
                     </div>
@@ -5030,48 +6149,48 @@ export default function LabelDashboardViewV2({
                       <span className="text-[10px] font-mono font-bold text-zinc-400 tracking-widest uppercase">ENABLE ARTIST DISCOGRAPHY SUB-PAGES</span>
                       <label className="relative inline-flex items-center cursor-pointer">
                         <input type="checkbox" className="sr-only peer" checked={storefrontConfig.artistDiscSubpages} onChange={(e) => setStorefrontConfig(prev => ({ ...prev, artistDiscSubpages: e.target.checked }))} />
-                        <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#00ffcc]"></div>
+                        <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#f97316]"></div>
                       </label>
                     </div>
-                    
+
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-mono font-bold text-zinc-400 tracking-widest uppercase">REQUIRE ZIP CODE ON CHECKOUT START</span>
                       <label className="relative inline-flex items-center cursor-pointer">
                         <input type="checkbox" className="sr-only peer" checked={storefrontConfig.requireZipcode} onChange={(e) => setStorefrontConfig(prev => ({ ...prev, requireZipcode: e.target.checked }))} />
-                        <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#FF9900]"></div>
+                        <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#f97316]"></div>
                       </label>
                     </div>
-                    
+
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-mono font-bold text-zinc-400 tracking-widest uppercase">AUTO-SYNC INVENTORY TO PUBLIC</span>
                       <label className="relative inline-flex items-center cursor-pointer">
                         <input type="checkbox" className="sr-only peer" checked={storefrontConfig.autoSyncInventory} onChange={(e) => setStorefrontConfig(prev => ({ ...prev, autoSyncInventory: e.target.checked }))} />
-                        <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#FF0055]"></div>
+                        <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#f97316]"></div>
                       </label>
                     </div>
                   </div>
-                  
+
                   {/* GENERATE ACTION */}
                   <div className="pt-4 mt-2">
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setIsPublicStorefrontOpen(true)}
-                      className="w-full bg-[#00ffcc] hover:bg-[#00e6b8] text-black font-black font-mono tracking-widest text-[10px] py-3 rounded uppercase transition-colors"
+                      className="w-full bg-[#f97316] hover:bg-[#fb923c] text-black font-black font-mono tracking-widest text-[10px] py-3 rounded-lg uppercase transition-colors whitespace-nowrap cursor-pointer"
                     >
-                      [ DEPLOY & PREVIEW PUBLIC STOREFRONT ]
+                      DEPLOY & PREVIEW PUBLIC STOREFRONT
                     </button>
                   </div>
                 </div>
 
                 <div className="space-y-6">
-                  {/* STOREFRONT CONFIGURATION HEADER */}
                   <div className="flex items-center justify-between border-b border-zinc-900 pb-4">
                     <h3 className="text-xl font-black font-sans text-zinc-100 tracking-wider uppercase">Storefront Control Center</h3>
                   </div>
-                  
+
                   <div className="grid grid-cols-1 gap-4">
                     {/* PROMOTIONS & DISCOUNTS */}
-                    <div className="bg-[#050505] border border-[#00ffcc]/30 hover:border-[#00ffcc]/50 transition-all duration-300 p-4 rounded-xl shadow-[0_2px_8px_rgba(0,255,204,0.02)]">
-                       <div 
+                    <div className="bg-[#050505] border border-zinc-800 hover:border-[#f97316]/50 transition-all duration-300 p-4 rounded-xl">
+                       <div
                          className="flex items-center justify-between cursor-pointer select-none"
                          onClick={() => {
                            const wasCollapsed = promoCollapsed;
@@ -5083,38 +6202,38 @@ export default function LabelDashboardViewV2({
                          }}
                        >
                          <div className="flex items-center gap-2.5">
-                           <Tag className="w-4 h-4 text-[#00ffcc]" />
-                           <h4 className="text-[12px] font-mono font-bold tracking-widest uppercase text-[#00ffcc]">
+                           <Tag className="w-4 h-4 text-[#f97316]" />
+                           <h4 className="text-[12px] font-mono font-bold tracking-widest uppercase text-white">
                              1. PROMOTIONS & DISCOUNTS
                            </h4>
                          </div>
                          <div className="flex items-center gap-3">
                            {promoCollapsed ? (
-                             <span className="text-[10px] font-mono text-[#00ffcc]/80 bg-[#00ffcc]/5 px-2 py-0.5 rounded border border-[#00ffcc]/15 max-w-[180px] truncate sm:max-w-none">
+                             <span className="text-[10px] font-mono text-[#fb923c] bg-[#f97316]/10 px-2 py-0.5 rounded border border-[#f97316]/25 max-w-[180px] truncate sm:max-w-none">
                                {promoCodes.filter(p => p.active).map(p => p.code).join(', ') || 'No Active Codes'}
                              </span>
                            ) : (
-                             <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">
+                             <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest tabular-nums">
                                {promoCodes.length} CODES REGISTERED
                              </span>
                            )}
                            <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform duration-300 ${!promoCollapsed ? 'rotate-180' : ''}`} />
                          </div>
                        </div>
-                       
+
                        {!promoCollapsed && (
                          <div className="space-y-4 pt-4 border-t border-zinc-900/80 mt-3">
                            <div className="space-y-3">
                              {promoCodes.map((p, i) => (
-                               <div key={`notif-item-${i}`} className="flex items-center justify-between bg-[#0a0a0c] border border-zinc-850 rounded-lg px-3.5 py-2.5">
+                               <div key={`notif-item-${i}`} className="flex items-center justify-between bg-[#0a0a0c] border border-zinc-800 rounded-lg px-3.5 py-2.5">
                                  <span className="text-[11px] font-mono text-zinc-300 font-bold tracking-wide">
                                    {p.code} <span className="text-zinc-600 px-1">•</span> {p.discountType === 'free_shipping' ? 'FREE SHIPPING' : p.discountType === 'fixed' ? `$${p.value} OFF` : `${p.value}% OFF`}
                                  </span>
                                  <div className="flex items-center gap-3">
-                                   <span className="text-[9px] font-mono bg-[#00ffcc]/10 text-[#00ffcc] px-2 py-0.5 rounded uppercase tracking-widest font-bold border border-[#00ffcc]/20">
+                                   <span className="text-[9px] font-mono bg-[#10b981]/10 text-[#10b981] px-2 py-0.5 rounded uppercase tracking-widest font-bold border border-[#10b981]/30">
                                      ACTIVE
                                    </span>
-                                   <button 
+                                   <button
                                      type="button"
                                      onClick={() => setPromoCodes(prev => prev.filter((_, idx) => idx !== i))}
                                      className="text-zinc-500 hover:text-white transition-colors cursor-pointer"
@@ -5125,38 +6244,37 @@ export default function LabelDashboardViewV2({
                                </div>
                              ))}
 
-                             {/* ADD NEW PROMO RULE */}
-                             <div className="bg-[#0a0a0c] border border-zinc-850 rounded-lg p-3.5 mt-2">
+                             <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-3.5 mt-2">
                                <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">ADD NEW PROMO RULE</label>
                                <div className="flex gap-2.5 mb-3">
-                                 <input 
-                                   type="text" 
+                                 <input
+                                   type="text"
                                    value={newPromoCode}
                                    onChange={(e) => setNewPromoCode(e.target.value)}
-                                   placeholder="CODE..." 
-                                   className="flex-[2] bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white uppercase focus:border-[#00ffcc] outline-none placeholder:text-zinc-700" 
+                                   placeholder="CODE..."
+                                   className="flex-[2] bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white uppercase focus:border-[#f97316] outline-none placeholder:text-zinc-700"
                                  />
                                  <div className="flex-1 flex bg-black border border-zinc-800 rounded-lg overflow-hidden">
                                    <select
                                      value={newPromoType}
                                      onChange={(e) => setNewPromoType(e.target.value as 'percentage' | 'fixed' | 'free_shipping')}
-                                     className="bg-black text-zinc-300 text-[10px] font-mono px-1.5 py-2 outline-none border-r border-zinc-800 focus:border-[#00ffcc]"
+                                     className="bg-black text-zinc-300 text-[10px] font-mono px-1.5 py-2 outline-none border-r border-zinc-800 focus:border-[#f97316]"
                                    >
                                      <option value="percentage">% OFF</option>
                                      <option value="fixed">$ OFF</option>
                                      <option value="free_shipping">FREE SHIP</option>
                                    </select>
                                    {newPromoType !== 'free_shipping' && (
-                                     <input 
-                                       type="number" 
+                                     <input
+                                       type="number"
                                        value={newPromoValue}
                                        onChange={(e) => setNewPromoValue(e.target.value)}
-                                       className="w-full bg-transparent px-2.5 py-2 text-[11px] font-mono text-white outline-none" 
+                                       className="w-full bg-transparent px-2.5 py-2 text-[11px] font-mono text-white outline-none"
                                      />
                                    )}
                                  </div>
                                </div>
-                               <button 
+                               <button
                                  type="button"
                                  onClick={() => {
                                    if (!newPromoCode.trim()) {
@@ -5172,7 +6290,7 @@ export default function LabelDashboardViewV2({
                                    setNewPromoValue('10');
                                    showLocalToast("PROMO CODE SAVED TO STOREFRONT.");
                                  }}
-                                 className="w-full bg-[#00ffcc] hover:bg-[#00ffcc]/80 text-black py-2 rounded-lg text-[10.5px] font-mono font-black tracking-widest cursor-pointer uppercase transition-colors"
+                                 className="w-full bg-[#f97316] hover:bg-[#fb923c] text-black py-2 rounded-lg text-[10.5px] font-mono font-black tracking-widest cursor-pointer uppercase transition-colors"
                                >
                                  REGISTER PROMO RULE
                                </button>
@@ -5183,8 +6301,8 @@ export default function LabelDashboardViewV2({
                     </div>
 
                     {/* TAX & REGULATION */}
-                    <div className="bg-[#050505] border border-sky-500/30 hover:border-sky-500/50 transition-all duration-300 p-4 rounded-xl shadow-[0_2px_8px_rgba(56,189,248,0.02)]">
-                       <div 
+                    <div className="bg-[#050505] border border-zinc-800 hover:border-[#f97316]/50 transition-all duration-300 p-4 rounded-xl">
+                       <div
                          className="flex items-center justify-between cursor-pointer select-none"
                          onClick={() => {
                            const wasCollapsed = taxCollapsed;
@@ -5196,14 +6314,14 @@ export default function LabelDashboardViewV2({
                          }}
                        >
                          <div className="flex items-center gap-2.5">
-                           <Calculator className="w-4 h-4 text-sky-400" />
-                           <h4 className="text-[12px] font-mono font-bold tracking-widest uppercase text-sky-400">
+                           <Calculator className="w-4 h-4 text-[#f97316]" />
+                           <h4 className="text-[12px] font-mono font-bold tracking-widest uppercase text-white">
                              2. TAX & REGULATION
                            </h4>
                          </div>
                          <div className="flex items-center gap-3">
                            {taxCollapsed ? (
-                             <span className="text-[10px] font-mono text-sky-400/80 bg-sky-500/5 px-2 py-0.5 rounded border border-sky-500/15">
+                             <span className="text-[10px] font-mono text-[#fb923c] bg-[#f97316]/10 px-2 py-0.5 rounded border border-[#f97316]/25 tabular-nums">
                                VAT: {taxRate}% • {isTaxInclusive ? 'Inclusive' : 'Exclusive'}
                              </span>
                            ) : (
@@ -5214,40 +6332,40 @@ export default function LabelDashboardViewV2({
                            <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform duration-300 ${!taxCollapsed ? 'rotate-180' : ''}`} />
                          </div>
                        </div>
-                       
+
                        {!taxCollapsed && (
                          <div className="space-y-4 pt-4 border-t border-zinc-900/80 mt-3 animate-fadeIn">
                            <div className="space-y-4">
                              <div>
                                <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">DEFAULT SALES TAX / VAT RATE (%)</label>
                                <div className="flex items-center gap-4">
-                                 <input 
-                                   type="number" 
+                                 <input
+                                   type="number"
                                    value={taxRate}
                                    onChange={(e) => setTaxRate(parseFloat(e.target.value) || 0)}
-                                   className="w-24 bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white focus:border-sky-500 outline-none" 
+                                   className="w-24 bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white focus:border-[#f97316] outline-none"
                                  />
                                  <span className="text-[10.5px] font-mono text-zinc-400 max-w-[200px] leading-relaxed">
                                    Percent Tax Rate Applied At Checkout
                                  </span>
                                </div>
                              </div>
-                             
-                             <div className="bg-[#0a0a0c] border border-zinc-850 rounded-lg p-3 flex items-center justify-between">
+
+                             <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-3 flex items-center justify-between">
                                 <div>
                                   <span className="text-[10.5px] font-mono text-white uppercase font-bold block mb-0.5">TAX INCLUSIVE PRICING</span>
                                   <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest">SHOW PRICES WITH TAX ALREADY INCLUDED</span>
                                 </div>
                                 <label className="relative inline-flex items-center cursor-pointer">
                                   <input type="checkbox" className="sr-only peer" checked={isTaxInclusive} onChange={(e) => setIsTaxInclusive(e.target.checked)} />
-                                  <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-white"></div>
+                                  <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
                                 </label>
                              </div>
 
-                             <div className="bg-[#0a0a0c] border border-zinc-850 rounded-lg p-3 flex items-start gap-2.5">
-                               <Info className="w-3.5 h-3.5 text-zinc-500 shrink-0 mt-0.5" />
+                             <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-3 flex items-start gap-2.5">
+                               <Info className="w-3.5 h-3.5 text-[#f97316] shrink-0 mt-0.5" />
                                <p className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest leading-relaxed">
-                                 SALES TAX RULES WILL AUTOMATICALLY COMPUTE ACCORDING TO DESTINATION ZIP CODES AND STATE NEXUS BOUNDARIES.
+                                 SALES TAX RULES COMPUTE AUTOMATICALLY ACCORDING TO DESTINATION ZIP CODES AND STATE NEXUS BOUNDARIES.
                                </p>
                              </div>
                            </div>
@@ -5256,8 +6374,8 @@ export default function LabelDashboardViewV2({
                     </div>
 
                     {/* SHIPPING OPTIONS */}
-                    <div className="bg-[#050505] border border-purple-500/30 hover:border-purple-500/50 transition-all duration-300 p-4 rounded-xl shadow-[0_2px_8px_rgba(192,132,252,0.02)]">
-                       <div 
+                    <div className="bg-[#050505] border border-zinc-800 hover:border-[#f97316]/50 transition-all duration-300 p-4 rounded-xl">
+                       <div
                          className="flex items-center justify-between cursor-pointer select-none"
                          onClick={() => {
                            const wasCollapsed = shippingCollapsed;
@@ -5269,14 +6387,14 @@ export default function LabelDashboardViewV2({
                          }}
                        >
                          <div className="flex items-center gap-2.5">
-                           <Truck className="w-4 h-4 text-purple-400" />
-                           <h4 className="text-[12px] font-mono font-bold tracking-widest uppercase text-purple-400">
+                           <Truck className="w-4 h-4 text-[#f97316]" />
+                           <h4 className="text-[12px] font-mono font-bold tracking-widest uppercase text-white">
                              3. SHIPPING OPTIONS
                            </h4>
                          </div>
                          <div className="flex items-center gap-3">
                            {shippingCollapsed ? (
-                             <span className="text-[10px] font-mono text-purple-400/80 bg-purple-500/5 px-2 py-0.5 rounded border border-purple-500/15">
+                             <span className="text-[10px] font-mono text-[#fb923c] bg-[#f97316]/10 px-2 py-0.5 rounded border border-[#f97316]/25 tabular-nums">
                                Flat: ${flatShippingRate} • Free over ${freeShippingThreshold}
                              </span>
                            ) : (
@@ -5287,35 +6405,35 @@ export default function LabelDashboardViewV2({
                            <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform duration-300 ${!shippingCollapsed ? 'rotate-180' : ''}`} />
                          </div>
                        </div>
-                       
+
                        {!shippingCollapsed && (
                          <div className="space-y-4 pt-4 border-t border-zinc-900/80 mt-3 animate-fadeIn">
                            <div className="space-y-4">
                              <div className="grid grid-cols-2 gap-3">
                                <div>
                                  <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">FLAT RATE SHIPPING ($)</label>
-                                 <input 
-                                   type="number" 
+                                 <input
+                                   type="number"
                                    value={flatShippingRate}
                                    onChange={(e) => setFlatShippingRate(parseFloat(e.target.value) || 0)}
-                                   className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white focus:border-purple-400 outline-none" 
+                                   className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white focus:border-[#f97316] outline-none"
                                  />
                                </div>
                                <div>
                                  <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">FREE SHIPPING MIN. ($)</label>
-                                 <input 
-                                   type="number" 
+                                 <input
+                                   type="number"
                                    value={freeShippingThreshold}
                                    onChange={(e) => setFreeShippingThreshold(parseFloat(e.target.value) || 0)}
-                                   className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white focus:border-purple-400 outline-none" 
+                                   className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-[11px] font-mono text-white focus:border-[#f97316] outline-none"
                                  />
                                </div>
                              </div>
-                             
+
                              <div>
                                <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2.5 font-bold">SUPPORTED CARRIERS</label>
                                <div className="space-y-2">
-                                 <div className="bg-[#0a0a0c] border border-zinc-850 rounded-lg p-2.5 flex items-center justify-between">
+                                 <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
                                     <span className="text-[10.5px] font-mono text-zinc-300 uppercase font-bold tracking-wide">USPS MEDIA MAIL (VINYL/CDS/TAPES)</span>
                                     <label className="relative inline-flex items-center cursor-pointer">
                                       <input
@@ -5324,10 +6442,10 @@ export default function LabelDashboardViewV2({
                                         checked={shippingMethods.mediaMail}
                                         onChange={(e) => setShippingMethods(prev => ({ ...prev, mediaMail: e.target.checked }))}
                                       />
-                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#00ffcc]"></div>
+                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
                                     </label>
                                  </div>
-                                 <div className="bg-[#0a0a0c] border border-zinc-850 rounded-lg p-2.5 flex items-center justify-between">
+                                 <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
                                     <span className="text-[10.5px] font-mono text-zinc-300 uppercase font-bold tracking-wide">USPS GROUND ADVANTAGE</span>
                                     <label className="relative inline-flex items-center cursor-pointer">
                                       <input
@@ -5336,10 +6454,10 @@ export default function LabelDashboardViewV2({
                                         checked={shippingMethods.groundAdvantage}
                                         onChange={(e) => setShippingMethods(prev => ({ ...prev, groundAdvantage: e.target.checked }))}
                                       />
-                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#00ffcc]"></div>
+                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
                                     </label>
                                  </div>
-                                 <div className="bg-[#0a0a0c] border border-zinc-850 rounded-lg p-2.5 flex items-center justify-between">
+                                 <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
                                     <span className="text-[10.5px] font-mono text-zinc-400 uppercase font-bold tracking-wide">DHL EXPRESS WORLDWIDE</span>
                                     <label className="relative inline-flex items-center cursor-pointer">
                                       <input
@@ -5348,7 +6466,7 @@ export default function LabelDashboardViewV2({
                                         checked={shippingMethods.dhlExpress}
                                         onChange={(e) => setShippingMethods(prev => ({ ...prev, dhlExpress: e.target.checked }))}
                                       />
-                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#00ffcc]"></div>
+                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
                                     </label>
                                  </div>
                                </div>
@@ -5359,38 +6477,56 @@ export default function LabelDashboardViewV2({
                     </div>
 
                     {/* STOREFRONT THEME ENGINE */}
-                    <div className="bg-[#050505] border border-zinc-850 p-4 rounded-lg">
-                       <h4 className="text-[10px] font-mono font-bold text-zinc-400 tracking-widest uppercase mb-3 flex items-center gap-2">
-                         <Palette className="w-3 h-3 text-[#FF0055]" />
+                    <div className="bg-[#050505] border border-zinc-800 p-4 rounded-xl">
+                       <h4 className="text-[10px] font-mono font-bold text-white tracking-widest uppercase mb-3 flex items-center gap-2">
+                         <Palette className="w-3.5 h-3.5 text-[#f97316]" />
                          STOREFRONT THEME ENGINE
                        </h4>
-                       <div className="space-y-3">
+                       <div className="space-y-4">
                          <div>
-                           <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-500 block mb-1">Accent Color</label>
-                           <div className="flex gap-2">
-                             {['#00ffcc', '#FF9900', '#FF0055', '#9933FF', '#FFFFFF'].map((color, idx) => (
-                               <button
-                                 key={`${color}-${idx}`}
-                                 onClick={() => setStorefrontAccentColor(color)}
-                                 className={`w-6 h-6 rounded-full border-2 ${storefrontAccentColor === color ? 'border-white scale-110 shadow-lg' : 'border-transparent'} transition-all`}
-                                 style={{ backgroundColor: color }}
+                           <div className="flex items-center justify-between mb-2">
+                             <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-500">Accent Color</label>
+                             <span className="text-[10px] font-mono font-bold uppercase text-zinc-300 tabular-nums">{storefrontAccentColor}</span>
+                           </div>
+                           <div className="flex items-center gap-2.5">
+                             {['#f97316', '#fb923c', '#10b981', '#e11d48', '#ffffff'].map((color, idx) => {
+                               const isSelected = storefrontAccentColor.toLowerCase() === color.toLowerCase();
+                               return (
+                                 <button
+                                   type="button"
+                                   key={`${color}-${idx}`}
+                                   onClick={() => setStorefrontAccentColor(color)}
+                                   className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer shrink-0 ${
+                                     isSelected ? 'border-white scale-110 ring-2 ring-[#f97316]/50' : 'border-zinc-700 hover:border-zinc-500'
+                                   }`}
+                                   style={{ backgroundColor: color }}
+                                   title={`Select ${color}`}
+                                 />
+                               );
+                             })}
+                             <label
+                               className="w-7 h-7 rounded-full border-2 border-dashed border-zinc-500 hover:border-white flex items-center justify-center cursor-pointer relative overflow-hidden shrink-0 transition-colors"
+                               style={{ backgroundColor: storefrontAccentColor }}
+                               title="Choose custom hex accent color"
+                             >
+                               <Plus className="w-3 h-3 text-black drop-shadow-[0_1px_1px_rgba(255,255,255,0.85)]" />
+                               <input
+                                 type="color"
+                                 value={storefrontAccentColor}
+                                 onChange={(e) => setStorefrontAccentColor(e.target.value)}
+                                 className="sr-only"
                                />
-                             ))}
-                             <input 
-                               type="color" 
-                               value={storefrontAccentColor}
-                               onChange={(e) => setStorefrontAccentColor(e.target.value)}
-                               className="w-6 h-6 rounded border-0 p-0 cursor-pointer"
-                             />
+                             </label>
                            </div>
                          </div>
-                         <div className="grid grid-cols-2 gap-3 mt-3">
+
+                         <div className="grid grid-cols-2 gap-3">
                            <div>
                              <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-500 block mb-1">Typography</label>
                              <select
                                value={storefrontFontPreset}
                                onChange={(e) => setStorefrontFontPreset(e.target.value)}
-                               className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-[10px] font-mono text-zinc-300 focus:border-[#FF0055] outline-none"
+                               className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-[10px] font-mono text-zinc-200 focus:border-[#f97316] outline-none"
                              >
                                <option value="mono">Brutalist (Mono)</option>
                                <option value="sans">Modern (Sans)</option>
@@ -5402,12 +6538,41 @@ export default function LabelDashboardViewV2({
                              <select
                                value={storefrontThemePreset}
                                onChange={(e) => setStorefrontThemePreset(e.target.value)}
-                               className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-[10px] font-mono text-zinc-300 focus:border-[#FF0055] outline-none"
+                               className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-[10px] font-mono text-zinc-200 focus:border-[#f97316] outline-none"
                              >
                                <option value="dark">Dark Pitch</option>
                                <option value="light">High Contrast</option>
                                <option value="zinc">Slate Grey</option>
                              </select>
+                           </div>
+                         </div>
+
+                         {/* COMPACT LIVE THEME PREVIEW STRIP */}
+                         <div className={`rounded-lg border p-3 transition-colors ${previewBgClass} ${previewFontClass}`}>
+                           <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/10">
+                             <span className="text-[9px] font-bold uppercase tracking-widest opacity-70">Live Theme Preview</span>
+                             <span
+                               className="text-[9px] font-black uppercase px-2 py-0.5 rounded text-black"
+                               style={{ backgroundColor: storefrontAccentColor }}
+                             >
+                               {storefrontFontPreset.toUpperCase()} • {storefrontThemePreset.toUpperCase()}
+                             </span>
+                           </div>
+                           <div className="pt-2 flex items-center justify-between gap-3">
+                             <div className="min-w-0 flex-1 overflow-hidden">
+                               <div className="text-xs font-black uppercase tracking-wider truncate" style={{ color: storefrontThemePreset === 'light' ? '#09090b' : storefrontAccentColor }}>
+                                 {labelDisplayName}
+                               </div>
+                               <div className="text-[10px] opacity-75 uppercase tracking-widest truncate mt-0.5">
+                                 {storefrontMarquee.trim() || `${labelDisplayName.toUpperCase()} OFFICIAL STOREFRONT`}
+                               </div>
+                             </div>
+                             <span
+                               className="px-2.5 py-1 rounded text-[9px] font-black uppercase tracking-widest text-black shrink-0"
+                               style={{ backgroundColor: storefrontAccentColor }}
+                             >
+                               BUY NOW
+                             </span>
                            </div>
                          </div>
                        </div>
@@ -5420,16 +6585,16 @@ export default function LabelDashboardViewV2({
 
               {/* LAYER 03: CENTRAL CATALOG LIVE-SYNC */}
               <div className="space-y-4 mt-8 bg-[#000000] border border-[#1A1A1A] rounded-xl p-5">
-                <div 
+                <div
                   onClick={() => setIsCatalogSyncExpanded(!isCatalogSyncExpanded)}
                   className="flex items-center justify-between border-b border-zinc-900 pb-2 cursor-pointer select-none group"
                 >
-                  <h3 className="text-xs font-black font-mono text-[#FF9900] group-hover:text-[#ffb84d] transition-colors tracking-widest uppercase flex items-center gap-2">
-                    <RefreshCw className={`w-4 h-4 text-[#FF9900] ${isCatalogSyncExpanded ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
+                  <h3 className="text-xs font-black font-mono text-[#f97316] group-hover:text-[#fb923c] transition-colors tracking-widest uppercase flex items-center gap-2">
+                    <RefreshCw className={`w-4 h-4 text-[#f97316] ${isCatalogSyncExpanded ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
                     CENTRAL CATALOG LIVE-SYNC
                   </h3>
                   <div className="flex items-center gap-2.5">
-                    <span className="text-[9px] font-mono bg-zinc-900 text-zinc-400 group-hover:text-[#00ffcc] px-2.5 py-1 rounded border border-zinc-800 uppercase font-bold tracking-widest transition-colors">
+                    <span className="text-[9px] font-mono bg-zinc-900 text-zinc-400 group-hover:text-[#f97316] px-2.5 py-1 rounded border border-zinc-800 uppercase font-bold tracking-widest transition-colors">
                       {isCatalogSyncExpanded ? 'COLLAPSE SWITCHBOARD ▲' : 'EXPAND SWITCHBOARD ▼'}
                     </span>
                   </div>
@@ -5445,7 +6610,7 @@ export default function LabelDashboardViewV2({
                           <button
                             type="button"
                             onClick={() => setActiveTab('CATALOG')}
-                            className="mt-3 px-4 py-1.5 bg-[#FF9900]/15 hover:bg-[#FF9900] text-[#FF9900] hover:text-black border border-[#FF9900]/40 rounded text-[9.5px] font-mono font-black uppercase tracking-widest cursor-pointer"
+                            className="mt-3 px-4 py-1.5 bg-[#f97316]/15 hover:bg-[#f97316] text-[#f97316] hover:text-black border border-[#f97316]/40 rounded text-[9.5px] font-mono font-black uppercase tracking-widest cursor-pointer"
                           >
                             + OPEN CATALOG TO ADD ITEMS
                           </button>
@@ -5453,34 +6618,34 @@ export default function LabelDashboardViewV2({
                       );
                     }
                     return (
-                  <div className="space-y-2 mt-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                  <div className="space-y-2 mt-4 max-h-[400px] overflow-y-auto pr-2 scrollbar-barely-visible">
                     {allSyncItems.map((item, idx) => {
                       const isSynced = storefrontSyncRecord[item.id] || false;
                       const bandName = labelRosterData.find(b => b.id === item.band_id)?.name || labelDisplayName;
                       return (
-                        <div key={`${item.id}-${idx}`} className="bg-[#0A0A0C] border border-zinc-900 hover:border-zinc-850 px-3.5 py-1.5 rounded-lg flex items-center justify-between transition-colors w-full">
+                        <div key={`${item.id}-${idx}`} className="bg-[#050505] border border-zinc-900 hover:border-zinc-800 px-3.5 py-1.5 rounded-lg flex items-center justify-between transition-colors w-full">
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-6 h-6 rounded bg-black border border-zinc-900 flex items-center justify-center shrink-0">
                               {item.type === 'Apparel' || item.type === 'Hoodie' || item.type === 'T-Shirt' ? <Layers className="w-3.5 h-3.5 text-zinc-600" /> : <Disc className="w-3.5 h-3.5 text-zinc-600" />}
                             </div>
                             <div className="min-w-0">
                               <div className="text-[11px] font-sans font-bold text-white tracking-wide uppercase leading-tight truncate">{item.title}</div>
-                              <div className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest mt-0.5 truncate">{bandName} • {item.type} • ${(item.price ?? 0).toFixed(2)}</div>
+                              <div className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest mt-0.5 truncate tabular-nums">{bandName} • {item.type} • ${(item.price ?? 0).toFixed(2)}</div>
                             </div>
                           </div>
-                          
+
                           <div className="flex items-center gap-3 shrink-0">
-                            <span className={`text-[8px] font-mono uppercase font-bold ${isSynced ? 'text-[#00ffcc]' : 'text-zinc-650'}`}>
+                            <span className={`text-[8px] font-mono uppercase font-bold ${isSynced ? 'text-[#10b981]' : 'text-zinc-600'}`}>
                               {isSynced ? 'LIVE' : 'HIDDEN'}
                             </span>
                             <label className="relative cursor-pointer select-none">
-                              <input 
-                                type="checkbox" 
-                                className="sr-only" 
+                              <input
+                                type="checkbox"
+                                className="sr-only"
                                 checked={isSynced}
                                 onChange={(e) => setStorefrontSyncRecord(prev => ({ ...prev, [item.id]: e.target.checked }))}
                               />
-                              <div className={`w-8 h-4.5 rounded-full transition-colors relative ${isSynced ? 'bg-[#FF9900]' : 'bg-[#1A1A1A] border border-zinc-800'}`}>
+                              <div className={`w-8 h-4.5 rounded-full transition-colors relative ${isSynced ? 'bg-[#f97316]' : 'bg-[#1A1A1A] border border-zinc-800'}`}>
                                 <div className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-white transition-transform ${isSynced ? 'translate-x-4' : 'translate-x-0.5'}`} />
                               </div>
                             </label>
@@ -5492,8 +6657,8 @@ export default function LabelDashboardViewV2({
                     );
                   })()
                 ) : (
-                  <div className="text-center py-2 bg-[#05080c]/50 rounded-lg border border-zinc-900 border-dashed">
-                    <p className="text-[9px] font-mono text-zinc-550 tracking-wider">SWITCHBOARD COLLAPSED. CLICK TO MANAGE LIVE STOREFRONT INVENTORY.</p>
+                  <div className="text-center py-2 bg-[#050505] rounded-lg border border-zinc-900 border-dashed">
+                    <p className="text-[9px] font-mono text-zinc-500 tracking-wider">SWITCHBOARD COLLAPSED. CLICK TO MANAGE LIVE STOREFRONT INVENTORY.</p>
                   </div>
                 )}
               </div>
@@ -5501,7 +6666,8 @@ export default function LabelDashboardViewV2({
               </>
               )}
             </div>
-          )}
+            );
+          })()}
 
 
           {activeTab === 'SETTINGS' && (!subTab || subTab === 'team_subscription') && (
@@ -5519,7 +6685,7 @@ export default function LabelDashboardViewV2({
           )}
 
           {activeTab === 'SALES' && subTab === 'merchandise-printers' && (
-             <div className="h-[calc(100vh-120px)] w-full overflow-hidden">
+             <div className="w-full">
                 <MerchandisePrintersView
                   onBack={() => {
                     setActiveTab('SALES');
@@ -5528,21 +6694,91 @@ export default function LabelDashboardViewV2({
                   triggerNotification={showLocalToast}
                   addLog={(msg) => console.log('Printers Log:', msg)}
                   inventory={[]}
+                  variant="label"
                 />
              </div>
           )}
 
-          {activeTab === 'SALES' && subTab === 'warehouse' && (
+          {activeTab === 'SALES' && subTab === 'warehouse' && (() => {
+            const warehouseItems: any[] = [];
+            Object.entries(catalogReleases).forEach(([bandId, releases]) => {
+              const band = labelRosterData.find(b => b.id === bandId) || { name: labelDisplayName };
+              (releases || []).forEach((release: any) => {
+                warehouseItems.push({
+                  id: release.id,
+                  bandId,
+                  bandName: band.name,
+                  name: release.title,
+                  image_url: release.coverImage || release.coverUrl || release.cover_url || release.image_url || '',
+                  item_type: 'MUSIC',
+                  category: 'media',
+                  status: 'Healthy',
+                  price: release.price || 10.0,
+                  table_stock: 0,
+                  van_stock: (release.formats?.vinyl?.warehouse_qty ?? 0) +
+                            (release.formats?.cd?.warehouse_qty ?? 0) +
+                            (release.formats?.cassette?.warehouse_qty ?? 0),
+                  sizes: null,
+                });
+              });
+            });
+            Object.entries(catalogApparel).forEach(([bandId, apparelList]) => {
+              const band = labelRosterData.find(b => b.id === bandId) || { name: labelDisplayName };
+              (apparelList || []).forEach((apparel: any) => {
+                warehouseItems.push({
+                  id: apparel.id,
+                  bandId,
+                  bandName: band.name,
+                  name: apparel.title,
+                  image_url: apparel.image_url || '',
+                  item_type: 'APPAREL',
+                  category: 'apparel',
+                  status: 'Healthy',
+                  price: apparel.price || 25.0,
+                  table_stock: 0,
+                  van_stock: apparel.warehouse_qty || 0,
+                  sizes: apparel.sizes || null,
+                });
+              });
+            });
+
+            const filteredWarehouseItems = warehouseItems.filter(item => {
+              return (
+                warehouseBandFilter === 'ALL_ROSTER' ||
+                item.bandId === warehouseBandFilter ||
+                (warehouseBandFilter === 'LABEL_ONLY' && (!item.bandId || item.bandId === 'label_general'))
+              );
+            });
+
+            const totalUnitsOnHand = filteredWarehouseItems.reduce(
+              (sum, item) => sum + (Number(item.table_stock) || 0) + (Number(item.van_stock) || 0),
+              0
+            );
+            const totalRetailValue = filteredWarehouseItems.reduce(
+              (sum, item) =>
+                sum + ((Number(item.table_stock) || 0) + (Number(item.van_stock) || 0)) * (Number(item.price) || 0),
+              0
+            );
+            const lowStockCount = filteredWarehouseItems.filter(
+              item => !podItems[item.id] && ((Number(item.table_stock) || 0) + (Number(item.van_stock) || 0)) < 10
+            ).length;
+
+            return (
             <div className={`w-full animate-fade-in text-zinc-300 ${editingWarehouseItem ? 'flex flex-col md:flex-row h-[calc(100vh-120px)] overflow-hidden' : 'space-y-6 pb-20'}`}>
-              <div className={`${editingWarehouseItem ? 'hidden md:block w-1/3 min-w-[320px] max-w-[400px] border-r border-zinc-800/80 bg-[#07080a] overflow-y-auto pr-3 pl-1 custom-scrollbar space-y-6' : 'w-full space-y-6'}`}>
-              
-              {/* TOP ACTION BUTTONS - LIKE INVENTORY PORTAL */}
-              <div className="grid grid-cols-2 gap-3 mb-6">
+              <div className={`${editingWarehouseItem ? 'hidden md:block w-1/3 min-w-[320px] max-w-[400px] border-r border-zinc-800/80 bg-[#050505] overflow-y-auto pr-3 pl-1 scrollbar-barely-visible space-y-6' : 'w-full space-y-6'}`}>
+
+              {/* SYMMETRICAL 2-CARD WAREHOUSE ACTION BAR */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => {
+                    const defaultBandId =
+                      warehouseBandFilter !== 'ALL_ROSTER' && warehouseBandFilter !== 'LABEL_ONLY'
+                        ? warehouseBandFilter
+                        : (labelRosterData[0]?.id || 'label_general');
                     setEditingWarehouseItem({
                       id: '',
+                      bandId: defaultBandId,
                       name: '',
                       price: 0,
                       category: 'apparel',
@@ -5552,22 +6788,10 @@ export default function LabelDashboardViewV2({
                       image_url: ''
                     });
                   }}
-                  className="col-span-2 relative overflow-hidden bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-500/50 text-[#00ffcc] py-4 rounded-xl font-mono text-[10px] font-black uppercase tracking-widest transition-all shadow-[0_0_15px_rgba(0,255,204,0.1)] flex flex-col items-center justify-center gap-2 group"
+                  className="bg-[#f97316] hover:bg-[#fb923c] text-black py-3.5 px-4 rounded-xl font-mono text-xs font-black uppercase tracking-widest transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                 >
-                  <div className="absolute inset-0 w-full h-[2px] bg-emerald-400/50 blur-[2px] group-hover:animate-scan-horizontal opacity-0 group-hover:opacity-100 top-1/2 -translate-y-1/2"></div>
-                  <Plus className="w-5 h-5 relative z-10" />
-                  <span className="relative z-10">ADD NEW ITEM</span>
-                </button>
-                
-                <button
-                  type="button"
-                  onClick={() => {
-                     setIsMerchIntakeOpen(true);
-                  }}
-                  className="bg-blue-950/40 hover:bg-blue-900/60 border border-blue-500/50 text-blue-400 py-4 rounded-xl font-mono text-[10px] font-black uppercase tracking-widest transition-all flex flex-col items-center justify-center gap-2"
-                >
-                  <Package className="w-5 h-5" />
-                  MERCH PRODUCTION INTAKE
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>+ LOG WAREHOUSE STOCK</span>
                 </button>
 
                 <button
@@ -5576,26 +6800,46 @@ export default function LabelDashboardViewV2({
                     setActiveTab('SALES');
                     setSubTab('merchandise-printers');
                   }}
-                  className="bg-purple-950/40 hover:bg-purple-900/60 border border-purple-500/50 text-purple-400 py-4 rounded-xl font-mono text-[10px] font-black uppercase tracking-widest transition-all flex flex-col items-center justify-center gap-2 cursor-pointer"
+                  className="bg-[#050505] hover:bg-zinc-950 border border-[#f97316]/40 hover:border-[#f97316] text-[#f97316] py-3.5 px-4 rounded-xl font-mono text-xs font-black uppercase tracking-widest transition-colors flex items-center justify-center gap-2 whitespace-nowrap truncate cursor-pointer"
                 >
-                  <RefreshCw className="w-5 h-5" />
-                  NEED TO RE-STOCK? CLICK HERE!
+                  <RefreshCw className="w-4 h-4 shrink-0" />
+                  <span className="truncate">RE-STOCK / PRESSING RUN</span>
                 </button>
               </div>
 
-              
+              {/* 3-COLUMN WAREHOUSE INVENTORY TELEMETRY STRIP */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-3.5">
+                  <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500 block">UNITS ON HAND</span>
+                  <span className="text-lg sm:text-xl font-black font-mono text-white tabular-nums mt-1 block">
+                    {totalUnitsOnHand.toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-3.5">
+                  <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500 block">RETAIL VALUE ($)</span>
+                  <span className="text-lg sm:text-xl font-black font-mono text-[#10b981] tabular-nums mt-1 block">
+                    ${totalRetailValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-3.5">
+                  <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500 block">LOW STOCK (&lt;10)</span>
+                  <span className={`text-lg sm:text-xl font-black font-mono tabular-nums mt-1 block ${lowStockCount > 0 ? 'text-[#fb923c]' : 'text-zinc-400'}`}>
+                    {lowStockCount}
+                  </span>
+                </div>
+              </div>
 
-{/* DROPDOWN TO SELECT BAND / LABEL MERCHANDISE */}
-              <div className="flex flex-col sm:flex-row gap-3 justify-between items-center bg-zinc-950/60 p-4 border border-zinc-900 rounded-xl mt-6">
-                <div className="flex items-center gap-2 text-[#FF9900]">
+              {/* DROPDOWN TO SELECT BAND / LABEL MERCHANDISE */}
+              <div className="flex flex-col sm:flex-row gap-3 justify-between items-center bg-[#050505] p-4 border border-[#1A1A1A] rounded-xl">
+                <div className="flex items-center gap-2 text-[#f97316]">
                   <Database className="w-4 h-4" />
-                  <span className="font-mono text-xs font-black uppercase tracking-widest">Select Inventory View</span>
+                  <span className="font-mono text-xs font-black uppercase tracking-widest">SELECT INVENTORY VIEW</span>
                 </div>
                 <div className="flex items-center gap-3 w-full sm:w-auto">
                    <select
                     value={warehouseBandFilter}
                     onChange={(e) => setWarehouseBandFilter(e.target.value)}
-                    className="w-full sm:w-64 bg-black border border-zinc-800 text-[#00ffcc] font-mono text-xs rounded-lg p-2.5 focus:outline-none focus:border-[#00ffcc] uppercase font-bold"
+                    className="w-full sm:w-64 bg-black border border-zinc-800 text-[#fb923c] font-mono text-xs rounded-lg p-2.5 focus:outline-none focus:border-[#f97316] uppercase font-bold"
                   >
                     <option value="ALL_ROSTER">ALL LABEL MERCHANDISE & ROSTER</option>
                     <option value="LABEL_ONLY">LABEL / NON-BAND MERCH</option>
@@ -5607,163 +6851,135 @@ export default function LabelDashboardViewV2({
               </div>
 
               {/* INVENTORY GRID */}
-              <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 mt-6">
-                {(() => {
-                  const items = [];
-                  Object.entries(catalogReleases).forEach(([bandId, releases]) => {
-                    const band = labelRosterData.find(b => b.id === bandId) || { name: 'Unknown' };
-                    releases.forEach(release => {
-                      items.push({
-                        id: release.id,
-                        bandId,
-                        bandName: band.name,
-                        name: release.title,
-                        image_url: release.image_url || 'https://images.unsplash.com/photo-1619983081563-430f63602796?auto=format&fit=crop&q=80&w=300',
-                        item_type: 'MUSIC',
-                        category: 'media',
-                        status: 'Healthy',
-                        price: release.price || 10.00,
-                        table_stock: 0,
-                        van_stock: (release.formats?.vinyl?.warehouse_qty ?? 0) + 
-                                  (release.formats?.cd?.warehouse_qty ?? 0) + 
-                                  (release.formats?.cassette?.warehouse_qty ?? 0)
-                      });
-                    });
-                  });
-                  Object.entries(catalogApparel).forEach(([bandId, apparelList]) => {
-                    const band = labelRosterData.find(b => b.id === bandId) || { name: 'Unknown' };
-                    apparelList.forEach(apparel => {
-                      items.push({
-                        id: apparel.id,
-                        bandId,
-                        bandName: band.name,
-                        name: apparel.title,
-                        image_url: apparel.image_url || 'https://images.unsplash.com/photo-1576566588028-4147f3842f27?auto=format&fit=crop&q=80&w=300',
-                        item_type: 'APPAREL',
-                        category: 'apparel',
-                        status: 'Healthy',
-                        price: apparel.price || 25.00,
-                        table_stock: 0,
-                        van_stock: apparel.warehouse_qty
-                      });
-                    });
-                  });
+              <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {filteredWarehouseItems.length === 0 ? (
+                  <div className="col-span-full py-12 text-center rounded-2xl border border-dashed border-zinc-800 bg-[#050505] flex flex-col items-center justify-center space-y-2">
+                    <Package className="w-8 h-8 text-zinc-700" />
+                    <p className="text-zinc-400 font-mono text-xs uppercase tracking-widest">No merchandise matches your current view filters.</p>
+                  </div>
+                ) : filteredWarehouseItems.map((item, idx) => {
+                  const isPod = podItems[item.id] || false;
+                  const isHighlighted = highlightItemId === item.id;
+                  const unitCount = (item.table_stock || 0) + (item.van_stock || 0);
+                  const sizeMatrixEntries = item.sizes
+                    ? (['S', 'M', 'L', 'XL', '2XL'] as const).map(sz => ({ sz, qty: Number(item.sizes[sz] ?? 0) }))
+                    : null;
 
-                  const filteredItems = items.filter(item => {
-                    return warehouseBandFilter === 'ALL_ROSTER' || item.bandId === warehouseBandFilter || (warehouseBandFilter === 'LABEL_ONLY' && !item.bandId);
-                  });
+                  return (
+                    <div
+                      key={`${item.id}-${idx}`}
+                      id={`warehouse-${item.id}`}
+                      onClick={() => setEditingWarehouseItem(item as any)}
+                      className={`bg-[#050505] rounded-2xl relative overflow-hidden transition-all duration-300 group hover:-translate-y-0.5 flex flex-col justify-between cursor-pointer border ${
+                        isHighlighted
+                          ? 'border-[#fb923c] bg-[#f97316]/10 border-2'
+                          : 'border-[#1A1A1A] hover:border-[#f97316]/70'
+                      }`}
+                    >
+                      <div
+                        className={`absolute top-0 inset-x-0 h-1 pointer-events-none ${isHighlighted ? 'bg-[#fb923c]' : 'bg-[#f97316]'}`}
+                      />
 
-                  if (filteredItems.length === 0) {
-                     return (
-                       <div className="col-span-full py-12 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/10 flex flex-col items-center justify-center space-y-2">
-                         <span className="text-2xl">📦</span>
-                         <p className="text-zinc-500 font-mono text-xs">No merchandise matches your current view filters.</p>
-                       </div>
-                     );
-                  }
-
-                  return filteredItems.map((item, idx) => {
-                    const isPod = podItems[item.id] || false;
-                    const isSynced = storefrontSyncRecord[item.id] || false;
-                    const isHighlighted = highlightItemId === item.id;
-                    
-                    return (
-                      <div 
-                        key={`${item.id}-${idx}`} 
-                        id={`warehouse-${item.id}`}
-                        onClick={() => setEditingWarehouseItem(item as any)}
-                        className={`bg-[#0b0c0f] rounded-2xl relative overflow-hidden transition-all duration-300 group hover:-translate-y-1 hover:shadow-2xl flex flex-col justify-between cursor-pointer border-[1.5px] border-zinc-800/80 hover:border-zinc-700 ${
-                          isHighlighted ? 'border-amber-400 bg-amber-950/20 shadow-[0_0_25px_rgba(255,153,0,0.5)] border-2 animate-pulse scale-[1.01]' : ''
-                        }`}
-                        style={{ boxShadow: isHighlighted ? undefined : '0 4px 20px -5px rgba(0,255,204,0.05)' }}
-                      >
-                        {/* Subtle neon drop line */}
-                        <div 
-                          className={`absolute top-0 inset-x-0 h-1 pointer-events-none ${isHighlighted ? 'bg-amber-400' : 'bg-[#00ffcc]'}`} 
-                        />
-
-                        {/* Artwork / Image block */}
-                        <div className="w-full h-32 relative bg-zinc-900 overflow-hidden select-none shrink-0">
-                          <img 
-                            src={item.image_url} 
-                            alt={item?.name} 
+                      <div className="w-full h-32 relative bg-[#0A0A0C] overflow-hidden select-none shrink-0 flex items-center justify-center">
+                        {item.image_url ? (
+                          <img
+                            src={item.image_url}
+                            alt={item?.name}
                             referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                           />
-                          
-                          {/* Gradient shading */}
-                          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent" />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center text-zinc-700">
+                            {item.item_type === 'MUSIC' ? <Disc className="w-9 h-9" /> : <Layers className="w-9 h-9" />}
+                          </div>
+                        )}
 
-                          {/* Active Health dot indicator upper right */}
-                          <span className="absolute top-2 right-2 flex h-2.5 w-2.5 rounded-full ring-2 ring-black bg-[#00ffcc]" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent pointer-events-none" />
 
-                          {/* Price tag in turquoise text layered in the grid */}
-                          <span className="absolute bottom-2 left-2 text-md font-sans font-black text-[#00ffcc] tracking-tight bg-black/60 px-1.5 py-0.5 rounded backdrop-blur-xs">
-                            ${(item.price || 0).toFixed(2)}
-                          </span>
+                        <span className="absolute bottom-2 left-2 text-sm font-mono font-black text-[#10b981] tracking-tight bg-black/80 px-2 py-0.5 rounded border border-zinc-800 tabular-nums">
+                          ${(item.price || 0).toFixed(2)}
+                        </span>
+                      </div>
+
+                      <div className="p-3 flex-1 flex flex-col justify-between">
+                        <div>
+                          <h4 className="text-xs font-semibold text-white leading-tight font-sans tracking-tight min-h-[32px] line-clamp-2">
+                            {item?.name}
+                          </h4>
+                          <p className="text-[10px] font-mono text-zinc-500 mt-0.5 uppercase tracking-wider truncate">
+                            {item.bandName} • {item.item_type}
+                          </p>
                         </div>
 
-                        {/* Detail Body */}
-                        <div className="p-3 flex-1 flex flex-col justify-between">
-                          <div>
-                            <h4 className="text-xs font-semibold text-white leading-tight font-sans tracking-tight min-h-[32px] line-clamp-2">
-                              {item?.name}
-                              {item.status === 'staged' && (
-                                <span className="ml-1.5 inline-block text-[8px] bg-amber-500 text-black px-1 py-0.5 rounded-sm uppercase font-mono tracking-widest font-black leading-none drop-shadow-md align-middle">[ ▰ OFFLINE CACHED ]</span>
-                              )}
-                            </h4>
-                            <p className="text-[10px] font-mono text-zinc-500 mt-0.5 uppercase tracking-wider">{item.item_type}</p>
-                          </div>
-
-                          <div className="flex items-center justify-between mt-3 bg-zinc-950/40 p-2 rounded-lg border border-zinc-900/60">
-                            <span className="text-[10px] text-zinc-400 font-mono text-left block font-medium uppercase tracking-wider">
-                              Stock: <span className={`font-black ${isPod ? 'text-purple-400 text-sm align-middle' : 'text-white text-[11px]'}`}>{isPod ? '∞' : (item.table_stock || 0) + (item.van_stock || 0)}</span>
+                        <div className="mt-3 bg-black p-2 rounded-lg border border-zinc-900 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider">STOCK</span>
+                            <span className={`font-black font-mono tabular-nums ${isPod ? 'text-[#f97316] text-sm' : unitCount < 10 ? 'text-[#fb923c] text-xs' : 'text-white text-xs'}`}>
+                              {isPod ? '∞ POD' : unitCount}
                             </span>
                           </div>
 
-                          <div className="space-y-1.5 mt-2.5">
-                            {/* PRINT ON DEMAND TOGGLE SWITCH */}
-                            <div 
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPodItems(prev => ({ ...prev, [item.id]: !prev[item.id] }));
-                              }}
-                              className="flex items-center justify-between bg-zinc-950/50 border border-zinc-900/80 p-2 rounded-lg cursor-pointer hover:border-zinc-800/80 transition-all select-none"
-                            >
-                              <span className="text-[9px] font-mono font-black text-zinc-400 uppercase tracking-wider">PRINT ON DEMAND</span>
-                              <div className="relative">
-                                <div className={`w-8 h-4 rounded-full transition-colors relative ${isPod ? 'bg-purple-500' : 'bg-black border border-zinc-800'}`}>
-                                  <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${isPod ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                          {sizeMatrixEntries && (
+                            <div className="grid grid-cols-5 gap-1 pt-1 border-t border-zinc-900">
+                              {sizeMatrixEntries.map(({ sz, qty }) => (
+                                <div
+                                  key={sz}
+                                  className={`px-1 py-0.5 rounded border text-center font-mono leading-tight tabular-nums ${
+                                    qty > 0
+                                      ? 'bg-zinc-950 border-zinc-800 text-zinc-200'
+                                      : 'bg-black border-zinc-900 text-zinc-600'
+                                  }`}
+                                >
+                                  <span className="block text-[7.5px] text-zinc-500">{sz}</span>
+                                  <span className="block text-[9px] font-bold">{qty}</span>
                                 </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5 mt-2.5">
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPodItems(prev => ({ ...prev, [item.id]: !prev[item.id] }));
+                            }}
+                            className="flex items-center justify-between bg-black border border-zinc-900 p-2 rounded-lg cursor-pointer hover:border-[#f97316]/40 transition-colors select-none"
+                          >
+                            <span className="text-[9px] font-mono font-black text-zinc-400 uppercase tracking-wider">PRINT ON DEMAND</span>
+                            <div className="relative">
+                              <div className={`w-8 h-4 rounded-full transition-colors relative ${isPod ? 'bg-[#f97316]' : 'bg-zinc-950 border border-zinc-800'}`}>
+                                <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${isPod ? 'translate-x-4' : 'translate-x-0.5'}`} />
                               </div>
                             </div>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedRestockItemId(item.id);
-                                const band = labelRosterData.find(b => b.id === item.bandId);
-                                if (band) {
-                                  setActiveRestockBand(band);
-                                }
-                              }}
-                              className="w-full py-1.5 px-2 bg-orange-600 hover:bg-orange-500 text-white text-[9px] font-mono font-black uppercase rounded transition-all text-center block cursor-pointer select-none"
-                            >
-                              SEND STOCK TO BAND
-                            </button>
                           </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedRestockItemId(item.id);
+                              const band = labelRosterData.find(b => b.id === item.bandId);
+                              if (band) {
+                                setActiveRestockBand(band);
+                              }
+                            }}
+                            className="w-full py-2 px-2 bg-[#f97316] hover:bg-[#fb923c] text-black text-[9px] font-mono font-black uppercase rounded-lg transition-colors text-center block cursor-pointer select-none whitespace-nowrap"
+                          >
+                            SEND STOCK TO BAND
+                          </button>
                         </div>
                       </div>
-                    );                  });
-                })()}
+                    </div>
+                  );
+                })}
               </div>
               </div>
-              
+
               {/* Split Form View */}
               {editingWarehouseItem && (
                 <div className="flex-1 overflow-y-auto bg-black relative flex flex-col">
-                  <AddItemView 
+                  <AddItemView
                     initialItem={editingWarehouseItem.id ? {
                       ...editingWarehouseItem,
                       name: editingWarehouseItem.name || (editingWarehouseItem as any).title,
@@ -5771,21 +6987,53 @@ export default function LabelDashboardViewV2({
                     } : undefined}
                     onBack={() => setEditingWarehouseItem(null)}
                     onSave={async (item) => {
-                      const isApparel = ['T-Shirt', 'Longsleeve', 'Cap', 'Accessory', 'Zip Hoodie', 'Pullover', 'Apparel', 'APPAREL'].includes((item as any).type || item.item_type || '');
-                      const activeBandId = activeRestockBand?.id || labelRosterData[0]?.id || 'label_general';
+                      const rawType = (item as any).type || item.item_type || '';
+                      const isApparel = ['T-Shirt', 'Longsleeve', 'Cap', 'Accessory', 'Zip Hoodie', 'Pullover', 'Apparel', 'APPAREL'].includes(rawType);
+                      const activeBandId =
+                        editingWarehouseItem.bandId ||
+                        activeRestockBand?.id ||
+                        (warehouseBandFilter !== 'ALL_ROSTER' && warehouseBandFilter !== 'LABEL_ONLY' ? warehouseBandFilter : '') ||
+                        labelRosterData[0]?.id ||
+                        'label_general';
+                      const activeBandName = labelRosterData.find(b => b.id === activeBandId)?.name || labelDisplayName;
 
+                      const variantsList: Array<{ size?: string; stock?: number }> = Array.isArray((item as any).variants)
+                        ? (item as any).variants
+                        : [];
+                      const sizeBucket: Record<string, number> = { S: 0, M: 0, L: 0, XL: 0, '2XL': 0 };
+                      let hasVariantSizes = false;
+                      variantsList.forEach((v) => {
+                        const rawSize = String(v.size || '').trim().toLowerCase();
+                        const qty = Number(v.stock || 0) || 0;
+                        if (rawSize === 'small' || rawSize === 's') { sizeBucket.S += qty; hasVariantSizes = true; }
+                        else if (rawSize === 'medium' || rawSize === 'm') { sizeBucket.M += qty; hasVariantSizes = true; }
+                        else if (rawSize === 'large' || rawSize === 'l') { sizeBucket.L += qty; hasVariantSizes = true; }
+                        else if (rawSize === 'xl') { sizeBucket.XL += qty; hasVariantSizes = true; }
+                        else if (rawSize === '2xl' || rawSize === 'xxl') { sizeBucket['2XL'] += qty; hasVariantSizes = true; }
+                      });
+                      const totalStock = Number(item.van_stock || 0) || variantsList.reduce((s, v) => s + (Number(v.stock) || 0), 0);
+                      const finalSizes = isApparel
+                        ? (hasVariantSizes ? sizeBucket : editingWarehouseItem.sizes || { S: 0, M: totalStock, L: 0, XL: 0, '2XL': 0 })
+                        : undefined;
+
+                      const resolvedId = item.id || editingWarehouseItem.id || `wh-${Date.now()}`;
                       const processedItem = {
                         ...item,
+                        id: resolvedId,
+                        band_id: activeBandId,
                         title: item?.name || (item as any).title,
-                        name: item?.name || (item as any).title, // Keep both for rendering safety
-                        type: isApparel ? 'Apparel' : ((item as any).type || item.item_type)
+                        name: item?.name || (item as any).title,
+                        type: isApparel ? (rawType || 'T-Shirt') : (rawType || 'Vinyl'),
+                        warehouse_qty: totalStock,
+                        wholesale_cost: Number((item as any).cost || 0) || undefined,
+                        ...(finalSizes ? { sizes: finalSizes } : {}),
                       };
 
                       if (isApparel) {
                         setCatalogApparel(prev => {
                           const updated = { ...prev };
                           if (!updated[activeBandId]) updated[activeBandId] = [];
-                          const index = updated[activeBandId].findIndex((i: any) => i.id === item.id);
+                          const index = updated[activeBandId].findIndex((i: any) => i.id === resolvedId);
                           if (index !== -1) {
                             updated[activeBandId][index] = processedItem as any;
                           } else {
@@ -5794,11 +7042,10 @@ export default function LabelDashboardViewV2({
                           return updated;
                         });
                       } else {
-                        // MUSIC ITEMS: ensure 'formats' is defined for warehouse tracking
                         const musicItem = {
                           ...processedItem,
                           formats: (item as any).formats || {
-                            vinyl: { warehouse_qty: item.van_stock || 0 },
+                            vinyl: { warehouse_qty: totalStock },
                             cd: { warehouse_qty: 0 },
                             cassette: { warehouse_qty: 0 }
                           }
@@ -5816,21 +7063,30 @@ export default function LabelDashboardViewV2({
                         });
                       }
 
-                      if (item.id) {
-                        setStorefrontSyncRecord(prev => ({
-                          ...prev,
-                          [item.id!]: !!(item as any).isStorefrontActive
-                        }));
-                      }
-                      showLocalToast(editingWarehouseItem.id ? 'Item Updated' : 'Item Added');
+                      setStorefrontSyncRecord(prev => ({
+                        ...prev,
+                        [resolvedId]: !!(item as any).isStorefrontActive
+                      }));
+
+                      void upsertWarehouseCatalogItemToSupabase({
+                        userProfile,
+                        labelId: effectiveLabelId,
+                        bandId: activeBandId,
+                        bandName: activeBandName,
+                        item: {
+                          ...processedItem,
+                          isStorefrontActive: !!(item as any).isStorefrontActive,
+                        },
+                      }).catch(() => {});
+
+                      showLocalToast(editingWarehouseItem.id ? 'Warehouse SKU Updated' : 'Warehouse SKU Logged');
                       setEditingWarehouseItem(null);
                       return true;
                     }}
                     onDelete={(id) => {
-                      // Check which catalog the item is in and remove it
                       const isRelease = Object.values(catalogReleases).some(arr => (arr || []).some(r => r.id === id));
                       const isApparel = Object.values(catalogApparel).some(arr => (arr || []).some(a => a.id === id));
-                      
+
                       if (isApparel) {
                         setCatalogApparel(prev => {
                           const updated = { ...prev };
@@ -5857,7 +7113,8 @@ export default function LabelDashboardViewV2({
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </section>
 
       </main>
@@ -6013,7 +7270,7 @@ export default function LabelDashboardViewV2({
                       type="text"
                       className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs uppercase"
                       value={specsDraft.label_company_name || ''}
-                      onChange={(e) => setSpecsDraft(prev => ({ ...prev, label_company_name: e.target.value.toUpperCase() }))}
+                      onChange={(e) => setSpecsDraft(prev => ({ ...prev, label_company_name: e.target.value }))}
                       placeholder="e.g. SLAM CORP RECORDS"
                     />
                   </div>
@@ -6910,6 +8167,7 @@ export default function LabelDashboardViewV2({
           catalogApparel={catalogApparel}
           storefrontSyncRecord={storefrontSyncRecord}
           labelName={labelDisplayName}
+          userProfile={userProfile}
           onClose={() => setIsPublicStorefrontOpen(false)}
           triggerNotification={showLocalToast}
           storefrontMarquee={storefrontMarquee}
@@ -6930,11 +8188,43 @@ export default function LabelDashboardViewV2({
     {/* ONBOARD NEW BAND CONTRACT MODAL */}
     <LabelOnboardBandModal
       isOpen={isOnboardModalOpen}
-      onClose={() => setIsOnboardModalOpen(false)}
+      onClose={() => {
+        setIsOnboardModalOpen(false);
+        setOnboardBandDraft(null);
+      }}
       onSubmitContract={handleOnboardBandContract}
       parentLabelName={labelDisplayName}
       subImprints={Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels : []}
       defaultPhysicalSplit={userProfile.label_default_contract_split ?? 50}
+      initialDraft={onboardBandDraft}
+    />
+
+    {/* SYNC FROM BAND DISCOGRAPHY SELECTIVE PICKER MODAL */}
+    <LabelSyncDiscographyModal
+      isOpen={syncDiscographyModalState.isOpen}
+      onClose={() => setSyncDiscographyModalState({ isOpen: false })}
+      userProfile={userProfile}
+      labelId={effectiveLabelId}
+      parentLabelName={labelDisplayName}
+      subImprints={Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels : []}
+      rosterBands={labelRosterData}
+      initialBandId={syncDiscographyModalState.bandId}
+      catalogReleases={catalogReleases}
+      postOnboardContext={syncDiscographyModalState.postOnboardContext || null}
+      onReleasesImported={handleReleasesImportedFromDiscography}
+      showLocalToast={showLocalToast}
+    />
+
+    {/* BAND DEAL TERMS & ASSET VAULT DRAWER MODAL (FULL COMMAND) */}
+    <LabelBandAssetVaultModal
+      band={activeVaultBand}
+      parentLabelName={labelDisplayName}
+      subImprints={Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels : []}
+      initialTab={activeVaultTab}
+      onClose={() => setActiveVaultBand(null)}
+      onSave={handleSaveBandDealAndVault}
+      onOpenCatalog={handleJumpToBandCatalog}
+      onOpenThread={handleOpenBandMessageThread}
     />
 
     {/* PING BAND MODAL */}
@@ -7003,6 +8293,128 @@ export default function LabelDashboardViewV2({
       setUserProfile={setUserProfile}
       showLocalToast={showLocalToast}
     />
+
+    {/* OFFICIAL PER-BAND ROYALTY STATEMENT MODAL */}
+    <LabelRoyaltyStatementModal
+      band={statementBand}
+      labelName={labelDisplayName}
+      labelLogoUrl={userProfile.label_avatar}
+      labelLegalEntity={userProfile.label_legal_entity_type}
+      labelHeadquarters={userProfile.label_headquarters}
+      labelEin={userProfile.label_tax_registration_number}
+      transactions={transactions}
+      showLocalToast={showLocalToast}
+      onClose={() => setStatementBand(null)}
+    />
+
+    {/* FLOATING CYBERPUNK QUICK-COMMAND ACTION BAR (+ QUICK OPS) */}
+    {!isPosMode && activeTab !== 'SOCIAL' && (
+      <div className="fixed bottom-5 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-2">
+        <AnimatePresence>
+          {isQuickOpsOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px]"
+                onClick={() => setIsQuickOpsOpen(false)}
+              />
+              <motion.div
+                initial={{ opacity: 0, y: 12, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                transition={{ duration: 0.16 }}
+                className="relative z-40 w-60 bg-[#090b0e]/95 border border-[#f97316]/60 rounded-2xl p-2 shadow-[0_0_32px_rgba(249,115,22,0.28)] space-y-1 font-mono"
+              >
+                <div className="px-2.5 py-1.5 border-b border-zinc-900 flex items-center justify-between">
+                  <span className="text-[9.5px] font-black text-[#f97316] uppercase tracking-widest flex items-center gap-1.5">
+                    <Zap className="w-3 h-3" /> Quick Command Ops
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickOpsOpen(false)}
+                    aria-label="Close quick ops"
+                    className="text-zinc-500 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {[
+                  {
+                    label: 'Onboard Band',
+                    icon: Users,
+                    action: () => {
+                      setActiveTab('ROSTER');
+                      setSubTab('roster');
+                      setIsOnboardModalOpen(true);
+                    },
+                  },
+                  {
+                    label: 'Add Catalog Release',
+                    icon: Disc,
+                    action: () => {
+                      setActiveTab('CATALOG');
+                      setSubTab('releases');
+                    },
+                  },
+                  {
+                    label: 'Log Income / Expense',
+                    icon: DollarSign,
+                    action: () => {
+                      setActiveTab('FINANCE');
+                      setSubTab('royalties');
+                    },
+                  },
+                  {
+                    label: 'Open Festival POS',
+                    icon: ShoppingBag,
+                    action: () => {
+                      setIsPosMode(true);
+                    },
+                  },
+                  {
+                    label: 'Message Center',
+                    icon: MessageSquare,
+                    action: () => {
+                      setIsInboxOpen(true);
+                      setInboxSubTab('conversations');
+                    },
+                  },
+                ].map((op) => {
+                  const OpIcon = op.icon;
+                  return (
+                    <button
+                      key={op.label}
+                      type="button"
+                      onClick={() => {
+                        setIsQuickOpsOpen(false);
+                        op.action();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-black/70 hover:bg-[#f97316]/15 border border-zinc-900 hover:border-[#f97316]/50 text-zinc-200 hover:text-white text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-2.5 transition-all cursor-pointer text-left"
+                    >
+                      <OpIcon className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                      <span>{op.label}</span>
+                    </button>
+                  );
+                })}
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+
+        <button
+          type="button"
+          onClick={() => setIsQuickOpsOpen((prev) => !prev)}
+          aria-label="Toggle Quick Command Operations"
+          className={`relative z-40 h-12 px-4 rounded-full border font-mono text-[10.5px] font-black uppercase tracking-widest inline-flex items-center gap-2 transition-all cursor-pointer active:scale-95 ${
+            isQuickOpsOpen
+              ? 'bg-zinc-950 text-[#f97316] border-[#f97316] shadow-[0_0_24px_rgba(249,115,22,0.5)]'
+              : 'bg-[#f97316] hover:bg-orange-400 text-black border-amber-300/80 shadow-[0_0_24px_rgba(249,115,22,0.55)]'
+          }`}
+        >
+          <Plus className={`w-4 h-4 transition-transform duration-200 ${isQuickOpsOpen ? 'rotate-45' : ''}`} />
+          <span className="hidden sm:inline">Quick Ops</span>
+        </button>
+      </div>
+    )}
 
     </div>
   );

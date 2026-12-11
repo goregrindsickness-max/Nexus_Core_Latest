@@ -622,6 +622,12 @@ export interface UserProfile {
   promoter_setup_payment_later?: boolean;
   promoter_trial_start_time?: number | null;
   payment_due_by?: string | null;
+
+  // Personal buyer shipping fields (strictly decoupled from business/label addresses)
+  shipping_street?: string;
+  shipping_city?: string;
+  shipping_state?: string;
+  shipping_zip?: string;
 }
 
 // Sub-Scene Matrix Database Table Schemas
@@ -947,6 +953,8 @@ export interface BankItem {
 
 export interface Flight {
   id: string;
+  band_id?: string;
+  tour_id?: string;
   travelerName: string;
   airline: string;
   flightNumber: string;
@@ -954,8 +962,12 @@ export interface Flight {
   arrivalAirport: string;
   departureTime: string;
   arrivalTime: string;
+  departureDate?: string;
   status: 'Scheduled' | 'Boarding' | 'In Transit' | 'Landed' | 'Delayed' | 'Needs Pickup' | 'Reminder Set' | 'Picked up';
+  terminal?: string;
   gate?: string;
+  seat?: string;
+  confirmationCode?: string;
   notes?: string;
   client_id?: string;
   is_synced?: boolean;

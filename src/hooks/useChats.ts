@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { getSupabase } from '../supabase';
+import { NEXUS_CHAT_BOOT_COLUMNS } from '../lib/supabaseQueryCache';
 import { getValidUserId, getAllValidUserIds, handleSendMessage } from '../store/useChatStore';
 import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
 import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
@@ -93,7 +94,7 @@ export const useChats = () => {
 
         const { data, error } = await supabase
           .from('nexus_chats')
-          .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
+          .select(NEXUS_CHAT_BOOT_COLUMNS)
           .or(orConditions.join(','))
           .order('created_at', { ascending: false })
           .limit(50);

@@ -343,6 +343,8 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
                 ? 'hover:bg-emerald-950/90 hover:border-emerald-500/50'
                 : portalRole === 'promoter'
                 ? 'hover:bg-yellow-950/90 hover:border-yellow-500/50'
+                : portalRole === 'label'
+                ? 'hover:bg-orange-950/90 hover:border-orange-500/60'
                 : portalRole === 'fan_only'
                 ? 'hover:bg-cyan-950/90 hover:border-cyan-500/50'
                 : 'hover:bg-[#291244]/95 hover:border-[#a855f7]/60'
@@ -350,7 +352,7 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
             title="Open Profile & Settings"
           >
             <User className={`w-4 h-4 group-hover:scale-110 transition-transform ${
-              portalRole === 'band' ? 'text-[#39ff14]' : portalRole === 'promoter' ? 'text-yellow-400' : portalRole === 'fan_only' ? 'text-cyan-400' : 'text-[#a855f7]'
+              portalRole === 'band' ? 'text-[#39ff14]' : portalRole === 'promoter' ? 'text-yellow-400' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'fan_only' ? 'text-cyan-400' : 'text-[#a855f7]'
             }`} />
             <span className="text-[8px] font-black uppercase text-zinc-400 group-hover:text-white tracking-widest [writing-mode:vertical-lr] select-none">PROFILE</span>
             <Settings className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-300 group-hover:rotate-45 transition-all mt-0.5" />
@@ -365,6 +367,8 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
                   ? 'border-[#39ff14]/70 shadow-[-3px_0_14px_rgba(57,255,20,0.42)] hover:bg-emerald-950/95'
                   : portalRole === 'promoter'
                   ? 'border-yellow-400/75 shadow-[-3px_0_14px_rgba(234,179,8,0.42)] hover:bg-yellow-950/95'
+                  : portalRole === 'label'
+                  ? 'border-orange-500/80 shadow-[-3px_0_14px_rgba(249,115,22,0.45)] hover:bg-orange-950/95'
                   : portalRole === 'fan_only'
                   ? 'border-cyan-400/75 shadow-[-3px_0_14px_rgba(34,211,238,0.42)] hover:bg-cyan-950/95'
                   : 'border-[#a855f7] shadow-[0_0_12px_#6601BB] hover:bg-[#291244]/95'
@@ -372,6 +376,8 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
                 ? 'border-zinc-800 shadow-[-2px_0_12px_rgba(0,0,0,0.7)] hover:bg-emerald-950/95 hover:border-emerald-500/50'
                 : portalRole === 'promoter'
                 ? 'border-zinc-800 shadow-[-2px_0_12px_rgba(0,0,0,0.7)] hover:bg-yellow-950/95 hover:border-yellow-500/50'
+                : portalRole === 'label'
+                ? 'border-zinc-800 shadow-[-2px_0_12px_rgba(0,0,0,0.7)] hover:bg-orange-950/95 hover:border-orange-500/60'
                 : portalRole === 'fan_only'
                 ? 'border-zinc-800 shadow-[-2px_0_12px_rgba(0,0,0,0.7)] hover:bg-cyan-950/95 hover:border-cyan-500/50'
                 : 'border-zinc-800 shadow-[-2px_0_12px_rgba(0,0,0,0.7)] hover:bg-[#291244]/95 hover:border-[#a855f7]/60'
@@ -380,18 +386,18 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
           >
             <div className="relative">
               <Bell className={`w-4 h-4 group-hover:scale-115 transition-transform ${
-                portalRole === 'band' ? 'text-[#39ff14]' : portalRole === 'promoter' ? 'text-yellow-400' : portalRole === 'fan_only' ? 'text-cyan-400' : 'text-[#a855f7]'
+                portalRole === 'band' ? 'text-[#39ff14]' : portalRole === 'promoter' ? 'text-yellow-400' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'fan_only' ? 'text-cyan-400' : 'text-[#a855f7]'
               }`} />
               {unreadNotifsCount > 0 && (
                 <span className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-zinc-950 animate-ping ${
-                  portalRole === 'band' ? 'bg-[#39ff14] shadow-[0_0_8px_#39ff14]' : portalRole === 'promoter' ? 'bg-yellow-400 shadow-[0_0_8px_#eab308]' : portalRole === 'fan_only' ? 'bg-cyan-400 shadow-[0_0_8px_#22d3ee]' : 'bg-[#a855f7] shadow-[0_0_8px_#6601BB]'
+                  portalRole === 'band' ? 'bg-[#39ff14] shadow-[0_0_8px_#39ff14]' : portalRole === 'promoter' ? 'bg-yellow-400 shadow-[0_0_8px_#eab308]' : portalRole === 'label' ? 'bg-orange-500 shadow-[0_0_8px_#f97316]' : portalRole === 'fan_only' ? 'bg-cyan-400 shadow-[0_0_8px_#22d3ee]' : 'bg-[#a855f7] shadow-[0_0_8px_#6601BB]'
                 }`} />
               )}
             </div>
             <span className="text-[8px] font-black uppercase text-zinc-400 group-hover:text-white tracking-widest [writing-mode:vertical-lr] select-none">NOTICES</span>
             {unreadNotifsCount > 0 && (
               <span className={`text-[8px] font-black px-1.5 py-0.5 rounded-md mt-1 scale-90 border ${
-                portalRole === 'band' ? 'bg-[#39ff14] text-black border-[#39ff14]' : portalRole === 'promoter' ? 'bg-yellow-400 text-black border-yellow-300' : portalRole === 'fan_only' ? 'bg-cyan-400 text-black border-cyan-300' : 'bg-[#6601BB] text-white border-[#a855f7]/50'
+                portalRole === 'band' ? 'bg-[#39ff14] text-black border-[#39ff14]' : portalRole === 'promoter' ? 'bg-yellow-400 text-black border-yellow-300' : portalRole === 'label' ? 'bg-orange-500 text-black border-amber-400' : portalRole === 'fan_only' ? 'bg-cyan-400 text-black border-cyan-300' : 'bg-[#6601BB] text-white border-[#a855f7]/50'
               }`}>
                 {unreadNotifsCount}
               </span>

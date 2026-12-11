@@ -70,9 +70,10 @@ import {
   cachedSupabaseQuery,
 } from '../../../lib/supabaseQueryCache';
 import {
-  SwipableWorkspaceEntityCard,
-  buildWorkspaceEntityItems,
+  normalizeLabelEntityKey,
+  formatCaseSensitiveEntityName,
 } from './SwipableWorkspaceEntityCard';
+import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
 
 const CURATED_SCENE_DISCOVERY: any[] = [];
 const DISCOVER_PAGE_SIZE = 20;
@@ -666,7 +667,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
               }`}
             >
               <div className="flex items-center justify-end gap-1.5 mb-0.5">
-                <span className={`text-[9px] font-mono font-bold uppercase tracking-wider leading-none ${
+                <span className={`text-[9px] font-mono font-bold tracking-wider leading-none ${
                   portalRole === 'fan_only'
                     ? 'text-cyan-400'
                     : portalRole === 'promoter'
@@ -680,16 +681,16 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                     : 'text-[#b57cff]'
                 }`}>
                   {portalRole === 'fan_only'
-                    ? 'FAN ZONE'
+                    ? 'Fan Zone'
                     : portalRole === 'band'
-                    ? resolveBandName(activeBand, userProfile)?.toUpperCase() || 'ARTIST WORKSPACE'
+                    ? resolveBandName(activeBand, userProfile) || 'Artist Workspace'
                     : portalRole === 'creative'
-                    ? resolveCreativeName(userProfile)?.toUpperCase() || 'CREATIVE PRO'
+                    ? resolveCreativeName(userProfile) || 'Creative Pro'
                     : portalRole === 'promoter'
-                    ? (resolvePromoterName(userProfile)?.toUpperCase() || 'PROMOTER PRO')
+                    ? (resolvePromoterName(userProfile) || 'Promoter Pro')
                     : portalRole === 'label'
-                    ? 'RECORD LABEL'
-                    : 'INDUSTRY PRO'}
+                    ? 'Record Label'
+                    : 'Industry Pro'}
                 </span>
                 <span
                   aria-hidden="true"
@@ -713,15 +714,21 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                 </span>
               </div>
               <p className="text-xs sm:text-sm font-black text-white leading-none">
-                Hi {
-                  portalRole === 'band'
-                    ? resolveBandName(activeBand, userProfile).split(' ')[0]
-                    : portalRole === 'creative'
-                    ? resolveCreativeName(userProfile).split(' ')[0]
-                    : portalRole === 'promoter'
-                    ? resolvePromoterName(userProfile).split(' ')[0]
-                    : (profileFullLegalName || userProfile?.display_name || userProfile?.username || userProfile?.name || 'User').split(' ')[0]
-                },
+                Hi {(() => {
+                  const rawGreeting =
+                    portalRole === 'band'
+                      ? resolveBandName(activeBand, userProfile)
+                      : portalRole === 'creative'
+                      ? resolveCreativeName(userProfile)
+                      : portalRole === 'promoter'
+                      ? resolvePromoterName(userProfile)
+                      : (profileFullLegalName || userProfile?.display_name || userProfile?.username || userProfile?.name || 'User');
+                  const firstWord = String(rawGreeting || 'User').trim().split(' ')[0] || 'User';
+                  if (firstWord.length > 1 && firstWord === firstWord.toUpperCase() && firstWord !== firstWord.toLowerCase()) {
+                    return firstWord.charAt(0).toUpperCase() + firstWord.slice(1).toLowerCase();
+                  }
+                  return firstWord;
+                })()},
               </p>
             </button>
 
@@ -743,6 +750,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       const isBand = activeKey === 'band';
                       const isCreative = activeKey === 'creative';
                       const isPromoter = activeKey === 'promoter';
+                      const isLabel = activeKey === 'label';
                       const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
                       const rawHandle = isBand 
                         ? resolveBandHandle(activeBand, userProfile)
@@ -750,9 +758,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                         ? resolveCreativeHandle(userProfile)
                         : isPromoter
                         ? resolvePromoterHandle(userProfile)
+                        : isLabel
+                        ? (userProfile?.label_url_slug || (userProfile as any)?.label_handle || (userProfile as any)?.label_metadata?.label_url_slug || 'record-label')
                         : (userProfile?.console_handle || userProfile?.username || userProfile?.handle || userProfile?.display_name?.replace(/\s+/g, '_') || profileFullLegalName?.replace(/\s+/g, '_') || (userProfile?.email ? userProfile.email.split('@')[0] : (isOwnerMiguel ? 'bdmCEO' : 'member')));
                       const fallbackH = isOwnerMiguel ? '@bdmCEO' : (userProfile?.name && !userProfile.name.toLowerCase().includes('miguel') ? `@${userProfile.name.replace(/\s+/g, '_').toLowerCase()}` : (userProfile?.email ? `@${userProfile.email.split('@')[0]}` : '@member'));
-                      const userHandle = (isBand || isCreative || isPromoter)
+                      const userHandle = (isBand || isCreative || isPromoter || isLabel)
                         ? (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`)
                         : ((!rawHandle || (isOwnerMiguel && rawHandle.toLowerCase().includes('virulent')) || rawHandle === 'user' || rawHandle === '@user' || (!isOwnerMiguel && (rawHandle.toLowerCase().includes('bdmceo') || rawHandle.toLowerCase().includes('goregrinder')))) ? fallbackH : (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`));
                       const displayName = isBand 
@@ -761,12 +771,18 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                         ? resolveCreativeName(userProfile)
                         : isPromoter
                         ? resolvePromoterName(userProfile)
+                        : isLabel
+                        ? formatCaseSensitiveEntityName(userProfile?.label_company_name || (userProfile as any)?.label_name || profileFullLegalName || 'Record Label')
                         : (profileFullLegalName || userProfile?.name || 'User Name');
                       const initials = (displayName || 'U').slice(0, 2).toUpperCase();
                       return (
                         <div className="flex items-center justify-between mb-2 pb-2 border-b border-zinc-900/80">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-full border-2 border-[#6601BB] p-0.5 shadow-[0_0_10px_rgba(102,1,187,0.5)] shrink-0 flex items-center justify-center overflow-hidden bg-zinc-900">
+                            <div className={`w-8 h-8 rounded-full p-0.5 shrink-0 flex items-center justify-center overflow-hidden bg-zinc-900 ${
+                              activeKey === 'label'
+                                ? 'border-2 border-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.55)]'
+                                : 'border-2 border-[#6601BB] shadow-[0_0_10px_rgba(102,1,187,0.5)]'
+                            }`}>
                               <HeaderAvatarImage 
                                 src={activeAvatar} 
                                 initials={initials} 
@@ -776,7 +792,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="text-xs font-bold text-white tracking-tight truncate">{userHandle}</div>
-                              <div className="text-[9px] text-zinc-500 font-black uppercase tracking-wider truncate">{displayName}</div>
+                              <div className="text-[10px] text-zinc-400 font-bold tracking-tight truncate">{displayName}</div>
                             </div>
                           </div>
                           <button onClick={() => setRoleMenuOpen(false)} className="w-6 h-6 flex items-center justify-center rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors shrink-0">
@@ -786,553 +802,69 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       );
                     })()}
 
-                    <div className="text-[8px] font-mono font-bold text-zinc-500 uppercase tracking-widest mb-1 px-1">
-                      SWITCH ACTIVE PORTAL
-                    </div>
-
-                    <div className="space-y-1 mb-2">
-                      {(() => {
-                        const isIndustryProAccount =
-                          userProfile?.account_type === 'industry_pro' ||
-                          userProfile?.account_type === 'industry pro' ||
-                          ['band', 'promoter', 'creative', 'label', 'industry_pro'].includes(portalRole) ||
-                          ['band', 'promoter', 'creative', 'label'].includes(userProfile?.account_type) ||
-                          ['band', 'promoter', 'creative', 'label'].some((w) => hasRegisteredWorkspace(userProfile, w));
-                        const isFanAccountMode =
-                          portalRole === 'fan_only' ||
-                          (!isIndustryProAccount &&
-                            (userProfile?.account_type === 'fan' || userProfile?.account_type === 'fan_only'));
-
-                        if (isFanAccountMode) {
-                          return (
-                            <>
-                              {/* Active Fan / Supporter Environment */}
-                              <div className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#153444] border border-cyan-500 text-white shadow-md">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="text-sm">💙</span>
-                                  <div className="text-left min-w-0">
-                                    <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">
-                                      FAN / SUPPORTER
-                                    </div>
-                                    <div className="text-[9px] font-mono leading-none mt-0.5 text-cyan-300">
-                                      Active Environment
-                                    </div>
-                                  </div>
-                                </div>
-                                <div className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)] shrink-0" />
-                              </div>
-
-                              {/* Upgrade to Industry Pro CTA Card */}
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  if (setPortalRole) setPortalRole('industry_pro');
-                                  const updatedProfile = {
-                                    ...userProfile,
-                                    active_workspace: 'industry_pro',
-                                    account_type: 'industry_pro',
-                                    role: 'Industry Pro',
-                                  };
-                                  if (setUserProfile) setUserProfile(updatedProfile);
-                                  if (typeof window !== 'undefined') {
-                                    localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                                    window.dispatchEvent(
-                                      new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                                    );
-                                  }
-                                  triggerNotification?.(
-                                    '⚡ Upgraded to Industry Pro! Select a workspace below to register.'
-                                  );
-                                  const supabase = getSupabase?.();
-                                  if (supabase && userProfile?.id) {
-                                    await supabase
-                                      .from('profiles')
-                                      .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })
-                                      .eq('id', userProfile.id);
-                                  }
-                                }}
-                                className="w-full mt-1.5 p-3 rounded-xl bg-gradient-to-br from-[#291244] via-[#1a0b2e] to-[#0d282a] hover:from-[#36185a] hover:via-[#230f3d] hover:to-[#113638] border border-[#9d4edf]/60 hover:border-teal-400/80 shadow-[0_0_20px_rgba(157,78,223,0.28)] transition-all duration-200 cursor-pointer text-left group"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="w-8 h-8 rounded-lg bg-[#6601BB]/40 border border-[#a268ff]/50 flex items-center justify-center shrink-0 shadow-[0_0_10px_rgba(162,104,255,0.35)]">
-                                      <Sparkles className="w-4 h-4 text-teal-300 group-hover:scale-110 transition-transform" />
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="text-[11px] font-black uppercase tracking-wider text-white group-hover:text-teal-300 transition-colors">
-                                        Upgrade to Industry Pro
-                                      </div>
-                                      <div className="text-[9.5px] text-zinc-300/90 leading-snug mt-0.5">
-                                        Unlock Band, Promoter, Venue, Creative &amp; Label workspaces
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="w-6 h-6 rounded-full bg-teal-500/20 border border-teal-400/40 flex items-center justify-center shrink-0 group-hover:bg-teal-400/30 transition-colors">
-                                    <ArrowRight className="w-3.5 h-3.5 text-teal-300 group-hover:translate-x-0.5 transition-transform" />
-                                  </div>
-                                </div>
-                              </button>
-                            </>
-                          );
-                        }
-
-                        return (
-                          <>
-                            {/* INDUSTRY PRO */}
-                            {(() => {
-                              const isIndustry =
-                                portalRole !== 'fan_only' &&
-                                portalRole !== 'band' &&
-                                portalRole !== 'creative' &&
-                                portalRole !== 'promoter' &&
-                                portalRole !== 'label';
-                              return (
-                                <button
-                                  onClick={async () => {
-                                    setRoleMenuOpen(false);
-                                    if (setPortalRole) setPortalRole('industry_pro');
-                                    if (switchRole) switchRole('industry_pro');
-                                    const updatedProfile = {
-                                      ...userProfile,
-                                      active_workspace: 'industry_pro',
-                                      account_type: 'industry_pro',
-                                    };
-                                    if (setUserProfile) setUserProfile(updatedProfile);
-                                    if (typeof window !== 'undefined') {
-                                      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                                      window.dispatchEvent(
-                                        new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                                      );
-                                      window.dispatchEvent(
-                                        new CustomEvent('nexus_navigate_tab', { detail: 'social' })
-                                      );
-                                    }
-                                    const supabase = getSupabase?.();
-                                    if (supabase && userProfile?.id) {
-                                      await supabase
-                                        .from('profiles')
-                                        .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })
-                                        .eq('id', userProfile.id);
-                                    }
-                                  }}
-                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg transition-all ${
-                                    isIndustry
-                                      ? 'bg-[#291244] border border-[#6601BB] text-white shadow-md'
-                                      : 'hover:bg-zinc-900/80 text-zinc-400 border border-transparent'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-sm">🎟️</span>
-                                    <div className="text-left min-w-0">
-                                      <div
-                                        className={`text-[11px] font-bold uppercase tracking-wider ${
-                                          isIndustry ? 'text-[#a268ff]' : 'text-zinc-300'
-                                        }`}
-                                      >
-                                        INDUSTRY PRO
-                                      </div>
-                                      <div
-                                        className={`text-[9px] font-mono leading-none mt-0.5 ${
-                                          isIndustry ? 'text-zinc-300' : 'text-zinc-500'
-                                        }`}
-                                      >
-                                        {isIndustry ? 'Active Environment' : 'Switch Workspace'}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  {isIndustry && (
-                                    <div className="w-1.5 h-1.5 rounded-full bg-[#a268ff] shadow-[0_0_8px_rgba(162,104,255,0.8)] shrink-0" />
-                                  )}
-                                </button>
-                              );
-                            })()}
-
-                            {/* FAN ONLY (Locked for Industry Pro) */}
-                            {(() => {
-                              const isActive = portalRole === 'fan_only';
-                              const isLocked = true;
-                              return (
-                                <button
-                                  disabled={isLocked && !isActive}
-                                  onClick={() => {
-                                    triggerNotification?.('⚡ Downgrade not possible for Industry Pro accounts.');
-                                  }}
-                                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg transition-all opacity-40 cursor-not-allowed bg-zinc-950/20 border border-zinc-900/40 text-zinc-650 select-none"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-sm grayscale opacity-50">💙</span>
-                                    <div className="text-left min-w-0">
-                                      <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                                        FAN ONLY
-                                      </div>
-                                      <div className="text-[9px] font-mono leading-none mt-0.5 text-zinc-600">
-                                        downgrade not possible
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="text-[8px] font-bold text-zinc-700 tracking-widest uppercase shrink-0">
-                                    LOCKED
-                                  </div>
-                                </button>
-                              );
-                            })()}
-
-                            {/* BAND / ARTIST */}
-                            {(() => {
-                              const bandAllowed = hasRegisteredWorkspace(userProfile, 'band');
-                              const isActive = portalRole === 'band';
-                              if (bandAllowed) {
-                                const bandEntities = buildWorkspaceEntityItems('band', {
-                                  userProfile,
-                                  activeBand,
-                                  bands,
-                                  managedEntities,
-                                });
-                                return (
-                                  <SwipableWorkspaceEntityCard
-                                    workspaceType="band"
-                                    entities={bandEntities}
-                                    activeEntityId={activeBandId || activeBand?.id || userProfile?.band_id}
-                                    isWorkspaceActive={isActive}
-                                    onSelectEntity={async (selectedEntity) => {
-                                      setRoleMenuOpen(false);
-                                      if (setActiveBandId && selectedEntity.id) {
-                                        setActiveBandId(selectedEntity.id);
-                                      }
-                                      if (setPortalRole) setPortalRole('band');
-                                      if (switchRole) switchRole('band');
-                                      const updatedProfile = {
-                                        ...userProfile,
-                                        active_workspace: 'band',
-                                        account_type: 'industry_pro',
-                                        band_id: selectedEntity.id || userProfile?.band_id,
-                                        band_name: selectedEntity.name || userProfile?.band_name,
-                                        band_handle: selectedEntity.handle || userProfile?.band_handle,
-                                        band_logo: selectedEntity.logoUrl || userProfile?.band_logo,
-                                      };
-                                      if (setUserProfile) setUserProfile(updatedProfile);
-                                      if (typeof window !== 'undefined') {
-                                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                                        );
-                                        window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'home-v2' }));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_navigate_tab', { detail: 'home-v2' })
-                                        );
-                                      }
-                                      const supabase = getSupabase?.();
-                                      if (supabase && userProfile?.id) {
-                                        await supabase
-                                          .from('profiles')
-                                          .update({ active_workspace: 'band', account_type: 'industry_pro' })
-                                          .eq('id', userProfile.id);
-                                      }
-                                    }}
-                                  />
-                                );
-                              }
-                              return (
-                                <button
-                                  onClick={async () => {
-                                    if (typeof window !== 'undefined') {
-                                      localStorage.setItem('nexus_target_register_workspace', 'BAND');
-                                    }
-                                    window.dispatchEvent(
-                                      new CustomEvent('nexus_target_register_workspace', {
-                                        detail: { target: 'band' },
-                                      })
-                                    );
-                                    setRoleMenuOpen(false);
-                                  }}
-                                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg transition-all bg-amber-950/20 border border-amber-500/30 hover:border-amber-500/60 text-amber-200"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-sm opacity-80">🎸</span>
-                                    <div className="text-left min-w-0">
-                                      <div className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 text-amber-300">
-                                        BAND / ARTIST <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                      </div>
-                                      <div className="text-[9px] font-mono leading-none mt-0.5 text-amber-400/80 font-semibold">
-                                        LOCKED • Tap to Register
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="w-5 h-5 rounded-full bg-amber-950/60 border border-amber-500/40 flex items-center justify-center shrink-0">
-                                    <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                  </div>
-                                </button>
-                              );
-                            })()}
-
-                            {/* VENUE PROMOTER */}
-                            {(() => {
-                              const promoterAllowed = hasRegisteredWorkspace(userProfile, 'promoter');
-                              const isActive = portalRole === 'promoter';
-                              if (promoterAllowed) {
-                                const promoterEntities = buildWorkspaceEntityItems('promoter', {
-                                  userProfile,
-                                  activeBand,
-                                  bands,
-                                  managedEntities,
-                                });
-                                return (
-                                  <SwipableWorkspaceEntityCard
-                                    workspaceType="promoter"
-                                    entities={promoterEntities}
-                                    activeEntityId={(userProfile as any)?.promoter_id}
-                                    isWorkspaceActive={isActive}
-                                    onSelectEntity={async (selectedEntity) => {
-                                      setRoleMenuOpen(false);
-                                      if (setPortalRole) setPortalRole('promoter');
-                                      if (switchRole) switchRole('promoter');
-                                      const updatedProfile = {
-                                        ...userProfile,
-                                        active_workspace: 'promoter',
-                                        account_type: 'industry_pro',
-                                        promoter_agency: selectedEntity.name || (userProfile as any)?.promoter_agency,
-                                        promoter_handle: selectedEntity.handle || (userProfile as any)?.promoter_handle,
-                                        promoter_logo: selectedEntity.logoUrl || (userProfile as any)?.promoter_logo,
-                                      };
-                                      if (setUserProfile) setUserProfile(updatedProfile);
-                                      if (setActiveTab) setActiveTab('promoter');
-                                      if (typeof window !== 'undefined') {
-                                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                                        );
-                                        window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'promoter' }));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_navigate_tab', { detail: 'promoter' })
-                                        );
-                                      }
-                                      const supabase = getSupabase?.();
-                                      if (supabase && userProfile?.id) {
-                                        await supabase
-                                          .from('profiles')
-                                          .update({ active_workspace: 'promoter', account_type: 'industry_pro' })
-                                          .eq('id', userProfile.id);
-                                      }
-                                    }}
-                                  />
-                                );
-                              }
-                              return (
-                                <button
-                                  onClick={async () => {
-                                    if (typeof window !== 'undefined') {
-                                      localStorage.setItem('nexus_target_register_workspace', 'PROMOTER');
-                                    }
-                                    window.dispatchEvent(
-                                      new CustomEvent('nexus_target_register_workspace', {
-                                        detail: { target: 'promoter' },
-                                      })
-                                    );
-                                    setRoleMenuOpen(false);
-                                  }}
-                                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg transition-all bg-amber-950/20 border border-amber-500/30 hover:border-amber-500/60 text-amber-200"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-sm opacity-80">🏟️</span>
-                                    <div className="text-left min-w-0">
-                                      <div className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 text-amber-300">
-                                        VENUE PROMOTER <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                      </div>
-                                      <div className="text-[9px] font-mono leading-none mt-0.5 text-amber-400/80 font-semibold">
-                                        LOCKED • Tap to Register
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="w-5 h-5 rounded-full bg-amber-950/60 border border-amber-500/40 flex items-center justify-center shrink-0">
-                                    <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                  </div>
-                                </button>
-                              );
-                            })()}
-
-                            {/* CREATIVE HUB */}
-                            {(() => {
-                              const creativeAllowed = hasRegisteredWorkspace(userProfile, 'creative');
-                              const isActive = portalRole === 'creative';
-                              if (creativeAllowed) {
-                                const creativeEntities = buildWorkspaceEntityItems('creative', {
-                                  userProfile,
-                                  activeBand,
-                                  bands,
-                                  managedEntities,
-                                });
-                                return (
-                                  <SwipableWorkspaceEntityCard
-                                    workspaceType="creative"
-                                    entities={creativeEntities}
-                                    activeEntityId={(userProfile as any)?.creative_id}
-                                    isWorkspaceActive={isActive}
-                                    onSelectEntity={async (selectedEntity) => {
-                                      setRoleMenuOpen(false);
-                                      if (setPortalRole) setPortalRole('creative');
-                                      if (switchRole) switchRole('creative');
-                                      const registered = normalizeRegisteredWorkspaces(
-                                        userProfile?.registered_workspaces,
-                                        ['creative']
-                                      );
-                                      const updatedProfile = {
-                                        ...userProfile,
-                                        active_workspace: 'creative',
-                                        account_type: 'creative',
-                                        registered_workspaces: registered,
-                                        creative_name: selectedEntity.name || (userProfile as any)?.creative_name,
-                                        creative_handle: selectedEntity.handle || (userProfile as any)?.creative_handle,
-                                        creative_logo: selectedEntity.logoUrl || (userProfile as any)?.creative_logo,
-                                      };
-                                      if (setUserProfile) setUserProfile(updatedProfile);
-                                      if (setActiveTab) setActiveTab('creative');
-                                      if (typeof window !== 'undefined') {
-                                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                                        );
-                                      }
-                                      const supabase = getSupabase?.();
-                                      if (supabase && userProfile?.id) {
-                                        await supabase
-                                          .from('profiles')
-                                          .update({ active_workspace: 'creative', account_type: 'creative' })
-                                          .eq('id', userProfile.id);
-                                      }
-                                    }}
-                                  />
-                                );
-                              }
-                              return (
-                                <button
-                                  onClick={async () => {
-                                    if (typeof window !== 'undefined') {
-                                      localStorage.setItem('nexus_target_register_workspace', 'CREATIVE');
-                                    }
-                                    window.dispatchEvent(
-                                      new CustomEvent('nexus_target_register_workspace', {
-                                        detail: { target: 'creative' },
-                                      })
-                                    );
-                                    setRoleMenuOpen(false);
-                                  }}
-                                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg transition-all bg-amber-950/20 border border-amber-500/30 hover:border-amber-500/60 text-amber-200"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-sm opacity-80">🛠️</span>
-                                    <div className="text-left min-w-0">
-                                      <div className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 text-amber-300">
-                                        CREATIVE HUB <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                      </div>
-                                      <div className="text-[9px] font-mono leading-none mt-0.5 text-amber-400/80 font-semibold">
-                                        LOCKED • Tap to Register
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="w-5 h-5 rounded-full bg-amber-950/60 border border-amber-500/40 flex items-center justify-center shrink-0">
-                                    <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                  </div>
-                                </button>
-                              );
-                            })()}
-
-                            {/* RECORD LABEL */}
-                            {(() => {
-                              const labelAllowed = hasRegisteredWorkspace(userProfile, 'label');
-                              const isActive = portalRole === 'label';
-                              if (labelAllowed) {
-                                const labelEntities = buildWorkspaceEntityItems('label', {
-                                  userProfile,
-                                  activeBand,
-                                  bands,
-                                  managedEntities,
-                                });
-                                return (
-                                  <SwipableWorkspaceEntityCard
-                                    workspaceType="label"
-                                    entities={labelEntities}
-                                    activeEntityId={(userProfile as any)?.label_id}
-                                    isWorkspaceActive={isActive}
-                                    onSelectEntity={async (selectedEntity) => {
-                                      setRoleMenuOpen(false);
-                                      if (setPortalRole) setPortalRole('label');
-                                      if (switchRole) switchRole('label');
-                                      const updatedProfile = {
-                                        ...userProfile,
-                                        active_workspace: 'label',
-                                        account_type: 'industry_pro',
-                                        label_name: selectedEntity.name || (userProfile as any)?.label_name,
-                                        label_handle: selectedEntity.handle || (userProfile as any)?.label_handle,
-                                        label_avatar: selectedEntity.logoUrl || (userProfile as any)?.label_avatar,
-                                      };
-                                      if (setUserProfile) setUserProfile(updatedProfile);
-                                      if (setActiveTab) setActiveTab('label');
-                                      if (typeof window !== 'undefined') {
-                                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                                        );
-                                        window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: 'label' }));
-                                        window.dispatchEvent(
-                                          new CustomEvent('nexus_navigate_tab', { detail: 'label' })
-                                        );
-                                      }
-                                      const supabase = getSupabase?.();
-                                      if (supabase && userProfile?.id) {
-                                        await supabase
-                                          .from('profiles')
-                                          .update({ active_workspace: 'label', account_type: 'industry_pro' })
-                                          .eq('id', userProfile.id);
-                                      }
-                                    }}
-                                  />
-                                );
-                              }
-                              return (
-                                <button
-                                  onClick={async () => {
-                                    if (typeof window !== 'undefined') {
-                                      localStorage.setItem('nexus_target_register_workspace', 'LABEL');
-                                    }
-                                    window.dispatchEvent(
-                                      new CustomEvent('nexus_target_register_workspace', {
-                                        detail: { target: 'label' },
-                                      })
-                                    );
-                                    setRoleMenuOpen(false);
-                                  }}
-                                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg transition-all bg-amber-950/20 border border-amber-500/30 hover:border-amber-500/60 text-amber-200"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-sm opacity-80">💿</span>
-                                    <div className="text-left min-w-0">
-                                      <div className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 text-amber-300">
-                                        RECORD LABEL <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                      </div>
-                                      <div className="text-[9px] font-mono leading-none mt-0.5 text-amber-400/80 font-semibold">
-                                        LOCKED • Tap to Register
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="w-5 h-5 rounded-full bg-amber-950/60 border border-amber-500/40 flex items-center justify-center shrink-0">
-                                    <Lock className="w-3 h-3 text-amber-400" strokeWidth={2.5} />
-                                  </div>
-                                </button>
-                              );
-                            })()}
-                          </>
-                        );
-                      })()}
-                    </div>
+                    <UnifiedPortalSwitcher
+                      userProfile={userProfile}
+                      setUserProfile={setUserProfile}
+                      portalRole={portalRole}
+                      setPortalRole={setPortalRole}
+                      switchRole={switchRole}
+                      setActiveTab={setActiveTab}
+                      setDashboardV2ActiveNav={setDashboardV2ActiveNav}
+                      activeBand={activeBand}
+                      activeBandId={activeBandId}
+                      setActiveBandId={setActiveBandId}
+                      bands={bands}
+                      managedEntities={managedEntities}
+                      personalAvatarUrl={
+                        portalRole === 'industry_pro' ||
+                        portalRole === 'fan_only' ||
+                        portalRole === 'fan'
+                          ? profileAvatarUrl
+                          : undefined
+                      }
+                      profileFullLegalName={
+                        portalRole === 'industry_pro' ||
+                        portalRole === 'fan_only' ||
+                        portalRole === 'fan'
+                          ? profileFullLegalName
+                          : undefined
+                      }
+                      onClose={() => setRoleMenuOpen(false)}
+                      onTriggerNotification={triggerNotification}
+                      className="mb-2"
+                    />
 
                     {/* Decoupled Public Pages & Festival Entities */}
+                    {(() => {
+                      const primaryLabelId = String((userProfile as any)?.label_id || '').trim().toLowerCase();
+                      const primaryLabelSlug = String((userProfile as any)?.label_url_slug || '').replace(/^@+/, '').trim().toLowerCase();
+                      const primaryLabelStem = normalizeLabelEntityKey(
+                        String((userProfile as any)?.label_company_name || (userProfile as any)?.label_name || '')
+                      );
+                      const seenEntityKeys = new Set<string>();
+                      const visibleManagedEntities = managedEntities.filter((ent) => {
+                        const isLabelCat = String(ent?.category || '') === 'label' || ent?.category === 'label_distro';
+                        if (isLabelCat) {
+                          const entId = String(ent.id || '').trim().toLowerCase();
+                          const entSlug = String(ent.slug || '').replace(/^@+/, '').trim().toLowerCase();
+                          const entStem = normalizeLabelEntityKey(ent.display_name || '');
+                          if (primaryLabelId && entId && entId === primaryLabelId) return false;
+                          if (primaryLabelSlug && entSlug && entSlug === primaryLabelSlug) return false;
+                          if (primaryLabelStem && entStem && entStem === primaryLabelStem) return false;
+                          const dedupKey = `label:${entStem || entSlug || entId}`;
+                          if (seenEntityKeys.has(dedupKey)) return false;
+                          seenEntityKeys.add(dedupKey);
+                        }
+                        return true;
+                      });
+                      return (
                     <div className="pt-2 mb-2 border-t border-zinc-900/80 space-y-1.5">
                       <div className="text-[8px] font-mono font-bold text-amber-400 uppercase tracking-widest px-1">
-                        PUBLIC PAGES & FESTIVAL ENTITIES ({managedEntities.length})
+                        PUBLIC PAGES & FESTIVAL ENTITIES ({visibleManagedEntities.length})
                       </div>
-                      {managedEntities.length > 0 && (
+                      {visibleManagedEntities.length > 0 && (
                         <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
-                          {managedEntities.map((ent) => {
+                          {visibleManagedEntities.map((ent) => {
                             const catMeta = ENTITY_CATEGORY_META[ent.category] || ENTITY_CATEGORY_META.festival;
                             return (
                               <div
@@ -1349,8 +881,8 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                 >
                                   <span className="text-xs shrink-0">{catMeta.icon}</span>
                                   <div className="min-w-0">
-                                    <div className="text-[10px] font-bold uppercase tracking-wider text-white truncate">
-                                      {ent.display_name}
+                                    <div className="text-[11px] font-bold tracking-tight text-white truncate">
+                                      {formatCaseSensitiveEntityName(ent.display_name)}
                                     </div>
                                     <div className="text-[8px] font-mono text-amber-300/80 truncate">
                                       @{ent.slug} • {catMeta.shortLabel}
@@ -1387,6 +919,8 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                         <span>+ Create Public Page or Entity</span>
                       </button>
                     </div>
+                      );
+                    })()}
 
                     <div className="pt-2 border-t border-zinc-900/80 space-y-1">
                       <button
@@ -1561,7 +1095,9 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                     }
                   }}
                   placeholder="Bands, Venues, Creatives, Labels and People"
-                  className="w-full bg-zinc-900/60 border border-transparent rounded-full pl-9 pr-8 py-2 text-[12px] text-white placeholder-zinc-500 focus:outline-none focus:bg-zinc-900 focus:border-zinc-700 transition-all font-sans truncate"
+                  className={`w-full bg-zinc-900/60 border border-transparent rounded-full pl-9 pr-8 py-2 text-[12px] text-white placeholder-zinc-500 focus:outline-none focus:bg-zinc-900 transition-all font-sans truncate ${
+                    portalRole === 'label' ? 'focus:border-orange-500/60' : 'focus:border-zinc-700'
+                  }`}
                 />
                 {globalSearchQuery && (
                   <button
@@ -1580,7 +1116,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   {/* Panel Header */}
                   <div className="px-3.5 py-2.5 border-b border-zinc-900 flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Sparkles className="w-3.5 h-3.5 text-teal-400 animate-pulse shrink-0" />
+                      <Sparkles className={`w-3.5 h-3.5 animate-pulse shrink-0 ${portalRole === 'label' ? 'text-orange-400' : 'text-teal-400'}`} />
                       <span className="text-[11px] font-black uppercase tracking-wider text-white truncate">
                         Discover the Scene
                       </span>
@@ -1615,7 +1151,9 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                           onClick={() => setDiscoverCategoryFilter(pill.id as any)}
                           className={`px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer shrink-0 ${
                             active
-                              ? 'bg-teal-500/20 text-teal-300 border-teal-400/60 shadow-[0_0_10px_rgba(20,184,166,0.2)]'
+                              ? portalRole === 'label'
+                                ? 'bg-orange-500/20 text-amber-300 border-orange-400/65 shadow-[0_0_10px_rgba(249,115,22,0.25)]'
+                                : 'bg-teal-500/20 text-teal-300 border-teal-400/60 shadow-[0_0_10px_rgba(20,184,166,0.2)]'
                               : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'
                           }`}
                         >

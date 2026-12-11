@@ -738,6 +738,44 @@ paymentsRouter.post(
               .eq('id', orderId)
               .maybeSingle();
 
+            const rawStripeShipping =
+              (session as any).shipping_details ||
+              (session as any).collected_information?.shipping_details ||
+              null;
+            const stripeShippingAddress = rawStripeShipping
+              ? (() => {
+                  const addr = rawStripeShipping.address || {};
+                  const out: Record<string, string> = {};
+                  if (typeof rawStripeShipping.name === 'string' && rawStripeShipping.name.trim()) {
+                    out.name = rawStripeShipping.name.trim().slice(0, 120);
+                  }
+                  if (typeof rawStripeShipping.phone === 'string' && rawStripeShipping.phone.trim()) {
+                    out.phone = rawStripeShipping.phone.trim().slice(0, 40);
+                  }
+                  if (typeof addr.line1 === 'string' && addr.line1.trim()) {
+                    out.line1 = addr.line1.trim().slice(0, 200);
+                    out.street = out.line1;
+                  }
+                  if (typeof addr.line2 === 'string' && addr.line2.trim()) {
+                    out.line2 = addr.line2.trim().slice(0, 200);
+                  }
+                  if (typeof addr.city === 'string' && addr.city.trim()) {
+                    out.city = addr.city.trim().slice(0, 100);
+                  }
+                  if (typeof addr.state === 'string' && addr.state.trim()) {
+                    out.state = addr.state.trim().slice(0, 60);
+                  }
+                  if (typeof addr.postal_code === 'string' && addr.postal_code.trim()) {
+                    out.postal_code = addr.postal_code.trim().slice(0, 30);
+                    out.zip = out.postal_code;
+                  }
+                  if (typeof addr.country === 'string' && addr.country.trim()) {
+                    out.country = addr.country.trim().slice(0, 40);
+                  }
+                  return Object.keys(out).length > 0 ? out : null;
+                })()
+              : null;
+
             if (existingOrder && existingOrder.status !== 'paid' && existingOrder.status !== 'completed') {
               await supabase
                 .from('orders')
@@ -746,6 +784,15 @@ paymentsRouter.post(
                   credited_amount: (Number(existingOrder.credited_amount) || 0) + amountTotal,
                   stripe_session_id: session.id,
                   ...(paymentIntentId ? { payment_intent_id: paymentIntentId } : {}),
+                  ...(stripeShippingAddress ? { shipping_address: stripeShippingAddress } : {}),
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', orderId);
+            } else if (existingOrder && stripeShippingAddress && !existingOrder.shipping_address) {
+              await supabase
+                .from('orders')
+                .update({
+                  shipping_address: stripeShippingAddress,
                   updated_at: new Date().toISOString(),
                 })
                 .eq('id', orderId);
@@ -2620,6 +2667,39 @@ paymentsRouter.post(
   }
 );
 
+function sanitizeShippingAddressPayload(raw: any): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const fieldLimits: Record<string, number> = {
+    name: 120,
+    street: 200,
+    line1: 200,
+    line2: 200,
+    city: 100,
+    state: 60,
+    zip: 30,
+    postal_code: 30,
+    country: 40,
+    phone: 40,
+    email: 160,
+    pickupMode: 40,
+    showTitle: 160,
+    venue: 160,
+  };
+  const out: Record<string, string> = {};
+  for (const [key, maxLen] of Object.entries(fieldLimits)) {
+    const val = raw[key];
+    if (typeof val === 'string') {
+      const trimmed = val.trim().slice(0, maxLen);
+      if (trimmed) out[key] = trimmed;
+    }
+  }
+  if (out.street && !out.line1) out.line1 = out.street;
+  if (out.line1 && !out.street) out.street = out.line1;
+  if (out.zip && !out.postal_code) out.postal_code = out.zip;
+  if (out.postal_code && !out.zip) out.zip = out.postal_code;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 paymentsRouter.post(
   '/api/payments/create-cart-checkout',
   requireAuth,
@@ -2633,11 +2713,13 @@ paymentsRouter.post(
         orderType = 'cart',
         shippingCost = 0,
         taxAmount = 0,
+        shippingAddress,
         successUrl,
         cancelUrl,
       } = req.body;
 
       const userId = req.authUser!.id;
+      const cleanShippingAddress = sanitizeShippingAddressPayload(shippingAddress);
       if (!Array.isArray(cartItems) || cartItems.length === 0) {
         return res.status(400).json({ error: 'Cart is empty.' });
       }
@@ -3052,6 +3134,8 @@ paymentsRouter.post(
 
       const session = await stripe.checkout.sessions.create(sessionParams);
 
+      const finalTotalCents = totalGoodsCents + Math.round((cleanShipping + cleanTax) * 100);
+
       if (supabase) {
         try {
           await supabase.from('orders').upsert(
@@ -3060,14 +3144,18 @@ paymentsRouter.post(
                 id: orderId,
                 user_id: userId,
                 buyer_id: userId,
+                buyer_email: verifiedEmail || null,
                 order_type: String(orderType),
                 status: 'pending',
                 credited_amount: 0,
-                total_cents: totalGoodsCents + Math.round((cleanShipping + cleanTax) * 100),
+                amount_cents: finalTotalCents,
+                total_cents: finalTotalCents,
                 platform_fee_cents: totalFeeCents,
+                seller_net_cents: sellerNetCents,
                 currency: 'usd',
                 stripe_session_id: session.id,
                 transfer_group: transferGroup,
+                ...(cleanShippingAddress ? { shipping_address: cleanShippingAddress } : {}),
                 metadata: {
                   itemCount: cleanItems.length,
                   splitCount: ledgerEntriesToInsert.length,
@@ -4338,8 +4426,10 @@ paymentsRouter.post(
             order_type: 'ticket_resale',
             status: 'pending',
             credited_amount: 0,
+            amount_cents: breakdown.resalePriceCents,
             total_cents: breakdown.resalePriceCents,
             platform_fee_cents: breakdown.platformFeeCents,
+            seller_net_cents: breakdown.sellerNetCents,
             currency: 'usd',
             stripe_session_id: session.id,
             transfer_group: transferGroup,
@@ -4692,8 +4782,10 @@ paymentsRouter.post(
             order_type: 'creative_gig',
             status: 'pending',
             credited_amount: 0,
+            amount_cents: payoutAmountCents,
             total_cents: payoutAmountCents,
             platform_fee_cents: platformFeeCents,
+            seller_net_cents: runnerNetCents,
             currency: 'usd',
             stripe_session_id: session.id,
             transfer_group: transferGroup,
@@ -5454,8 +5546,10 @@ paymentsRouter.post(
             order_type: 'creative_gig',
             status: 'pending',
             credited_amount: 0,
+            amount_cents: priceCents,
             total_cents: priceCents,
             platform_fee_cents: platformFeeCents,
+            seller_net_cents: creativeNetCents,
             currency: 'usd',
             stripe_session_id: session.id,
             transfer_group: transferGroup,

@@ -1,12 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Edit, Trash2, Plus, Play, Pause, Square, Volume2, Radio, Database, ShoppingBag, Truck, Tag, SkipForward, SkipBack, Disc, Star, UploadCloud, CheckCircle2, Music, Layers, FileAudio, Disc3, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { universalAudioPlayer, getAudioFileDuration } from '../../../utils/audioEngine';
 import { uploadAudioVault, uploadArtworkToVault } from '../../../lib/storage';
 import { labelCatalogStore } from '../../../utils/indexedDB';
 import { fetchReleasesFromDatabase, upsertReleaseToDatabase, deleteReleaseFromDatabase } from '../../../services/releasesService';
-import { getScopedLabelCatalogKey, formatCatalogNumber } from '../../../services/labelService';
+import {
+  getScopedLabelCatalogKey,
+  formatCatalogNumber,
+  fetchBandCommunityDiscography,
+  importCommunityReleasesToLabelCatalog,
+} from '../../../services/labelService';
+import type { UserProfile } from '../../../types';
 import { DiscographyReleaseForm, IngestedWavTrack, TrackItem } from './DiscographyReleaseForm';
+import { VinylCrateCarousel, CarouselReleaseEntry } from './VinylCrateCarousel';
 
 const getRunningTime = (trackOrId: any): string => {
   if (!trackOrId) return '3:30';
@@ -50,6 +57,12 @@ interface ReleasesCatalogTabProps {
   labelId?: string;
   labelName?: string;
   viewMode?: 'simple' | 'full';
+  storefrontSyncRecord?: Record<string, boolean>;
+  setStorefrontSyncRecord?: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  transactions?: Array<any>;
+  userProfile?: UserProfile;
+  subImprints?: string[];
+  onOpenSyncDiscography?: (bandId?: string | null) => void;
 }
 
 export default function ReleasesCatalogTab({
@@ -68,9 +81,16 @@ export default function ReleasesCatalogTab({
   labelId,
   labelName = '',
   viewMode = 'simple',
+  storefrontSyncRecord = {},
+  setStorefrontSyncRecord,
+  transactions = [],
+  userProfile,
+  subImprints = [],
+  onOpenSyncDiscography,
 ...props
 }: ReleasesCatalogTabProps) {
   const catalogReleasesStorageKey = getScopedLabelCatalogKey(labelId, 'releases');
+  const autoSyncedBandsRef = useRef<Set<string>>(new Set());
 
   const getBandIdKey = (id: string | null | undefined) => {
     if (!id) return null;
@@ -84,6 +104,7 @@ export default function ReleasesCatalogTab({
   };
 
   const [selectedCatalogBandId, setSelectedCatalogBandId] = useState<string | null>(getBandIdKey(forcedBandId) || null);
+  const [selectedCarouselReleaseId, setSelectedCarouselReleaseId] = useState<string | null>(null);
 
   useEffect(() => {
     if (forcedBandId) {
@@ -93,6 +114,7 @@ export default function ReleasesCatalogTab({
 
   useEffect(() => {
     if (props.highlightItemId) {
+      setSelectedCarouselReleaseId(props.highlightItemId);
       // Find the band for this item in releases
       Object.entries(catalogReleases).forEach(([bandId, releases]) => {
         if ((releases || []).some(r => r.id === props.highlightItemId)) {
@@ -179,6 +201,72 @@ export default function ReleasesCatalogTab({
       }
     });
   }, [labelId, labelRosterData.length, catalogReleasesStorageKey]);
+
+  // Silent per-band imprint auto-sync when switching to a specific roster band in CATALOG
+  useEffect(() => {
+    const generalId = labelId ? `label_${labelId}` : 'label_general';
+    if (!selectedCatalogBandId || selectedCatalogBandId === generalId || !userProfile) return;
+    const band = labelRosterData.find((b) => b.id === selectedCatalogBandId);
+    if (!band || autoSyncedBandsRef.current.has(band.id)) return;
+
+    autoSyncedBandsRef.current.add(band.id);
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const candidates = await fetchBandCommunityDiscography({
+          bandId: band.band_id || band.id,
+          bandName: band.name,
+          parentLabelName: labelName || userProfile.label_company_name || 'Record Label',
+          subImprints,
+        });
+        if (cancelled) return;
+        const imprintMatches = candidates.filter((c) => c.isImprintMatch);
+        if (imprintMatches.length === 0) return;
+
+        const existing = catalogReleases[band.id] || [];
+        const { importedReleases } = await importCommunityReleasesToLabelCatalog({
+          userProfile,
+          labelId,
+          parentLabelName: labelName || userProfile.label_company_name || 'Record Label',
+          bandId: band.id,
+          bandName: band.name,
+          bandImprint: band.imprint,
+          existingReleases: existing,
+          candidates: imprintMatches,
+        });
+
+        if (!cancelled && importedReleases.length > 0) {
+          setCatalogReleases((prev) => {
+            const next = {
+              ...prev,
+              [band.id]: [...importedReleases, ...(prev[band.id] || [])],
+            };
+            labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(next));
+            return next;
+          });
+          setStorefrontSyncRecord?.((prev) => {
+            const next = { ...prev };
+            importedReleases.forEach((rel: any) => {
+              next[rel.id] = true;
+            });
+            return next;
+          });
+          showLocalToast(
+            `Auto-synced ${importedReleases.length} imprint-matched release${
+              importedReleases.length === 1 ? '' : 's'
+            } for ${band.name}`
+          );
+        }
+      } catch {
+        // silent non-fatal background sync
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCatalogBandId, labelRosterData, labelName, labelId, subImprints, userProfile, catalogReleasesStorageKey]);
 
   // Multi-Track WAV Master Ingest state
   const [ingestedWavTracks, setIngestedWavTracks] = useState<IngestedWavTrack[]>([]);
@@ -813,8 +901,27 @@ export default function ReleasesCatalogTab({
       metrics: t.metrics
     }));
 
+    const existingRelease = (catalogReleases[bandId] || []).find(
+      (r) => r.id === targetReleaseId
+    );
+    const preservedVariants = existingRelease?.formats?.vinyl?.variants;
+    const updatedVinylVariants = Array.isArray(preservedVariants) && preservedVariants.length > 0
+      ? (() => {
+          const nextVars = [...preservedVariants];
+          const prevSum = nextVars.reduce((sum: number, v: any) => sum + Number(v.qty || 0), 0);
+          const diff = (Number(newReleaseVinylQty) || 0) - prevSum;
+          nextVars[0] = {
+            ...nextVars[0],
+            qty: Math.max(0, Number(nextVars[0].qty || 0) + diff),
+          };
+          return nextVars;
+        })()
+      : undefined;
+
     const newReleaseObj = {
+      ...existingRelease,
       id: targetReleaseId,
+      label_id: labelId || existingRelease?.label_id || undefined,
       catalogId: finalCatalogId,
       title: newReleaseTitle,
       coverColor: newReleaseColor,
@@ -826,11 +933,22 @@ export default function ReleasesCatalogTab({
       coverUrl: newReleaseCoverImage,
       tracks: finalTracks,
       formats: {
-        vinyl: { warehouse_qty: Number(newReleaseVinylQty) || 0 },
-        cd: { warehouse_qty: Number(newReleaseCdQty) || 0 },
-        cassette: { warehouse_qty: Number(newReleaseCassetteQty) || 0 }
+        ...(existingRelease?.formats || {}),
+        vinyl: {
+          ...(existingRelease?.formats?.vinyl || {}),
+          warehouse_qty: Number(newReleaseVinylQty) || 0,
+          ...(updatedVinylVariants ? { variants: updatedVinylVariants } : {}),
+        },
+        cd: {
+          ...(existingRelease?.formats?.cd || {}),
+          warehouse_qty: Number(newReleaseCdQty) || 0,
+        },
+        cassette: {
+          ...(existingRelease?.formats?.cassette || {}),
+          warehouse_qty: Number(newReleaseCassetteQty) || 0,
+        },
       },
-      digital: digitalTracks
+      digital: digitalTracks,
     };
 
     // 1. Persist to Supabase 'releases' table FIRST before clearing local inputs or mutating state
@@ -934,96 +1052,185 @@ export default function ReleasesCatalogTab({
   const defaultGeneralBandId = labelId ? `label_${labelId}` : 'label_general';
   const effectiveBandId = selectedCatalogBandId || (labelRosterData.length > 0 ? labelRosterData[0].id : null);
 
+  const totalReleaseCount = Object.values(catalogReleases).reduce(
+    (sum, rels) => sum + (rels?.length || 0),
+    0
+  );
+  const totalApparelCount = Object.values(catalogApparel).reduce(
+    (sum, aps) => sum + (aps?.length || 0),
+    0
+  );
+  const totalCatalogItems = totalReleaseCount + totalApparelCount;
+
+  const handleCarouselUpdateRelease = async (
+    bandId: string,
+    updatedRelease: any,
+    toastMsg: string
+  ) => {
+    const scopedRelease = {
+      ...updatedRelease,
+      label_id: labelId || updatedRelease.label_id || undefined,
+    };
+    setCatalogReleases((prev) => {
+      const list = prev[bandId] || [];
+      const next = {
+        ...prev,
+        [bandId]: list.map((r) => (r.id === scopedRelease.id ? scopedRelease : r)),
+      };
+      labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(next));
+      return next;
+    });
+    const dbResult = await upsertReleaseToDatabase(scopedRelease as any, bandId);
+    if (!dbResult.success) {
+      showLocalToast(`Saved locally — Supabase sync notice: ${dbResult.error || 'check connection'}`);
+      return;
+    }
+    showLocalToast(toastMsg);
+  };
+
+  const handleToggleStorefrontVisibility = async (
+    bandId: string,
+    release: any,
+    nextVisible: boolean
+  ) => {
+    setStorefrontSyncRecord?.((prev) => ({ ...prev, [release.id]: nextVisible }));
+    const updatedRelease = {
+      ...release,
+      status: nextVisible ? 'active' : 'archived',
+    };
+    await handleCarouselUpdateRelease(
+      bandId,
+      updatedRelease,
+      nextVisible
+        ? `"${release.title}" is now LIVE ON STOREFRONT`
+        : `"${release.title}" moved to VAULT / ARCHIVED`
+    );
+  };
+
+  const handleOpenFullEditorFromCarousel = (bandId: string, release: any) => {
+    setSelectedCatalogBandId(bandId);
+    handleLoadReleaseIntoForm(release);
+  };
+
   return (
     <div className="space-y-6 w-full animate-fade-in text-zinc-300 max-w-4xl mx-auto py-2 relative">
-      {/* 1. STICKY MASTER BAND DROPDOWN SELECTOR */}
+      {/* 1. STICKY MASTER BAND DROPDOWN SELECTOR (STACKED TO PREVENT MOBILE OVERFLOW) */}
       {!isCompactWorkspaceMode && (
-        <div className="sticky top-0 z-50 bg-[#000000] border border-[#1A1A1A] rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xl shadow-black/50">
-          <div className="flex items-center gap-2">
-             <Database className="w-5 h-5 text-[#FF9900]" />
-             <span className="text-[10px] font-mono text-zinc-400 uppercase font-bold tracking-widest">SELECT ROSTER BAND / ARTIST</span>
+        <div className="sticky top-0 z-40 bg-[#000000] border border-[#1A1A1A] rounded-xl p-4 flex flex-col gap-3 shadow-xl shadow-black/50">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Database className="w-4 h-4 text-[#FF9900] shrink-0" />
+              <span className="text-[10px] font-mono text-zinc-400 uppercase font-bold tracking-widest truncate">
+                SELECT ROSTER BAND / ARTIST
+              </span>
+            </div>
+            {selectedCatalogBandId !== null && (
+              <button
+                type="button"
+                onClick={() => setSelectedCatalogBandId(null)}
+                className="text-[10px] font-mono font-bold text-zinc-400 hover:text-[#FF9900] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View All Assets
+              </button>
+            )}
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <select 
-              className="bg-[#000000] border border-[#1A1A1A] text-[#FF9900] text-xs font-mono font-bold uppercase rounded-lg px-3 py-2 focus:outline-none focus:border-[#FF9900] cursor-pointer flex-1 sm:flex-initial min-w-[220px]"
-              value={selectedCatalogBandId || ''}
-              onChange={(e) => setSelectedCatalogBandId(e.target.value === '' ? null : e.target.value)}
-            >
-              <option value="">ALL ACTIVE CATALOG ASSETS</option>
-              <option value={defaultGeneralBandId}>LABEL CATALOG (GENERAL)</option>
-              {[...labelRosterData].sort((a, b) => a.name.localeCompare(b.name)).map((band, bIdx) => (
-                <option key={band.id ? `b-${band.id}-${bIdx}` : `b-${bIdx}`} value={band.id}>{band.name}</option>
+
+          <select
+            className="w-full min-w-0 truncate bg-[#000000] border border-[#1A1A1A] text-[#FF9900] text-xs font-mono font-bold uppercase rounded-lg px-3 py-2.5 focus:outline-none focus:border-[#FF9900] cursor-pointer"
+            value={selectedCatalogBandId || ''}
+            onChange={(e) =>
+              setSelectedCatalogBandId(e.target.value === '' ? null : e.target.value)
+            }
+          >
+            <option value="">ALL ACTIVE CATALOG ASSETS</option>
+            <option value={defaultGeneralBandId}>LABEL CATALOG (GENERAL)</option>
+            {[...labelRosterData]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((band, bIdx) => (
+                <option key={band.id ? `b-${band.id}-${bIdx}` : `b-${bIdx}`} value={band.id}>
+                  {band.name}
+                </option>
               ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => {
-                const targetId = selectedCatalogBandId || (labelRosterData[0]?.id ?? defaultGeneralBandId);
-                setSelectedCatalogBandId(targetId);
-                setIsReleaseFormExpanded(true);
-              }}
-              className="px-3 py-2 bg-[#FF9900] hover:bg-orange-400 text-black font-mono font-black text-[10px] uppercase tracking-wider rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Release
-            </button>
-          </div>
+          </select>
+
+          {(totalCatalogItems > 0 ||
+            (onOpenSyncDiscography &&
+              labelRosterData.length > 0 &&
+              selectedCatalogBandId !== null &&
+              selectedCatalogBandId !== defaultGeneralBandId)) && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {onOpenSyncDiscography && labelRosterData.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId =
+                      selectedCatalogBandId && selectedCatalogBandId !== defaultGeneralBandId
+                        ? selectedCatalogBandId
+                        : labelRosterData[0]?.id || null;
+                    onOpenSyncDiscography(targetId);
+                  }}
+                  className="w-full sm:w-auto px-3.5 py-2 bg-zinc-950 hover:bg-zinc-900 border border-[#FF9900]/40 hover:border-[#FF9900] text-[#FF9900] font-mono font-bold text-[10px] uppercase tracking-wider rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Sync from Band Discography
+                </button>
+              )}
+              {totalCatalogItems > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId =
+                      selectedCatalogBandId || (labelRosterData[0]?.id ?? defaultGeneralBandId);
+                    setSelectedCatalogBandId(targetId);
+                    setIsReleaseFormExpanded(true);
+                  }}
+                  className="w-full sm:w-auto px-4 py-2 bg-[#FF9900] hover:bg-orange-400 text-black font-mono font-black text-[10px] uppercase tracking-wider rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Release
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {((selectedCatalogBandId === null || !effectiveBandId) && !isCompactWorkspaceMode) ? (
-        // 1. Initial Landing View (Summary Layout + Visual Release Jacket & Format Cards)
+        // 1. All Active Catalog Assets View: Swipeable Vinyl Crate Carousel + 4-Metric Global Summary
         (() => {
-          const allReleaseCards = Object.entries(catalogReleases).flatMap(([bandId, rels]) => {
-            const band = labelRosterData.find((b) => b.id === bandId);
-            const bandName = band?.name || (bandId === defaultGeneralBandId ? (labelName || 'LABEL CATALOG') : 'ROSTER ARTIST');
-            const bandImprint = band?.imprint?.trim();
-            return (rels || []).map((rel: any, idx: number) => {
-              const vinylQty = Number(rel?.formats?.vinyl?.warehouse_qty || 0);
-              const cdQty = Number(rel?.formats?.cd?.warehouse_qty || 0);
-              const tapeQty = Number(rel?.formats?.cassette?.warehouse_qty || 0);
-              const totalStock = vinylQty + cdQty + tapeQty;
-              const isPreOrder = Boolean(rel?.releaseDate && new Date(rel.releaseDate) > new Date());
-              const hasDigital = Array.isArray(rel?.digital) && rel.digital.length > 0;
-
-              const formats: string[] = [];
-              if (vinylQty > 0) formats.push('12" LP');
-              if (cdQty > 0) formats.push('CD');
-              if (tapeQty > 0) formats.push('Cassette');
-              if (hasDigital || formats.length === 0) formats.push('Digital');
-
-              const statusLabel = isPreOrder
-                ? 'PRE-ORDER'
-                : totalStock > 0 || hasDigital
-                ? 'IN STOCK'
-                : 'SOLD OUT';
-
-              const catNum = formatCatalogNumber(
-                rel.catalogId || rel.catalog_id,
-                rel.imprint || bandImprint,
-                labelName,
-                idx + 1
-              );
-
-              return {
-                kind: 'release' as const,
-                id: rel.id,
+          const allCarouselEntries: CarouselReleaseEntry[] = Object.entries(catalogReleases).flatMap(
+            ([bandId, rels]) => {
+              const band = labelRosterData.find((b) => b.id === bandId);
+              const bandName =
+                band?.name ||
+                (bandId === defaultGeneralBandId ? labelName || 'LABEL CATALOG' : 'ROSTER ARTIST');
+              const bandImprint = band?.imprint?.trim();
+              return (rels || []).map((rel: any, idx: number) => ({
+                release: rel,
                 bandId,
                 bandName,
                 imprint: rel.imprint || bandImprint,
-                title: rel.title || 'Untitled Release',
-                catalogNumber: catNum,
-                cover: rel.coverImage || rel.cover_image || rel.cover_url || rel.coverUrl || band?.avatar_url || band?.avatar || '',
-                formats,
-                stock: totalStock,
-                statusLabel,
-                releaseType: rel.type || 'Album',
-              };
-            });
-          });
+                catalogNumber: formatCatalogNumber(
+                  rel.catalogId || rel.catalog_id,
+                  rel.imprint || bandImprint,
+                  labelName,
+                  idx + 1
+                ),
+                cover:
+                  rel.coverImage ||
+                  rel.cover_image ||
+                  rel.cover_url ||
+                  rel.coverUrl ||
+                  band?.avatar_url ||
+                  band?.avatar ||
+                  '',
+              }));
+            }
+          );
 
           const allApparelCards = Object.entries(catalogApparel).flatMap(([bandId, items]) => {
             const band = labelRosterData.find((b) => b.id === bandId);
-            const bandName = band?.name || (bandId === defaultGeneralBandId ? (labelName || 'LABEL CATALOG') : 'ROSTER ARTIST');
+            const bandName =
+              band?.name ||
+              (bandId === defaultGeneralBandId ? labelName || 'LABEL CATALOG' : 'ROSTER ARTIST');
             const bandImprint = band?.imprint?.trim();
             return (items || []).map((item: any, idx: number) => {
               const stock = Number(item?.warehouse_qty || 0);
@@ -1031,7 +1238,7 @@ export default function ReleasesCatalogTab({
                 item.sku || item.catalogId,
                 bandImprint,
                 labelName,
-                allReleaseCards.length + idx + 1
+                allCarouselEntries.length + idx + 1
               );
               return {
                 kind: 'apparel' as const,
@@ -1042,168 +1249,161 @@ export default function ReleasesCatalogTab({
                 title: item.title || 'Apparel SKU',
                 catalogNumber: catNum,
                 cover: item.image || item.coverImage || band?.avatar_url || band?.avatar || '',
-                formats: ['Apparel'],
                 stock,
-                statusLabel: stock > 0 ? 'IN STOCK' : 'SOLD OUT',
+                price: Number(item?.price || 0),
                 releaseType: item.type || 'Merch',
               };
             });
           });
 
-          const combinedCards = [...allReleaseCards, ...allApparelCards];
+          const totalPhysicalUnits =
+            allCarouselEntries.reduce((sum, entry) => {
+              const rel = entry.release;
+              const v = Number(rel?.formats?.vinyl?.warehouse_qty || 0);
+              const c = Number(rel?.formats?.cd?.warehouse_qty || 0);
+              const t = Number(rel?.formats?.cassette?.warehouse_qty || 0);
+              return sum + v + c + t;
+            }, 0) + allApparelCards.reduce((sum, item) => sum + item.stock, 0);
 
           return (
             <div className="space-y-5">
+              {/* SWIPEABLE VINYL RECORD CAROUSEL + SELECTED RELEASE TELEMETRY */}
+              {allCarouselEntries.length > 0 && (
+                <VinylCrateCarousel
+                  entries={allCarouselEntries}
+                  labelName={labelName}
+                  labelLogoUrl={userProfile?.label_avatar || ''}
+                  viewMode={viewMode}
+                  catalogApparel={catalogApparel}
+                  storefrontSyncRecord={storefrontSyncRecord}
+                  transactions={transactions}
+                  onUpdateRelease={handleCarouselUpdateRelease}
+                  onToggleStorefrontVisibility={handleToggleStorefrontVisibility}
+                  onOpenFullEditor={handleOpenFullEditorFromCarousel}
+                  selectedReleaseId={selectedCarouselReleaseId}
+                  onSelectReleaseId={setSelectedCarouselReleaseId}
+                />
+              )}
+
+              {/* GLOBAL CATALOG SUMMARY (4-METRIC GRID + SINGLE EMPTY-STATE CTA WHEN 0 ITEMS) */}
               <div className="bg-[#000000] border border-[#1A1A1A] w-full rounded-xl p-5 sm:p-6 flex flex-col items-center justify-center gap-4 text-center">
-                <div className="w-11 h-11 rounded-full bg-[#1A1A1A]/30 border border-[#1A1A1A] flex items-center justify-center">
-                  <Database className="w-5 h-5 text-[#FF9900]" />
-                </div>
-                <div>
-                  <h2 className="text-base sm:text-lg font-black tracking-widest text-[#FF9900] uppercase font-mono">
-                    GLOBAL CATALOG SUMMARY
-                  </h2>
-                  <p className="text-[11px] font-mono text-zinc-500 max-w-md mt-1">
-                    Select a roster artist above or add a new release/merch SKU directly to your label catalog.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = labelRosterData[0]?.id ?? defaultGeneralBandId;
-                    setSelectedCatalogBandId(targetId);
-                    setIsReleaseFormExpanded(true);
-                  }}
-                  className="px-5 py-2.5 bg-[#FF9900] hover:bg-orange-400 text-black font-mono font-black text-[11px] uppercase tracking-wider rounded-xl flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" /> Add Release / Merch SKU
-                </button>
+                {totalCatalogItems === 0 ? (
+                  <>
+                    <div className="w-11 h-11 rounded-full bg-[#1A1A1A]/30 border border-[#1A1A1A] flex items-center justify-center">
+                      <Database className="w-5 h-5 text-[#FF9900]" />
+                    </div>
+                    <div>
+                      <h2 className="text-base sm:text-lg font-black tracking-widest text-[#FF9900] uppercase font-mono">
+                        GLOBAL CATALOG SUMMARY
+                      </h2>
+                      <p className="text-[11px] font-mono text-zinc-500 max-w-md mt-1">
+                        Select a roster artist above or add your first release or merch SKU to initialize the vinyl crate.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = labelRosterData[0]?.id ?? defaultGeneralBandId;
+                        setSelectedCatalogBandId(targetId);
+                        setIsReleaseFormExpanded(true);
+                      }}
+                      className="px-5 py-2.5 bg-[#FF9900] hover:bg-orange-400 text-black font-mono font-black text-[11px] uppercase tracking-wider rounded-xl inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4" /> Add Release / Merch SKU
+                    </button>
+                  </>
+                ) : (
+                  <div className="w-full flex items-center justify-between gap-2 border-b border-zinc-900 pb-3 text-left">
+                    <h2 className="text-xs sm:text-sm font-black tracking-widest text-[#FF9900] uppercase font-mono">
+                      GLOBAL CATALOG SUMMARY
+                    </h2>
+                    <span className="text-[10px] font-mono text-zinc-500 uppercase tabular-nums whitespace-nowrap">
+                      {totalCatalogItems} active {totalCatalogItems === 1 ? 'SKU' : 'SKUs'}
+                    </span>
+                  </div>
+                )}
 
                 {/* Aggregated stats */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full mt-1">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full">
                   <div className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-3.5 flex flex-col items-center">
-                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">TOTAL RELEASES</span>
+                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">
+                      TOTAL RELEASES
+                    </span>
                     <span className="text-2xl font-black text-white font-mono tabular-nums">
-                      {Object.values(catalogReleases).reduce((sum, rels) => sum + rels.length, 0)}
+                      {totalReleaseCount}
                     </span>
                   </div>
                   <div className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-3.5 flex flex-col items-center">
-                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">APPAREL SKUs</span>
+                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">
+                      APPAREL SKUs
+                    </span>
                     <span className="text-2xl font-black text-white font-mono tabular-nums">
-                      {Object.values(catalogApparel).reduce((sum, aps) => sum + aps.length, 0)}
+                      {totalApparelCount}
                     </span>
                   </div>
                   <div className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-3.5 flex flex-col items-center">
-                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">ROSTER BANDS</span>
-                    <span className="text-2xl font-black text-white font-mono tabular-nums">{labelRosterData.length}</span>
+                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">
+                      ROSTER BANDS
+                    </span>
+                    <span className="text-2xl font-black text-white font-mono tabular-nums">
+                      {labelRosterData.length}
+                    </span>
                   </div>
                   <div className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-3.5 flex flex-col items-center">
-                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">TOTAL UNITS</span>
+                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase mb-1 whitespace-nowrap">
+                      TOTAL UNITS
+                    </span>
                     <span className="text-2xl font-black text-[#00FFCC] font-mono tabular-nums">
-                      {combinedCards.reduce((sum, item) => sum + item.stock, 0).toLocaleString()}
+                      {totalPhysicalUnits.toLocaleString()}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* VISUAL RELEASE JACKET & FORMAT CARDS */}
-              {combinedCards.length > 0 && (
+              {/* APPAREL MERCH SKUS (IF ANY EXIST) */}
+              {allApparelCards.length > 0 && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between px-1">
                     <h3 className="text-[11px] font-mono font-black uppercase tracking-widest text-zinc-400">
-                      Catalog Releases &amp; Pressings ({combinedCards.length})
+                      Merch &amp; Apparel SKUs ({allApparelCards.length})
                     </h3>
-                    <span className="text-[9.5px] font-mono text-zinc-600 uppercase">
-                      Tap card to inspect inventory
-                    </span>
                   </div>
-
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {combinedCards.map((card, cIdx) => {
-                      const isSubImprint =
-                        Boolean(card.imprint) &&
-                        labelName &&
-                        card.imprint!.toLowerCase() !== labelName.toLowerCase();
-
-                      return (
-                        <button
-                          key={`cat-card-${card.kind}-${card.id || cIdx}`}
-                          type="button"
-                          onClick={() => {
-                            setSelectedCatalogBandId(card.bandId);
-                            setIsPhysicalInventoryExpanded(true);
-                          }}
-                          className="w-full bg-[#000000] border border-zinc-800 hover:border-[#FF9900]/70 rounded-xl p-3.5 flex items-center gap-3.5 text-left transition-colors cursor-pointer group"
-                        >
-                          {/* Square Cover-Art Thumbnail */}
-                          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg bg-zinc-950 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
-                            {card.cover ? (
-                              <img
-                                src={card.cover}
-                                alt={card.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                              />
-                            ) : card.kind === 'apparel' ? (
-                              <ShoppingBag className="w-6 h-6 text-[#FF9900]/70" />
-                            ) : (
-                              <Disc className="w-6 h-6 text-[#FF9900]/70" />
-                            )}
+                    {allApparelCards.map((card, cIdx) => (
+                      <button
+                        key={`apparel-card-${card.id || cIdx}`}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCatalogBandId(card.bandId);
+                          setIsPhysicalInventoryExpanded(true);
+                        }}
+                        className="w-full bg-[#000000] border border-zinc-800 hover:border-[#FF9900]/70 rounded-xl p-3.5 flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="w-14 h-14 rounded-lg bg-zinc-950 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                          {card.cover ? (
+                            <img
+                              src={card.cover}
+                              alt={card.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <ShoppingBag className="w-5 h-5 text-[#FF9900]/70" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 font-mono">
+                          <div className="text-xs font-black text-white uppercase truncate">
+                            {card.title}
                           </div>
-
-                          {/* Card Metadata */}
-                          <div className="min-w-0 flex-1 space-y-1.5 font-mono">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[9px] font-black text-[#FF9900] tracking-wider uppercase tabular-nums whitespace-nowrap">
-                                  {card.catalogNumber}
-                                </span>
-                                {isSubImprint && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-500/30 text-[8.5px] font-bold text-amber-300 uppercase whitespace-nowrap truncate max-w-[140px]">
-                                    {card.imprint}
-                                  </span>
-                                )}
-                              </div>
-                              <span
-                                className={`px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider border whitespace-nowrap shrink-0 ${
-                                  card.statusLabel === 'IN STOCK'
-                                    ? 'bg-emerald-950/40 text-emerald-400 border-emerald-500/30'
-                                    : card.statusLabel === 'PRE-ORDER'
-                                    ? 'bg-amber-950/40 text-amber-300 border-amber-500/30'
-                                    : 'bg-rose-950/40 text-rose-400 border-rose-500/30'
-                                }`}
-                              >
-                                {card.statusLabel}
-                              </span>
-                            </div>
-
-                            <div className="min-w-0">
-                              <div className="text-xs sm:text-sm font-black text-white uppercase truncate group-hover:text-[#FF9900] transition-colors">
-                                {card.title}
-                              </div>
-                              <div className="text-[10px] text-zinc-500 uppercase truncate">
-                                {card.bandName} · {card.releaseType}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 pt-0.5">
-                              <div className="flex items-center gap-1 flex-wrap">
-                                {card.formats.map((fmt) => (
-                                  <span
-                                    key={`${card.id}-${fmt}`}
-                                    className="px-1.5 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-[8.5px] font-bold text-zinc-300 uppercase whitespace-nowrap"
-                                  >
-                                    {fmt}
-                                  </span>
-                                ))}
-                              </div>
-                              <span className="text-[10px] font-bold text-zinc-400 tabular-nums whitespace-nowrap shrink-0">
-                                {card.stock.toLocaleString()} units
-                              </span>
-                            </div>
+                          <div className="text-[10px] text-zinc-500 truncate mt-0.5">
+                            {card.bandName} · {card.releaseType} · ${card.price.toFixed(2)}
                           </div>
-                        </button>
-                      );
-                    })}
+                        </div>
+                        <span className="text-[10px] font-mono font-black text-[#FF9900] tabular-nums whitespace-nowrap shrink-0">
+                          {card.stock.toLocaleString()} units
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1241,7 +1441,15 @@ export default function ReleasesCatalogTab({
                       <p className="text-[9px] font-mono text-zinc-500 uppercase">Interactive Master Multi-Format Command Platform</p>
                     </div>
                   </div>
-                  <span className="text-[9px] font-mono bg-[#000000] px-2 py-1 border border-[#1A1A1A] text-zinc-400 uppercase rounded">VAULT INTEGRITY 100% SECURE</span>
+                  {activeBand.id !== defaultGeneralBandId && onOpenSyncDiscography && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSyncDiscography(activeBand.id)}
+                      className="px-3 py-1.5 bg-zinc-950 hover:bg-zinc-900 border border-[#FF9900]/40 hover:border-[#FF9900] text-[#FF9900] font-mono font-bold text-[10px] uppercase tracking-wider rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Sync from Band Discography
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1295,6 +1503,43 @@ export default function ReleasesCatalogTab({
                 handleAddFullReleaseSubmit={handleAddFullReleaseSubmit}
                 selectedCatalogBandId={selectedCatalogBandId || effectiveBandId || 'b1'}
               />
+
+              {/* BAND-FILTERED SWIPEABLE VINYL CRATE CAROUSEL */}
+              {releases.length > 0 && (
+                <VinylCrateCarousel
+                  entries={releases.map((rel: any, idx: number) => ({
+                    release: rel,
+                    bandId: activeBand.id,
+                    bandName: activeBand.name,
+                    imprint: rel.imprint || (activeBand as any)?.imprint,
+                    catalogNumber: formatCatalogNumber(
+                      rel.catalogId || rel.catalog_id,
+                      rel.imprint || (activeBand as any)?.imprint,
+                      labelName,
+                      idx + 1
+                    ),
+                    cover:
+                      rel.coverImage ||
+                      rel.cover_image ||
+                      rel.cover_url ||
+                      rel.coverUrl ||
+                      (activeBand as any)?.avatar_url ||
+                      activeBand.avatar ||
+                      '',
+                  }))}
+                  labelName={labelName}
+                  labelLogoUrl={userProfile?.label_avatar || ''}
+                  viewMode={viewMode}
+                  catalogApparel={catalogApparel}
+                  storefrontSyncRecord={storefrontSyncRecord}
+                  transactions={transactions}
+                  onUpdateRelease={handleCarouselUpdateRelease}
+                  onToggleStorefrontVisibility={handleToggleStorefrontVisibility}
+                  onOpenFullEditor={handleOpenFullEditorFromCarousel}
+                  selectedReleaseId={selectedCarouselReleaseId}
+                  onSelectReleaseId={setSelectedCarouselReleaseId}
+                />
+              )}
 
               {/* SECTION 2: DIGITAL MUSIC PLAYER & UPLOAD HUB */}
               <div className="space-y-6 w-full">

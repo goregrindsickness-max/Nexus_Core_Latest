@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { TicketTier, Offer, EventLineup, StorefrontTicketItem } from '../../types';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../supabase';
+import { invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
 import CrewTerminal from './CrewTerminal';
 import DoorCrewWorkspace from '../portals/Promoter/DoorCrewWorkspace';
 
@@ -138,6 +139,7 @@ export default function PublicStorefront({
           breakeven_expenses: expensesVal,
         }
       );
+      invalidateSupabaseQueryCache('shows:');
     } catch (_) {}
 
     // 2. Sync to dedicated event_ticket_tiers table if provisioned

@@ -918,30 +918,45 @@ export default function ShowFormModal({
               </button>
             </div>
 
-            {/* Scope Button Group */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setEventScope('tour')}
-                className={`py-2 text-[10px] uppercase font-mono font-bold tracking-wider rounded border transition-all text-center cursor-pointer ${
-                  eventScope === 'tour'
-                    ? 'bg-[#00ffcc] text-black border-[#00ffcc]'
-                    : 'bg-[#13161d] border-zinc-800 text-zinc-450 hover:border-zinc-700 hover:text-white'
-                }`}
-              >
-                Part of Existing Tour
-              </button>
-              <button
-                type="button"
-                onClick={() => setEventScope('single')}
-                className={`py-2 text-[10px] uppercase font-mono font-bold tracking-wider rounded border transition-all text-center cursor-pointer ${
-                  eventScope === 'single'
-                    ? 'bg-[#00ffcc] text-black border-[#00ffcc]'
-                    : 'bg-[#13161d] border-zinc-800 text-zinc-450 hover:border-zinc-700 hover:text-white'
-                }`}
-              >
-                Single Show/Fest
-              </button>
+            {/* Tour Stop vs One-Off / Festival Segmented Toggle */}
+            <div className="bg-[#13161d] border border-zinc-800 rounded-xl p-2 space-y-1.5">
+              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-400 px-1 block">
+                Event Format
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEventScope('tour');
+                    if (showType === 'one-off' || showType === 'festival') {
+                      setShowType('tour date');
+                    }
+                  }}
+                  className={`py-2.5 px-2 text-[10px] uppercase font-mono font-extrabold tracking-wider rounded-lg border transition-all text-center cursor-pointer ${
+                    eventScope === 'tour'
+                      ? 'bg-emerald-500 text-black border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                      : 'bg-black/60 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-white'
+                  }`}
+                >
+                  Tour Stop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEventScope('single');
+                    if (showType === 'tour date') {
+                      setShowType('one-off');
+                    }
+                  }}
+                  className={`py-2.5 px-2 text-[10px] uppercase font-mono font-extrabold tracking-wider rounded-lg border transition-all text-center cursor-pointer ${
+                    eventScope === 'single'
+                      ? 'bg-emerald-500 text-black border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                      : 'bg-black/60 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-white'
+                  }`}
+                >
+                  One-Off / Festival
+                </button>
+              </div>
             </div>
 
             {/* Community Crowdsourced Show Submission & External Ticketing */}

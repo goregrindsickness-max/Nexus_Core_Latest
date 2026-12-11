@@ -189,7 +189,7 @@ export const LabelSettingsDrawer: React.FC<LabelSettingsDrawerProps> = ({
                   type="text"
                   className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs uppercase"
                   value={userProfile.label_company_name || ''}
-                  onChange={(e) => setUserProfile({...userProfile, label_company_name: e.target.value.toUpperCase()})}
+                  onChange={(e) => setUserProfile({...userProfile, label_company_name: e.target.value})}
                   placeholder="e.g. SLAM CORP RECORDS"
                 />
               </div>

@@ -40,7 +40,16 @@ const LazyTabFallback = () => (
 import { formatPostTimestamp } from '../../utils/socialFeedUtils';
 import { mergePostWithReactions } from './utils/reactionStore';
 import { isMiguelNameOrProfile } from './utils/profileUtils';
-import { resolveCreativeLogo, resolvePromoterLogo, resolveBandLogo } from '../../utils/bandProfileUtils';
+import {
+  resolveCreativeLogo,
+  resolvePromoterLogo,
+  resolveBandLogo,
+  resolveLabelLogo,
+  isLabelAvatarUrl,
+  isPromoterAvatarUrl,
+  isCreativeAvatarUrl,
+  MIGUEL_DEFAULT_AVATAR,
+} from '../../utils/bandProfileUtils';
 import { generateValidUUID } from '../../services/postInteractionsService';
 import { isProfileFollowedGlobally } from '../../utils/followSyncService';
 import { resolveConnectedTourForPost } from '../../utils/showDisplayUtils';
@@ -376,6 +385,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       {/* Stories Bar */}
       <StoriesBar
         stories={stories}
+        portalRole={portalRole}
         onAddStory={() => setShowUploadStoryModal(true)}
         onSelectStory={(story) => setActiveStory(story)}
       />
@@ -626,7 +636,24 @@ export const FeedViewRouter: React.FC<any> = (props) => {
           return 0;
         });
 
-        const liveUserAvatar = profileAvatarUrl || userProfile?.avatar || userProfile?.avatar_url || userProfile?.profile_avatar;
+        const personalAvatarCandidates = [
+          portalRole !== 'label' && portalRole !== 'promoter' && portalRole !== 'creative' && portalRole !== 'band' ? profileAvatarUrl : null,
+          userProfile?.profile_avatar,
+          userProfile?.user_avatar,
+          userProfile?.avatar_url,
+          userProfile?.avatar,
+          typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null,
+        ];
+        const liveUserAvatar =
+          personalAvatarCandidates.find(
+            (cand) =>
+              typeof cand === 'string' &&
+              cand.trim() &&
+              !isLabelAvatarUrl(cand, userProfile) &&
+              !isPromoterAvatarUrl(cand, userProfile) &&
+              !isCreativeAvatarUrl(cand, userProfile)
+          ) || (isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : undefined);
+
         const isFilterActive = Boolean(
           (props.activeFeedCategoryFilter && props.activeFeedCategoryFilter !== 'all') ||
           feedSearchQuery.trim().length > 0
@@ -661,26 +688,53 @@ export const FeedViewRouter: React.FC<any> = (props) => {
           const pAuthorRole = String(p.authorRole || p.author?.role || '').toLowerCase();
 
           const isBandPost = postWorkspace === 'band' || pAuthorRole.includes('artist') || pAuthorRole.includes('band') || Boolean(p.author?.isBand);
-          const isCreativePost = postWorkspace === 'creative' || pAuthorRole.includes('creative') || pAuthorRole.includes('photographer') || pAuthorRole.includes('media');
-          const isPromoterPost = postWorkspace === 'promoter' || pAuthorRole.includes('promoter') || pAuthorRole.includes('venue');
+          const isLabelPost = !isBandPost && (postWorkspace === 'label' || pAuthorRole.includes('label') || p.author?.type === 'label');
+          const isCreativePost = !isBandPost && !isLabelPost && (postWorkspace === 'creative' || pAuthorRole.includes('creative') || pAuthorRole.includes('photographer') || pAuthorRole.includes('media'));
+          const isPromoterPost = !isBandPost && !isLabelPost && !isCreativePost && (postWorkspace === 'promoter' || pAuthorRole.includes('promoter') || pAuthorRole.includes('venue'));
+          const isExplicitPersonalPost =
+            !isBandPost &&
+            !isLabelPost &&
+            !isCreativePost &&
+            !isPromoterPost &&
+            (
+              postWorkspace === 'industry_pro' ||
+              postWorkspace === 'pro' ||
+              postWorkspace === 'fan_only' ||
+              postWorkspace === 'fan' ||
+              postWorkspace === 'user' ||
+              pAuthorRole.includes('industry') ||
+              pAuthorRole === 'fan' ||
+              pAuthorRole === 'fan listener' ||
+              pAuthorRole === 'fan supporter' ||
+              pAuthorRole === 'member' ||
+              pAuthorHandle.includes('bdmceo')
+            );
 
           const rawAvatar = typeof p.author?.avatar === 'string' ? p.author.avatar : (typeof p.authorAvatar === 'string' ? p.authorAvatar : undefined);
           const isGenericUiAvatar = rawAvatar && (rawAvatar.includes('ui-avatars.com') || rawAvatar === 'U' || rawAvatar === 'Anon');
 
           let resolvedAuthorAvatar: string | undefined;
 
-          if (isCreativePost || (isSelf && portalRole === 'creative' && !isBandPost && !isPromoterPost)) {
+          if (isCreativePost || (!isExplicitPersonalPost && isSelf && portalRole === 'creative' && !isBandPost && !isPromoterPost && !isLabelPost)) {
             resolvedAuthorAvatar = isSelf ? resolveCreativeLogo(userProfile, rawAvatar) : (rawAvatar || resolveCreativeLogo(null, rawAvatar));
-          } else if (isPromoterPost || (isSelf && portalRole === 'promoter' && !isBandPost && !isCreativePost)) {
+          } else if (isPromoterPost || (!isExplicitPersonalPost && isSelf && portalRole === 'promoter' && !isBandPost && !isCreativePost && !isLabelPost)) {
             resolvedAuthorAvatar = isSelf ? resolvePromoterLogo(userProfile, rawAvatar) : (rawAvatar || resolvePromoterLogo(null, rawAvatar));
-          } else if (isBandPost || (isSelf && portalRole === 'band')) {
+          } else if (isLabelPost) {
+            resolvedAuthorAvatar = isSelf ? (resolveLabelLogo(userProfile, rawAvatar) || rawAvatar) : rawAvatar;
+          } else if (isBandPost || (!isExplicitPersonalPost && isSelf && portalRole === 'band')) {
             resolvedAuthorAvatar = isSelf ? resolveBandLogo(activeBand, userProfile, rawAvatar) : (rawAvatar || resolveBandLogo(p, null, rawAvatar));
           } else {
+            const cleanRawPersonal =
+              rawAvatar &&
+              !isGenericUiAvatar &&
+              !isLabelAvatarUrl(rawAvatar, userProfile) &&
+              !isPromoterAvatarUrl(rawAvatar, userProfile) &&
+              !isCreativeAvatarUrl(rawAvatar, userProfile)
+                ? rawAvatar
+                : undefined;
             resolvedAuthorAvatar = (isSelf && liveUserAvatar)
               ? liveUserAvatar
-              : ((!isGenericUiAvatar && rawAvatar)
-                ? rawAvatar
-                : (isSelf ? liveUserAvatar : (!isGenericUiAvatar ? rawAvatar : undefined)));
+              : cleanRawPersonal;
           }
 
           const parsedPost = {
@@ -693,6 +747,9 @@ export const FeedViewRouter: React.FC<any> = (props) => {
             authorName: getPostAuthorDisplayName(p.author || { name: p.authorName, legalName: p.legalName || p.realName }),
             legalName: p.legalName || p.realName || p.author?.legalName || p.author?.realName,
             authorAvatar: resolvedAuthorAvatar,
+            workspace_type: postWorkspace || (isExplicitPersonalPost ? 'industry_pro' : undefined),
+            workspaceType: postWorkspace || (isExplicitPersonalPost ? 'industry_pro' : undefined),
+            author: p.author ? { ...p.author, avatar: resolvedAuthorAvatar || p.author?.avatar } : undefined,
             authorRole: p.authorRole || p.author?.role || (
               p.author?.account_type === 'industry pro' || p.author?.account_type === 'industry_pro'
                 ? 'Industry Pro'
@@ -856,7 +913,9 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                     value={feedSearchQuery}
                     onChange={(e) => setFeedSearchQuery(e.target.value)}
                     placeholder="Search posts, bands, venues, gear..."
-                    className="w-full min-h-[40px] pl-8 pr-8 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800 focus:border-purple-500/70 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none transition-colors"
+                    className={`w-full min-h-[40px] pl-8 pr-8 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none transition-colors ${
+                      portalRole === 'label' ? 'focus:border-orange-500/70' : 'focus:border-purple-500/70'
+                    }`}
                   />
                   {feedSearchQuery && (
                     <button

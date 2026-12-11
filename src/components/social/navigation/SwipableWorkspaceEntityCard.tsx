@@ -1,5 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ArrowRight,
+  Ticket,
+  Heart,
+  Music,
+  Building2,
+  Wrench,
+  Disc,
+  Lock,
+} from 'lucide-react';
 import { handleImageErrorWithCache } from '../../../services/profileImageCacheService';
 import {
   resolveBandLogo,
@@ -11,8 +22,60 @@ import {
   resolveCreativeName,
   resolveCreativeHandle,
   resolveCreativeLogo,
+  resolveLabelLogo,
+  resolveEffectiveAvatar,
 } from '../../../utils/bandProfileUtils';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
+
+export type WorkspaceCardType =
+  | 'industry_pro'
+  | 'fan_only'
+  | 'band'
+  | 'promoter'
+  | 'creative'
+  | 'label';
+
+export function normalizeLabelEntityKey(raw: string): string {
+  const clean = String(raw || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+  const stripped = clean
+    .replace(
+      /\b(record\s*label|recordings|records|label|distro|distribution|music|productions|llc|inc|ltd)\b/g,
+      ' '
+    )
+    .replace(/\s+/g, '')
+    .trim();
+  return stripped || clean.replace(/\s+/g, '').trim();
+}
+
+/**
+ * Preserves mixed-case entity names as-is, and converts strictly ALL-CAPS names
+ * (e.g. "APEX BRUTALITY RECORDINGS") into clean case-sensitive Title Case
+ * ("Apex Brutality Recordings") while preserving short acronyms like "ABR" or "NYDM".
+ */
+export function formatCaseSensitiveEntityName(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const hasLower = /[a-z]/.test(trimmed);
+  const hasUpper = /[A-Z]/.test(trimmed);
+  // Already has intentional mixed casing — preserve it verbatim
+  if (hasLower) return trimmed;
+  if (!hasUpper) return trimmed;
+  // Purely short acronym (e.g. "ABR", "HQ", "NYDM") without spaces — preserve it
+  if (!trimmed.includes(' ') && trimmed.length <= 4) return trimmed;
+
+  const SHORT_ACRONYMS = new Set(['ABR', 'HQ', 'LLC', 'INC', 'LTD', 'USA', 'UK', 'NYDM', 'BDM', 'DM', 'DIY', 'VIP', 'POS', 'EP', 'LP', 'CD']);
+  return trimmed
+    .split(/\s+/)
+    .map((word) => {
+      const bare = word.replace(/[^A-Za-z0-9]/g, '');
+      if (SHORT_ACRONYMS.has(bare.toUpperCase())) return word.toUpperCase();
+      return word
+        .split('-')
+        .map((seg) => (seg ? seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase() : ''))
+        .join('-');
+    })
+    .join(' ');
+}
 
 export interface WorkspaceEntityItem {
   id: string;
@@ -23,29 +86,296 @@ export interface WorkspaceEntityItem {
   rawEntity?: any;
 }
 
+/**
+ * Strictly resolves the user's PERSONAL avatar URL for Industry Pro and Fan / Supporter
+ * switcher cards, guaranteeing workspace logos (label, band, promoter, creative) never leak in.
+ */
+export function resolvePersonalPortalAvatar(
+  userProfile?: any,
+  explicitPersonalAvatarUrl?: string | null,
+  activeBand?: any
+): string | null {
+  const workspaceLogoSet = new Set(
+    [
+      userProfile?.label_avatar,
+      userProfile?.label_logo,
+      userProfile?.label_metadata?.logo_url,
+      userProfile?.label_metadata?.avatar_url,
+      userProfile?.band_logo,
+      userProfile?.bandLogo,
+      userProfile?.band_metadata?.logo_url,
+      activeBand?.logo_url,
+      activeBand?.avatar_url,
+      userProfile?.promoter_logo,
+      userProfile?.promoter_metadata?.logo_url,
+      userProfile?.creative_logo,
+      userProfile?.creative_metadata?.logo_url,
+      typeof window !== 'undefined' ? localStorage.getItem('nexus_label_avatar') : null,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+
+  const isCleanPersonalUrl = (url?: string | null): boolean => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.includes('undefined') || trimmed.includes('null')) return false;
+    if (workspaceLogoSet.has(trimmed)) return false;
+    return true;
+  };
+
+  // 1. Try explicit personal avatar passed by caller (only if it's not a workspace logo)
+  if (isCleanPersonalUrl(explicitPersonalAvatarUrl)) {
+    return explicitPersonalAvatarUrl!.trim();
+  }
+
+  // 2. Try dedicated personal fields on userProfile & localStorage
+  const directCandidates = [
+    userProfile?.personal_avatar_url,
+    userProfile?.user_avatar,
+    userProfile?.profile_avatar,
+    typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
+    userProfile?.avatar_url,
+    userProfile?.avatar,
+    typeof window !== 'undefined' ? localStorage.getItem('nexus_avatar') : null,
+  ];
+
+  for (const cand of directCandidates) {
+    if (isCleanPersonalUrl(cand)) {
+      const checked = resolveEffectiveAvatar('industry_pro', null, userProfile, cand);
+      if (checked && isCleanPersonalUrl(checked)) {
+        return checked;
+      }
+      return cand!.trim();
+    }
+  }
+
+  // 3. Fallback to central personal resolver (already strips promoter/creative/label URLs)
+  const effective = resolveEffectiveAvatar('industry_pro', null, userProfile, null);
+  if (effective && isCleanPersonalUrl(effective)) {
+    return effective;
+  }
+
+  return null;
+}
+
+/**
+ * Resolves the user's personal display name and @handle for Industry Pro & Fan / Supporter cards.
+ * Strictly rejects workspace names (label, band, promoter, creative) so switching workspaces
+ * never labels the personal Industry Pro / Fan cards with a company or band name.
+ */
+export function resolvePersonalPortalIdentity(
+  userProfile?: any,
+  profileFullLegalName?: string | null,
+  activeBand?: any
+): { name: string; handle: string } {
+  const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
+
+  const rawWorkspaceNames = [
+    userProfile?.label_company_name,
+    userProfile?.label_name,
+    userProfile?.label_metadata?.label_company_name,
+    userProfile?.label_metadata?.label_name,
+    userProfile?.band_name,
+    userProfile?.bandName,
+    activeBand?.name,
+    activeBand?.band_name,
+    userProfile?.promoter_agency,
+    userProfile?.promoter_metadata?.brand_name,
+    userProfile?.promoter_metadata?.business_name,
+    userProfile?.promoter_metadata?.agency_name,
+    userProfile?.creative_name,
+    userProfile?.creative_metadata?.business_name,
+    userProfile?.business_name,
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim().toLowerCase());
+
+  const workspaceNameSet = new Set(rawWorkspaceNames);
+  const labelStemSet = new Set(
+    [
+      userProfile?.label_company_name,
+      userProfile?.label_name,
+      userProfile?.label_metadata?.label_company_name,
+      userProfile?.label_metadata?.label_name,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => normalizeLabelEntityKey(v))
+      .filter((s) => s.length >= 3)
+  );
+
+  const PLACEHOLDER_NAMES = new Set([
+    'pro account',
+    'record label',
+    'my record label',
+    'band / artist',
+    'user',
+    'user name',
+    'scene member',
+    'nexus label hq',
+    'nexus core records',
+    'promoter operations',
+    'creative studio',
+  ]);
+
+  const isWorkspaceOrPlaceholderName = (candidate?: string | null): boolean => {
+    if (!candidate || typeof candidate !== 'string') return true;
+    const clean = candidate.trim();
+    if (!clean) return true;
+    const lower = clean.toLowerCase();
+    if (PLACEHOLDER_NAMES.has(lower)) return true;
+    if (workspaceNameSet.has(lower)) return true;
+    const stem = normalizeLabelEntityKey(clean);
+    if (stem && labelStemSet.has(stem)) return true;
+    return false;
+  };
+
+  // Prioritize personal profile fields BEFORE caller-supplied profileFullLegalName
+  // (since FeedTopHeader's profileFullLegalName holds the active workspace name when in label/band/promoter/creative)
+  const nameCandidates = [
+    userProfile?.personal_name,
+    userProfile?.full_name,
+    userProfile?.legal_name,
+    userProfile?.name,
+    userProfile?.display_name,
+    profileFullLegalName,
+  ];
+
+  const resolvedPersonalName =
+    nameCandidates.find((cand) => !isWorkspaceOrPlaceholderName(cand))?.trim() ||
+    (isOwnerMiguel
+      ? 'Miguel Goregrinder Medina'
+      : userProfile?.email
+      ? String(userProfile.email).split('@')[0]
+      : 'Scene Member');
+
+  const workspaceHandleSet = new Set(
+    [
+      userProfile?.label_url_slug,
+      userProfile?.label_handle,
+      userProfile?.label_metadata?.label_url_slug,
+      userProfile?.label_metadata?.handle,
+      userProfile?.band_handle,
+      userProfile?.band_slug,
+      activeBand?.custom_slug,
+      activeBand?.handle,
+      userProfile?.promoter_handle,
+      userProfile?.creative_handle,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.replace(/^@+/, '').trim().toLowerCase())
+  );
+
+  const handleCandidates = [
+    userProfile?.personal_handle,
+    userProfile?.console_handle,
+    userProfile?.username,
+    userProfile?.handle,
+  ];
+
+  const fallbackHandle = isOwnerMiguel
+    ? 'bdmCEO'
+    : resolvedPersonalName && !resolvedPersonalName.toLowerCase().includes('miguel')
+    ? resolvedPersonalName.replace(/\s+/g, '_').toLowerCase()
+    : userProfile?.email
+    ? String(userProfile.email).split('@')[0]
+    : 'member';
+
+  const isCleanPersonalHandle = (cand?: string | null): boolean => {
+    if (!cand || typeof cand !== 'string') return false;
+    const clean = cand.replace(/^@+/, '').trim();
+    if (!clean) return false;
+    const lower = clean.toLowerCase();
+    if (lower === 'user' || lower === 'pro_account') return false;
+    if (workspaceHandleSet.has(lower)) return false;
+    if (isOwnerMiguel && lower.includes('virulent')) return false;
+    if (!isOwnerMiguel && (lower.includes('bdmceo') || lower.includes('goregrinder'))) return false;
+    return true;
+  };
+
+  const resolvedHandle =
+    handleCandidates.find((cand) => isCleanPersonalHandle(cand))?.replace(/^@+/, '').trim() ||
+    fallbackHandle;
+
+  return {
+    name: resolvedPersonalName,
+    handle: resolvedHandle,
+  };
+}
+
 export function buildWorkspaceEntityItems(
-  workspaceType: 'band' | 'promoter' | 'creative' | 'label',
+  workspaceType: WorkspaceCardType,
   options: {
     userProfile?: any;
     activeBand?: any;
     bands?: any[];
     managedEntities?: any[];
+    personalAvatarUrl?: string | null;
+    profileFullLegalName?: string | null;
   }
 ): WorkspaceEntityItem[] {
-  const { userProfile, activeBand, bands = [], managedEntities = [] } = options;
+  const {
+    userProfile,
+    activeBand,
+    bands = [],
+    managedEntities = [],
+    personalAvatarUrl,
+    profileFullLegalName,
+  } = options;
   const items: WorkspaceEntityItem[] = [];
   const seenNames = new Set<string>();
+  const seenIds = new Set<string>();
+  const seenHandles = new Set<string>();
+  const seenLabelStems = new Set<string>();
+
+  if (workspaceType === 'industry_pro' || workspaceType === 'fan_only') {
+    const identity = resolvePersonalPortalIdentity(userProfile, profileFullLegalName, activeBand);
+    const personalLogo = resolvePersonalPortalAvatar(userProfile, personalAvatarUrl, activeBand);
+    return [
+      {
+        id: String(userProfile?.id || `${workspaceType}:personal`),
+        name: identity.name,
+        handle: identity.handle,
+        logoUrl: personalLogo,
+        rawEntity: userProfile,
+      },
+    ];
+  }
 
   const pushUnique = (item: WorkspaceEntityItem) => {
     const cleanName = String(item.name || '').trim();
     if (!cleanName) return;
     const key = cleanName.toLowerCase();
+    const cleanId = String(item.id || '').trim().toLowerCase();
+    const cleanHandle = String(item.handle || cleanName.replace(/\s+/g, '_'))
+      .replace(/^@+/, '')
+      .trim();
+    const normalizedHandleKey = cleanHandle.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const isSyntheticId =
+      !cleanId ||
+      cleanId.startsWith('band-') ||
+      cleanId.startsWith('promoter-') ||
+      cleanId.startsWith('creative-') ||
+      cleanId.startsWith('label-') ||
+      cleanId.includes(':');
+
     if (seenNames.has(key)) return;
+    if (!isSyntheticId && seenIds.has(cleanId)) return;
+    if (workspaceType === 'label') {
+      const stem = normalizeLabelEntityKey(cleanName);
+      if (stem && seenLabelStems.has(stem)) return;
+      if (normalizedHandleKey.length >= 3 && seenHandles.has(normalizedHandleKey)) return;
+      if (stem) seenLabelStems.add(stem);
+    }
+
     seenNames.add(key);
+    if (!isSyntheticId) seenIds.add(cleanId);
+    if (normalizedHandleKey.length >= 3) seenHandles.add(normalizedHandleKey);
+
     items.push({
       ...item,
       name: cleanName,
-      handle: String(item.handle || cleanName.replace(/\s+/g, '_')).replace(/^@+/, ''),
+      handle: cleanHandle,
     });
   };
 
@@ -202,22 +532,26 @@ export function buildWorkspaceEntityItems(
       userProfile.label_id.trim() !== '' &&
       userProfile.label_id !== userProfile.id;
 
-    const primaryLogo =
-      userProfile?.label_avatar ||
-      userProfile?.label_metadata?.logo_url ||
-      userProfile?.avatar_url ||
-      null;
+    const primaryLogo = resolveLabelLogo(userProfile) || null;
 
     if (hasValidLabelName || hasValidLabelId) {
-      const primaryName = hasValidLabelName ? rawPrimaryName : 'My Record Label';
+      const primaryName = hasValidLabelName
+        ? formatCaseSensitiveEntityName(rawPrimaryName)
+        : 'My Record Label';
       const primaryHandle =
         userProfile?.label_url_slug ||
         userProfile?.label_handle ||
+        userProfile?.label_metadata?.label_url_slug ||
         userProfile?.label_metadata?.handle ||
         primaryName.replace(/\s+/g, '-').toLowerCase();
 
       pushUnique({
-        id: String(userProfile?.label_id || `label:${primaryHandle}`),
+        id: String(
+          (hasValidLabelId ? userProfile?.label_id : null) ||
+            userProfile?.label_metadata?.label_id ||
+            userProfile?.label_metadata?.id ||
+            `label:${primaryHandle}`
+        ),
         name: primaryName,
         handle: primaryHandle,
         logoUrl: primaryLogo,
@@ -228,12 +562,12 @@ export function buildWorkspaceEntityItems(
     if (Array.isArray(userProfile?.label_entities)) {
       userProfile.label_entities.forEach((l: any, idx: number) => {
         if (!l) return;
-        const lName = l.label_name || l.name || l.display_name;
+        const lName = l.label_company_name || l.label_name || l.name || l.display_name;
         if (lName) {
           pushUnique({
             id: String(l.id || `label-${idx}`),
-            name: lName,
-            handle: l.handle || l.slug || lName.replace(/\s+/g, '_').toLowerCase(),
+            name: formatCaseSensitiveEntityName(lName),
+            handle: l.handle || l.slug || lName.replace(/\s+/g, '-').toLowerCase(),
             logoUrl: l.logo_url || l.avatar_url || primaryLogo,
             rawEntity: l,
           });
@@ -243,13 +577,13 @@ export function buildWorkspaceEntityItems(
 
     if (Array.isArray(managedEntities)) {
       managedEntities
-        .filter((e: any) => e?.category === 'label')
+        .filter((e: any) => e?.category === 'label' || e?.category === 'label_distro')
         .forEach((e: any) => {
           pushUnique({
             id: String(e.id),
-            name: e.display_name,
+            name: formatCaseSensitiveEntityName(e.display_name),
             handle: e.slug,
-            logoUrl: e.avatar_url,
+            logoUrl: e.avatar_url || primaryLogo,
             rawEntity: e,
           });
         });
@@ -262,17 +596,25 @@ export function buildWorkspaceEntityItems(
 }
 
 export interface SwipableWorkspaceEntityCardProps {
-  workspaceType: 'band' | 'promoter' | 'creative' | 'label';
+  workspaceType: WorkspaceCardType;
   entities: WorkspaceEntityItem[];
   activeEntityId?: string | null;
   isWorkspaceActive: boolean;
   onSelectEntity: (entity: WorkspaceEntityItem) => void;
+  /** When true, renders the card in a locked state (e.g., Fan downgrade locked for Industry Pro). */
+  isLocked?: boolean;
+  /** Secondary subtitle shown when locked (e.g. "downgrade not possible"). */
+  lockedSublabel?: string;
+  /** Badge text shown on the right when locked (defaults to "LOCKED"). */
+  lockedBadge?: string;
+  /** Allows clicking a locked card (for example, to trigger a notification or registration). */
+  onLockedClick?: () => void;
 }
 
-const WORKSPACE_STYLE_META: Record<
-  'band' | 'promoter' | 'creative' | 'label',
+export const WORKSPACE_STYLE_META: Record<
+  WorkspaceCardType,
   {
-    icon: string;
+    Icon: React.ComponentType<{ className?: string }>;
     typeLabel: string;
     activeBg: string;
     activeBorder: string;
@@ -283,8 +625,30 @@ const WORKSPACE_STYLE_META: Record<
     avatarBorder: string;
   }
 > = {
+  industry_pro: {
+    Icon: Ticket,
+    typeLabel: 'INDUSTRY PRO',
+    activeBg: 'bg-gradient-to-r from-[#291244]/95 via-[#1b0b30]/85 to-zinc-900/95',
+    activeBorder: 'border-[#a268ff]/80 shadow-[0_0_14px_rgba(162,104,255,0.28)]',
+    idleBg: 'bg-zinc-900/75 hover:bg-zinc-900',
+    idleBorder: 'border-[#6601BB]/40 hover:border-[#a268ff]/70',
+    accentText: 'text-[#a268ff]',
+    dotClass: 'bg-[#a268ff] shadow-[0_0_8px_rgba(162,104,255,0.9)]',
+    avatarBorder: 'border-[#a268ff]/55',
+  },
+  fan_only: {
+    Icon: Heart,
+    typeLabel: 'FAN / SUPPORTER',
+    activeBg: 'bg-gradient-to-r from-[#0d2d40]/95 via-[#0a2233]/85 to-zinc-900/95',
+    activeBorder: 'border-cyan-400/80 shadow-[0_0_14px_rgba(34,211,238,0.24)]',
+    idleBg: 'bg-zinc-900/75 hover:bg-zinc-900',
+    idleBorder: 'border-cyan-500/35 hover:border-cyan-400/65',
+    accentText: 'text-cyan-400',
+    dotClass: 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]',
+    avatarBorder: 'border-cyan-400/55',
+  },
   band: {
-    icon: '🎸',
+    Icon: Music,
     typeLabel: 'BAND / ARTIST',
     activeBg: 'bg-gradient-to-r from-emerald-950/60 via-[#132a24]/70 to-zinc-900/90',
     activeBorder: 'border-[#00ffcc]/70 shadow-[0_0_14px_rgba(0,255,204,0.2)]',
@@ -295,7 +659,7 @@ const WORKSPACE_STYLE_META: Record<
     avatarBorder: 'border-[#00ffcc]/50',
   },
   promoter: {
-    icon: '🏟️',
+    Icon: Building2,
     typeLabel: 'VENUE PROMOTER',
     activeBg: 'bg-gradient-to-r from-yellow-950/55 via-amber-950/40 to-zinc-900/90',
     activeBorder: 'border-yellow-400/75 shadow-[0_0_14px_rgba(234,179,8,0.2)]',
@@ -306,7 +670,7 @@ const WORKSPACE_STYLE_META: Record<
     avatarBorder: 'border-yellow-400/50',
   },
   creative: {
-    icon: '🛠️',
+    Icon: Wrench,
     typeLabel: 'CREATIVE HUB',
     activeBg: 'bg-gradient-to-r from-fuchsia-950/55 via-purple-950/45 to-zinc-900/90',
     activeBorder: 'border-fuchsia-400/75 shadow-[0_0_14px_rgba(217,70,239,0.2)]',
@@ -317,7 +681,7 @@ const WORKSPACE_STYLE_META: Record<
     avatarBorder: 'border-fuchsia-400/50',
   },
   label: {
-    icon: '💿',
+    Icon: Disc,
     typeLabel: 'RECORD LABEL',
     activeBg: 'bg-gradient-to-r from-orange-950/55 via-amber-950/45 to-zinc-900/90',
     activeBorder: 'border-orange-400/75 shadow-[0_0_14px_rgba(249,115,22,0.2)]',
@@ -335,8 +699,13 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
   activeEntityId,
   isWorkspaceActive,
   onSelectEntity,
+  isLocked = false,
+  lockedSublabel = 'downgrade not possible',
+  lockedBadge = 'LOCKED',
+  onLockedClick,
 }) => {
   const meta = WORKSPACE_STYLE_META[workspaceType];
+  const TypeIcon = meta.Icon;
   const [currentIndex, setCurrentIndex] = useState<number>(() => {
     if (!activeEntityId || entities.length <= 1) return 0;
     const foundIdx = entities.findIndex(
@@ -365,13 +734,20 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
     }
   }, [activeEntityId, entities]);
 
+  // Clear image errors if entity logo URLs change
+  const currentLogoKey = entities.map((e) => `${e.id}:${e.logoUrl || ''}`).join('|');
+  useEffect(() => {
+    setImgErrorMap({});
+  }, [currentLogoKey]);
+
   if (!entities || entities.length === 0) return null;
 
   const safeIndex = Math.min(currentIndex, entities.length - 1);
   const currentEntity = entities[safeIndex];
-  const hasMultiple = entities.length > 1;
+  const hasMultiple = entities.length > 1 && !isLocked;
 
   const isThisEntityActive =
+    !isLocked &&
     isWorkspaceActive &&
     (!hasMultiple ||
       !activeEntityId ||
@@ -439,6 +815,10 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onClick={() => {
+        if (isLocked) {
+          onLockedClick?.();
+          return;
+        }
         if (didSwipeRef.current) {
           didSwipeRef.current = false;
           return;
@@ -446,8 +826,16 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
         onSelectEntity(currentEntity);
       }}
       role="button"
-      tabIndex={0}
+      tabIndex={isLocked && !onLockedClick ? -1 : 0}
+      aria-disabled={isLocked && !onLockedClick ? true : undefined}
       onKeyDown={(e) => {
+        if (isLocked) {
+          if ((e.key === 'Enter' || e.key === ' ') && onLockedClick) {
+            e.preventDefault();
+            onLockedClick();
+          }
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelectEntity(currentEntity);
@@ -459,24 +847,28 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
           goNext();
         }
       }}
-      className={`w-full rounded-xl p-2.5 border transition-all duration-200 cursor-pointer select-none group relative overflow-hidden ${
-        isThisEntityActive
-          ? `${meta.activeBg} ${meta.activeBorder} text-white`
-          : `${meta.idleBg} ${meta.idleBorder} text-zinc-200`
+      className={`w-full rounded-xl p-2.5 border transition-all duration-200 select-none group relative overflow-hidden ${
+        isLocked
+          ? 'bg-zinc-950/35 border-zinc-800/60 text-zinc-500 opacity-50 cursor-not-allowed'
+          : isThisEntityActive
+          ? `${meta.activeBg} ${meta.activeBorder} text-white cursor-pointer`
+          : `${meta.idleBg} ${meta.idleBorder} text-zinc-200 cursor-pointer`
       }`}
     >
       <div className="flex items-center justify-between gap-2.5">
         {/* Left: Entity Avatar/Logo + Name & Handle */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div
-            className={`w-9 h-9 rounded-lg bg-zinc-950 border ${meta.avatarBorder} overflow-hidden flex items-center justify-center shrink-0 shadow-sm`}
+            className={`w-9 h-9 rounded-lg bg-zinc-950 border ${
+              isLocked ? 'border-zinc-800 grayscale' : meta.avatarBorder
+            } overflow-hidden flex items-center justify-center shrink-0 shadow-sm`}
           >
             {showImg ? (
               <img
                 src={currentEntity.logoUrl!}
                 alt={currentEntity.name}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className={`w-full h-full object-cover ${isLocked ? 'grayscale opacity-70' : ''}`}
                 onError={(e) => {
                   handleImageErrorWithCache(e, currentEntity.logoUrl!, undefined)
                     .then(() => {
@@ -490,14 +882,26 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
                 }}
               />
             ) : (
-              <span className={`text-xs font-black font-mono ${meta.accentText}`}>{initials}</span>
+              <span
+                className={`text-xs font-black font-mono ${
+                  isLocked ? 'text-zinc-500' : meta.accentText
+                }`}
+              >
+                {initials}
+              </span>
             )}
           </div>
 
           <div className="min-w-0 flex-1 text-left">
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] leading-none">{meta.icon}</span>
-              <span className={`text-[8.5px] font-mono font-black uppercase tracking-wider ${meta.accentText}`}>
+              <TypeIcon
+                className={`w-3 h-3 shrink-0 ${isLocked ? 'text-zinc-500' : meta.accentText}`}
+              />
+              <span
+                className={`text-[8.5px] font-mono font-black uppercase tracking-wider ${
+                  isLocked ? 'text-zinc-500' : meta.accentText
+                }`}
+              >
                 {meta.typeLabel}
               </span>
               {hasMultiple && (
@@ -506,16 +910,28 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
                 </span>
               )}
             </div>
-            <div className="text-xs font-black text-white tracking-tight truncate mt-0.5 group-hover:text-teal-200 transition-colors">
+            <div
+              className={`text-xs font-black tracking-tight truncate mt-0.5 transition-colors ${
+                isLocked ? 'text-zinc-400' : 'text-white group-hover:text-teal-200'
+              }`}
+            >
               {currentEntity.name}
             </div>
-            <div className="text-[9px] font-mono text-zinc-400 truncate leading-none mt-0.5">
-              {formattedHandle} • {isThisEntityActive ? 'Active Environment' : 'Tap to Switch'}
+            <div
+              className={`text-[9px] font-mono truncate leading-none mt-0.5 ${
+                isLocked ? 'text-zinc-500' : 'text-zinc-400'
+              }`}
+            >
+              {isLocked
+                ? `${formattedHandle} • ${lockedSublabel}`
+                : `${formattedHandle} • ${
+                    isThisEntityActive ? 'Active Environment' : 'Tap to Switch'
+                  }`}
             </div>
           </div>
         </div>
 
-        {/* Right: Swipe Controls (if multiple) + Active Dot / Switch Arrow */}
+        {/* Right: Swipe Controls (if multiple) + Active Dot / Switch Arrow / Lock */}
         <div className="flex items-center gap-1 shrink-0">
           {hasMultiple && (
             <div className="flex items-center gap-0.5 mr-0.5">
@@ -540,7 +956,14 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
             </div>
           )}
 
-          {isThisEntityActive ? (
+          {isLocked ? (
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-zinc-900/90 border border-zinc-800 shrink-0">
+              <Lock className="w-2.5 h-2.5 text-zinc-500" />
+              <span className="text-[7.5px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+                {lockedBadge}
+              </span>
+            </div>
+          ) : isThisEntityActive ? (
             <div className={`w-2 h-2 rounded-full ${meta.dotClass} shrink-0`} />
           ) : (
             <div className="w-6 h-6 rounded-full bg-zinc-950/70 group-hover:bg-zinc-800 border border-zinc-800 flex items-center justify-center transition-colors">

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Copy, Printer, Send, CheckCircle2, FileText, MapPin, Clock, Wifi, Car, Phone } from 'lucide-react';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { Offer, UserProfile } from '../../../types';
 
 export interface CompiledDaySheet {
@@ -305,6 +306,7 @@ export default function PromoterDaySheetModal({
             promoter_contact: `${daySheet.promoter_name} (${daySheet.promoter_email})`,
           }
         );
+        invalidateSupabaseQueryCache('shows:');
       }
 
       // 2. Identify confirmed/accepted bands (fallback to all lineup bands if none explicitly marked accepted yet)
@@ -364,6 +366,7 @@ export default function PromoterDaySheetModal({
                   }
                 );
               }
+              invalidateSupabaseQueryCache('shows:');
             }
           } catch (_) {}
 

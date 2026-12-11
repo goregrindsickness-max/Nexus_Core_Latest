@@ -352,6 +352,129 @@ export const isCreativeCoverUrl = (url?: string | null, _userProfile?: any): boo
   return clean.includes('creative-banner') || clean.includes('creative-cover') || clean.includes('creative_banner');
 };
 
+export const isLabelAvatarUrl = (url?: string | null, userProfile?: any): boolean => {
+  if (!url || typeof url !== 'string' || !url.trim()) return false;
+  const clean = url.trim();
+  if (clean.includes('label-avatar') || clean.includes('label-logo') || clean.includes('label_avatar')) return true;
+  const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
+  const labelAvatar = userProfile?.label_avatar || userProfile?.label_metadata?.logo_url || userProfile?.label_logo;
+  const savedLabelAvatar = canReadLocal ? localStorage.getItem('nexus_label_avatar') : null;
+  const personalAvatar =
+    userProfile?.profile_avatar ||
+    userProfile?.user_avatar ||
+    (canReadLocal ? localStorage.getItem('nexus_user_avatar') : null);
+  if (labelAvatar && clean === String(labelAvatar).trim() && clean !== String(personalAvatar || '').trim()) return true;
+  if (savedLabelAvatar && clean === savedLabelAvatar.trim() && clean !== String(personalAvatar || '').trim()) return true;
+  return false;
+};
+
+export const isLabelCoverUrl = (url?: string | null, userProfile?: any): boolean => {
+  if (!url || typeof url !== 'string' || !url.trim()) return false;
+  const clean = url.trim();
+  if (clean.includes('label-banner') || clean.includes('label-cover') || clean.includes('label_banner') || clean.includes('label_cover')) return true;
+  const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
+  const labelBanner = userProfile?.label_banner || userProfile?.label_metadata?.banner_url;
+  const savedLabelBanner = canReadLocal ? (localStorage.getItem('nexus_label_banner') || localStorage.getItem('nexus_label_cover')) : null;
+  const personalBanner =
+    userProfile?.profile_cover ||
+    userProfile?.user_banner ||
+    (canReadLocal ? localStorage.getItem('nexus_user_banner') : null);
+  if (labelBanner && clean === String(labelBanner).trim() && clean !== String(personalBanner || '').trim()) return true;
+  if (savedLabelBanner && clean === savedLabelBanner.trim() && clean !== String(personalBanner || '').trim()) return true;
+  return false;
+};
+
+export const resolveLabelLogo = (userProfile: any, profileAvatarUrl?: string | null): string => {
+  const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
+  const lm = userProfile?.label_metadata;
+  const personalAvatars = new Set(
+    [
+      userProfile?.avatar_url,
+      userProfile?.avatar,
+      userProfile?.profile_avatar,
+      userProfile?.user_avatar,
+      canReadLocal ? localStorage.getItem('nexus_user_avatar') : null,
+      canReadLocal ? localStorage.getItem('nexus_avatar') : null,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+
+  const isDedicatedLabelLogo = (url?: string | null): url is string => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return false;
+    if (isPromoterAvatarUrl(trimmed) || isCreativeAvatarUrl(trimmed)) return false;
+    if (trimmed.includes('label-avatar') || trimmed.includes('label-logo') || trimmed.includes('label_avatar')) return true;
+    if (personalAvatars.has(trimmed)) return false;
+    return true;
+  };
+
+  if (isDedicatedLabelLogo(profileAvatarUrl)) {
+    return profileAvatarUrl.trim();
+  }
+
+  const directCandidates = [
+    userProfile?.label_avatar,
+    lm?.logo_url,
+    lm?.avatar_url,
+    userProfile?.label_logo,
+    canReadLocal ? localStorage.getItem('nexus_label_avatar') : null,
+  ];
+
+  for (const cand of directCandidates) {
+    if (cand && typeof cand === 'string' && cand.trim() && !isPromoterAvatarUrl(cand) && !isCreativeAvatarUrl(cand) && !cand.includes('undefined') && !cand.includes('null')) {
+      return cand.trim();
+    }
+  }
+
+  return '';
+};
+
+export const resolveLabelCover = (userProfile: any, profileCoverUrl?: string | null): string | null => {
+  const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
+  const lm = userProfile?.label_metadata;
+  const personalCovers = new Set(
+    [
+      userProfile?.banner_url,
+      userProfile?.banner,
+      userProfile?.cover_url,
+      userProfile?.profile_cover,
+      userProfile?.user_banner,
+      canReadLocal ? localStorage.getItem('nexus_user_banner') : null,
+      canReadLocal ? localStorage.getItem('nexus_banner') : null,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+
+  if (
+    profileCoverUrl &&
+    typeof profileCoverUrl === 'string' &&
+    profileCoverUrl.trim() &&
+    !isPromoterCoverUrl(profileCoverUrl) &&
+    !isCreativeCoverUrl(profileCoverUrl) &&
+    (!personalCovers.has(profileCoverUrl.trim()) || profileCoverUrl.includes('label-banner') || profileCoverUrl.includes('label-cover'))
+  ) {
+    return profileCoverUrl.trim();
+  }
+
+  const directCandidates = [
+    userProfile?.label_banner,
+    lm?.banner_url,
+    lm?.cover_url,
+    canReadLocal ? (localStorage.getItem('nexus_label_banner') || localStorage.getItem('nexus_label_cover')) : null,
+  ];
+
+  for (const cand of directCandidates) {
+    if (cand && typeof cand === 'string' && cand.trim() && !isPromoterCoverUrl(cand) && !isCreativeCoverUrl(cand) && !cand.includes('undefined') && !cand.includes('null')) {
+      return cand.trim();
+    }
+  }
+
+  return null;
+};
+
 export const resolveCreativeName = (userProfile: any): string => {
   const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
   const cm = userProfile?.creative_metadata;
@@ -610,12 +733,7 @@ export const resolveEffectiveAvatar = (portalRole: string, activeBand: any, user
     return resolveBandLogo(activeBand, userProfile, profileAvatarUrl);
   }
   if (effectiveRole === 'label') {
-    return (
-      userProfile?.label_avatar ||
-      (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_avatar')) : null) ||
-      userProfile?.avatar_url ||
-      ''
-    );
+    return resolveLabelLogo(userProfile, profileAvatarUrl);
   }
   if (effectiveRole === 'creative') {
     return resolveCreativeLogo(userProfile, profileAvatarUrl);
@@ -625,7 +743,14 @@ export const resolveEffectiveAvatar = (portalRole: string, activeBand: any, user
   }
 
   // Personal / Industry Pro / Fan Role candidate filtering:
-  if (profileAvatarUrl && typeof profileAvatarUrl === 'string' && profileAvatarUrl.trim() && !isPromoterAvatarUrl(profileAvatarUrl) && !isCreativeAvatarUrl(profileAvatarUrl)) {
+  if (
+    profileAvatarUrl &&
+    typeof profileAvatarUrl === 'string' &&
+    profileAvatarUrl.trim() &&
+    !isPromoterAvatarUrl(profileAvatarUrl) &&
+    !isCreativeAvatarUrl(profileAvatarUrl) &&
+    !isLabelAvatarUrl(profileAvatarUrl, userProfile)
+  ) {
     return profileAvatarUrl;
   }
 
@@ -638,12 +763,21 @@ export const resolveEffectiveAvatar = (portalRole: string, activeBand: any, user
   ];
 
   for (const cand of rawCandidates) {
-    if (cand && typeof cand === 'string' && cand.trim() && !isPromoterAvatarUrl(cand) && !isCreativeAvatarUrl(cand) && !cand.includes('undefined') && !cand.includes('null')) {
+    if (
+      cand &&
+      typeof cand === 'string' &&
+      cand.trim() &&
+      !isPromoterAvatarUrl(cand) &&
+      !isCreativeAvatarUrl(cand) &&
+      !isLabelAvatarUrl(cand, userProfile) &&
+      !cand.includes('undefined') &&
+      !cand.includes('null')
+    ) {
       return cand.trim();
     }
   }
 
-  return userProfile?.avatar_url || userProfile?.avatar || '';
+  return '';
 };
 
 export const resolveEffectiveCover = (portalRole: string, activeBand: any, userProfile: any, profileCoverUrl?: string | null): string | null => {
@@ -652,7 +786,7 @@ export const resolveEffectiveCover = (portalRole: string, activeBand: any, userP
     return resolveBandCover(activeBand, userProfile, profileCoverUrl);
   }
   if (effectiveRole === 'label') {
-    return userProfile?.label_banner || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_banner')) : null) || null;
+    return resolveLabelCover(userProfile, profileCoverUrl);
   }
   if (effectiveRole === 'creative') {
     return resolveCreativeCover(userProfile, profileCoverUrl);
@@ -662,7 +796,14 @@ export const resolveEffectiveCover = (portalRole: string, activeBand: any, userP
   }
 
   // Personal / Industry Pro / Fan Role cover candidate filtering:
-  if (profileCoverUrl && typeof profileCoverUrl === 'string' && profileCoverUrl.trim() && !isPromoterCoverUrl(profileCoverUrl) && !isCreativeCoverUrl(profileCoverUrl)) {
+  if (
+    profileCoverUrl &&
+    typeof profileCoverUrl === 'string' &&
+    profileCoverUrl.trim() &&
+    !isPromoterCoverUrl(profileCoverUrl) &&
+    !isCreativeCoverUrl(profileCoverUrl) &&
+    !isLabelCoverUrl(profileCoverUrl, userProfile)
+  ) {
     return profileCoverUrl;
   }
 
@@ -676,12 +817,21 @@ export const resolveEffectiveCover = (portalRole: string, activeBand: any, userP
   ];
 
   for (const cand of rawCandidates) {
-    if (cand && typeof cand === 'string' && cand.trim() && !isPromoterCoverUrl(cand) && !isCreativeCoverUrl(cand) && !cand.includes('undefined') && !cand.includes('null')) {
+    if (
+      cand &&
+      typeof cand === 'string' &&
+      cand.trim() &&
+      !isPromoterCoverUrl(cand) &&
+      !isCreativeCoverUrl(cand) &&
+      !isLabelCoverUrl(cand, userProfile) &&
+      !cand.includes('undefined') &&
+      !cand.includes('null')
+    ) {
       return cand.trim();
     }
   }
 
-  return userProfile?.banner_url || userProfile?.cover_url || null;
+  return null;
 };
 
 export const MIGUEL_DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80';

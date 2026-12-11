@@ -8,6 +8,7 @@ import {
   purgeGhostClipsFromStorage 
 } from '../utils/clipsPersistenceService';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 
 const CLIPS_STALE_TIME_MS = 10 * 60 * 1000;
 let lastClipsFetchAt = 0;
@@ -172,11 +173,17 @@ export function useSocialClipsState({ triggerNotification }: UseSocialClipsState
         // 1. Fetch from 'clips' table if supabase client is active
         if (supabaseClient) {
           try {
-            const { data: cData, error: cErr } = await supabaseClient
-              .from('clips')
-              .select('id, user_id, video_url, caption, song_title, band_name, created_at')
-              .order('created_at', { ascending: false })
-              .limit(40);
+            if (force) invalidateSupabaseQueryCache('social_clips_rows_v1');
+            const { data: cData, error: cErr } = await cachedSupabaseQuery(
+              'social_clips_rows_v1',
+              async () =>
+                await supabaseClient
+                  .from('clips')
+                  .select('id, user_id, video_url, caption, song_title, band_name, created_at')
+                  .order('created_at', { ascending: false })
+                  .limit(40),
+              60_000
+            );
             if (!cErr && cData && cData.length > 0) {
               dbClips = cData;
             }
@@ -199,14 +206,20 @@ export function useSocialClipsState({ triggerNotification }: UseSocialClipsState
           const userIds = Array.from(new Set(dbClips.map((c: any) => c.user_id || c.profile_id).filter(Boolean)));
           const profilesMap: { [key: string]: any } = {};
 
-          if (userIds.length > 0) {
+          if (userIds.length > 0 && supabaseClient) {
             const isValidUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
             const cleanUserIds = userIds.filter(isValidUUID);
             if (cleanUserIds.length > 0) {
-              const { data: profiles } = await supabaseClient
-                .from('profiles')
-                .select('id, full_name, console_handle, avatar_url, account_type, role')
-                .in('id', cleanUserIds);
+              const profileCacheKey = `social_clips_profiles_${cleanUserIds.slice().sort().join(',')}`;
+              const { data: profiles } = await cachedSupabaseQuery(
+                profileCacheKey,
+                async () =>
+                  await supabaseClient
+                    .from('profiles')
+                    .select('id, full_name, console_handle, avatar_url, account_type, role')
+                    .in('id', cleanUserIds),
+                60_000
+              );
 
               if (profiles) {
                 profiles.forEach((p: any) => {

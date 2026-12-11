@@ -21,6 +21,9 @@ import { ProfileMarketplaceTab } from '../../profile/ProfileMarketplaceTab';
 import { GalleryTab } from '../../profile/GalleryTab';
 import { CrtTvFrame } from '../../profile/CrtTvFrame';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
+import { resolveLabelLogo, resolveLabelCover } from '../../../utils/bandProfileUtils';
+import { getLocalLabelSnapshot, fetchLabelWorkspaceSnapshot } from '../../../services/labelService';
+import { formatCaseSensitiveEntityName } from '../../social/navigation/SwipableWorkspaceEntityCard';
 
 export type { ListenerMetric };
 export { calculateListenerMetrics };
@@ -126,11 +129,15 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [fetchedBandData, setFetchedBandData] = React.useState<any>(null);
   const [linkedBandData, setLinkedBandData] = React.useState<any>(null);
   const [fetchedProfileData, setFetchedProfileData] = React.useState<any>(null);
+  const [fetchedLabelData, setFetchedLabelData] = React.useState<any>(null);
+  const [fetchedLabelRoster, setFetchedLabelRoster] = React.useState<any[]>([]);
+  const [fetchedLabelCatalog, setFetchedLabelCatalog] = React.useState<any[]>([]);
+  const [fetchedLabelTours, setFetchedLabelTours] = React.useState<any[]>([]);
   const [isEditingBio, setIsEditingBio] = React.useState(false);
   const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
   const [isEditingTicker, setIsEditingTicker] = React.useState(false);
   const [tickerUpdateText, setTickerUpdateText] = React.useState<string>(() => {
-    const targetId = selectedUserProfile?.id || 'guest';
+    const targetId = selectedUserProfile?.label_id || selectedUserProfile?.id || 'guest';
     const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
     if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") return stored;
     const ticker = selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
@@ -141,7 +148,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   });
 
   React.useEffect(() => {
-    const targetId = selectedUserProfile?.id || 'guest';
+    const targetId = selectedUserProfile?.label_id || selectedUserProfile?.id || 'guest';
     const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
     const currentTicker = selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
     if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") {
@@ -151,12 +158,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     } else {
       setTickerUpdateText("No updates posted yet");
     }
-  }, [selectedUserProfile?.id, labelRosterTicker]);
+  }, [selectedUserProfile?.id, selectedUserProfile?.label_id, labelRosterTicker]);
 
   const handleSaveTickerUpdate = (newText: string) => {
     const cleanText = newText.slice(0, 200);
     setTickerUpdateText(cleanText);
-    const targetId = selectedUserProfile?.id || userProfile?.id || 'guest';
+    const targetId = selectedUserProfile?.label_id || selectedUserProfile?.id || userProfile?.id || 'guest';
     try {
       localStorage.setItem(`nexus_active_ticker_${targetId}`, cleanText);
     } catch(err){}
@@ -169,11 +176,18 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     }
     setIsEditingTicker(false);
 
-    if (targetId && targetId !== 'guest') {
-      const supabase = getSupabase();
-      if (supabase) {
+    const isLabelCtx = Boolean(
+      selectedUserProfile?.type === 'label' ||
+      selectedUserProfile?.account_type === 'label' ||
+      selectedUserProfile?.isLabelProfile === true ||
+      (selectedUserProfile?.role || '').toLowerCase().includes('label')
+    );
+
+    if (!isLabelCtx && targetId && targetId !== 'guest') {
+      const supabaseClient = getSupabase();
+      if (supabaseClient) {
         executeSanitizedProfileUpsert(
-          supabase,
+          supabaseClient,
           { id: targetId, update_ticker: cleanText }
         ).catch(err => console.error('[Supabase update_ticker error]:', err));
       }
@@ -184,14 +198,30 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     }
   };
 
+  const baseForRole = selectedUserProfile || targetProfile;
+  const baseRoleLower = (baseForRole?.role || baseForRole?.portalRole || baseForRole?.account_type || baseForRole?.type || '').toLowerCase();
+  const isLabelContextTarget = Boolean(
+    baseForRole?.type === 'label' ||
+    baseForRole?.account_type === 'label' ||
+    baseForRole?.isLabelProfile === true ||
+    baseForRole?.workspace_type === 'label' ||
+    baseForRole?.portalRole === 'label' ||
+    (baseForRole?.isPersonal !== true && (baseRoleLower === 'label' || baseRoleLower.includes('record label')))
+  );
+
   const isTargetExplicitSelf = Boolean(
     selectedUserProfile?.isYou ||
     targetProfile?.isYou ||
-    (selectedUserProfile?.id && userProfile?.id && String(selectedUserProfile.id) === String(userProfile.id)) ||
+    (isLabelContextTarget && userProfile?.label_id && (selectedUserProfile?.label_id === userProfile.label_id || selectedUserProfile?.id === userProfile.label_id)) ||
+    (isLabelContextTarget && userProfile?.id && (selectedUserProfile?.owner_user_id === userProfile.id || targetProfile?.owner_user_id === userProfile.id)) ||
+    (!isLabelContextTarget && selectedUserProfile?.id && userProfile?.id && String(selectedUserProfile.id) === String(userProfile.id)) ||
     (selectedUserProfile?.email && userProfile?.email && selectedUserProfile.email.toLowerCase() === userProfile.email.toLowerCase())
   );
 
-  const isOwnerMiguel = (isTargetExplicitSelf && isMiguelNameOrProfile(userProfile)) || (!isTargetExplicitSelf && (isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(targetProfile)));
+  const isOwnerMiguel = !isLabelContextTarget && (
+    (isTargetExplicitSelf && isMiguelNameOrProfile(userProfile)) ||
+    (!isTargetExplicitSelf && (isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(targetProfile)))
+  );
 
   React.useEffect(() => {
     let isMounted = true;
@@ -201,6 +231,197 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
       if (isMounted) {
         setFetchedBandData(null);
+      }
+
+      const initialRoleStr = (base?.role || base?.portalRole || base?.account_type || base?.type || '').toLowerCase();
+      const isLabelTarget = Boolean(
+        base?.type === 'label' ||
+        base?.account_type === 'label' ||
+        base?.isLabelProfile === true ||
+        base?.workspace_type === 'label' ||
+        base?.portalRole === 'label' ||
+        (base?.isPersonal !== true && (initialRoleStr === 'label' || initialRoleStr.includes('record label')))
+      );
+
+      if (isLabelTarget) {
+        if (isMounted) {
+          setFetchedProfileData(null);
+          setLinkedBandData(null);
+        }
+
+        const candidateLabelId = base?.label_id || (base?.type === 'label' ? base?.id : null) || null;
+        const candidateOwnerId = base?.owner_user_id || (base?.isYou ? userProfile?.id : null) || null;
+        const candidateLabelName = base?.label_company_name || base?.label_name || base?.name || '';
+        const candidateSlug = String(base?.label_url_slug || base?.slug || base?.handle || '').replace(/^@+/, '').trim();
+        const validLabelUUID = candidateLabelId ? extractUUID(candidateLabelId) : null;
+        const validOwnerUUID = candidateOwnerId ? extractUUID(candidateOwnerId) : null;
+
+        let labelRow: any = null;
+        if (supabase) {
+          try {
+            if (validLabelUUID) {
+              const { data } = await supabase
+                .from('labels')
+                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
+                .eq('id', validLabelUUID)
+                .maybeSingle();
+              if (data) labelRow = data;
+            }
+            if (!labelRow && validOwnerUUID) {
+              const { data } = await supabase
+                .from('labels')
+                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
+                .eq('owner_id', validOwnerUUID)
+                .order('updated_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (data) labelRow = data;
+            }
+            if (!labelRow && candidateSlug) {
+              const { data } = await supabase
+                .from('labels')
+                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
+                .or(`slug.eq.${candidateSlug},handle.eq.${candidateSlug}`)
+                .limit(1)
+                .maybeSingle();
+              if (data) labelRow = data;
+            }
+            if (!labelRow && candidateLabelName) {
+              const { data } = await supabase
+                .from('labels')
+                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
+                .or(`company_name.ilike.%${candidateLabelName.trim()}%,name.ilike.%${candidateLabelName.trim()}%`)
+                .limit(1)
+                .maybeSingle();
+              if (data) labelRow = data;
+            }
+          } catch (_) {}
+        }
+
+        const effectiveLabelId = labelRow?.id || validLabelUUID || candidateLabelId || '';
+        const effectiveOwnerId = labelRow?.owner_id || validOwnerUUID || '';
+        const effectiveLabelName = labelRow?.company_name || labelRow?.name || candidateLabelName || 'Record Label';
+
+        // Load signed roster artists from `label_roster` + workspace snapshot + userProfile.label_band_roster
+        const rosterMap = new Map<string, any>();
+        const pushRosterBand = (rb: any) => {
+          if (!rb) return;
+          const bName = String(rb.band_name || rb.bandName || rb.name || '').trim();
+          if (!bName) return;
+          const key = bName.toLowerCase();
+          if (rosterMap.has(key)) return;
+          const matchedComm = communityBandManager.findByName(bName) || communityBandManager.findMatch(bName);
+          const matchedAll = Array.isArray(allProfiles)
+            ? allProfiles.find((p: any) => (p.type === 'band' || p.isBandProfile) && String(p.name || p.band_name || '').toLowerCase() === key)
+            : null;
+          rosterMap.set(key, {
+            id: rb.band_id || rb.id || matchedComm?.id || matchedAll?.id || `band_${key.replace(/[^a-z0-9]/g, '_')}`,
+            band_id: rb.band_id || matchedComm?.id || matchedAll?.id,
+            name: bName,
+            band_name: bName,
+            logo: rb.logo_url || rb.avatar_url || matchedComm?.logo_url || matchedAll?.avatar_url || matchedAll?.avatar || '',
+            banner: rb.cover_url || rb.banner_url || matchedComm?.cover_url || matchedComm?.banner_url || matchedAll?.banner_url || null,
+            genre: rb.genre || rb.imprint || matchedComm?.genre || matchedAll?.genre || rb.deal_scope || 'Signed Roster Artist',
+            homebase: rb.homebase || matchedAll?.homebase || [matchedComm?.city, matchedComm?.state || matchedComm?.state_province, matchedComm?.country].filter(Boolean).join(', ') || '',
+            custom_slug: rb.custom_slug || rb.handle || matchedComm?.custom_slug || '',
+            bio: rb.bio || matchedComm?.bio || '',
+            imprint: rb.imprint || '',
+            cycle_status: rb.cycle_status || rb.status || 'Active',
+          });
+        };
+
+        if (supabase && (effectiveLabelId || effectiveOwnerId)) {
+          try {
+            const rosterQuery = effectiveLabelId && extractUUID(effectiveLabelId)
+              ? supabase.from('label_roster').select('id, label_id, owner_id, band_id, band_name, handle, imprint, deal_scope, cycle_status, status, active_lp').eq('label_id', extractUUID(effectiveLabelId)).limit(50)
+              : supabase.from('label_roster').select('id, label_id, owner_id, band_id, band_name, handle, imprint, deal_scope, cycle_status, status, active_lp').eq('owner_id', extractUUID(effectiveOwnerId)).limit(50);
+            const { data: rosterRows } = await rosterQuery;
+            if (Array.isArray(rosterRows)) rosterRows.forEach(pushRosterBand);
+          } catch (_) {}
+        }
+
+        const localSnap = effectiveLabelId ? getLocalLabelSnapshot(effectiveLabelId) : null;
+        let wsSnapshot: any = localSnap;
+        if (!wsSnapshot && (effectiveOwnerId || userProfile?.id) && effectiveLabelId) {
+          try {
+            wsSnapshot = await fetchLabelWorkspaceSnapshot(effectiveOwnerId || userProfile?.id, effectiveLabelId);
+          } catch (_) {}
+        }
+        if (Array.isArray(wsSnapshot?.roster)) wsSnapshot.roster.forEach(pushRosterBand);
+        if (Array.isArray(labelRow?.metadata?.band_roster)) labelRow.metadata.band_roster.forEach(pushRosterBand);
+        if ((base?.isYou || (userProfile?.label_id && effectiveLabelId === userProfile.label_id)) && Array.isArray(userProfile?.label_band_roster)) {
+          userProfile.label_band_roster.forEach(pushRosterBand);
+        }
+        if (Array.isArray(base?.associatedProfiles)) {
+          base.associatedProfiles.forEach(pushRosterBand);
+        }
+
+        const resolvedRoster = Array.from(rosterMap.values());
+
+        // Load real label catalog releases
+        const catalogMap = new Map<string, any>();
+        const pushRelease = (rel: any) => {
+          if (!rel) return;
+          const title = String(rel.title || rel.album_title || rel.name || '').trim();
+          if (!title) return;
+          const artist = String(rel.artist || rel.band_name || rel.band || effectiveLabelName || '').trim();
+          const key = `${title.toLowerCase()}::${artist.toLowerCase()}`;
+          if (catalogMap.has(key)) return;
+          catalogMap.set(key, {
+            ...rel,
+            id: rel.id || `rel_${catalogMap.size + 1}`,
+            title,
+            artist,
+            format: rel.format || rel.type || 'Release',
+            releaseYear: rel.release_year || rel.releaseYear || rel.year || '',
+            cover_url: getReleaseCoverUrl(rel),
+            price: rel.price ?? rel.retail_price ?? undefined,
+          });
+        };
+
+        if (Array.isArray(wsSnapshot?.catalog)) wsSnapshot.catalog.forEach(pushRelease);
+        if (Array.isArray(base?.musicCatalog)) base.musicCatalog.forEach(pushRelease);
+        if (supabase && effectiveLabelName) {
+          try {
+            const { data: relRows } = await supabase
+              .from('releases')
+              .select('id, title, band_name, band_id, format, release_year, cover_url, tracks, label_name, label_id')
+              .or(effectiveLabelId && extractUUID(effectiveLabelId) ? `label_id.eq.${extractUUID(effectiveLabelId)},label_name.ilike.%${effectiveLabelName}%` : `label_name.ilike.%${effectiveLabelName}%`)
+              .limit(40);
+            if (Array.isArray(relRows)) relRows.forEach(pushRelease);
+          } catch (_) {}
+        }
+
+        // Load real upcoming shows for signed roster artists
+        let matchingRosterShows: any[] = [];
+        if (supabase && resolvedRoster.length > 0) {
+          try {
+            const allShows = await fetchCachedShowsList(supabase, { limit: 150, ascending: true });
+            if (Array.isArray(allShows)) {
+              const rosterNames = resolvedRoster.map((r) => r.name.toLowerCase());
+              matchingRosterShows = allShows.filter((s: any) => {
+                const hay = `${s.headliner || ''} ${s.band_name || ''} ${s.title || ''} ${s.lineup || ''}`.toLowerCase();
+                return rosterNames.some((bn) => bn && hay.includes(bn));
+              }).slice(0, 6);
+            }
+          } catch (_) {}
+        }
+
+        if (isMounted) {
+          setFetchedLabelData(labelRow);
+          setFetchedLabelRoster(resolvedRoster);
+          setFetchedLabelCatalog(Array.from(catalogMap.values()));
+          setFetchedLabelTours(matchingRosterShows);
+          setLiveRoutingStats({ toursCount: resolvedRoster.length, showsCount: matchingRosterShows.length });
+        }
+        return;
+      }
+
+      if (isMounted) {
+        setFetchedLabelData(null);
+        setFetchedLabelRoster([]);
+        setFetchedLabelCatalog([]);
+        setFetchedLabelTours([]);
       }
 
       const targetRoleStr = (base?.role || base?.portalRole || '').toLowerCase();
@@ -459,7 +680,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
   const baseTarget = selectedUserProfile || targetProfile;
 
-  const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || '').toLowerCase();
+  const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || baseTarget?.type || '').toLowerCase();
+
+  const isLabelProfileTarget = Boolean(
+    baseTarget?.type === 'label' ||
+    baseTarget?.account_type === 'label' ||
+    baseTarget?.isLabelProfile === true ||
+    baseTarget?.workspace_type === 'label' ||
+    baseTarget?.portalRole === 'label' ||
+    (baseTarget?.isPersonal !== true && (targetRole === 'label' || targetRole.includes('record label')))
+  );
 
   const isExplicitPersonal = !!(
     baseTarget?.isPersonal ||
@@ -470,7 +700,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     targetRole === 'member' ||
     targetRole === 'creative' ||
     targetRole === 'promoter' ||
-    targetRole === 'label'
+    isLabelProfileTarget
   );
 
   const isArtistOrBand = !isExplicitPersonal && !!(
@@ -496,7 +726,129 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
   const bData = isCurrentUserBand ? (fetchedBandData || localSavedBand) : null;
 
-  const effTarget = {
+  const isSelfLabelOwner = Boolean(
+    isLabelProfileTarget && (
+      baseTarget?.isYou ||
+      selectedUserProfile?.isYou ||
+      (userProfile?.label_id && (baseTarget?.label_id === userProfile.label_id || baseTarget?.id === userProfile.label_id)) ||
+      (userProfile?.id && (baseTarget?.owner_user_id === userProfile.id || fetchedLabelData?.owner_id === userProfile.id))
+    )
+  );
+
+  const effTarget = isLabelProfileTarget ? (() => {
+    const lm = {
+      ...((isSelfLabelOwner ? (userProfile as any)?.label_metadata : null) || {}),
+      ...(fetchedLabelData?.metadata || {}),
+      ...(baseTarget?.label_metadata || {}),
+    };
+    const resolvedName = String(
+      fetchedLabelData?.company_name ||
+      fetchedLabelData?.name ||
+      baseTarget?.label_company_name ||
+      baseTarget?.label_name ||
+      baseTarget?.name ||
+      (isSelfLabelOwner ? userProfile?.label_company_name : '') ||
+      lm?.label_company_name ||
+      lm?.label_name ||
+      'Record Label'
+    ).trim();
+    const rawSlug = String(
+      fetchedLabelData?.slug ||
+      fetchedLabelData?.handle ||
+      baseTarget?.label_url_slug ||
+      baseTarget?.slug ||
+      baseTarget?.handle ||
+      (isSelfLabelOwner ? userProfile?.label_url_slug : '') ||
+      lm?.label_url_slug ||
+      lm?.handle ||
+      resolvedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+      'record-label'
+    ).replace(/^@+/, '').trim();
+    const resolvedHandle = `@${rawSlug}`;
+    const resolvedLogo =
+      fetchedLabelData?.logo_url ||
+      fetchedLabelData?.avatar_url ||
+      resolveLabelLogo(
+        isSelfLabelOwner ? userProfile : { label_avatar: baseTarget?.label_avatar || baseTarget?.avatar, label_metadata: lm },
+        baseTarget?.label_avatar || baseTarget?.avatar || baseTarget?.avatar_url
+      ) ||
+      '';
+    const resolvedBanner =
+      fetchedLabelData?.banner_url ||
+      resolveLabelCover(
+        isSelfLabelOwner ? userProfile : { label_banner: baseTarget?.label_banner || baseTarget?.banner, label_metadata: lm },
+        baseTarget?.label_banner || baseTarget?.banner || baseTarget?.banner_url || baseTarget?.cover_url
+      ) ||
+      null;
+    const resolvedHq = String(
+      fetchedLabelData?.headquarters ||
+      baseTarget?.headquarters ||
+      baseTarget?.location ||
+      (isSelfLabelOwner ? (userProfile as any)?.label_headquarters : '') ||
+      lm?.headquarters ||
+      'USA / Global'
+    ).trim();
+    const resolvedFounded =
+      fetchedLabelData?.founded_year ||
+      baseTarget?.founded_year ||
+      (isSelfLabelOwner ? (userProfile as any)?.label_founded_year : undefined) ||
+      lm?.founded_year ||
+      undefined;
+    const resolvedGenres = Array.isArray(fetchedLabelData?.genres) && fetchedLabelData.genres.length > 0
+      ? fetchedLabelData.genres
+      : Array.isArray(baseTarget?.genres) && baseTarget.genres.length > 0
+        ? baseTarget.genres
+        : (isSelfLabelOwner && Array.isArray((userProfile as any)?.label_genres) ? (userProfile as any).label_genres : (Array.isArray(lm?.genres) ? lm.genres : []));
+    const resolvedBio = String(
+      fetchedLabelData?.bio ||
+      lm?.bio ||
+      baseTarget?.bio ||
+      (isSelfLabelOwner ? ((userProfile as any)?.label_bio || (portalRole === 'label' ? profileBlurb : '')) : '') ||
+      `Official record label headquarters for ${resolvedName}.`
+    ).trim();
+    const resolvedId = fetchedLabelData?.id || baseTarget?.label_id || baseTarget?.id || (isSelfLabelOwner ? userProfile?.label_id : null) || null;
+
+    return {
+      id: resolvedId,
+      label_id: resolvedId,
+      owner_user_id: fetchedLabelData?.owner_id || baseTarget?.owner_user_id || (isSelfLabelOwner ? userProfile?.id : undefined),
+      name: resolvedName,
+      full_name: resolvedName,
+      label_company_name: resolvedName,
+      label_name: resolvedName,
+      slug: rawSlug,
+      label_url_slug: rawSlug,
+      handle: resolvedHandle,
+      console_handle: resolvedHandle,
+      avatar: resolvedLogo || null,
+      avatar_url: resolvedLogo || null,
+      logo_url: resolvedLogo || null,
+      label_avatar: resolvedLogo || null,
+      banner: resolvedBanner,
+      banner_url: resolvedBanner,
+      cover_url: resolvedBanner,
+      label_banner: resolvedBanner,
+      location: resolvedHq,
+      headquarters: resolvedHq,
+      homebase: resolvedHq,
+      founded_year: resolvedFounded,
+      genres: resolvedGenres,
+      bio: resolvedBio,
+      role: 'Record Label',
+      account_type: 'label',
+      type: 'label',
+      portalRole: 'label',
+      workspace_type: 'label',
+      isLabelProfile: true,
+      isPersonal: false,
+      isBandProfile: false,
+      isYou: isSelfLabelOwner,
+      associatedProfiles: fetchedLabelRoster.length > 0 ? fetchedLabelRoster : (Array.isArray(baseTarget?.associatedProfiles) ? baseTarget.associatedProfiles : []),
+      musicCatalog: fetchedLabelCatalog.length > 0 ? fetchedLabelCatalog : (Array.isArray(baseTarget?.musicCatalog) ? baseTarget.musicCatalog : []),
+      followersCount: baseTarget?.followersCount ?? 0,
+      followingCount: baseTarget?.followingCount ?? 0,
+    };
+  })() : {
     ...baseTarget,
     ...(fetchedProfileData ? {
       full_name: fetchedProfileData.full_name || fetchedProfileData.name || baseTarget.full_name || baseTarget.name,
@@ -588,10 +940,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const userPresence = useUserPresence(effTarget?.id || effTarget?.email || effTarget?.handle || effTarget?.name || selectedUserProfile?.id || selectedUserProfile?.email || selectedUserProfile?.name);
   const isOnline = selectedUserProfile?.isYou || userPresence?.isOnline || userPresence?.formatted?.statusType === 'online';
   const isRecentlyActive = userPresence?.formatted?.isRecentlyActive || userPresence?.formatted?.statusType === 'recent';
-  const workspaces = prof?.registered_workspaces || prof?.workspaces || (prof?.isYou || prof?.id === userProfile?.id ? (userProfile?.registered_workspaces || userProfile?.workspaces) : []) || [];
+  const workspaces = isLabelProfileTarget ? [] : (prof?.registered_workspaces || prof?.workspaces || (prof?.isYou || prof?.id === userProfile?.id ? (userProfile?.registered_workspaces || userProfile?.workspaces) : []) || []);
   const isPro = prof?.is_pro === true;
   const r = (prof?.portalRole || prof?.role || prof?.account_type || targetRole || '').toLowerCase();
-  const isBandProfile = !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
+  const isBandProfile = !isLabelProfileTarget && !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
 
   const isSelfUserPro = Boolean(
     (userProfile?.id === effTarget?.id || effTarget?.isYou) &&
@@ -728,15 +1080,15 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      const avatarImg = selectedUserProfile.avatar || effTarget.avatar_url;
+                      const avatarImg = effTarget.avatar || effTarget.avatar_url || effTarget.label_avatar || selectedUserProfile.avatar;
                       triggerPictureViewer?.({
                         photoId: `avatar_${effTarget.id || selectedUserProfile.id || 'avatar'}`,
                         profileId: effTarget.id || selectedUserProfile.id,
-                        username: selectedUserProfile.name || 'User',
+                        username: effTarget.name || selectedUserProfile.name || 'Record Label',
                         avatarUrl: typeof avatarImg === 'string' ? avatarImg : undefined,
                         imageUrl: typeof avatarImg === 'string' ? avatarImg : undefined,
                         title: 'Profile Avatar Picture',
-                        caption: `Profile avatar picture of @${selectedUserProfile.name}`
+                        caption: `Profile avatar picture of ${effTarget.name || selectedUserProfile.name}`
                       });
                     }}
                   >
@@ -746,11 +1098,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         borderColor: '#09090b'
                       }}
                     >
-                      {selectedUserProfile.avatar && (selectedUserProfile.avatar.startsWith('http') || selectedUserProfile.avatar.startsWith('data:image') || selectedUserProfile.avatar.startsWith('/')) ? (
-                        <img src={selectedUserProfile.avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
-                      ) : (
-                        <span className="font-bold">{selectedUserProfile.avatar || (effTarget.name || 'L').slice(0, 2).toUpperCase()}</span>
-                      )}
+                      {(() => {
+                        const displayAvatar = effTarget.avatar || effTarget.avatar_url || effTarget.label_avatar || selectedUserProfile.avatar || '';
+                        if (displayAvatar && typeof displayAvatar === 'string' && (displayAvatar.startsWith('http') || displayAvatar.startsWith('data:image') || displayAvatar.startsWith('/'))) {
+                          return <img src={displayAvatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />;
+                        }
+                        return <span className="font-bold text-orange-400">{(effTarget.name || selectedUserProfile.name || 'L').slice(0, 2).toUpperCase()}</span>;
+                      })()}
                       
                       {selectedUserProfile.isYou && (
                         <div 
@@ -789,8 +1143,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {/* Identity: Band Name, Handle, Location right under avatar */}
                 <div className="w-full mt-1">
-                  <h2 className="text-xl font-black text-white uppercase tracking-tight font-display flex items-center gap-1.5">
-                    {effTarget.full_name || effTarget.name || effTarget.legalName || effTarget.band_name || (selectedUserProfile as any)?.full_name || selectedUserProfile.name || 'User'}
+                  <h2 className={`text-xl font-black text-white ${isLabelProfileTarget ? '' : 'uppercase'} tracking-tight font-display flex items-center gap-1.5`}>
+                    {(() => {
+                      const rawTitle = effTarget.full_name || effTarget.name || effTarget.legalName || effTarget.band_name || (selectedUserProfile as any)?.full_name || selectedUserProfile.name || 'User';
+                      return isLabelProfileTarget ? formatCaseSensitiveEntityName(rawTitle) : rawTitle;
+                    })()}
                     {selectedUserProfile.isYou && <Shield className={`w-4 h-4 ${(selectedUserProfile?.role || '').toLowerCase().includes('label') ? 'text-orange-400 shadow-[0_0_8px_rgba(249,115,22,0.4)]' : 'text-purple-400 shadow-[0_0_8px_rgba(168,85,247,0.4)]'}`} />}
                   </h2>
 
@@ -1077,9 +1434,50 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 </div>
               </div>
 
-                {/* Dynamic Workspace / Pro Badges */}
+                {/* Dynamic Workspace / Label Badges */}
                 {(() => {
                   const prof = effTarget;
+                  if (isLabelProfileTarget) {
+                    const labelBadges: Array<{ label: string; classes: string }> = [
+                      {
+                        label: '💿 RECORD LABEL',
+                        classes: 'bg-orange-950/85 border border-orange-500/70 text-orange-300 shadow-[0_0_8px_rgba(249,115,22,0.3)]',
+                      },
+                    ];
+                    if (prof?.headquarters && String(prof.headquarters).toUpperCase() !== 'USA / GLOBAL') {
+                      labelBadges.push({
+                        label: `📍 ${prof.headquarters}`,
+                        classes: 'bg-amber-950/60 border border-amber-500/40 text-amber-300',
+                      });
+                    }
+                    if (prof?.founded_year) {
+                      labelBadges.push({
+                        label: `📅 EST. ${prof.founded_year}`,
+                        classes: 'bg-zinc-900 border border-orange-500/30 text-orange-200',
+                      });
+                    }
+                    if (Array.isArray(prof?.genres)) {
+                      prof.genres.filter(Boolean).slice(0, 3).forEach((g: string) => {
+                        labelBadges.push({
+                          label: String(g).toUpperCase(),
+                          classes: 'bg-zinc-900/90 border border-zinc-700 text-zinc-300',
+                        });
+                      });
+                    }
+                    return (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {labelBadges.map((b, idx) => (
+                          <span
+                            key={`label-badge-${b.label}-${idx}`}
+                            className={`inline-flex items-center gap-1 text-[9px] font-mono font-black px-2 py-0.5 rounded uppercase tracking-wider ${b.classes}`}
+                          >
+                            {b.label}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  }
+
                   const isTargetSelf = Boolean(
                     effTarget?.isYou ||
                     baseTarget?.isYou ||
@@ -1242,10 +1640,82 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   );
                 })()}
 
-                {/* ASSOCIATED ENTITIES (2x2 GRID) */}
-                {(() => {
+                {/* SIGNED ROSTER ARTISTS (when standalone Label) OR ASSOCIATED ENTITIES (2x2 GRID) */}
+                {isLabelProfileTarget ? (
+                  <div className="mt-4 text-left">
+                    <div className="flex items-center justify-between mb-2 pb-1 border-b border-orange-500/20">
+                      <span className="text-[10px] font-mono font-black text-orange-300 uppercase tracking-widest flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse shadow-[0_0_8px_rgba(249,115,22,0.8)]" />
+                        Signed Roster Artists
+                      </span>
+                      <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
+                        {(effTarget.associatedProfiles || []).length} {(effTarget.associatedProfiles || []).length === 1 ? 'Band' : 'Bands'}
+                      </span>
+                    </div>
+
+                    {(effTarget.associatedProfiles || []).length > 0 ? (
+                      <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+                        {(effTarget.associatedProfiles || []).map((bandItem: any, bIdx: number) => (
+                          <div
+                            key={`label-roster-${bandItem.id || bandItem.name}-${bIdx}`}
+                            onClick={() => {
+                              setSelectedUserProfile({
+                                id: bandItem.band_id || bandItem.id,
+                                name: bandItem.name,
+                                band_name: bandItem.band_name || bandItem.name,
+                                bandName: bandItem.band_name || bandItem.name,
+                                type: 'band',
+                                role: 'Band / Artist',
+                                portalRole: 'band',
+                                account_type: 'band',
+                                isBandProfile: true,
+                                isPersonal: false,
+                                avatar: bandItem.logo || null,
+                                avatar_url: bandItem.logo || null,
+                                logo_url: bandItem.logo || null,
+                                banner: bandItem.banner || null,
+                                banner_url: bandItem.banner || null,
+                                cover_url: bandItem.banner || null,
+                                genre: bandItem.genre || 'Extreme Metal',
+                                homebase: bandItem.homebase || effTarget.headquarters,
+                                custom_slug: bandItem.custom_slug,
+                                handle: bandItem.custom_slug ? `@${String(bandItem.custom_slug).replace(/^@+/, '')}` : undefined,
+                                record_label: effTarget.name,
+                                label_name: effTarget.name,
+                                bio: bandItem.bio || `Signed artist on ${effTarget.name}.`,
+                              });
+                            }}
+                            className="p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border border-zinc-800 hover:border-orange-400/70 rounded-lg sm:rounded-xl transition-all cursor-pointer group relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md"
+                          >
+                            <div className="w-8 h-8 rounded-md bg-zinc-950 border border-orange-500/30 overflow-hidden shrink-0 flex items-center justify-center">
+                              {bandItem.logo ? (
+                                <img src={bandItem.logo} alt={bandItem.name} className="w-full h-full object-cover" />
+                              ) : (
+                                <span className="text-[10px] font-black text-orange-400">{(bandItem.name || 'B').slice(0, 2).toUpperCase()}</span>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <h5 className="text-[10px] sm:text-xs font-black text-white group-hover:text-orange-300 truncate tracking-tight font-display">
+                                {bandItem.name}
+                              </h5>
+                              <p className="text-[7.5px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
+                                {bandItem.genre || bandItem.imprint || 'Roster Artist'}
+                              </p>
+                            </div>
+                            <div className="shrink-0 pr-0.5 text-zinc-500 group-hover:text-orange-300 text-[10px] font-bold">→</div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-3 bg-zinc-950/60 border border-zinc-900 rounded-xl text-[10px] font-mono text-zinc-500 text-center">
+                        No signed roster artists listed yet.
+                      </div>
+                    )}
+                  </div>
+                ) : (() => {
                   const isTargetSelf = Boolean(
                     effTarget?.isYou ||
+                    baseTarget?.isYou ||
                     (userProfile?.id && effTarget?.id && String(effTarget.id) === String(userProfile.id))
                   );
                   const registeredWorkspaces = isTargetSelf
@@ -1788,21 +2258,48 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       logo,
                       subtitle,
                       onClick: () => {
+                        const rawLabelObj = typeof labelWsRef === 'object' ? labelWsRef : null;
+                        const labelId = matchingLabelProfile?.id || confirmedLabelId || rawLabelObj?.id || `label_${effTarget.id || Date.now()}`;
+                        const labelSlug = String(
+                          matchingLabelProfile?.slug ||
+                          matchingLabelProfile?.label_url_slug ||
+                          effTarget?.label_url_slug ||
+                          (isTargetSelf ? userProfile?.label_url_slug : '') ||
+                          name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+                          'record-label'
+                        ).replace(/^@+/, '');
                         const labelProfileObj = {
-                          ...effTarget,
-                          id: effTarget.label_id || (typeof labelWsRef === 'object' && labelWsRef?.id) || `label_${effTarget.id || Date.now()}`,
+                          id: labelId,
+                          label_id: labelId,
+                          owner_user_id: effTarget?.id || undefined,
                           name,
+                          label_company_name: name,
                           label_name: name,
                           labelName: name,
+                          slug: labelSlug,
+                          label_url_slug: labelSlug,
+                          handle: `@${labelSlug}`,
+                          console_handle: `@${labelSlug}`,
                           type: 'label',
-                          role: 'Label',
+                          role: 'Record Label',
                           portalRole: 'label',
+                          workspace_type: 'label',
                           account_type: 'label',
+                          isLabelProfile: true,
                           isPersonal: false,
+                          isBandProfile: false,
+                          isYou: isTargetSelf,
                           avatar: logo,
                           avatar_url: logo,
+                          logo_url: logo,
+                          label_avatar: logo,
+                          banner: matchingLabelProfile?.banner_url || effTarget?.label_banner || (isTargetSelf ? userProfile?.label_banner : null) || null,
+                          banner_url: matchingLabelProfile?.banner_url || effTarget?.label_banner || (isTargetSelf ? userProfile?.label_banner : null) || null,
+                          cover_url: matchingLabelProfile?.banner_url || effTarget?.label_banner || (isTargetSelf ? userProfile?.label_banner : null) || null,
+                          label_banner: matchingLabelProfile?.banner_url || effTarget?.label_banner || (isTargetSelf ? userProfile?.label_banner : null) || null,
                           location: subtitle,
-                          bio: effTarget.bio || `Official Record Label Profile for ${name}.`
+                          headquarters: subtitle,
+                          bio: matchingLabelProfile?.bio || effTarget?.label_bio || (isTargetSelf ? (userProfile as any)?.label_bio : '') || `Official Record Label Profile for ${name}.`
                         };
                         setSelectedUserProfile(labelProfileObj);
                       }
@@ -1904,32 +2401,36 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 )}
 
                 {/* Positioned directly under Associated Entities */}
-                                   {/* Glowing Scrolling Marquee Text Box for Live Updates */}
+                  {/* Glowing Scrolling Marquee Text Box for Live Updates */}
                   <div className="mt-3.5 space-y-1">
                     <div className="flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-bold text-cyan-400 font-mono tracking-wider uppercase flex items-center gap-1.5">
+                      <span className={`text-[10px] font-bold font-mono tracking-wider uppercase flex items-center gap-1.5 ${isLabelProfileTarget ? 'text-orange-400' : 'text-cyan-400'}`}>
                         <span className="relative flex h-2 w-2 shrink-0">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
+                          <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isLabelProfileTarget ? 'bg-orange-400' : 'bg-cyan-400'}`}></span>
+                          <span className={`relative inline-flex rounded-full h-2 w-2 ${isLabelProfileTarget ? 'bg-orange-500' : 'bg-cyan-500'}`}></span>
                         </span>
                         📢 LIVE UPDATE
                       </span>
-                      {selectedUserProfile.isYou && !isEditingTicker && (
+                      {effTarget.isYou && !isEditingTicker && (
                         <button
                           type="button"
                           onClick={() => setIsEditingTicker(true)}
                           title="Edit Marquee Update"
-                          className="px-2 py-0.5 bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-800/60 text-cyan-300 hover:text-white rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold group"
+                          className={`px-2 py-0.5 rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold group ${
+                            isLabelProfileTarget
+                              ? 'bg-orange-950/60 hover:bg-orange-900/80 border border-orange-500/40 text-orange-300 hover:text-white'
+                              : 'bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-800/60 text-cyan-300 hover:text-white'
+                          }`}
                         >
-                          <Pencil className="w-3 h-3 text-cyan-400 group-hover:text-cyan-300" /> Edit Update
+                          <Pencil className={`w-3 h-3 ${isLabelProfileTarget ? 'text-orange-400 group-hover:text-orange-200' : 'text-cyan-400 group-hover:text-cyan-300'}`} /> Edit Update
                         </button>
                       )}
                     </div>
 
                     {isEditingTicker ? (
-                      <div className="bg-zinc-950/90 border border-cyan-500/50 rounded-xl p-3 space-y-2 shadow-[0_0_15px_rgba(6,182,212,0.15)] relative">
+                      <div className={`bg-zinc-950/90 border rounded-xl p-3 space-y-2 relative ${isLabelProfileTarget ? 'border-orange-500/50 shadow-[0_0_15px_rgba(249,115,22,0.15)]' : 'border-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.15)]'}`}>
                         <div className="flex items-center justify-between">
-                          <span className="text-[9.5px] font-mono text-cyan-400 font-bold uppercase tracking-wider flex items-center gap-1">
+                          <span className={`text-[9.5px] font-mono font-bold uppercase tracking-wider flex items-center gap-1 ${isLabelProfileTarget ? 'text-orange-400' : 'text-cyan-400'}`}>
                             ✍️ EDIT TICKER
                           </span>
                           <div className="flex items-center gap-2">
@@ -1939,7 +2440,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             <button
                               type="button"
                               onClick={() => handleSaveTickerUpdate(tickerUpdateText)}
-                              className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-300 hover:text-cyan-200 text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                              className={`px-2.5 py-1 text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer ${
+                                isLabelProfileTarget
+                                  ? 'bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/50 text-orange-300 hover:text-orange-200'
+                                  : 'bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-300 hover:text-cyan-200'
+                              }`}
                             >
                               <Check className="w-3 h-3" /> Save
                             </button>
@@ -1956,22 +2461,38 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           maxLength={200}
                           value={tickerUpdateText}
                           onChange={(e) => setTickerUpdateText(e.target.value.slice(0, 200))}
-                          placeholder="Post a quick live update, gig news, tape drop, or announcement (max 200 chars)..."
-                          className="w-full bg-black/80 border border-zinc-800 focus:border-cyan-400 rounded-lg p-2.5 text-xs text-cyan-200 font-mono tracking-wide focus:outline-none focus:ring-1 focus:ring-cyan-400/30 resize-none"
+                          placeholder="Post a quick live update, release news, tape drop, or announcement (max 200 chars)..."
+                          className={`w-full bg-black/80 border border-zinc-800 rounded-lg p-2.5 text-xs font-mono tracking-wide focus:outline-none focus:ring-1 resize-none ${
+                            isLabelProfileTarget
+                              ? 'focus:border-orange-400 text-orange-200 focus:ring-orange-400/30'
+                              : 'focus:border-cyan-400 text-cyan-200 focus:ring-cyan-400/30'
+                          }`}
                           rows={2.5}
                           autoFocus
                         />
                       </div>
                     ) : (
-                      <div className="flex items-center border rounded-xl overflow-hidden bg-cyan-950/20 border-cyan-500/40 shadow-[0_0_15px_rgba(6,182,212,0.15)] py-2.5 px-1 relative group/marquee cursor-default">
+                      <div className={`flex items-center border rounded-xl overflow-hidden py-2.5 px-1 relative group/marquee cursor-default ${
+                        isLabelProfileTarget
+                          ? 'bg-orange-950/20 border-orange-500/40 shadow-[0_0_15px_rgba(249,115,22,0.15)]'
+                          : 'bg-cyan-950/20 border-cyan-500/40 shadow-[0_0_15px_rgba(6,182,212,0.15)]'
+                      }`}>
                         <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
                         <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
                         <div className="w-full relative flex items-center overflow-hidden">
                           <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
-                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-cyan-300 px-6 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)] flex items-center gap-2">
+                            <span className={`text-[10.5px] font-mono font-bold tracking-widest uppercase px-6 flex items-center gap-2 ${
+                              isLabelProfileTarget
+                                ? 'text-orange-300 drop-shadow-[0_0_6px_rgba(249,115,22,0.5)]'
+                                : 'text-cyan-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]'
+                            }`}>
                               ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
                             </span>
-                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-cyan-300 px-6 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)] flex items-center gap-2">
+                            <span className={`text-[10.5px] font-mono font-bold tracking-widest uppercase px-6 flex items-center gap-2 ${
+                              isLabelProfileTarget
+                                ? 'text-orange-300 drop-shadow-[0_0_6px_rgba(249,115,22,0.5)]'
+                                : 'text-cyan-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]'
+                            }`}>
                               ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
                             </span>
                           </div>
@@ -1982,14 +2503,15 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
 
                 {/* Label action buttons: Message and Submit EPK */}
-                {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
+                {isLabelProfileTarget && (
                   <div className="mt-4 grid grid-cols-2 gap-2 w-full">
                     <button
                       onClick={() => {
-                        const targetUser = selectedUserProfile;
+                        const targetUser = effTarget;
                         setSelectedUserProfile(null);
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
+                        const chatId = targetUser?.owner_user_id || targetUser?.email || targetUser?.id || targetUser?.name;
+                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: chatId, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
+                        window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: chatId, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
                       }}
                       className="flex items-center justify-center gap-1.5 py-2 px-3 bg-orange-600/10 hover:bg-orange-600/20 border border-orange-500/30 hover:border-orange-500/60 text-orange-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
                     >
@@ -2009,7 +2531,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        const targetData = selectedUserProfile || effTarget;
+                        const targetData = effTarget || selectedUserProfile;
                         setStorefrontLabelData(targetData);
                         setIsIsolatedStorefrontOpen(true);
                       }}
@@ -2020,21 +2542,23 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   </div>
                 )}
 
-                 {/* ACTIVE PIT/RITUAL PORTAL STATE OR SCROLLING BANNER */}
-                 {selectedUserProfile.isYou && isEditingBio ? (
+                 {/* ACTIVE BIO SECTION */}
+                 {effTarget.isYou && isEditingBio ? (
                    <div className="mt-3 bg-zinc-950/20 border border-zinc-900 rounded-xl p-3 relative">
                      <div className="flex items-center justify-between mb-1.5">
-                       <label className="text-[10px] uppercase font-bold text-[#39ff14] font-mono tracking-wider flex items-center gap-1">
+                       <label className="text-[10px] uppercase font-bold text-orange-400 font-mono tracking-wider flex items-center gap-1">
                          ✍️ EDIT BIO
                        </label>
                        <div className="flex items-center gap-2">
-                         <span className="text-[9px] font-mono text-zinc-500 font-bold">{(profileBlurb || '').length}/500</span>
+                         <span className="text-[9px] font-mono text-zinc-500 font-bold">
+                           {((isLabelProfileTarget ? effTarget?.bio : profileBlurb) || '').length}/500
+                         </span>
                          <button
                            onClick={() => {
                              saveProfileData(true);
                              setIsEditingBio(false);
                            }}
-                           className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
+                           className="px-2 py-0.5 bg-orange-500/15 hover:bg-orange-500/25 border border-orange-400/50 text-orange-300 text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
                          >
                            <Check className="w-3 h-3" /> Save Bio
                          </button>
@@ -2042,28 +2566,37 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                      </div>
                      <textarea
                        maxLength={500}
-                       value={profileBlurb}
+                       value={isLabelProfileTarget ? (effTarget?.bio || '') : profileBlurb}
                        onChange={(e) => {
                          const val = e.target.value.slice(0, 500);
-                         setProfileBlurb(val);
-                         setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, label_bio: val, profileBlurb: val } : null);
-                         if (setUserProfile) {
+                         if (!isLabelProfileTarget || portalRole === 'label') {
+                           setProfileBlurb(val);
+                         }
+                         setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, label_bio: val } : null);
+                         setFetchedLabelData((prev: any) => prev ? { ...prev, bio: val } : prev);
+                         if (setUserProfile && isLabelProfileTarget) {
                            queueMicrotask(() => {
                              setUserProfile((pPrev: any) => pPrev ? {
                                ...pPrev,
-                               label_bio: val
+                               label_bio: val,
+                               label_metadata: {
+                                 ...((pPrev as any)?.label_metadata || {}),
+                                 bio: val,
+                               },
                              } : null);
                            });
                          }
                          try {
-                           localStorage.setItem('nexus_label_bio', val);
+                           if (isLabelProfileTarget) {
+                             localStorage.setItem('nexus_label_bio', val);
+                           }
                          } catch(err){}
                        }}
                        onBlur={() => {
                          saveProfileData(true);
                        }}
-                       placeholder={(selectedUserProfile?.role || '').toLowerCase().includes('label') ? "We are a record label navigating the Nexus." : "Currently navigating the Nexus."}
-                       className="w-full bg-black/60 border border-zinc-850 hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono italic"
+                       placeholder={isLabelProfileTarget ? "Independent record label headquarters on Nexus Core." : "Currently navigating the Nexus."}
+                       className="w-full bg-black/60 border border-zinc-850 hover:border-orange-400/40 focus:border-orange-400/70 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-orange-400/20 font-mono italic"
                        rows={3}
                        autoFocus
                      />
@@ -2074,18 +2607,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                        <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase flex items-center gap-1">
                          📖 BIO
                        </span>
-                       {selectedUserProfile.isYou && (
+                       {effTarget.isYou && (
                          <button
                            onClick={() => setIsEditingBio(true)}
                            title="Edit Bio"
-                           className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
+                           className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-orange-300 rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
                          >
-                           <Pencil className="w-3 h-3 text-zinc-400 group-hover:text-[#39ff14]" /> Edit Bio
+                           <Pencil className="w-3 h-3 text-zinc-400 group-hover:text-orange-300" /> Edit Bio
                          </button>
                        )}
                      </div>
                      <div className="bg-zinc-950/40 border border-zinc-900/60 rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
                        {(() => {
+                         if (isLabelProfileTarget) {
+                           const b = String(effTarget?.bio || '').trim();
+                           return b ? `"${b}"` : '"Click edit to add your label bio."';
+                         }
                          const isOwner = Boolean(
                            selectedUserProfile?.isYou ||
                            effTarget?.isYou ||
@@ -2173,7 +2710,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                   let rawList: string[] = [];
 
-                  if (effTarget?.isYou) {
+                  if (isLabelProfileTarget) {
+                    rawList = [
+                      ...(Array.isArray(effTarget?.genres) ? effTarget.genres : []),
+                      ...(Array.isArray(effTarget?.genre_tags) ? effTarget.genre_tags : []),
+                    ];
+                  } else if (effTarget?.isYou) {
                     rawList = [
                       ...(profileMicroGenres || []),
                       ...(profilePrimaryGenres || []),
@@ -2183,7 +2725,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       ...(effTarget?.genre_tags || []),
                     ];
                   }
-                  if (rawList.length === 0 && effTarget?.fan_genres && Array.isArray(effTarget.fan_genres)) {
+                  if (!isLabelProfileTarget && rawList.length === 0 && effTarget?.fan_genres && Array.isArray(effTarget.fan_genres)) {
                     rawList = [...effTarget.fan_genres];
                   }
                   if (rawList.length === 0 && effTarget?.genres && Array.isArray(effTarget.genres)) {
@@ -2199,10 +2741,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       rawList = effTarget.genre;
                     }
                   }
-                  if (rawList.length === 0 && effTarget?.profileMicroGenres && Array.isArray(effTarget.profileMicroGenres)) {
+                  if (!isLabelProfileTarget && rawList.length === 0 && effTarget?.profileMicroGenres && Array.isArray(effTarget.profileMicroGenres)) {
                     rawList = [...rawList, ...effTarget.profileMicroGenres];
                   }
-                  if (rawList.length === 0 && effTarget?.profilePrimaryGenres && Array.isArray(effTarget.profilePrimaryGenres)) {
+                  if (!isLabelProfileTarget && rawList.length === 0 && effTarget?.profilePrimaryGenres && Array.isArray(effTarget.profilePrimaryGenres)) {
                     rawList = [...rawList, ...effTarget.profilePrimaryGenres];
                   }
 
@@ -2219,14 +2761,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     targetRoleStr.includes('booking')
                   );
 
-                  const isFanOnly = !isPromoter && (targetRoleStr.includes('fan') || targetRoleStr.includes('listener') || effTarget?.name === 'Fan Listener') && !effTarget?.isBandProfile && !isTargetBand;
+                  const isFanOnly = !isPromoter && !isLabelProfileTarget && (targetRoleStr.includes('fan') || targetRoleStr.includes('listener') || effTarget?.name === 'Fan Listener') && !effTarget?.isBandProfile && !isTargetBand;
 
                   return (
-                    <div className={`mt-3 bg-zinc-950/80 border border-zinc-900 ${isPromoter ? 'hover:border-yellow-500/30' : ''} rounded-xl p-3 transition-colors`}>
+                    <div className={`mt-3 bg-zinc-950/80 border border-zinc-900 ${isLabelProfileTarget ? 'hover:border-orange-500/30' : (isPromoter ? 'hover:border-yellow-500/30' : '')} rounded-xl p-3 transition-colors`}>
                       <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center justify-between">
                         <span className="flex items-center gap-1.5">
-                          <Tag className={`w-3.5 h-3.5 ${isPromoter ? 'text-yellow-400' : (isFanOnly ? 'text-blue-400' : 'text-violet-400')}`} />
-                          <span>{isPromoter ? 'Genres We Book' : 'My Genres'}</span>
+                          <Tag className={`w-3.5 h-3.5 ${isLabelProfileTarget ? 'text-orange-400' : (isPromoter ? 'text-yellow-400' : (isFanOnly ? 'text-blue-400' : 'text-violet-400'))}`} />
+                          <span>{isLabelProfileTarget ? 'Label Roster Focus' : (isPromoter ? 'Genres We Book' : 'My Genres')}</span>
                         </span>
                         <span className="text-[9px] text-zinc-500 font-mono font-medium">
                           {allGenres.length} {allGenres.length === 1 ? 'Genre' : 'Genres'}
@@ -2237,11 +2779,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           <span
                             key={`genre-${genre}-${idx}`}
                             className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] leading-tight font-mono font-bold tracking-tight border transition-all shadow-sm ${
-                              isPromoter
-                                ? 'bg-yellow-950/40 border-yellow-800/40 text-yellow-300 hover:border-yellow-500 hover:text-yellow-200'
-                                : (isFanOnly
-                                  ? 'bg-blue-950/40 border-blue-800/40 text-blue-300 hover:border-blue-500 hover:text-blue-200'
-                                  : 'bg-violet-950/40 border-violet-800/40 text-violet-300 hover:border-violet-500 hover:text-violet-200')
+                              isLabelProfileTarget
+                                ? 'bg-orange-950/40 border-orange-500/30 text-orange-300 hover:border-orange-400 hover:text-orange-200'
+                                : (isPromoter
+                                  ? 'bg-yellow-950/40 border-yellow-800/40 text-yellow-300 hover:border-yellow-500 hover:text-yellow-200'
+                                  : (isFanOnly
+                                    ? 'bg-blue-950/40 border-blue-800/40 text-blue-300 hover:border-blue-500 hover:text-blue-200'
+                                    : 'bg-violet-950/40 border-violet-800/40 text-violet-300 hover:border-violet-500 hover:text-violet-200'))
                             }`}
                           >
                             #{genre}
@@ -2289,19 +2833,25 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   glowEffect = 'shadow-[0_0_15px_rgba(234,179,8,0.12)]';
                 }
 
-                const songUrl = effTarget?.top_song_url || effTarget?.featured_youtube_url || ((selectedUserProfile?.isBandProfile || effTarget?.isBandProfile || effTarget?.type === 'band' || isArtistOrBand) ? '' : ((selectedUserProfile as any)?.top_song_url || (userProfile as any)?.top_song_url || ''));
+                const songUrl = isLabelProfileTarget
+                  ? ((effTarget as any)?.top_song_url || (effTarget as any)?.featured_youtube_url || '')
+                  : (effTarget?.top_song_url || effTarget?.featured_youtube_url || ((selectedUserProfile?.isBandProfile || effTarget?.isBandProfile || effTarget?.type === 'band' || isArtistOrBand) ? '' : ((selectedUserProfile as any)?.top_song_url || (userProfile as any)?.top_song_url || '')));
                 const embedUrl = getEmbedUrl(songUrl);
+
+                if (isLabelProfileTarget && !songUrl && !embedUrl) {
+                  return null;
+                }
                 
                 let songTitle = '';
                 if (effTarget?.top_song_artist && effTarget?.top_song_title) {
                   songTitle = `${effTarget.top_song_artist} - ${effTarget.top_song_title}`;
                 } else if (effTarget?.top_song_title) {
                   songTitle = effTarget.top_song_title;
-                } else if (effTarget?.favoriteSong && effTarget.favoriteSong !== 'None Selected') {
+                } else if (!isLabelProfileTarget && effTarget?.favoriteSong && effTarget.favoriteSong !== 'None Selected') {
                   songTitle = effTarget.favoriteSong;
                 } else if (effTarget?.isBandProfile || effTarget?.type === 'band' || isArtistOrBand) {
                   songTitle = effTarget?.name ? `${effTarget.name} - Newest Release` : 'Newest Release Video';
-                } else if ((selectedUserProfile?.isYou || effTarget?.isYou) && profileTopSongArtist && profileTopSongTitle) {
+                } else if (!isLabelProfileTarget && (selectedUserProfile?.isYou || effTarget?.isYou) && profileTopSongArtist && profileTopSongTitle) {
                   songTitle = `${profileTopSongArtist} - ${profileTopSongTitle}`;
                 } else {
                   songTitle = '';
@@ -2503,34 +3053,26 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 );
               })()}
 
-              {/* Label specific: Upcoming Tours/Shows */}
-              {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
+              {/* Label specific: Upcoming Roster Shows (live from Supabase shows matching roster) */}
+              {isLabelProfileTarget && fetchedLabelTours.length > 0 && (
                 <div className="mt-4">
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-mono mb-2 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-orange-400" /> Upcoming Roster Tours
+                  <h3 className="text-[10px] font-black uppercase tracking-widest text-orange-400 font-mono mb-2 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-orange-400" /> Upcoming Roster Dates
                   </h3>
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">European Annihilation Tour</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Devourment, Gorgasm & Putrid Pile</p>
+                    {fetchedLabelTours.map((showItem: any, sIdx: number) => (
+                      <div key={`lbl-show-${showItem.id || sIdx}`} className="flex items-center justify-between bg-zinc-950/60 border border-orange-500/20 rounded-lg p-2.5">
+                        <div className="min-w-0 pr-2">
+                          <p className="text-xs font-bold text-white truncate">{showItem.title || showItem.tour_name || showItem.headliner || 'Live Show'}</p>
+                          <p className="text-[10px] text-zinc-400 font-mono uppercase mt-0.5 truncate">
+                            {[showItem.headliner || showItem.band_name, showItem.venue, showItem.city].filter(Boolean).join(' • ')}
+                          </p>
+                        </div>
+                        <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 border border-orange-500/30 px-2 py-1 rounded shrink-0">
+                          {showItem.date ? new Date(showItem.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase() : 'UPCOMING'}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">AUG 2026</span>
-                    </div>
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">East Coast Deathfest Showcase</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Putrid Pile, Cephalotripsy & Lust of Decay</p>
-                      </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">SEP 2026</span>
-                    </div>
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">Asian Sickness Campaign</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Devourment & Virulent Excision</p>
-                      </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">OCT 2026</span>
-                    </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -2646,7 +3188,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           onClick={() => setProfileActiveTab(tab.id)}
                           className={`flex items-center justify-center space-x-1.5 sm:space-x-2 px-2.5 sm:px-3 py-2.5 text-[10px] sm:text-xs font-bold tracking-tight sm:tracking-wider uppercase transition-all border-b-2 sm:flex-1 text-center ${
                             isActive
-                              ? 'border-purple-500 text-purple-300 shadow-[0_10px_15px_-3px_rgba(168,85,247,0.3)] font-black'
+                              ? (isLabelProfileTarget
+                                ? 'border-orange-500 text-orange-300 shadow-[0_10px_15px_-3px_rgba(249,115,22,0.25)] font-black'
+                                : 'border-purple-500 text-purple-300 shadow-[0_10px_15px_-3px_rgba(168,85,247,0.3)] font-black')
                               : 'border-transparent text-zinc-500 hover:text-zinc-300'
                           }`}
                         >
@@ -2774,7 +3318,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
                             <button
                               onClick={() => {
-                                openCheckout?.('ticket', { name: event.title, price: parseFloat(event.price.replace('$','')), venue: event.venue });
+                                const eventId = (event as any).id;
+                                openCheckout?.('ticket', { id: eventId, showId: eventId, name: event.title, price: parseFloat(event.price.replace('$','')), venue: event.venue, date: event.date });
                               }}
                               className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg"
                             >
@@ -2930,21 +3475,26 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'timeline' && (
                   <TimelineTab
-                    profileId={selectedUserProfile?.id}
-                    userId={selectedUserProfile?.id}
-                    profileName={selectedUserProfile?.name}
-                    isYou={selectedUserProfile?.isYou}
-                    selectedUserProfile={selectedUserProfile}
-                    workspaceType="label"
-                    portalRole="label"
+                    profileId={isLabelProfileTarget ? (effTarget?.id || effTarget?.label_id || selectedUserProfile?.label_id || selectedUserProfile?.id) : selectedUserProfile?.id}
+                    userId={isLabelProfileTarget ? (effTarget?.id || effTarget?.label_id || selectedUserProfile?.label_id || selectedUserProfile?.id) : selectedUserProfile?.id}
+                    profileName={effTarget?.name || selectedUserProfile?.name}
+                    isYou={effTarget?.isYou}
+                    selectedUserProfile={isLabelProfileTarget ? effTarget : selectedUserProfile}
+                    workspaceType={isLabelProfileTarget ? 'label' : (selectedUserProfile?.workspace_type || portalRole || 'industry_pro')}
+                    portalRole={isLabelProfileTarget ? 'label' : (portalRole || 'industry_pro')}
                     triggerPictureViewer={triggerPictureViewer}
                     triggerNotification={triggerNotification}
+                    feed={feed}
                   />
                 )}
 
                 {profileActiveTab === 'gallery' && (
                   <GalleryTab 
-                    selectedUserProfile={selectedUserProfile}
+                    workspaceType={isLabelProfileTarget ? 'label' : (selectedUserProfile?.workspace_type || portalRole || 'industry_pro')}
+                    portalRole={isLabelProfileTarget ? 'label' : (portalRole || 'industry_pro')}
+                    profileId={isLabelProfileTarget ? (effTarget?.id || effTarget?.label_id || selectedUserProfile?.label_id || selectedUserProfile?.id) : selectedUserProfile?.id}
+                    profileName={effTarget?.name || selectedUserProfile?.name}
+                    selectedUserProfile={isLabelProfileTarget ? effTarget : selectedUserProfile}
                     userProfile={userProfile}
                     triggerPictureViewer={triggerPictureViewer}
                     setSelectedGalleryItem={setSelectedGalleryItem}
@@ -2962,97 +3512,70 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'shop' && (
                   <ProfileMarketplaceTab 
-                    selectedUserProfile={selectedUserProfile} 
+                    selectedUserProfile={isLabelProfileTarget ? effTarget : selectedUserProfile} 
                     openCheckout={openCheckout} 
                     triggerNotification={triggerNotification} 
                   />
                 )}
 
                 {profileActiveTab === 'music' && (
-                  (selectedUserProfile?.role || '').toLowerCase().includes('label') ? (
-                    <div className="border border-orange-500/20 rounded-2xl bg-[#050507]/90 p-4">
-                      <div className="flex items-center justify-between mb-3 border-b border-zinc-900/40 pb-2">
+                  isLabelProfileTarget ? (
+                    <div className="border border-orange-500/25 rounded-2xl bg-[#050507]/90 p-4 space-y-3">
+                      <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
                         <span className="text-[10px] font-black uppercase text-orange-400 tracking-wider flex items-center gap-1.5 font-display">
-                          <Disc className="w-3.5 h-3.5 text-orange-500 animate-spin-slow" /> Roster Audio Player
+                          <Disc className="w-3.5 h-3.5 text-orange-500" /> Label Discography & Catalog
                         </span>
-                        <select
-                          value={selectedLabelBand}
-                          onChange={(e) => {
-                            setSelectedLabelBand(e.target.value);
-                          }}
-                          className="bg-zinc-950 text-orange-400 text-[11px] font-black font-mono px-2 py-1 rounded-lg border border-orange-950/50 outline-none focus:border-orange-500/50 cursor-pointer"
-                        >
-                          {selectedUserProfile.associatedProfiles?.map((ap: any, apIdx: number) => (
-                            <option key={ap?.name ? `ap-${ap.name}-${apIdx}` : `ap-${apIdx}`} value={ap?.name}>{ap?.name}</option>
-                          ))}
-                          {(!selectedUserProfile.associatedProfiles || selectedUserProfile.associatedProfiles.length === 0) && (
-                             <option value="None">No Active Roster</option>
-                          )}
-                        </select>
+                        <span className="text-[9px] font-mono text-zinc-500 uppercase">
+                          {(effTarget.musicCatalog || []).length} {(effTarget.musicCatalog || []).length === 1 ? 'Release' : 'Releases'}
+                        </span>
                       </div>
 
-                      {(() => {
-                        const catalogs: Record<string, any> = ROSTER_CATALOGS || {};
-                        const currentAlbum = catalogs[selectedLabelBand] || catalogs.Devourment;
-                        if (!currentAlbum) return null;
-
-                        return (
-                          <div className="space-y-4 animate-in fade-in duration-300">
-                            <div className="flex items-center gap-5 p-2 bg-zinc-950/45 border border-zinc-900 rounded-xl">
-                              <div className="relative w-24 h-24 shrink-0 group/cover">
-                                <div className="absolute right-[-12px] top-2 bottom-2 w-full bg-zinc-950 rounded-full border border-zinc-850 shadow-inner flex items-center justify-center translate-x-1 group-hover/cover:translate-x-3 transition-transform duration-500 overflow-hidden z-0">
-                                  <div className="w-8 h-8 rounded-full border border-zinc-900 flex items-center justify-center bg-zinc-950">
-                                    <div className="w-3.5 h-3.5 rounded-full bg-orange-600/30" />
-                                  </div>
+                      {(effTarget.musicCatalog || []).length > 0 ? (
+                        <div className="space-y-2.5">
+                          {(effTarget.musicCatalog || []).map((rel: any, rIdx: number) => {
+                            const coverSrc = getReleaseCoverUrl(rel);
+                            return (
+                              <div
+                                key={`label-rel-${rel.id || rIdx}`}
+                                className="flex items-center gap-3 p-2.5 bg-zinc-950/70 border border-zinc-900 hover:border-orange-500/40 rounded-xl transition-all"
+                              >
+                                <div className="w-14 h-14 rounded-lg bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                                  {coverSrc ? (
+                                    <img src={coverSrc} alt={rel.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                  ) : (
+                                    <Disc className="w-6 h-6 text-orange-500/70" />
+                                  )}
                                 </div>
-                                <div className="absolute inset-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden shadow-lg z-10">
-                                  <img src={currentAlbum.coverUrl} alt={currentAlbum.albumName} className="w-full h-full object-cover" />
-                                </div>
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <h4 className="text-sm md:text-base font-black text-white hover:text-orange-400 transition-colors truncate">
-                                  {currentAlbum.albumName}
-                                </h4>
-                                <p className="text-xs text-orange-500 font-extrabold tracking-widest uppercase truncate mt-0.5">
-                                  {selectedLabelBand}
-                                </p>
-                                <p className="text-[10px] text-zinc-500 font-mono mt-1">
-                                  Release Year: {currentAlbum.releaseYear}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="bg-black/60 border border-zinc-900/60 rounded-xl p-3.5 font-mono text-xs">
-                              <div className="text-[9px] font-black uppercase tracking-widest text-zinc-500 mb-2 px-1 flex items-center justify-between">
-                                <span>TRACKLIST PREVIEW</span>
-                                <span className="text-orange-550 font-bold animate-pulse">● STEREO HIGH-BITRATE</span>
-                              </div>
-                              <div className="space-y-1.5 max-h-80 overflow-y-auto no-scrollbar pr-1">
-                                {currentAlbum.tracks?.map((track: any, trackIdx: number) => (
-                                  <div
-                                    key={`label-track-${track.id || track.title || trackIdx}-${trackIdx}`}
-                                    onClick={() => {}}
-                                    className="flex items-center justify-between py-2 px-3 hover:bg-zinc-900/60 rounded-md cursor-pointer group/track transition-all"
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <span className="text-xs text-zinc-500 w-4 text-right">
-                                        {String(trackIdx + 1).padStart(2, '0')}
-                                      </span>
-                                      <PlayCircle className="w-4 h-4 text-zinc-500 group-hover/track:text-orange-500 transition-colors shrink-0" />
-                                      <span className="text-zinc-200 text-xs font-medium group-hover/track:text-white transition-colors truncate">
-                                        {track.title}
-                                      </span>
-                                    </div>
-                                    <span className="text-xs text-zinc-500 group-hover/track:text-zinc-400 transition-colors">
-                                      {track.duration}
+                                <div className="min-w-0 flex-1 text-left">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-400 border border-orange-500/25 text-[8px] font-mono font-black uppercase">
+                                      {rel.format || 'Release'}
                                     </span>
+                                    {rel.releaseYear && (
+                                      <span className="text-[9px] font-mono text-zinc-500">{rel.releaseYear}</span>
+                                    )}
                                   </div>
-                                ))}
+                                  <h4 className="text-xs font-black text-white truncate mt-1">{rel.title}</h4>
+                                  <p className="text-[10px] font-mono text-orange-400/90 truncate">{rel.artist || effTarget.name}</p>
+                                </div>
+                                {rel.price != null && Number(rel.price) > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCheckout?.('music', { ...rel, name: rel.title, bandName: rel.artist || effTarget.name, price: Number(rel.price) })}
+                                    className="px-2.5 py-1.5 bg-orange-500 hover:bg-orange-400 text-black rounded-lg text-[9px] font-black font-mono uppercase shrink-0 cursor-pointer"
+                                  >
+                                    ${Number(rel.price).toFixed(2)}
+                                  </button>
+                                )}
                               </div>
-                            </div>
-                          </div>
-                        );
-                      })()}
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="py-8 text-center text-zinc-500 text-xs font-mono">
+                          No catalog releases published yet.
+                        </div>
+                      )}
                     </div>
                   ) : (
                     selectedUserProfile.musicCatalog && selectedUserProfile.musicCatalog.length > 0 ? (
@@ -3484,6 +4007,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           labelName={storefrontLabelData?.name || selectedUserProfile?.name || 'Label Store'}
           activeBandId={storefrontLabelData?.id || selectedUserProfile?.id}
           activeBand={storefrontLabelData || selectedUserProfile}
+          userProfile={userProfile}
           onClose={() => setIsIsolatedStorefrontOpen(false)}
           triggerNotification={triggerNotification}
           isInline={false}

@@ -23,6 +23,8 @@ import {
   resolvePromoterLocation, 
   resolveEffectiveAvatar,
   resolveEffectiveCover,
+  isLabelAvatarUrl,
+  isLabelCoverUrl,
   formatCleanLocation 
 } from '../utils/bandProfileUtils';
 import {
@@ -306,11 +308,18 @@ export function useUserProfileState({
   };
 
   useEffect(() => {
+    userAvatarManualRef.current = false;
+    userCoverManualRef.current = false;
+  }, [portalRole]);
+
+  useEffect(() => {
     // Only auto-sync avatar from props if user has NOT manually set a new avatar in this session
     if (!userAvatarManualRef.current) {
       const avatar = resolveEffectiveAvatar(portalRole, activeBand, userProfile);
       if (avatar) {
         setProfileAvatarUrl(prev => (prev === avatar ? prev : avatar));
+      } else if (portalRole === 'label') {
+        setProfileAvatarUrl('');
       }
     }
   }, [
@@ -342,6 +351,8 @@ export function useUserProfileState({
       const cover = resolveEffectiveCover(portalRole, activeBand, userProfile);
       if (cover) {
         setProfileCoverUrl(prev => (prev === cover ? prev : cover));
+      } else if (portalRole === 'label') {
+        setProfileCoverUrl(null);
       }
     }
   }, [
@@ -670,7 +681,7 @@ export function useUserProfileState({
         localStorage.setItem('nexus_creative_bio', profileBlurb);
       } else if (portalRole === 'label') {
         if (profileAvatarUrl) localStorage.setItem('nexus_label_avatar', profileAvatarUrl);
-        if (profileCoverUrl) localStorage.setItem('nexus_label_cover', profileCoverUrl);
+        if (profileCoverUrl) localStorage.setItem('nexus_label_banner', profileCoverUrl);
         localStorage.setItem('nexus_label_bio', profileBlurb);
       } else if (portalRole === 'fan_only' || portalRole === 'industry_pro') {
         if (profileAvatarUrl) localStorage.setItem('nexus_user_avatar', profileAvatarUrl);
@@ -764,7 +775,13 @@ export function useUserProfileState({
             ...sharedUpdates,
             label_avatar: profileAvatarUrl || prev?.label_avatar,
             label_banner: profileCoverUrl || prev?.label_banner,
-            label_bio: profileBlurb || prev?.label_bio
+            label_bio: profileBlurb || prev?.label_bio,
+            label_metadata: {
+              ...(prev.label_metadata || {}),
+              logo_url: profileAvatarUrl || prev?.label_metadata?.logo_url || prev?.label_avatar,
+              banner_url: profileCoverUrl || prev?.label_metadata?.banner_url || prev?.label_banner,
+              bio: profileBlurb || prev?.label_metadata?.bio || prev?.label_bio,
+            },
           };
         } else {
           nextProfile = {
@@ -790,16 +807,28 @@ export function useUserProfileState({
       });
     }
 
+    const resolvedEventEntityId =
+      portalRole === 'label'
+        ? (userProfile?.label_id || userProfile?.registered_label_id || undefined)
+        : portalRole === 'band'
+        ? (activeBand?.id || userProfile?.band_id || undefined)
+        : portalRole === 'creative'
+        ? (userProfile?.creative_id || userProfile?.registered_creative_id || undefined)
+        : portalRole === 'promoter'
+        ? (userProfile?.promoter_id || userProfile?.registered_promoter_id || undefined)
+        : undefined;
+
     if (profileAvatarUrl && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nexus_avatar_updated', {
         detail: {
           id: userProfile?.id,
+          entityId: resolvedEventEntityId,
           avatarUrl: profileAvatarUrl,
           avatar_url: profileAvatarUrl,
           logo_url: profileAvatarUrl,
           logoUrl: profileAvatarUrl,
           authorName: profileFullLegalName || userProfile?.name || 'User',
-          authorRole: portalRole || 'User'
+          authorRole: portalRole || 'industry_pro'
         }
       }));
     }
@@ -808,12 +837,13 @@ export function useUserProfileState({
       window.dispatchEvent(new CustomEvent('nexus_cover_updated', {
         detail: {
           id: userProfile?.id,
+          entityId: resolvedEventEntityId,
           coverUrl: profileCoverUrl,
           cover_url: profileCoverUrl,
           banner_url: profileCoverUrl,
           bannerUrl: profileCoverUrl,
           authorName: profileFullLegalName || userProfile?.name || 'User',
-          authorRole: portalRole || 'User'
+          authorRole: portalRole || 'industry_pro'
         }
       }));
     }
@@ -956,18 +986,23 @@ export function useUserProfileState({
           }
         } else if (portalRole === 'label') {
           const labelId = userProfile?.label_id || userProfile?.registered_label_id;
-          if (labelId) {
+          if (labelId && labelId !== userProfile.id) {
+            const labelName = userProfile?.label_company_name || profileFullLegalName;
             const labelPayload = {
               id: labelId,
-              label_company_name: profileFullLegalName,
-              label_avatar: profileAvatarUrl,
-              label_banner: profileCoverUrl,
+              owner_id: userProfile.id,
+              name: labelName,
+              company_name: labelName,
+              logo_url: profileAvatarUrl,
+              avatar_url: profileAvatarUrl,
+              banner_url: profileCoverUrl,
               bio: profileBlurb,
               genres: combinedGenres,
-              label_headquarters: profileLocation,
+              headquarters: profileLocation,
+              updated_at: new Date().toISOString(),
             };
             executeWithSchemaResilience(
-              async (payload) => await supabase.from('labels').upsert([payload]),
+              async (payload) => await supabase.from('labels').upsert([payload], { onConflict: 'id' }),
               labelPayload
             ).then(({ error }) => {
               if (error) console.error('[Supabase Label Profile Sync Error]:', error);
@@ -992,8 +1027,22 @@ export function useUserProfileState({
           // Use original userProfile / localStorage values to keep personal rows strictly untouched by professional details!
           personalName = userProfile?.full_name || userProfile?.name || '';
           personalHandle = userProfile?.console_handle || userProfile?.handle || '';
-          personalAvatar = userProfile?.avatar_url || userProfile?.avatar || (typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null);
-          personalBanner = userProfile?.banner_url || userProfile?.banner || (typeof window !== 'undefined' ? localStorage.getItem('nexus_user_banner') : null);
+          const rawPersonalAv = [
+            userProfile?.profile_avatar,
+            userProfile?.user_avatar,
+            userProfile?.avatar_url,
+            userProfile?.avatar,
+            typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
+          ].find((c) => typeof c === 'string' && c.trim() && !isLabelAvatarUrl(c, userProfile));
+          personalAvatar = rawPersonalAv || undefined;
+          const rawPersonalBan = [
+            userProfile?.profile_cover,
+            userProfile?.user_banner,
+            userProfile?.banner_url,
+            userProfile?.banner,
+            typeof window !== 'undefined' ? localStorage.getItem('nexus_user_banner') : null,
+          ].find((c) => typeof c === 'string' && c.trim() && !isLabelCoverUrl(c, userProfile));
+          personalBanner = rawPersonalBan || undefined;
           const savedUserBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
           personalBio = (savedUserBio && savedUserBio !== userProfile?.promoter_metadata?.bio && savedUserBio !== userProfile?.promoter_bio)
             ? savedUserBio

@@ -320,7 +320,7 @@ export const FloatingChatHead: React.FC = () => {
       try {
         const { count, error } = await supabase
           .from('nexus_chats')
-          .select('*', { count: 'exact', head: true })
+          .select('id', { count: 'exact', head: true })
           .or(`receiver_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
           .neq('sender_id', currentUserId)
           .eq('is_read', false);
@@ -330,8 +330,8 @@ export const FloatingChatHead: React.FC = () => {
         }
       } catch (e) {}
 
-      // If loadedList is empty or missing threads, fetch conversations directly from Supabase
-      if (loadedList.length === 0) {
+      // If loadedList is empty and chat head is actively opened, fetch conversations directly from Supabase
+      if (isOpen && loadedList.length === 0) {
         try {
           const { data: recentMsgs } = await supabase
             .from('nexus_chats')
@@ -415,7 +415,7 @@ export const FloatingChatHead: React.FC = () => {
       }
       return null;
     });
-  }, [currentUserId]);
+  }, [currentUserId, isOpen]);
 
   useEffect(() => {
     loadConversations();
@@ -906,6 +906,9 @@ export const FloatingChatHead: React.FC = () => {
     if (!inputText.trim() || !targetUser?.id) return;
 
     const text = inputText.trim();
+    if (text.includes('data:image/')) {
+      return;
+    }
     setInputText('');
 
     const supabase = getSupabase();

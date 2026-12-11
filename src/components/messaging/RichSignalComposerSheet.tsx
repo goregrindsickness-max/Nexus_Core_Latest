@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, Disc3, Mic, Music, Send, Square, Upload, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { fetchCachedShowsList } from '../../lib/supabaseQueryCache';
 import {
   AudioCardPayload,
   OfferCardPayload,
@@ -63,11 +64,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
     let cancelled = false;
     const loadShows = async () => {
       try {
-        const { data } = await supabase
-          .from('shows')
-          .select('id, headliner, name, venue_name, venue, city, show_date, date, ticket_price')
-          .order('show_date', { ascending: true })
-          .limit(25);
+        const data = await fetchCachedShowsList(supabase, { limit: 25, ascending: true });
         if (!cancelled && Array.isArray(data)) {
           const clean = data.filter((s: any) => !s.is_embargoed && !s.is_draft);
           setUpcomingShows(clean);

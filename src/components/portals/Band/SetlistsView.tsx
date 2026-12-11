@@ -28,6 +28,121 @@ export interface Setlist {
 
 export type VibeType = 'opener' | 'heavy' | 'groove' | 'atmospheric' | 'anthem' | 'closer' | 'instrumental' | 'interlude' | 'mid-pace' | 'break';
 
+export const VIBE_KEYS = [
+  'opener',
+  'heavy',
+  'groove',
+  'atmospheric',
+  'anthem',
+  'closer',
+  'instrumental',
+  'interlude',
+  'mid-pace',
+] as const;
+
+export type SelectableVibeKey = (typeof VIBE_KEYS)[number];
+
+const VIBE_META: Record<
+  SelectableVibeKey,
+  {
+    label: string;
+    icon: string;
+    textClass: string;
+    bgClass: string;
+    borderClass: string;
+    activeButtonClass: string;
+  }
+> = {
+  opener: {
+    label: 'OPENER',
+    icon: '🔥',
+    textClass: 'text-red-400',
+    bgClass: 'bg-red-950/25',
+    borderClass: 'border-red-500/30',
+    activeButtonClass: 'bg-red-500/20 text-red-300 border-red-500/50 shadow-[0_0_10px_rgba(239,68,68,0.1)]',
+  },
+  heavy: {
+    label: 'BRUTAL',
+    icon: '💀',
+    textClass: 'text-purple-400',
+    bgClass: 'bg-purple-950/25',
+    borderClass: 'border-purple-500/30',
+    activeButtonClass: 'bg-purple-500/20 text-purple-300 border-purple-500/50 shadow-[0_0_10px_rgba(168,85,247,0.1)]',
+  },
+  groove: {
+    label: 'GROOVE',
+    icon: '⚡',
+    textClass: 'text-amber-400',
+    bgClass: 'bg-amber-950/25',
+    borderClass: 'border-amber-500/30',
+    activeButtonClass: 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_10px_rgba(245,158,11,0.1)]',
+  },
+  atmospheric: {
+    label: 'SYNTH',
+    icon: '🌌',
+    textClass: 'text-cyan-400',
+    bgClass: 'bg-cyan-950/25',
+    borderClass: 'border-cyan-500/30',
+    activeButtonClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-[0_0_10px_rgba(6,182,212,0.1)]',
+  },
+  anthem: {
+    label: 'ANTHEM',
+    icon: '👑',
+    textClass: 'text-emerald-400',
+    bgClass: 'bg-emerald-950/25',
+    borderClass: 'border-emerald-500/30',
+    activeButtonClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_10px_rgba(16,185,129,0.1)]',
+  },
+  closer: {
+    label: 'CLOSER',
+    icon: '🔒',
+    textClass: 'text-indigo-400',
+    bgClass: 'bg-indigo-950/25',
+    borderClass: 'border-indigo-500/30',
+    activeButtonClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50 shadow-[0_0_10px_rgba(99,102,241,0.1)]',
+  },
+  instrumental: {
+    label: 'INST',
+    icon: '🎻',
+    textClass: 'text-violet-400',
+    bgClass: 'bg-violet-950/25',
+    borderClass: 'border-violet-500/30',
+    activeButtonClass: 'bg-violet-500/20 text-violet-300 border-violet-500/50 shadow-[0_0_10px_rgba(139,92,246,0.1)]',
+  },
+  interlude: {
+    label: 'INTER',
+    icon: '⏳',
+    textClass: 'text-rose-400',
+    bgClass: 'bg-rose-950/25',
+    borderClass: 'border-rose-500/30',
+    activeButtonClass: 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-[0_0_10px_rgba(244,63,94,0.1)]',
+  },
+  'mid-pace': {
+    label: 'MID',
+    icon: '🥁',
+    textClass: 'text-blue-400',
+    bgClass: 'bg-blue-950/25',
+    borderClass: 'border-blue-500/30',
+    activeButtonClass: 'bg-blue-500/20 text-blue-300 border-blue-500/50 shadow-[0_0_10px_rgba(59,130,246,0.1)]',
+  },
+};
+
+function getVibeMeta(vibe?: string) {
+  if (!vibe) return null;
+  const key = vibe as SelectableVibeKey;
+  return VIBE_META[key] || VIBE_META.heavy;
+}
+
+export interface RehearsalSetlistTemplate {
+  id: string;
+  name: string;
+  defaultMinutes: number;
+}
+
+const DEFAULT_REHEARSAL_TEMPLATES: RehearsalSetlistTemplate[] = [
+  { id: 'rehearsal_30m_support', name: '30-Min Support Set', defaultMinutes: 30 },
+];
+
 export interface MasterSong {
   id: string;
   name: string;
@@ -43,6 +158,7 @@ interface SetlistsViewProps {
   addLog: (msg: string) => void;
   bandName?: string;
   activeBandId?: string;
+  embedded?: boolean;
 }
 
 export default function SetlistsView({
@@ -51,7 +167,8 @@ export default function SetlistsView({
   triggerNotification,
   addLog,
   bandName = 'Artist',
-  activeBandId = ''
+  activeBandId = '',
+  embedded = false
 }: SetlistsViewProps) {
   // Filter out community shows unless the band created them or was explicitly added to them
   const eligibleShows = useMemo(() => {
@@ -142,8 +259,49 @@ export default function SetlistsView({
     });
   }, [shows, bandName, activeBandId]);
 
-  // Load initial active show
-  const [selectedShowId, setSelectedShowId] = useState<string>('');
+  // Reusable standalone rehearsal setlists (usable even with 0 booked shows)
+  const rehearsalStorageKey = `nexus_core_rehearsal_setlists_${activeBandId || 'default'}`;
+  const [rehearsalTemplates, setRehearsalTemplates] = useState<RehearsalSetlistTemplate[]>(() => {
+    try {
+      const saved = localStorage.getItem(rehearsalStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+    return DEFAULT_REHEARSAL_TEMPLATES;
+  });
+  const [isCreatingRehearsal, setIsCreatingRehearsal] = useState(false);
+  const [newRehearsalName, setNewRehearsalName] = useState('');
+  const [newRehearsalMinutes, setNewRehearsalMinutes] = useState(30);
+  const [bindTargetShowId, setBindTargetShowId] = useState('');
+
+  // Load initial active show or rehearsal setlist
+  const [selectedShowId, setSelectedShowId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(rehearsalStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.id) return parsed[0].id;
+      }
+    } catch (_) {}
+    return DEFAULT_REHEARSAL_TEMPLATES[0].id;
+  });
+
+  // Reload band-scoped rehearsal templates when switching active band
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(rehearsalStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setRehearsalTemplates(parsed);
+          return;
+        }
+      }
+    } catch (_) {}
+    setRehearsalTemplates(DEFAULT_REHEARSAL_TEMPLATES);
+  }, [rehearsalStorageKey]);
 
   // Sound Synthesis Cue Player for tactile feedback
   const playSetlistSynthSound = (type: 'add' | 'click' | 'delete' | 'success' | 'reorder' | 'edit') => {
@@ -307,18 +465,30 @@ export default function SetlistsView({
   // Swapping mode: stores the setlist song ID that is currently being swapped with a master song
   const [swappingSongId, setSwappingSongId] = useState<string | null>(null);
 
-  // Pre-load selecting first eligible show if available
+  // Persist rehearsal templates per band
   useEffect(() => {
-    if (eligibleShows && eligibleShows.length > 0) {
-      if (!selectedShowId || !eligibleShows.some(s => s.id === selectedShowId)) {
-        const today = new Date().toISOString().split('T')[0];
-        const nextShow = eligibleShows.find(s => s.date >= today) || eligibleShows[0];
-        setSelectedShowId(nextShow.id);
-      }
-    } else if (selectedShowId) {
-      setSelectedShowId('');
+    try {
+      localStorage.setItem(rehearsalStorageKey, JSON.stringify(rehearsalTemplates));
+    } catch (_) {}
+  }, [rehearsalStorageKey, rehearsalTemplates]);
+
+  // Pre-load selecting first eligible show or fallback to first standalone rehearsal setlist
+  useEffect(() => {
+    const isSelectedRehearsal = rehearsalTemplates.some(r => r.id === selectedShowId);
+    const isSelectedEligibleShow = eligibleShows.some(s => s.id === selectedShowId);
+
+    if (isSelectedRehearsal || isSelectedEligibleShow) {
+      return;
     }
-  }, [eligibleShows, selectedShowId]);
+
+    if (eligibleShows && eligibleShows.length > 0) {
+      const today = new Date().toISOString().split('T')[0];
+      const nextShow = eligibleShows.find(s => s.date >= today) || eligibleShows[0];
+      setSelectedShowId(nextShow.id);
+    } else if (rehearsalTemplates.length > 0) {
+      setSelectedShowId(rehearsalTemplates[0].id);
+    }
+  }, [eligibleShows, rehearsalTemplates, selectedShowId]);
 
   // Load from Supabase on mount (Real dynamic syncing)
   useEffect(() => {
@@ -385,20 +555,110 @@ export default function SetlistsView({
     localStorage.setItem('nexus_core_setlists', JSON.stringify(setlists));
   }, [setlists]);
 
-  // Find or construct the active show setlist
+  const activeRehearsalTemplate = rehearsalTemplates.find(r => r.id === selectedShowId) || null;
+  const isRehearsalSetlist = Boolean(activeRehearsalTemplate || selectedShowId.startsWith('rehearsal_'));
+
+  // Find or construct the active show or rehearsal setlist
   const activeSetlist: Setlist = setlists[selectedShowId] || {
     showId: selectedShowId,
-    allottedMinutes: 60,
+    allottedMinutes: activeRehearsalTemplate?.defaultMinutes ?? 60,
     allottedSeconds: 0,
     songs: []
   };
 
-  const updateActiveSetlist = (updatedFields: Partial<Setlist>) => {
-    if (!selectedShowId) return;
+  const handleCreateRehearsalSetlist = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newRehearsalName.trim();
+    if (!trimmed) return;
+    const id = `rehearsal_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const mins = Math.max(5, Math.min(300, Number(newRehearsalMinutes) || 30));
+    const nextTpl: RehearsalSetlistTemplate = { id, name: trimmed, defaultMinutes: mins };
+    setRehearsalTemplates(prev => [...prev, nextTpl]);
+    setSetlists(prev => ({
+      ...prev,
+      [id]: {
+        showId: id,
+        allottedMinutes: mins,
+        allottedSeconds: 0,
+        songs: []
+      }
+    }));
+    setSelectedShowId(id);
+    setNewRehearsalName('');
+    setNewRehearsalMinutes(30);
+    setIsCreatingRehearsal(false);
+    playSetlistSynthSound('success');
+    triggerNotification(`Created rehearsal setlist "${trimmed}" (${mins}:00).`);
+    addLog(`Created standalone rehearsal setlist: ${trimmed}`);
+  };
+
+  const handleDeleteRehearsalSetlist = (templateId: string) => {
+    if (rehearsalTemplates.length <= 1) {
+      triggerNotification('Keep at least one rehearsal setlist template.');
+      return;
+    }
+    const remaining = rehearsalTemplates.filter(r => r.id !== templateId);
+    setRehearsalTemplates(remaining);
     setSetlists(prev => {
-      const current = prev[selectedShowId] || {
-        showId: selectedShowId,
-        allottedMinutes: 60,
+      const next = { ...prev };
+      delete next[templateId];
+      return next;
+    });
+    if (selectedShowId === templateId) {
+      setSelectedShowId(remaining[0]?.id || eligibleShows[0]?.id || '');
+    }
+    playSetlistSynthSound('delete');
+    triggerNotification('Removed rehearsal setlist.');
+  };
+
+  const handleBindRehearsalToShow = (targetShowId: string) => {
+    if (!targetShowId) return;
+    const targetShow = eligibleShows.find(s => s.id === targetShowId);
+    if (!targetShow) return;
+
+    const copiedSongs = activeSetlist.songs.map(s => ({
+      ...s,
+      id: 'ss_' + Math.random().toString(36).substring(2, 9)
+    }));
+
+    const boundSetlist: Setlist = {
+      showId: targetShowId,
+      allottedMinutes: activeSetlist.allottedMinutes,
+      allottedSeconds: activeSetlist.allottedSeconds,
+      songs: copiedSongs,
+    };
+
+    setSetlists(prev => ({
+      ...prev,
+      [targetShowId]: boundSetlist,
+    }));
+
+    const supabase = getSupabase();
+    if (supabase && navigator.onLine) {
+      supabase.from('setlists').upsert({
+        show_id: targetShowId,
+        allotted_minutes: boundSetlist.allottedMinutes,
+        allotted_seconds: boundSetlist.allottedSeconds,
+        songs: boundSetlist.songs
+      }).then(({ error }) => {
+        if (error) console.error('Supabase bind setlist upsert error:', error);
+      });
+    }
+
+    setBindTargetShowId('');
+    setSelectedShowId(targetShowId);
+    playSetlistSynthSound('success');
+    triggerNotification(`Bound "${activeRehearsalTemplate?.name || 'Rehearsal Setlist'}" to ${targetShow.festival_name || targetShow.name}!`);
+    addLog(`Bound rehearsal setlist to show ${targetShowId}`);
+  };
+
+  const updateActiveSetlist = (updatedFields: Partial<Setlist>) => {
+    const effectiveId = selectedShowId || rehearsalTemplates[0]?.id;
+    if (!effectiveId) return;
+    setSetlists(prev => {
+      const current = prev[effectiveId] || {
+        showId: effectiveId,
+        allottedMinutes: activeRehearsalTemplate?.defaultMinutes ?? 60,
         allottedSeconds: 0,
         songs: []
       };
@@ -407,11 +667,11 @@ export default function SetlistsView({
         ...updatedFields
       };
 
-      // Background write sync to Supabase table
+      // Background write sync to Supabase table (booked show setlists only)
       const supabase = getSupabase();
-      if (supabase && navigator.onLine) {
+      if (supabase && navigator.onLine && !effectiveId.startsWith('rehearsal_')) {
         supabase.from('setlists').upsert({
-          show_id: selectedShowId,
+          show_id: effectiveId,
           allotted_minutes: updated.allottedMinutes,
           allotted_seconds: updated.allottedSeconds,
           songs: updated.songs
@@ -419,23 +679,22 @@ export default function SetlistsView({
           if (error) {
             console.error('Supabase setlist upsert error:', error);
           } else {
-            addLog(`Committed setlist changes to Supabase for show stop ${selectedShowId}`);
+            addLog(`Committed setlist changes to Supabase for show stop ${effectiveId}`);
           }
         });
       }
 
       return {
         ...prev,
-        [selectedShowId]: updated
+        [effectiveId]: updated
       };
     });
   };
 
   // Add song from master bank to active setlist
   const handleAddMasterToSetlist = (mSong: MasterSong) => {
-    if (!selectedShowId) {
-      triggerNotification('Please select a show stop first.');
-      return;
+    if (!selectedShowId && rehearsalTemplates[0]?.id) {
+      setSelectedShowId(rehearsalTemplates[0].id);
     }
     const newSong: SetlistSong = {
       id: 'ss_' + Math.random().toString(36).substring(2, 9),
@@ -452,9 +711,8 @@ export default function SetlistsView({
   };
 
   const handleAddBreak = () => {
-    if (!selectedShowId) {
-      triggerNotification('Please select a show stop first.');
-      return;
+    if (!selectedShowId && rehearsalTemplates[0]?.id) {
+      setSelectedShowId(rehearsalTemplates[0].id);
     }
     const newBreak: SetlistSong = {
       id: 'ss_break_' + Math.random().toString(36).substring(2, 9),
@@ -696,15 +954,15 @@ export default function SetlistsView({
   });
 
   return (
-    <div className="min-h-screen bg-[#08090d] text-white pb-6" id="setlists-scheduler-page-container">
+    <div className={`${embedded ? 'bg-black' : 'min-h-screen bg-[#08090d]'} text-white pb-6`} id="setlists-scheduler-page-container">
       
       {/* Smart Nav Header */}
       <div 
-        className="relative border-b border-[#1b1f28] pb-4 pt-4 flex flex-col items-center justify-center text-center bg-[#0d0f14]/90 backdrop-blur-md sticky top-0 z-30 gap-1 sm:gap-2"
+        className={`relative border-b border-zinc-900 pb-4 pt-4 flex flex-col items-center justify-center text-center ${embedded ? 'bg-black' : 'bg-[#0d0f14]/90 backdrop-blur-md sticky top-0 z-30'} gap-1 sm:gap-2`}
       >
         
         {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2">
+        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2 px-4">
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -713,9 +971,9 @@ export default function SetlistsView({
             <motion.h1 
               animate={{
                 textShadow: [
-                  '0 0 10px rgba(59, 130, 246, 0.5), 0 0 20px rgba(59, 130, 246, 0.3)',
-                  '0 0 20px rgba(59, 130, 246, 0.85), 0 0 35px rgba(59, 130, 246, 0.6), 0 0 50px rgba(59, 130, 246, 0.4)',
-                  '0 0 10px rgba(59, 130, 246, 0.5), 0 0 20px rgba(59, 130, 246, 0.3)'
+                  '0 0 10px rgba(16, 185, 129, 0.45), 0 0 20px rgba(16, 185, 129, 0.25)',
+                  '0 0 18px rgba(16, 185, 129, 0.75), 0 0 32px rgba(16, 185, 129, 0.45)',
+                  '0 0 10px rgba(16, 185, 129, 0.45), 0 0 20px rgba(16, 185, 129, 0.25)'
                 ]
               }}
               transition={{
@@ -727,7 +985,7 @@ export default function SetlistsView({
               style={{
                 letterSpacing: '0.1em',
                 fontWeight: 950,
-                fontSize: '26px',
+                fontSize: '24px',
                 marginLeft: '0px',
                 marginTop: '0px'
               }}
@@ -737,29 +995,88 @@ export default function SetlistsView({
             <InfoTip 
               title="SETLIST ORCHESTRATOR"
               bullets={[
-                "CREATE AND ORDER DETAILED GIG SONGS FOR SPECIFIC SHOW BOOKINGS.",
+                "BUILD REUSABLE REHEARSAL SETLISTS ANYTIME — EVEN BEFORE BOOKING SHOWS.",
                 "REAL-TIME TIMING TOTALIZES RUNNING MINUTES/SECONDS AUTO.",
-                "ELEGANT PRINTER GIG REPORT EXPORTER FORMATS ON-STAGE ROAD SHEETS.",
+                "BIND ANY REHEARSAL SETLIST TO AN UPCOMING SHOW IN ONE CLICK.",
                 "ASSIGN ENERGY OR VIBES PRESETS TO CURATE PACE CRITICAL FLOWS."
               ]}
-              accentColor="#3b82f6"
+              accentColor="#10b981"
               position="bottom-right"
             />
           </motion.div>
           <p 
-            className="text-[10px] md:text-xs text-zinc-400 font-mono tracking-wide max-w-xl leading-relaxed text-center"
-            style={{ marginTop: '-4px', width: '329.809px' }}
+            className="text-[10px] md:text-xs text-zinc-400 font-mono tracking-wide max-w-md leading-relaxed text-center"
           >
-            Design dynamic performance setlists, calculate target show timings, share printable gig templates, and optimize transition tempos.
+            Build reusable rehearsal setlists, calculate live MM:SS runtimes, and bind them to upcoming shows.
           </p>
         </div>
       </div>
 
-      <div className="px-4 py-5 max-w-[490px] mx-auto space-y-6">
+      <div className="px-4 py-5 max-w-[490px] mx-auto space-y-5">
         
-        {/* Dynamic header summary info */}
-        <div>
-          <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest block mb-1">Setlist For</span>
+        {/* Dynamic header summary info + Standalone Rehearsal Creator */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest">Setlist For</span>
+            <div className="flex items-center gap-1.5">
+              {isRehearsalSetlist && rehearsalTemplates.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteRehearsalSetlist(selectedShowId)}
+                  className="px-2 py-1 rounded-lg border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-400 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer transition-colors"
+                  title="Delete rehearsal setlist"
+                >
+                  Delete
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsCreatingRehearsal(prev => !prev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10b981]/15 hover:bg-[#10b981]/25 border border-[#10b981]/40 text-[#10b981] text-[9px] font-mono font-black uppercase tracking-wider cursor-pointer transition-colors"
+              >
+                <Plus className="w-3 h-3" />
+                {isCreatingRehearsal ? 'Close' : 'New Rehearsal Set'}
+              </button>
+            </div>
+          </div>
+
+          {isCreatingRehearsal && (
+            <form
+              onSubmit={handleCreateRehearsalSetlist}
+              className="p-3 rounded-xl bg-[#07090c] border border-[#10b981]/35 space-y-2.5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. 45-Min Headline Set"
+                  value={newRehearsalName}
+                  onChange={(e) => setNewRehearsalName(e.target.value)}
+                  className="sm:col-span-2 bg-black border border-zinc-800 focus:border-[#10b981] rounded-lg px-2.5 py-2 text-xs text-white placeholder:text-zinc-500 font-mono focus:outline-none"
+                />
+                <div className="relative">
+                  <input
+                    type="number"
+                    min="5"
+                    max="300"
+                    placeholder="30"
+                    value={newRehearsalMinutes}
+                    onChange={(e) => setNewRehearsalMinutes(Math.max(5, parseInt(e.target.value) || 30))}
+                    className="w-full bg-black border border-zinc-800 focus:border-[#10b981] rounded-lg px-2.5 py-2 pr-10 text-xs text-white placeholder:text-zinc-500 font-mono text-center focus:outline-none"
+                  />
+                  <span className="absolute right-2.5 top-2.5 text-[9px] font-mono text-zinc-500 uppercase pointer-events-none">min</span>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={!newRehearsalName.trim()}
+                className="w-full py-2 rounded-lg bg-[#10b981] hover:bg-emerald-400 text-black font-mono font-black text-[10px] uppercase tracking-wider cursor-pointer disabled:opacity-40 transition-colors"
+              >
+                Create Reusable Setlist
+              </button>
+            </form>
+          )}
+
           <div className="relative">
             <select
               value={selectedShowId}
@@ -768,20 +1085,69 @@ export default function SetlistsView({
                 setSwappingSongId(null);
                 setEditingSongInSetId(null);
               }}
-              className="w-full bg-[#11141c] border-2 border-purple-950/40 hover:border-purple-500/50 rounded-xl p-3 text-xs uppercase font-mono tracking-wide text-white focus:outline-none focus:border-purple-500 cursor-pointer appearance-none transition-colors"
+              className="w-full bg-[#090b0f] border border-[#10b981]/40 hover:border-[#10b981]/70 rounded-xl p-3 pr-9 text-xs uppercase font-mono tracking-wide text-white focus:outline-none focus:border-[#10b981] cursor-pointer appearance-none transition-colors"
             >
-              {eligibleShows.length === 0 ? (
-                <option value="">-- No band shows registered yet --</option>
-              ) : (
-                eligibleShows.map((s, sIdx) => (
-                  <option key={`${s.id}-${sIdx}`} value={s.id}>
-                    {s.festival_name || s.name} ({s.date}) {s.city ? `• ${s.city}` : ''}
-                  </option>
-                ))
+              <optgroup label="Rehearsal & Reusable Setlists">
+                {rehearsalTemplates.map((tpl) => {
+                  const songCount = setlists[tpl.id]?.songs?.length || 0;
+                  return (
+                    <option key={tpl.id} value={tpl.id}>
+                      REHEARSAL: {tpl.name} ({songCount} {songCount === 1 ? 'track' : 'tracks'})
+                    </option>
+                  );
+                })}
+              </optgroup>
+              {eligibleShows.length > 0 && (
+                <optgroup label="Scheduled Shows">
+                  {eligibleShows.map((s, sIdx) => (
+                    <option key={`${s.id}-${sIdx}`} value={s.id}>
+                      SHOW: {s.festival_name || s.name} ({s.date}) {s.city ? `• ${s.city}` : ''}
+                    </option>
+                  ))}
+                </optgroup>
               )}
             </select>
-            <ChevronDown className="w-4 h-4 text-purple-400 absolute right-3.5 top-3.5 pointer-events-none" />
+            <ChevronDown className="w-4 h-4 text-[#10b981] absolute right-3.5 top-3.5 pointer-events-none" />
           </div>
+
+          {/* Optional Bind Rehearsal Setlist to an Upcoming Show */}
+          {isRehearsalSetlist && (
+            <div className="p-2.5 rounded-xl bg-[#070a0d] border border-zinc-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left">
+              {eligibleShows.length > 0 ? (
+                <>
+                  <span className="text-[9.5px] font-mono text-zinc-400 uppercase tracking-wider shrink-0">
+                    Bind to Show:
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-1">
+                    <select
+                      value={bindTargetShowId}
+                      onChange={(e) => setBindTargetShowId(e.target.value)}
+                      className="flex-1 min-w-0 bg-black border border-zinc-800 focus:border-[#10b981] rounded-lg px-2 py-1.5 text-[10px] font-mono text-zinc-200 focus:outline-none cursor-pointer"
+                    >
+                      <option value="">Select upcoming show...</option>
+                      {eligibleShows.map((s, idx) => (
+                        <option key={`bind-${s.id}-${idx}`} value={s.id}>
+                          {s.festival_name || s.name} ({s.date})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!bindTargetShowId}
+                      onClick={() => handleBindRehearsalToShow(bindTargetShowId)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#10b981]/20 hover:bg-[#10b981] text-[#10b981] hover:text-black border border-[#10b981]/40 font-mono font-black text-[9.5px] uppercase tracking-wider cursor-pointer disabled:opacity-40 transition-colors shrink-0"
+                    >
+                      Bind
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <span className="text-[9.5px] font-mono text-zinc-400 leading-relaxed">
+                  <strong className="text-[#10b981]">Standalone Rehearsal Mode:</strong> Build &amp; time your set now — bind it to any upcoming show once booked above in Events.
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* CLONE PANEL */}
@@ -893,11 +1259,11 @@ export default function SetlistsView({
           >
             <div className="border-b border-zinc-800/60 pb-3 flex flex-col items-center justify-center text-center gap-3">
               <div className="space-y-0.5">
-                <h3 className="text-xl md:text-2xl font-display font-black tracking-widest text-white flex items-center justify-center gap-2 select-text uppercase">
-                  <ListMusic className="w-5 h-5 text-purple-400 animate-pulse" /> TODAY'S SETLIST
+                <h3 className="text-lg md:text-xl font-display font-black tracking-widest text-white flex items-center justify-center gap-2 select-text uppercase">
+                  <ListMusic className="w-5 h-5 text-[#10b981]" /> {isRehearsalSetlist ? (activeRehearsalTemplate?.name || 'REHEARSAL SETLIST') : "TODAY'S SETLIST"}
                 </h3>
                 <p className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest">
-                  {activeSetlist.songs.filter(s => s.vibe !== 'break').length} SONG{activeSetlist.songs.filter(s => s.vibe !== 'break').length !== 1 ? 'S' : ''} SCHEDULED
+                  {activeSetlist.songs.filter(s => s.vibe !== 'break').length} SONG{activeSetlist.songs.filter(s => s.vibe !== 'break').length !== 1 ? 'S' : ''} • {formatMinSec(totalSeconds)} TOTAL RUNTIME
                 </p>
               </div>
 
@@ -916,7 +1282,7 @@ export default function SetlistsView({
                       playSetlistSynthSound('click');
                       setIsPrintModalOpen(true);
                     }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#00ffcc] border border-[#00ffcc]/35 hover:border-[#00ffcc] rounded bg-[#00ffcc]/5 hover:bg-[#00ffcc]/20 transition-all cursor-pointer shadow-[0_0_8px_rgba(0,255,204,0.1)]"
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#10b981] border border-[#10b981]/40 hover:border-[#10b981] rounded bg-[#10b981]/10 hover:bg-[#10b981]/20 transition-all cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" /> PRINT SETLIST
                   </button>
@@ -935,33 +1301,23 @@ export default function SetlistsView({
             </div>
 
             {activeSetlist.songs.length === 0 ? (
-              <div className="py-12 flex flex-col items-center justify-center text-center space-y-2.5 bg-[#090b0f]/50 rounded-xl border border-dashed border-zinc-850">
-                <Music className="w-10 h-10 text-zinc-800 animate-pulse stroke-[1.5]" />
-                <p className="text-xs text-zinc-400 font-bold">No tracks slotted in yet</p>
-                <p className="text-[10px] text-zinc-600 font-mono max-w-[220px] leading-relaxed">Choose tracks from your master song bank below to populate tonight's tour card!</p>
+              <div className="py-8 px-4 flex flex-col items-center justify-center text-center space-y-2 bg-black/70 rounded-xl border border-dashed border-zinc-800">
+                <Music className="w-8 h-8 text-zinc-700 stroke-[1.5]" />
+                <p className="text-xs text-zinc-300 font-bold">No tracks slotted in yet</p>
+                <p className="text-[10px] text-zinc-500 font-mono max-w-[260px] leading-relaxed">
+                  Tap <strong className="text-[#10b981]">+ ADD</strong> on any track in YOUR SONG BANK below to build &amp; time this setlist.
+                </p>
               </div>
             ) : (
               <div className="space-y-2 select-none">
                 <AnimatePresence initial={false}>
                 {activeSetlist.songs.map((song, idx) => {
-                  // Render small helper vibe badge
                   const renderVibeBadge = (vibe?: string) => {
-                    if (!vibe) return null;
-                    const presets: Record<string, { label: string; textClass: string; bgClass: string; borderClass: string }> = {
-                      opener: { label: '🔥 OPEN', textClass: 'text-red-400', bgClass: 'bg-red-950/20', borderClass: 'border-red-500/20' },
-                      heavy: { label: '💀 BRUTAL', textClass: 'text-purple-400', bgClass: 'bg-purple-950/20', borderClass: 'border-purple-500/20' },
-                      groove: { label: '⚡ GROOVE', textClass: 'text-amber-400', bgClass: 'bg-amber-950/20', borderClass: 'border-amber-500/20' },
-                      atmospheric: { label: '🌌 SYNTH', textClass: 'text-cyan-400', bgClass: 'bg-cyan-950/20', borderClass: 'border-cyan-500/20' },
-                      anthem: { label: '👑 ANTHEM', textClass: 'text-emerald-400', bgClass: 'bg-emerald-950/20', borderClass: 'border-emerald-500/20' },
-                      closer: { label: '🔒 CLOSER', textClass: 'text-indigo-400', bgClass: 'bg-indigo-950/20', borderClass: 'border-indigo-500/20' },
-                      instrumental: { label: '🎻 INST', textClass: 'text-violet-400', bgClass: 'bg-violet-950/20', borderClass: 'border-violet-500/20' },
-                      interlude: { label: '⏳ INTER', textClass: 'text-rose-400', bgClass: 'bg-rose-950/20', borderClass: 'border-rose-500/20' },
-                      'mid-pace': { label: '🥁 MID', textClass: 'text-blue-400', bgClass: 'bg-blue-950/20', borderClass: 'border-blue-500/20' },
-                    };
-                    const config = presets[vibe] || presets.heavy;
+                    const config = getVibeMeta(vibe);
+                    if (!config) return null;
                     return (
-                      <span className={`text-[7px] font-mono font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${config.bgClass} ${config.textClass} ${config.borderClass}`}>
-                        {config.label}
+                      <span className={`text-[7.5px] font-mono font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${config.bgClass} ${config.textClass} ${config.borderClass}`}>
+                        {config.icon} {config.label}
                       </span>
                     );
                   };
@@ -1142,15 +1498,35 @@ export default function SetlistsView({
                         </div>
                       </div>
 
-                      {/* Right side: Delete/Remove Trigger only ("x") */}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteFromSetlist(song.id, song.name)}
-                        className="p-1 px-2 text-zinc-405 hover:text-red-400 bg-zinc-900 border border-zinc-850 hover:border-red-500/30 rounded transition-colors cursor-pointer text-[10px]"
-                        title="Remove song and return to bank"
-                      >
-                        ✕
-                      </button>
+                      {/* Right side: Reorder Up/Down + Remove */}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveSong(idx, 'up')}
+                          className="p-1 text-zinc-400 hover:text-[#10b981] bg-zinc-900 border border-zinc-800 rounded transition-colors cursor-pointer disabled:opacity-30"
+                          title="Move track up"
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === activeSetlist.songs.length - 1}
+                          onClick={() => handleMoveSong(idx, 'down')}
+                          className="p-1 text-zinc-400 hover:text-[#10b981] bg-zinc-900 border border-zinc-800 rounded transition-colors cursor-pointer disabled:opacity-30"
+                          title="Move track down"
+                        >
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFromSetlist(song.id, song.name)}
+                          className="p-1 px-2 text-zinc-400 hover:text-red-400 bg-zinc-900 border border-zinc-800 hover:border-red-500/30 rounded transition-colors cursor-pointer text-[10px]"
+                          title="Remove song and return to bank"
+                        >
+                          ✕
+                        </button>
+                      </div>
                     </motion.div>
                   );
                 })}
@@ -1322,12 +1698,12 @@ export default function SetlistsView({
                 <div id="stage-printable-setlist" className="bg-[#fcf8f2] border-2 border-zinc-850 p-6 rounded-xl flex-1 overflow-y-auto font-sans text-zinc-900 shadow-inner">
                   <div className="border-b-4 border-zinc-900 pb-3 mb-4 text-center">
                     <span className="text-[9px] font-mono font-bold uppercase bg-zinc-900 text-white px-2 py-0.5 rounded">STAGE MASTER PRINT</span>
-                    <p className="font-black text-xl uppercase tracking-wider mt-2 font-display">{selectedShow?.festival_name || selectedShow?.name || "LIVE SET"}</p>
+                    <p className="font-black text-xl uppercase tracking-wider mt-2 font-display">{selectedShow?.festival_name || selectedShow?.name || activeRehearsalTemplate?.name || "LIVE SET"}</p>
                     <p className="text-[11px] font-mono text-zinc-500 font-extrabold uppercase mt-1">
-                      DATE: {selectedShow?.date} {selectedShow?.city ? `// SPOT: ${selectedShow.city}` : ''}
+                      {selectedShow ? `DATE: ${selectedShow.date}${selectedShow.city ? ` // SPOT: ${selectedShow.city}` : ''}` : 'REHEARSAL TEMPLATE'}
                     </p>
                     <p className="text-[9px] font-mono text-zinc-400 mt-0.5">
-                      ALLOTTED SECONDS: {formatMinSec(allottedSecondsTotal)} MIN // REALTIME TIMING: {formatMinSec(totalSeconds)} MIN
+                      ALLOTTED: {formatMinSec(allottedSecondsTotal)} MIN // REALTIME TIMING: {formatMinSec(totalSeconds)} MIN
                     </p>
                   </div>
 
@@ -1475,10 +1851,10 @@ export default function SetlistsView({
                   <input
                     type="text"
                     required
-                    placeholder="Song name (e.g. Voracious Cleansing)"
+                    placeholder="Song title (e.g. Voracious Cleansing)"
                     value={newMasterName}
                     onChange={(e) => setNewMasterName(e.target.value)}
-                    className="w-full bg-[#11141c] border border-zinc-850 focus:border-purple-500 rounded-lg p-2.5 text-xs text-white focus:outline-none placeholder:text-zinc-650 font-mono tracking-wide"
+                    className="w-full min-w-0 bg-[#11141c] border border-zinc-800 focus:border-[#10b981] rounded-lg p-2.5 text-xs text-white focus:outline-none placeholder:text-zinc-400 font-mono tracking-wide"
                   />
                   
                   <div className="grid grid-cols-2 gap-3 text-center text-xs">
@@ -1486,53 +1862,43 @@ export default function SetlistsView({
                       <input
                         type="number"
                         min="0"
-                        placeholder="Min"
-                        value={newMasterMin || ''}
+                        placeholder="0"
+                        value={newMasterMin === 0 ? '' : newMasterMin}
                         onChange={(e) => setNewMasterMin(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-full bg-[#11141c] border border-zinc-850 rounded-lg p-2.5 focus:outline-none focus:border-purple-500 text-center font-mono placeholder:text-zinc-650 text-white"
+                        className="w-full bg-[#11141c] border border-zinc-800 rounded-lg p-2.5 focus:outline-none focus:border-[#10b981] text-center font-mono placeholder:text-zinc-400 text-white"
                       />
-                      <span className="text-[8px] font-mono text-zinc-550 uppercase tracking-wide">Mins</span>
+                      <span className="text-[8.5px] font-mono font-bold text-zinc-400 uppercase tracking-wider mt-1 block">MINS</span>
                     </div>
                     <div>
                       <input
                         type="number"
                         min="0"
                         max="59"
-                        placeholder="Sec"
-                        value={newMasterSec || ''}
+                        placeholder="00"
+                        value={newMasterSec === 0 ? '' : newMasterSec}
                         onChange={(e) => setNewMasterSec(Math.max(0, Math.min(59, parseInt(e.target.value) || 0)))}
-                        className="w-full bg-[#11141c] border border-zinc-850 rounded-lg p-2.5 focus:outline-none focus:border-purple-500 text-center font-mono placeholder:text-zinc-650 text-white"
+                        className="w-full bg-[#11141c] border border-zinc-800 rounded-lg p-2.5 focus:outline-none focus:border-[#10b981] text-center font-mono placeholder:text-zinc-400 text-white"
                       />
-                      <span className="text-[8px] font-mono text-zinc-550 uppercase tracking-wide">Secs</span>
+                      <span className="text-[8.5px] font-mono font-bold text-zinc-400 uppercase tracking-wider mt-1 block">SECS</span>
                     </div>
                   </div>
 
                   {/* Tag/Performance Vibe Selector */}
                   <div className="space-y-1.5">
-                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wide block">Track Performance Vibe</span>
+                    <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-wide block">Track Performance Vibe</span>
                     <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-[8px] font-mono font-bold uppercase select-none">
-                      {(['opener', 'heavy', 'groove', 'atmospheric', 'anthem', 'closer', 'instrumental', 'interlude', 'mid-pace'] as const).map((v, vIdx) => {
-                        let activeStyle = '';
-                        let inactiveStyle = 'border-zinc-850 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300 bg-zinc-950/45';
-                        if (v === 'opener') activeStyle = 'bg-red-500/20 text-red-300 border-red-500/50 shadow-[0_0_10px_rgba(239,68,68,0.1)]';
-                        else if (v === 'heavy') activeStyle = 'bg-purple-500/20 text-purple-300 border-purple-500/50 shadow-[0_0_10px_rgba(168,85,247,0.1)]';
-                        else if (v === 'groove') activeStyle = 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_10px_rgba(245,158,11,0.1)]';
-                        else if (v === 'atmospheric') activeStyle = 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-[0_0_10px_rgba(6,182,212,0.1)]';
-                        else if (v === 'anthem') activeStyle = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_10px_rgba(16,185,129,0.1)]';
-                        else if (v === 'closer') activeStyle = 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50 shadow-[0_0_10px_rgba(99,102,241,0.1)]';
-                        else if (v === 'instrumental') activeStyle = 'bg-violet-500/20 text-violet-300 border-violet-550/50 shadow-[0_0_10px_rgba(139,92,246,0.1)]';
-                        else if (v === 'interlude') activeStyle = 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-[0_0_10px_rgba(244,63,94,0.1)]';
-                        else if (v === 'mid-pace') activeStyle = 'bg-blue-500/20 text-blue-300 border-blue-500/50 shadow-[0_0_10px_rgba(59,130,246,0.1)]';
-
+                      {VIBE_KEYS.map((v, vIdx) => {
+                        const meta = VIBE_META[v];
+                        const inactiveStyle = 'border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200 bg-zinc-950/70';
                         return (
                           <button
                             key={`${v}-${vIdx}`}
                             type="button"
                             onClick={() => { setNewMasterVibe(prev => prev === v ? undefined : v); playSetlistSynthSound('click'); }}
-                            className={`py-1.5 px-0.5 rounded-lg border text-center transition-all cursor-pointer ${newMasterVibe === v ? activeStyle : inactiveStyle}`}
+                            className={`py-1.5 px-0.5 rounded-lg border text-center transition-all cursor-pointer ${newMasterVibe === v ? meta.activeButtonClass : inactiveStyle}`}
                             style={v === 'heavy' && newMasterVibe === v ? { backgroundColor: '#581c87' } : undefined}
                           >
-                            {v === 'opener' ? 'OPENER' : v === 'heavy' ? 'BRUTAL' : v === 'groove' ? 'GROOVE' : v === 'atmospheric' ? 'SYNTH' : v === 'anthem' ? 'ANTHEM' : v === 'closer' ? 'CLOSER' : v === 'instrumental' ? 'INST' : v === 'interlude' ? 'INTER' : 'MID'}
+                            {meta.label}
                           </button>
                         );
                       })}
@@ -1542,9 +1908,9 @@ export default function SetlistsView({
                 <button
                   type="submit"
                   disabled={!newMasterName.trim()}
-                  className="w-full py-2 flex items-center justify-center gap-1.5 border border-purple-500/40 bg-purple-950/20 hover:bg-purple-900 hover:text-white text-purple-300 font-mono font-extrabold text-[11px] uppercase tracking-wider rounded-lg transition-all cursor-pointer disabled:opacity-40"
+                  className="w-full py-2 flex items-center justify-center gap-1.5 border border-[#10b981]/50 bg-[#10b981]/15 hover:bg-[#10b981] hover:text-black text-[#10b981] font-mono font-extrabold text-[11px] uppercase tracking-wider rounded-lg transition-all cursor-pointer disabled:opacity-40"
                 >
-                  <Plus className="w-4 h-4" /> Save to master Repertoire
+                  <Plus className="w-4 h-4" /> Save to Master Repertoire
                 </button>
               </form>
 
@@ -1556,34 +1922,22 @@ export default function SetlistsView({
                   placeholder="Search your song bank..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#08090d] border border-zinc-850 focus:border-purple-500 rounded-xl p-2 pl-9 text-xs text-white focus:outline-none font-mono"
+                  className="w-full bg-[#08090d] border border-zinc-800 focus:border-[#10b981] rounded-xl p-2 pl-9 text-xs text-white placeholder:text-zinc-500 focus:outline-none font-mono"
                 />
               </div>
 
               {/* Master bank tracks list */}
               <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
                 {filteredMasterSongs.length === 0 ? (
-                  <p className="text-[10px] text-zinc-650 font-mono text-center py-4">No tracks left in bank matching query.</p>
+                  <p className="text-[10px] text-zinc-500 font-mono text-center py-4">No tracks left in bank matching query.</p>
                 ) : (
                   filteredMasterSongs.map((m, mIdx) => {
-                    // Render small helper vibe badge
                     const renderMasterVibeBadge = (vibe?: string) => {
-                      if (!vibe) return null;
-                      const presets: Record<string, { label: string; textClass: string }> = {
-                        opener: { label: '🔥 OPN', textClass: 'text-red-400/80' },
-                        heavy: { label: '💀 MET', textClass: 'text-purple-400/80' },
-                        groove: { label: '⚡ GRV', textClass: 'text-amber-400/80' },
-                        atmospheric: { label: '🌌 SYN', textClass: 'text-cyan-400/80' },
-                        anthem: { label: '👑 ATH', textClass: 'text-emerald-400/80' },
-                        closer: { label: '🔒 CLS', textClass: 'text-indigo-400/80' },
-                        instrumental: { label: '🎻 INS', textClass: 'text-violet-400/80' },
-                        interlude: { label: '⏳ INT', textClass: 'text-rose-450/80' },
-                        'mid-pace': { label: '🥁 MID', textClass: 'text-blue-400/80' },
-                      };
-                      const config = presets[vibe] || presets.heavy;
+                      const config = getVibeMeta(vibe);
+                      if (!config) return null;
                       return (
-                        <span className={`text-[7px] font-mono font-bold uppercase tracking-wider ${config.textClass}`}>
-                          ({config.label})
+                        <span className={`text-[7.5px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${config.bgClass} ${config.textClass} ${config.borderClass}`}>
+                          {config.icon} {config.label}
                         </span>
                       );
                     };
@@ -1646,28 +2000,18 @@ export default function SetlistsView({
                             <div>
                               <label className="block text-[8px] font-mono text-zinc-500 uppercase tracking-wider mb-1">Performance Vibe</label>
                               <div className="grid grid-cols-3 gap-1 text-[8px] font-mono font-bold uppercase select-none">
-                                {(['opener', 'heavy', 'groove', 'atmospheric', 'anthem', 'closer', 'instrumental', 'interlude', 'mid-pace'] as const).map((v, vIdx) => {
-                                  let activeStyle = '';
-                                  let inactiveStyle = 'border-zinc-850 text-zinc-500 hover:border-zinc-700 bg-[#11141c]';
-                                  if (v === 'opener') activeStyle = 'bg-red-500/20 text-red-300 border-red-500/50 shadow-sm';
-                                  else if (v === 'heavy') activeStyle = 'bg-purple-500/20 text-purple-300 border-purple-500/50 shadow-sm';
-                                  else if (v === 'groove') activeStyle = 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-sm';
-                                  else if (v === 'atmospheric') activeStyle = 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm';
-                                  else if (v === 'anthem') activeStyle = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-sm';
-                                  else if (v === 'closer') activeStyle = 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50 shadow-sm';
-                                  else if (v === 'instrumental') activeStyle = 'bg-violet-500/20 text-violet-300 border-violet-500/50 shadow-sm';
-                                  else if (v === 'interlude') activeStyle = 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-sm';
-                                  else if (v === 'mid-pace') activeStyle = 'bg-blue-500/20 text-blue-300 border-blue-500/50 shadow-sm';
-
+                                {VIBE_KEYS.map((v, vIdx) => {
+                                  const meta = VIBE_META[v];
+                                  const inactiveStyle = 'border-zinc-800 text-zinc-400 hover:border-zinc-600 bg-[#11141c]';
                                   return (
                                     <button
                                       key={`${v}-${vIdx}`}
                                       type="button"
                                       onClick={() => { setEditMasterVibe(prev => prev === v ? undefined : v); playSetlistSynthSound('click'); }}
-                                      className={`py-1 rounded border text-center transition-all cursor-pointer ${editMasterVibe === v ? activeStyle : inactiveStyle}`}
+                                      className={`py-1 rounded border text-center transition-all cursor-pointer ${editMasterVibe === v ? meta.activeButtonClass : inactiveStyle}`}
                                       style={v === 'heavy' && editMasterVibe === v ? { backgroundColor: '#581c87' } : undefined}
                                     >
-                                      {v === 'opener' ? 'OPENER' : v === 'heavy' ? 'BRUTAL' : v === 'groove' ? 'GROOVE' : v === 'atmospheric' ? 'SYNTH' : v === 'anthem' ? 'ANTHEM' : v === 'closer' ? 'CLOSER' : v === 'instrumental' ? 'INST' : v === 'interlude' ? 'INTER' : 'MID'}
+                                      {meta.label}
                                     </button>
                                   );
                                 })}

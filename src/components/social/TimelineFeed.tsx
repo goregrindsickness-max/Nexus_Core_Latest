@@ -802,6 +802,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
           size={checkoutModal.size}
           price={checkoutModal.price}
           isNegotiated={checkoutModal.isNegotiated}
+          userProfile={userProfile}
           onClose={() => setCheckoutModal(null)}
         />
       )}

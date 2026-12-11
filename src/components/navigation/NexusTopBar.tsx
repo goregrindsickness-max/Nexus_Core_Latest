@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Shield, Sparkles, ChevronDown, ChevronUp, CheckCircle2, CloudOff, RefreshCcw, 
+  Shield, Sparkles, ChevronDown, ChevronUp, CheckCircle2, CloudOff, 
   Bell, Repeat, User, Plus, ArrowRight, Settings, X, Lock, Home, Radio,
   Volume2, Layers, Wifi, Zap, Activity, Compass, Music, Briefcase
 } from 'lucide-react';
@@ -29,10 +29,8 @@ import {
 } from '../../services/networkEntitiesService';
 import { CreateEntityModal } from '../social/modals/CreateEntityModal';
 import { FestivalLineupEditorModal } from '../social/modals/FestivalLineupEditorModal';
-import {
-  SwipableWorkspaceEntityCard,
-  buildWorkspaceEntityItems,
-} from '../social/navigation/SwipableWorkspaceEntityCard';
+import { normalizeLabelEntityKey } from '../social/navigation/SwipableWorkspaceEntityCard';
+import { UnifiedPortalSwitcher } from './UnifiedPortalSwitcher';
 
 export interface NexusTopBarProps {
   activeTab: string;
@@ -103,7 +101,6 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
 
   // Collapsible state for Active Managed Client / Band switcher card (collapsed by default to shrink vertical footprint)
   const [isBandClientSectionExpanded, setIsBandClientSectionExpanded] = useState(false);
-  const [isManualSyncing, setIsManualSyncing] = useState(false);
   const [managedEntities, setManagedEntities] = useState<NetworkEntity[]>([]);
   const [showCreateEntityModal, setShowCreateEntityModal] = useState(false);
   const [lineupEditorEntity, setLineupEditorEntity] = useState<NetworkEntity | null>(null);
@@ -180,43 +177,6 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
 
         {/* Action Controls & Workspace Switcher */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Cloud Sync Gateway Activation Button with Tactile Animation */}
-          <button
-            onClick={async () => {
-              setIsManualSyncing(true);
-              try {
-                if (processOfflineQueue) await processOfflineQueue();
-                await CommunityBandManager.getInstance().fetchFromSupabase();
-              } catch (e) {
-                // Silent
-              } finally {
-                setTimeout(() => setIsManualSyncing(false), 1400);
-              }
-            }}
-            disabled={isManualSyncing}
-            className={`rounded-xl px-2.5 py-1 flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95 shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider ${
-              isManualSyncing
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.5)] scale-105'
-                : pendingSyncCount > 0
-                ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 animate-pulse'
-                : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700/80 shadow-inner'
-            }`}
-            title="Click to sync local changes and fetch latest database updates"
-          >
-            <RefreshCcw
-              className={`w-3.5 h-3.5 ${
-                isManualSyncing
-                  ? 'text-cyan-400 animate-spin'
-                  : pendingSyncCount > 0
-                  ? 'text-amber-400 animate-spin'
-                  : 'text-cyan-400 group-hover:rotate-180 transition-transform duration-500'
-              }`}
-            />
-            <span className="hidden sm:inline">
-              {isManualSyncing ? 'Syncing...' : pendingSyncCount > 0 ? `Sync (${pendingSyncCount})` : 'Cloud Sync'}
-            </span>
-          </button>
-
           {/* Clearance Level / Plan Badge */}
           <button
             onClick={() => {
@@ -553,292 +513,54 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                     )}
 
                     {/* Switch Portal Roster */}
-                    <div className="space-y-2">
-                      <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase mb-1.5">SWITCH ACTIVE PORTAL</span>
-                      <div className="space-y-1">
-                        {(() => {
-                          const rawPortalRole = userProfile?.active_workspace || userProfile?.account_type || 'fan_only';
-                          const portalRole = (rawPortalRole === 'fan' || rawPortalRole === 'fan_only') ? 'fan_only' : rawPortalRole;
-                          const isFanAccount = userProfile?.account_type === 'fan' || userProfile?.account_type === 'fan_only';
-                          const isIndustryPro = !isFanAccount && (userProfile?.account_type === 'industry_pro' || userProfile?.account_type === 'industry pro' || ['band', 'promoter', 'creative', 'label'].some(w => hasRegisteredWorkspace(userProfile, w)));
-
-                          if (portalRole === 'fan_only' && !isIndustryPro) {
-                            return (
-                              <>
-                                <div className="w-full flex items-center justify-between p-2 rounded-xl bg-cyan-950/40 border border-cyan-500/30 text-cyan-400">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs">💙</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider">Fan / Supporter</p>
-                                      <p className="text-[8px] opacity-80 font-mono leading-none">Active Environment</p>
-                                    </div>
-                                  </div>
-                                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shadow-[0_0_8px_#06b6d4] animate-pulse" />
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const updated = {
-                                      ...userProfile,
-                                      active_workspace: 'industry_pro',
-                                      account_type: 'industry_pro',
-                                      role: 'Industry Pro',
-                                    };
-                                    if (setUserProfile) setUserProfile(updated as any);
-                                    try {
-                                      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                      window.dispatchEvent(
-                                        new CustomEvent('nexus_core_user_profile_updated', { detail: updated })
-                                      );
-                                    } catch {}
-                                    triggerNotification?.(
-                                      '⚡ Upgraded to Industry Pro! Select a workspace below to register.'
-                                    );
-                                    const supabase = getSupabase?.();
-                                    if (supabase && userProfile?.id) {
-                                      await supabase
-                                        .from('profiles')
-                                        .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })
-                                        .eq('id', userProfile.id);
-                                    }
-                                  }}
-                                  className="w-full mt-1.5 p-3 rounded-xl bg-gradient-to-br from-[#291244] via-[#1a0b2e] to-[#0d282a] hover:from-[#36185a] hover:via-[#230f3d] hover:to-[#113638] border border-[#9d4edf]/60 hover:border-teal-400/80 shadow-[0_0_20px_rgba(157,78,223,0.28)] transition-all duration-200 cursor-pointer text-left group"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <div className="w-8 h-8 rounded-lg bg-[#6601BB]/40 border border-[#a268ff]/50 flex items-center justify-center shrink-0">
-                                        <span className="text-xs">🎟️</span>
-                                      </div>
-                                      <div className="min-w-0">
-                                        <p className="text-[10px] font-black uppercase tracking-wider text-white group-hover:text-teal-300 transition-colors">
-                                          Upgrade to Industry Pro
-                                        </p>
-                                        <p className="text-[9px] text-zinc-300/90 leading-snug mt-0.5">
-                                          Unlock Band, Promoter, Venue, Creative &amp; Label workspaces
-                                        </p>
-                                      </div>
-                                    </div>
-                                    <div className="w-5 h-5 rounded-full bg-teal-500/20 border border-teal-400/40 flex items-center justify-center shrink-0">
-                                      <ArrowRight className="w-3 h-3 text-teal-300 group-hover:translate-x-0.5 transition-transform" />
-                                    </div>
-                                  </div>
-                                </button>
-                              </>
-                            );
-                          }
-
-                          return [
-                            { key: 'industry_pro', icon: '🎟️', name: 'Industry Pro', desc: 'Active social environment', bg: 'bg-violet-950/40', border: 'border-violet-500/30', text: 'text-violet-400', dot: 'bg-violet-700 shadow-[0_0_8px_#6d28d9]' },
-                            { key: 'fan_only', icon: '💙', name: 'Fan Only', desc: 'Royal Blue fan community', bg: 'bg-cyan-950/40', border: 'border-cyan-500/30', text: 'text-cyan-400', dot: 'bg-cyan-500 shadow-[0_0_8px_#06b6d4]' },
-                            { key: 'band', icon: '🎸', name: 'Band / Artist Workspace', desc: 'Lineup, repertoire & presets', bg: 'bg-emerald-950/40', border: 'border-emerald-500/30', text: 'text-emerald-400', dot: 'bg-emerald-500 shadow-[0_0_8px_#10b981]' },
-                            { key: 'promoter', icon: '🏟️', name: 'Venue Promoter Gateway', desc: 'Calendars, lineups & finance', bg: 'bg-yellow-950/40', border: 'border-yellow-500/30', text: 'text-yellow-400', dot: 'bg-yellow-500 shadow-[0_0_8px_#eab308]' },
-                            { key: 'creative', icon: '🛠️', name: 'Creative Hub & Crew', desc: 'Contracts, portfolio & sound crew', bg: 'bg-fuchsia-950/40', border: 'border-fuchsia-500/30', text: 'text-fuchsia-400', dot: 'bg-fuchsia-500 shadow-[0_0_8px_#d946ef]' },
-                            { key: 'label', icon: '💿', name: 'Record Label Console', desc: 'Oversee rosters & releases', bg: 'bg-orange-950/40', border: 'border-orange-500/30', text: 'text-orange-400', dot: 'bg-orange-500 shadow-[0_0_8px_#f97316]' }
-                          ].map((portal, idx) => {
-                            const isActive = portalRole === portal.key;
-
-                            if (portal.key === 'fan_only' && isIndustryPro) {
-                              return (
-                                <div key={`portal-disabled-${portal.key}-${idx}`} className="w-full flex items-center justify-between p-2 rounded-xl bg-zinc-950/20 border border-zinc-900/30 text-zinc-650 opacity-40 select-none cursor-not-allowed">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs grayscale opacity-50">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">{portal.name}</p>
-                                      <p className="text-[8px] font-mono leading-none text-zinc-600">downgrade not possible</p>
-                                    </div>
-                                  </div>
-                                  <span className="text-[9px] font-mono text-zinc-700">LOCKED</span>
-                                </div>
-                              );
-                            }
-
-                            const isAllowed = (portal.key === 'industry_pro' || (portal.key === 'fan_only' && !isIndustryPro)) || hasRegisteredWorkspace(userProfile, portal.key) || (userProfile?.email === 'admin@nexus.com');
-
-                            if (
-                              isAllowed &&
-                              (portal.key === 'band' ||
-                                portal.key === 'promoter' ||
-                                portal.key === 'creative' ||
-                                portal.key === 'label')
-                            ) {
-                              const entityItems = buildWorkspaceEntityItems(portal.key, {
-                                userProfile,
-                                activeBand,
-                                bands,
-                                managedEntities,
-                              });
-                              return (
-                                <SwipableWorkspaceEntityCard
-                                  key={`portal-entity-${portal.key}-${idx}`}
-                                  workspaceType={portal.key}
-                                  entities={entityItems}
-                                  activeEntityId={
-                                    portal.key === 'band'
-                                      ? activeBand?.id || (userProfile as any)?.band_id
-                                      : undefined
-                                  }
-                                  isWorkspaceActive={isActive}
-                                  onSelectEntity={(selectedEntity) => {
-                                    setRoleMenuOpen(false);
-                                    const updated: any = {
-                                      ...userProfile,
-                                      active_workspace: portal.key,
-                                      account_type: portal.key,
-                                    };
-                                    if (portal.key === 'band') {
-                                      updated.band_id = selectedEntity.id || updated.band_id;
-                                      updated.band_name = selectedEntity.name || updated.band_name;
-                                      updated.band_handle = selectedEntity.handle || updated.band_handle;
-                                      updated.band_logo = selectedEntity.logoUrl || updated.band_logo;
-                                    } else if (portal.key === 'promoter') {
-                                      updated.promoter_agency = selectedEntity.name || updated.promoter_agency;
-                                      updated.promoter_handle = selectedEntity.handle || updated.promoter_handle;
-                                      updated.promoter_logo = selectedEntity.logoUrl || updated.promoter_logo;
-                                    } else if (portal.key === 'creative') {
-                                      updated.creative_name = selectedEntity.name || updated.creative_name;
-                                      updated.creative_handle = selectedEntity.handle || updated.creative_handle;
-                                      updated.creative_logo = selectedEntity.logoUrl || updated.creative_logo;
-                                    } else if (portal.key === 'label') {
-                                      updated.label_name = selectedEntity.name || updated.label_name;
-                                      updated.label_handle = selectedEntity.handle || updated.label_handle;
-                                      updated.label_avatar = selectedEntity.logoUrl || updated.label_avatar;
-                                    }
-                                    if (setUserProfile) setUserProfile(updated);
-                                    try {
-                                      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                      window.dispatchEvent(
-                                        new CustomEvent('nexus_core_user_profile_updated', { detail: updated })
-                                      );
-                                    } catch {}
-                                    if (portal.key === 'band') {
-                                      setActiveTab('home-v2');
-                                      if (setDashboardV2ActiveNav) setDashboardV2ActiveNav('EVENTS');
-                                    } else if (portal.key === 'promoter') {
-                                      setActiveTab('promoter');
-                                    } else if (portal.key === 'creative') {
-                                      setActiveTab('creative');
-                                    } else if (portal.key === 'label') {
-                                      setActiveTab('label');
-                                    }
-                                    const supabase = getSupabase?.();
-                                    if (supabase && userProfile?.id) {
-                                      supabase
-                                        .from('profiles')
-                                        .update({ active_workspace: portal.key, account_type: portal.key })
-                                        .eq('id', userProfile.id)
-                                        .then(() => {});
-                                    }
-                                  }}
-                                />
-                              );
-                            }
-
-                            if (isActive) {
-                              return (
-                                <div key={`portal-active-${portal.key}-${idx}`} className={`w-full flex items-center justify-between p-2 rounded-xl ${portal.bg} border ${portal.border} ${portal.text}`}>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                      <p className="text-[8px] opacity-80 font-mono leading-none">Active Environment</p>
-                                    </div>
-                                  </div>
-                                  <span className={`w-1.5 h-1.5 rounded-full ${portal.dot} animate-pulse`} />
-                                </div>
-                              );
-                            }
-
-                            if (isAllowed) {
-                              return (
-                                <button
-                                  key={`portal-allowed-${portal.key}-${idx}`}
-                                  onClick={() => {
-                                    setRoleMenuOpen(false);
-                                    const targetAcc = (portal.key === 'fan' || portal.key === 'fan_only') ? 'fan_only' : (portal.key === 'industry_pro') ? 'industry_pro' : portal.key;
-                                    const updated = { ...userProfile, active_workspace: portal.key, account_type: targetAcc };
-                                    if (setUserProfile) setUserProfile(updated as any);
-                                    try {
-                                      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                      window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                                    } catch {}
-                                    if (portal.key === 'industry_pro' || portal.key === 'fan_only') {
-                                      setActiveTab('social');
-                                    } else if (portal.key === 'band') {
-                                      setActiveTab('home-v2');
-                                      if (setDashboardV2ActiveNav) setDashboardV2ActiveNav('EVENTS');
-                                    } else if (portal.key === 'promoter') {
-                                      setActiveTab('promoter');
-                                    } else if (portal.key === 'creative') {
-                                      setActiveTab('creative');
-                                    } else if (portal.key === 'label') {
-                                      setActiveTab('label');
-                                    }
-                                    const supabase = getSupabase?.();
-                                    if (supabase && userProfile?.id) {
-                                      supabase
-                                        .from('profiles')
-                                        .update({ active_workspace: portal.key, account_type: targetAcc })
-                                        .eq('id', userProfile.id)
-                                        .then(() => {});
-                                    }
-                                  }}
-                                  className="w-full flex items-center justify-between p-2 rounded-xl bg-zinc-900/50 hover:bg-zinc-800 border border-transparent hover:border-zinc-700 text-zinc-400 hover:text-white transition-all cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs opacity-50 group-hover:opacity-100 transition-opacity">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider group-hover:text-white transition-colors">{portal.name}</p>
-                                      <p className="text-[8px] opacity-50 font-mono leading-none">{portal.desc}</p>
-                                    </div>
-                                  </div>
-                                  <div className="w-5 h-5 rounded-full bg-zinc-800 group-hover:bg-zinc-700 flex items-center justify-center transition-colors">
-                                    <ArrowRight className="w-3 h-3 text-zinc-500 group-hover:text-white" />
-                                  </div>
-                                </button>
-                              );
-                            }
-
-                            return (
-                              <button
-                                key={`${portal.key}-${idx}`}
-                                onClick={() => {
-                                  setRoleMenuOpen(false);
-                                  if (typeof window !== 'undefined') {
-                                    localStorage.setItem('nexus_target_register_workspace', portal.key);
-                                  }
-                                  if (onUpgradeToPro) onUpgradeToPro();
-                                }}
-                                className="w-full flex items-center justify-between p-2 rounded-xl bg-zinc-950/40 border border-zinc-900/50 text-zinc-650 hover:text-zinc-500 transition-all cursor-pointer group"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span className="text-xs opacity-40">{portal.icon}</span>
-                                  <div className="text-left">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-600 group-hover:text-zinc-500">{portal.name} 🔒</p>
-                                    <p className="text-[8px] opacity-40 font-mono leading-none">Registration Required</p>
-                                  </div>
-                                </div>
-                                <div className="w-5 h-5 rounded-full bg-zinc-950 flex items-center justify-center">
-                                  <span className="text-[10px]">🔒</span>
-                                </div>
-                              </button>
-                            );
-                          });
-                        })()}
-                      </div>
-                    </div>
+                    <UnifiedPortalSwitcher
+                      userProfile={userProfile}
+                      setUserProfile={setUserProfile}
+                      setActiveTab={setActiveTab}
+                      setDashboardV2ActiveNav={setDashboardV2ActiveNav}
+                      activeBand={activeBand}
+                      activeBandId={activeBand?.id}
+                      bands={bands}
+                      managedEntities={managedEntities}
+                      onClose={() => setRoleMenuOpen(false)}
+                      onTriggerNotification={triggerNotification}
+                      onUpgradeToPro={onUpgradeToPro}
+                    />
 
                     {/* Decoupled Public Brand Entities & Festival Pages */}
+                    {(() => {
+                      const primaryLabelId = String((userProfile as any)?.label_id || '').trim().toLowerCase();
+                      const primaryLabelSlug = String((userProfile as any)?.label_url_slug || '').replace(/^@+/, '').trim().toLowerCase();
+                      const primaryLabelStem = normalizeLabelEntityKey(
+                        String((userProfile as any)?.label_company_name || (userProfile as any)?.label_name || '')
+                      );
+                      const seenEntityKeys = new Set<string>();
+                      const visibleManagedEntities = managedEntities.filter((ent) => {
+                        const isLabelCat = String(ent?.category || '') === 'label' || ent?.category === 'label_distro';
+                        if (isLabelCat) {
+                          const entId = String(ent.id || '').trim().toLowerCase();
+                          const entSlug = String(ent.slug || '').replace(/^@+/, '').trim().toLowerCase();
+                          const entStem = normalizeLabelEntityKey(ent.display_name || '');
+                          if (primaryLabelId && entId && entId === primaryLabelId) return false;
+                          if (primaryLabelSlug && entSlug && entSlug === primaryLabelSlug) return false;
+                          if (primaryLabelStem && entStem && entStem === primaryLabelStem) return false;
+                          const dedupKey = `label:${entStem || entSlug || entId}`;
+                          if (seenEntityKeys.has(dedupKey)) return false;
+                          seenEntityKeys.add(dedupKey);
+                        }
+                        return true;
+                      });
+                      return (
                     <div className="mt-3 pt-3 border-t border-zinc-800/80 space-y-1.5">
                       <div className="flex items-center justify-between">
                         <span className="text-[8px] font-mono font-black text-amber-400 tracking-wider uppercase">
-                          PUBLIC PAGES & FESTIVAL ENTITIES ({managedEntities.length})
+                          PUBLIC PAGES & FESTIVAL ENTITIES ({visibleManagedEntities.length})
                         </span>
                       </div>
 
-                      {managedEntities.length > 0 && (
+                      {visibleManagedEntities.length > 0 && (
                         <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
-                          {managedEntities.map((ent) => {
+                          {visibleManagedEntities.map((ent) => {
                             const catMeta = ENTITY_CATEGORY_META[ent.category] || ENTITY_CATEGORY_META.festival;
                             return (
                               <div
@@ -893,6 +615,8 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                         <span>+ Create Public Page or Entity</span>
                       </button>
                     </div>
+                      );
+                    })()}
 
                     {/* Bottom Actions */}
                     <div className="mt-3 pt-3 border-t border-zinc-800/80 space-y-1.5">

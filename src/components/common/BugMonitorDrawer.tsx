@@ -28,6 +28,7 @@ import {
 import { bugMonitor, BugReport, BugStatus } from '../../services/bugMonitorService';
 import { useModalStore } from '../../store/useModalStore';
 import { isClientAdmin } from '../../utils/apiConfig';
+import { runBase64StorageMigration, Base64MigrationProgress } from '../../supabase';
 
 interface BugMonitorDrawerProps {
   userProfile?: any;
@@ -54,6 +55,8 @@ export const BugMonitorDrawer: React.FC<BugMonitorDrawerProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeTabSubView, setActiveTabSubView] = useState<'overview' | 'breadcrumbs' | 'network' | 'environment'>('overview');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isMigratingBase64, setIsMigratingBase64] = useState(false);
+  const [base64Progress, setBase64Progress] = useState<Base64MigrationProgress | null>(null);
   
   // Mobile master-detail view state ('list' = bug list, 'detail' = active bug deep dive)
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
@@ -237,6 +240,19 @@ export const BugMonitorDrawer: React.FC<BugMonitorDrawerProps> = ({
     bugMonitor.simulateBug(type);
   };
 
+  const handleRunBase64Migration = async () => {
+    if (!isOwner || isMigratingBase64) return;
+    setIsMigratingBase64(true);
+    try {
+      const result = await runBase64StorageMigration((prog) => {
+        setBase64Progress(prog);
+      });
+      setBase64Progress(result);
+    } finally {
+      setIsMigratingBase64(false);
+    }
+  };
+
   const formatDiagnosticMarkdown = (bug: BugReport) => {
     return `### [AUTOMATED BUG REPORT] ${bug.title}
 - **Category:** ${bug.category} (${bug.isNonUiBreaking ? 'Non-UI Breaking / Silent' : 'UI Fatal'})
@@ -337,6 +353,20 @@ ${bug.breadcrumbs.slice(-15).map((b, idx) => `${idx + 1}. [${new Date(b.timestam
                   </button>
                 )}
 
+                {isOwner && (
+                  <button
+                    onClick={handleRunBase64Migration}
+                    disabled={isMigratingBase64}
+                    className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-mono font-bold text-orange-300 bg-orange-950/30 border border-orange-700/50 rounded-lg hover:bg-orange-900/40 transition-colors disabled:opacity-50 cursor-pointer"
+                    title="Migrate inline base64 images in shows & nexus_chats to Supabase Storage"
+                  >
+                    <Layers className={`w-3.5 h-3.5 text-orange-400 shrink-0 ${isMigratingBase64 ? 'animate-pulse' : ''}`} />
+                    <span className="hidden lg:inline">
+                      {isMigratingBase64 ? 'MIGRATING...' : 'MIGRATE INLINE BASE64 TO STORAGE'}
+                    </span>
+                  </button>
+                )}
+
                 {/* Test Bug Button */}
                 <button
                   onClick={() => handleSimulateBug('silent_api')}
@@ -367,6 +397,15 @@ ${bug.breadcrumbs.slice(-15).map((b, idx) => `${idx + 1}. [${new Date(b.timestam
                 </button>
               </div>
             </header>
+
+            {isOwner && base64Progress && (
+              <div className="px-4 sm:px-6 py-2.5 bg-orange-950/30 border-b border-orange-800/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs font-mono shrink-0">
+                <span className="text-emerald-300 font-bold">{base64Progress.statusMessage}</span>
+                <span className="text-zinc-400">
+                  Shows: {base64Progress.showsMigrated}/{base64Progress.showsFound} · Chats: {base64Progress.chatsMigrated}/{base64Progress.chatsFound} · Unique uploads: {base64Progress.uniqueImagesUploaded}{base64Progress.errors > 0 ? ` · Errors: ${base64Progress.errors}` : ''}
+                </span>
+              </div>
+            )}
 
             {/* FILTER & SEARCH BAR - HORIZONTALLY SCROLLABLE ON MOBILE */}
             <div className="bg-zinc-900/50 border-b border-zinc-800 shrink-0 flex flex-col">

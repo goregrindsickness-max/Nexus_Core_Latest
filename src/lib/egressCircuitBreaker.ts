@@ -58,6 +58,7 @@ let memoryState: EgressBreakerStoredState = createDefaultState();
 const listeners = new Set<(snapshot: EgressBreakerSnapshot) => void>();
 let cooldownExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 let fetchPatchInstalled = false;
+let installedMonitoredFetch: typeof fetch | null = null;
 
 function createDefaultState(): EgressBreakerStoredState {
   return {
@@ -541,11 +542,13 @@ export function installGlobalEgressCircuitBreaker(): void {
     const target: any = typeof window !== 'undefined' ? window : globalThis;
     if (!target || typeof target.fetch !== 'function') return;
     if ((target.fetch as any).__nexusEgressMonitored) {
+      installedMonitoredFetch = target.fetch;
       return;
     }
 
     const originalFetch = target.fetch.bind(target);
     const monitoredFetch = createEgressMonitoredFetch(originalFetch);
+    installedMonitoredFetch = monitoredFetch;
     tryAssignMonitoredFetch(target, monitoredFetch);
 
     if (
@@ -557,8 +560,26 @@ export function installGlobalEgressCircuitBreaker(): void {
       tryAssignMonitoredFetch(globalThis, monitoredFetch);
     }
   } catch {
-    // Non-fatal: Supabase clients still wrap fetch directly via createEgressMonitoredFetch
+    // Non-fatal: Supabase clients still wrap fetch directly via getEgressMonitoredFetch
   }
+}
+
+/**
+ * Returns the single shared egress-monitored fetch function wrapping the raw native fetch.
+ * Prevents double-wrapping (and 2x double-counting) when globalThis.fetch is already patched.
+ */
+export function getEgressMonitoredFetch(): typeof fetch | undefined {
+  installGlobalEgressCircuitBreaker();
+  if (installedMonitoredFetch) {
+    return installedMonitoredFetch;
+  }
+  if (typeof fetch !== 'function') return undefined;
+  if ((fetch as any).__nexusEgressMonitored) {
+    installedMonitoredFetch = fetch;
+    return fetch;
+  }
+  installedMonitoredFetch = createEgressMonitoredFetch(fetch.bind(globalThis));
+  return installedMonitoredFetch;
 }
 
 // Auto-install on module import in browser environments

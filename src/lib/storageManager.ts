@@ -2,6 +2,7 @@ import { supabase, getRawSupabase, rawClient, getSupabase, ensureValidSupabaseAu
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import {
   AVATAR_LOGO_MAX_DIMENSION,
+  CHAT_IMAGE_MAX_DIMENSION,
   GENERAL_IMAGE_MAX_DIMENSION,
   IMAGE_COMPRESSION_QUALITY,
   MAX_UPLOAD_SIZE_BYTES,
@@ -739,6 +740,132 @@ export async function uploadArchiveFlyer(
   }
 }
 
+/**
+ * Compresses and uploads a show/tour flyer to Supabase Storage with cacheControl: '31536000'.
+ * Never returns a data:image/ string. Throws if storage upload fails.
+ */
+export async function uploadShowFlyerToStorage(
+  imageInput: File | Blob | string | null | undefined,
+  showId: string = 'show_flyer',
+  customTitle: string = 'flyer'
+): Promise<string> {
+  if (!imageInput) return '';
+  if (typeof imageInput === 'string') {
+    const trimmed = imageInput.trim();
+    if (!trimmed) return '';
+    if (!trimmed.startsWith('data:')) {
+      return trimmed;
+    }
+  }
+
+  const url = await uploadArchiveFlyer(imageInput, showId, customTitle);
+  if (!url || url.startsWith('data:')) {
+    throw new Error('Failed to upload show flyer to Supabase Storage.');
+  }
+  return url;
+}
+
+/**
+ * Compresses an attached chat image client-side (max 1200px width, WebP/JPEG 0.82 quality),
+ * uploads to Supabase Storage with cacheControl: '31536000', and returns ONLY the public HTTPS URL.
+ * Never returns a data:image/ string.
+ */
+export async function uploadChatAttachmentToStorage(
+  imageInput: File | Blob | string | null | undefined,
+  userId: string = 'chat'
+): Promise<string> {
+  if (!imageInput) {
+    throw new Error('No attachment provided.');
+  }
+  if (typeof imageInput === 'string') {
+    const trimmed = imageInput.trim();
+    if (!trimmed) throw new Error('Empty attachment URL.');
+    if (!trimmed.startsWith('data:')) {
+      return trimmed;
+    }
+    if (!trimmed.startsWith('data:image/')) {
+      throw new Error('Unsupported inline data attachment.');
+    }
+  }
+
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
+  if (!client) {
+    throw new Error('Storage upload unavailable: Supabase client is not initialized.');
+  }
+
+  const guard = await guardAndPrepareUpload(imageInput, {
+    bucketName: 'feed_media',
+    pathOrToken: 'chat_attachment',
+    maxDimension: CHAT_IMAGE_MAX_DIMENSION,
+  });
+  if (!guard.ok) {
+    throw new UploadSizeLimitError(
+      guard.errorMessage || 'Attachment exceeds 5 MB upload limit.',
+      guard.byteSize
+    );
+  }
+
+  let authUserId = '';
+  try {
+    const activeSession = await ensureValidSupabaseAuthSession(client);
+    authUserId = activeSession?.user?.id || '';
+  } catch (_) {}
+
+  const cleanUserId = String(authUserId || userId || 'chat').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const uploadPayload: Blob =
+    guard.payload instanceof Blob
+      ? guard.payload
+      : typeof guard.payload === 'string' && guard.payload.startsWith('data:')
+        ? base64ToBlob(guard.payload)
+        : (imageInput as Blob);
+
+  const contentType = guard.contentType || uploadPayload.type || 'image/webp';
+  const ext =
+    contentType === 'image/webp'
+      ? 'webp'
+      : contentType === 'image/png'
+        ? 'png'
+        : contentType === 'image/gif'
+          ? 'gif'
+          : 'jpg';
+  const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const folderPath = `chat_attachments/${cleanUserId}/${uniqueSuffix}.${ext}`;
+  const flatPath = `chat_${cleanUserId}_${uniqueSuffix}.${ext}`;
+  const targetBuckets = ['feed_media', 'archives', 'public-assets', 'community-bands', 'photo-pit'];
+
+  let lastErrorMessage = '';
+  for (const bucketName of targetBuckets) {
+    for (const filePath of [folderPath, flatPath]) {
+      try {
+        const { data, error } = await client.storage
+          .from(bucketName)
+          .upload(filePath, uploadPayload, {
+            cacheControl: '31536000',
+            upsert: true,
+            contentType,
+          });
+        if (isUploadSizeLimitError(error)) {
+          throw error;
+        }
+        if (!error && data) {
+          const finalPath = data.path || filePath;
+          const { data: urlData } = client.storage.from(bucketName).getPublicUrl(finalPath);
+          if (urlData?.publicUrl && !urlData.publicUrl.startsWith('data:')) {
+            return urlData.publicUrl;
+          }
+        } else if (error) {
+          lastErrorMessage = error.message;
+        }
+      } catch (innerErr: any) {
+        if (isUploadSizeLimitError(innerErr)) throw innerErr;
+        lastErrorMessage = innerErr?.message || String(innerErr);
+      }
+    }
+  }
+
+  throw new Error(`Chat image upload failed (${lastErrorMessage || 'no writable storage bucket'}).`);
+}
+
 export async function testPhotoPitStorageConnection(): Promise<{
   success: boolean;
   bucketExists: boolean;
@@ -1130,6 +1257,41 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
           item.creative_banner = publicUrl && !publicUrl.startsWith('data:') ? publicUrl : null;
         } catch (_) {
           item.creative_banner = null;
+        }
+      }
+    }
+
+    // Show flyers (`flyer_url` / `flyerUrl`): always upload to Storage, never keep raw data:image/ strings
+    for (const flyerKey of ['flyer_url', 'flyerUrl'] as const) {
+      const fVal = item[flyerKey];
+      if (typeof fVal === 'string' && fVal.trim().startsWith('data:')) {
+        try {
+          const showTargetId = String(item.id || userId || 'show_flyer');
+          const publicUrl = await uploadArchiveFlyer(fVal, showTargetId, String(item.name || item.headliner || 'flyer'));
+          if (publicUrl && !publicUrl.startsWith('data:')) {
+            item[flyerKey] = publicUrl;
+            if ('flyer_url' in item) item.flyer_url = publicUrl;
+            if ('flyerUrl' in item && item.flyerUrl?.startsWith('data:')) item.flyerUrl = publicUrl;
+          } else {
+            item[flyerKey] = null;
+          }
+        } catch (_) {
+          item[flyerKey] = null;
+        }
+      }
+    }
+
+    // Releases & posts media/cover fields (`cover_image`, `cover_url`, `media_url`, `image_url`)
+    for (const mediaKey of ['cover_image', 'cover_url', 'media_url', 'image_url'] as const) {
+      const mVal = item[mediaKey];
+      if (typeof mVal === 'string' && mVal.trim().startsWith('data:image/')) {
+        const targetBucket =
+          mediaKey === 'cover_image' || mediaKey === 'cover_url' ? 'community-bands' : 'feed_media';
+        try {
+          const publicUrl = await uploadBase64ToStorage(mVal, targetBucket, userId, mediaKey);
+          item[mediaKey] = publicUrl && !publicUrl.startsWith('data:') ? publicUrl : null;
+        } catch (_) {
+          item[mediaKey] = null;
         }
       }
     }

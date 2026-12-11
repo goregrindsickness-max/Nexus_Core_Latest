@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Show } from '../../../types';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, generateUUID } from '../../../supabase';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { getMissingAdvanceCheckpoints } from './showsPipelineUtils';
 
 export interface ItineraryRow {
@@ -253,6 +254,7 @@ export const AdvanceSheetDrawer: React.FC<AdvanceSheetDrawerProps> = ({
           async (clean) => await supabase.from('shows').upsert(clean, { onConflict: 'id' }),
           sanitized
         );
+        invalidateSupabaseQueryCache('shows:');
       }
 
       await onSaveShow(updatedShow);

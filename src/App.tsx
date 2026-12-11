@@ -150,7 +150,9 @@ import {
   resolvePromoterLogo,
   resolvePromoterCover,
   resolvePromoterHandle,
-  resolvePromoterLocation
+  resolvePromoterLocation,
+  resolveLabelLogo,
+  resolveLabelCover
 } from './utils/bandProfileUtils';
 import { initOfflineQueue, getSupabase, testSupabaseConnection, getSupabaseUrl, getSupabaseAnonKey, subscribeToTable, sanitizeInventoryItemForDb, executeWithSchemaResilience, getOfflineQueue, processOfflineQueue, isBypassRequiredError, handleDatabaseFailover, saveToFailoverCache, generateUUID, uploadBase64ToStorage, fetchUserBands, sanitizeBandPayload, ensureValidSupabaseAuthSession, autoSyncCreativeProfile, autoSyncPromoterProfile, normalizeLoadedProfile, fetchUserCreatives, resolveInventoryImageUrl, fetchInventoryItems } from './supabase';
 import { useOfflineSync } from './hooks/useOfflineSync';
@@ -1157,12 +1159,21 @@ export default function App() {
         if (!needsUpdate) return;
         setUserProfile((prev) => {
           if (!prev) return prev;
+          const unifiedLabelId = hydrated.label_id || prev.label_id || (prev as any)?.label_metadata?.label_id || '';
+          const unifiedLabelName = hydrated.label_company_name || prev.label_company_name || '';
           const nextRegistered = normalizeRegisteredWorkspaces(prev.registered_workspaces, [
-            { type: 'label', id: hydrated.label_id || prev.label_id || '', name: hydrated.label_company_name || prev.label_company_name || '' },
+            { type: 'label', id: unifiedLabelId, name: unifiedLabelName },
           ]);
           const merged = {
             ...prev,
             ...hydrated,
+            ...(unifiedLabelId ? { label_id: unifiedLabelId } : {}),
+            label_metadata: {
+              ...((prev as any).label_metadata || {}),
+              ...((hydrated as any).label_metadata || {}),
+              ...(unifiedLabelId ? { id: unifiedLabelId, label_id: unifiedLabelId } : {}),
+              is_registered: true,
+            },
             registered_workspaces: nextRegistered,
           };
           try {
@@ -3200,6 +3211,97 @@ export default function App() {
       return;
     }
 
+    if (activeWs === 'label') {
+      const lm = (userProfile as any)?.label_metadata || {};
+      const labelId = (userProfile as any)?.label_id || lm?.label_id || lm?.id || '';
+      const labelName =
+        (userProfile as any)?.label_company_name ||
+        (userProfile as any)?.label_name ||
+        lm?.label_company_name ||
+        lm?.label_name ||
+        'Record Label';
+      const rawSlug =
+        (userProfile as any)?.label_url_slug ||
+        (userProfile as any)?.label_handle ||
+        lm?.label_url_slug ||
+        lm?.handle ||
+        labelName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+        'record-label';
+      const labelHandle = rawSlug.startsWith('@') ? rawSlug : `@${rawSlug}`;
+      const labelLogo = resolveLabelLogo(userProfile) || '';
+      const labelCover = resolveLabelCover(userProfile) || null;
+      const labelHq =
+        (userProfile as any)?.label_headquarters ||
+        lm?.headquarters ||
+        '';
+      const labelYear =
+        (userProfile as any)?.label_founded_year ||
+        lm?.founded_year ||
+        '';
+      const labelGenres =
+        Array.isArray((userProfile as any)?.label_genres) && (userProfile as any).label_genres.length > 0
+          ? (userProfile as any).label_genres
+          : Array.isArray(lm?.genres)
+          ? lm.genres
+          : [];
+      const labelBio =
+        (userProfile as any)?.label_bio ||
+        lm?.bio ||
+        'Independent Record Label & Distribution Hub on Nexus Core.';
+
+      const detailPayload = {
+        id: labelId || userProfile?.id,
+        label_id: labelId || undefined,
+        owner_user_id: userProfile?.id,
+        name: labelName,
+        legalName: labelName,
+        company_name: labelName,
+        label_company_name: labelName,
+        slug: rawSlug.replace(/^@+/, ''),
+        label_url_slug: rawSlug.replace(/^@+/, ''),
+        handle: labelHandle,
+        console_handle: labelHandle,
+        username: labelHandle,
+        avatar: labelLogo || null,
+        avatar_url: labelLogo || null,
+        logo: labelLogo || null,
+        logo_url: labelLogo || null,
+        label_avatar: labelLogo || null,
+        banner: labelCover,
+        banner_url: labelCover,
+        cover: labelCover,
+        cover_url: labelCover,
+        label_banner: labelCover,
+        location: labelHq || 'Global Underground',
+        headquarters: labelHq,
+        label_headquarters: labelHq,
+        founded_year: labelYear,
+        label_founded_year: labelYear,
+        genres: labelGenres,
+        label_genres: labelGenres,
+        role: 'Record Label',
+        account_type: 'label',
+        type: 'label',
+        portalRole: 'label',
+        workspace_type: 'label',
+        isPersonal: false,
+        isLabelProfile: true,
+        isBandProfile: false,
+        isCreativeProfile: false,
+        isPromoterProfile: false,
+        isYou: true,
+        badges: ['💿 RECORD LABEL'],
+        bio: labelBio,
+        label_metadata: lm,
+      };
+
+      setActiveTab('social');
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+      }, 100);
+      return;
+    }
+
     const userFallbackHandle = userProfile?.console_handle || userProfile?.handle || userProfile?.username || userProfile?.screen_name || (userProfile?.name && !userProfile.name.toLowerCase().includes('miguel') ? userProfile.name.replace(/\s+/g, '_').toLowerCase() : (userProfile?.email ? userProfile.email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '') : (isOwnerMiguel ? 'bdmCEO' : 'member')));
     const personalHandle = userProfile?.console_handle && (!userProfile.console_handle.toLowerCase().includes('virulent') || isOwnerMiguel) && (!userProfile.console_handle.toLowerCase().includes('bdmceo') || isOwnerMiguel) && userProfile.console_handle !== '@user' && userProfile.console_handle !== 'user'
       ? (userProfile.console_handle.startsWith('@') ? userProfile.console_handle : `@${userProfile.console_handle}`)
@@ -3809,34 +3911,45 @@ export default function App() {
 
         // Try load flights (explicit columns & row cap)
         try {
+          const currentBandId = activeBandIdRef.current;
           let flightsQuery = supabase
             .from('flights')
-            .select('id, traveler_name, airline, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, status, gate, notes, band_id')
+            .select('*')
             .order('departure_time', { ascending: false })
             .limit(40);
-          if (activeBandIdRef.current) {
-            flightsQuery = flightsQuery.eq('band_id', activeBandIdRef.current);
+          if (currentBandId) {
+            flightsQuery = flightsQuery.eq('band_id', currentBandId);
           }
           const { data: flightsDb, error: flightsErr } = await flightsQuery;
           if (!flightsErr && flightsDb) {
             if (flightsDb.length > 0) {
               const formattedFlights: Flight[] = flightsDb.map((f: any) => ({
                 id: f.id,
-                travelerName: f.traveler_name,
-                airline: f.airline,
-                flightNumber: f.flight_number,
-                departureAirport: f.departure_airport,
-                arrivalAirport: f.arrival_airport,
-                departureTime: f.departure_time,
-                arrivalTime: f.arrival_time,
-                status: f.status,
+                band_id: f.band_id || currentBandId || undefined,
+                tour_id: f.tour_id || undefined,
+                travelerName: f.traveler_name || f.travelerName || '',
+                airline: f.airline || '',
+                flightNumber: f.flight_number || f.flightNumber || '',
+                departureAirport: f.origin || f.departure_airport || f.departureAirport || '',
+                arrivalAirport: f.destination || f.arrival_airport || f.arrivalAirport || '',
+                departureTime: f.departure_time || f.departureTime || '',
+                arrivalTime: f.arrival_time || f.arrivalTime || '',
+                status: f.status || 'Scheduled',
+                terminal: f.terminal || '',
                 gate: f.gate || '',
+                seat: f.seat || '',
                 notes: f.notes || ''
               }));
               setFlights(formattedFlights);
               itinerariesStore.setItem('nexus_master_itineraries', JSON.stringify(formattedFlights)).catch(console.warn);
               addLog(`Synchronized ${formattedFlights.length} crew flights from Supabase.`);
             } else {
+              // Always clear previous band's flights when the newly selected band has 0 DB flights
+              setFlights(prev =>
+                currentBandId
+                  ? (prev || []).filter(f => f.band_id === currentBandId && f.is_synced === false)
+                  : []
+              );
               addLog(`Flights table is empty in live database.`);
             }
           }
@@ -4125,45 +4238,62 @@ export default function App() {
           else unsubscribers.push(unsubscribeNotes);
         }
 
-        const unsubscribeFlights = subscribeToTable('flights', (payload) => {
-          addLog(`[REALTIME FLIGHTS] received: ${payload.eventType}`);
-          if (payload.eventType === 'INSERT') {
-            const formatted = {
-              id: payload.new.id,
-              travelerName: payload.new.traveler_name,
-              airline: payload.new.airline,
-              flightNumber: payload.new.flight_number,
-              departureAirport: payload.new.departure_airport,
-              arrivalAirport: payload.new.arrival_airport,
-              departureTime: payload.new.departure_time,
-              arrivalTime: payload.new.arrival_time,
-              status: payload.new.status,
-              gate: payload.new.gate || '',
-              notes: payload.new.notes || ''
-            };
-            setFlights(prev => {
-              if ((prev || []).some(f => f.id === formatted.id)) return prev;
-              return [formatted, ...prev];
-            });
-          } else if (payload.eventType === 'UPDATE') {
-            const formatted = {
-              id: payload.new.id,
-              travelerName: payload.new.traveler_name,
-              airline: payload.new.airline,
-              flightNumber: payload.new.flight_number,
-              departureAirport: payload.new.departure_airport,
-              arrivalAirport: payload.new.arrival_airport,
-              departureTime: payload.new.departure_time,
-              arrivalTime: payload.new.arrival_time,
-              status: payload.new.status,
-              gate: payload.new.gate || '',
-              notes: payload.new.notes || ''
-            };
-            setFlights(prev => prev.map(f => f.id === formatted.id ? formatted : f));
-          } else if (payload.eventType === 'DELETE') {
-            setFlights(prev => prev.filter(f => f.id !== payload.old.id));
-          }
-        });
+        const unsubscribeFlights = subscribeToTable(
+          'flights',
+          (payload) => {
+            addLog(`[REALTIME FLIGHTS] received: ${payload.eventType}`);
+            const currentBandId = activeBandIdRef.current;
+            const rowRecord = payload.new || payload.old || {};
+            if (currentBandId && rowRecord.band_id && rowRecord.band_id !== currentBandId) {
+              return;
+            }
+            if (payload.eventType === 'INSERT') {
+              const formatted: Flight = {
+                id: payload.new.id,
+                band_id: payload.new.band_id || currentBandId || undefined,
+                tour_id: payload.new.tour_id || undefined,
+                travelerName: payload.new.traveler_name || '',
+                airline: payload.new.airline || '',
+                flightNumber: payload.new.flight_number || '',
+                departureAirport: payload.new.origin || payload.new.departure_airport || '',
+                arrivalAirport: payload.new.destination || payload.new.arrival_airport || '',
+                departureTime: payload.new.departure_time || '',
+                arrivalTime: payload.new.arrival_time || '',
+                status: payload.new.status || 'Scheduled',
+                terminal: payload.new.terminal || '',
+                gate: payload.new.gate || '',
+                seat: payload.new.seat || '',
+                notes: payload.new.notes || ''
+              };
+              setFlights(prev => {
+                if ((prev || []).some(f => f.id === formatted.id)) return prev;
+                return [formatted, ...prev];
+              });
+            } else if (payload.eventType === 'UPDATE') {
+              const formatted: Flight = {
+                id: payload.new.id,
+                band_id: payload.new.band_id || currentBandId || undefined,
+                tour_id: payload.new.tour_id || undefined,
+                travelerName: payload.new.traveler_name || '',
+                airline: payload.new.airline || '',
+                flightNumber: payload.new.flight_number || '',
+                departureAirport: payload.new.origin || payload.new.departure_airport || '',
+                arrivalAirport: payload.new.destination || payload.new.arrival_airport || '',
+                departureTime: payload.new.departure_time || '',
+                arrivalTime: payload.new.arrival_time || '',
+                status: payload.new.status || 'Scheduled',
+                terminal: payload.new.terminal || '',
+                gate: payload.new.gate || '',
+                seat: payload.new.seat || '',
+                notes: payload.new.notes || ''
+              };
+              setFlights(prev => prev.map(f => f.id === formatted.id ? formatted : f));
+            } else if (payload.eventType === 'DELETE') {
+              setFlights(prev => prev.filter(f => f.id !== payload.old.id));
+            }
+          },
+          activeBandIdRef.current ? { filter: `band_id=eq.${activeBandIdRef.current}` } : undefined
+        );
         if (unsubscribeFlights) {
           if (!active) unsubscribeFlights();
           else unsubscribers.push(unsubscribeFlights);
@@ -5210,11 +5340,30 @@ list.push({
                     ...((customProfile.creative_metadata as any)?.label_profile || {}),
                     ...((customProfile as any).label_metadata || {}),
                   };
-                  const lId = hasRealLabelId ? customProfile.label_id! : (lMeta.label_id || lMeta.id || generateUUID());
+                  const existingRegLabelId = (() => {
+                    const rw = Array.isArray(customProfile.registered_workspaces) ? customProfile.registered_workspaces : [];
+                    for (const entry of rw) {
+                      if (entry && typeof entry === 'object' && String((entry as any).type || '').toLowerCase() === 'label') {
+                        const candidate = String((entry as any).id || '').trim();
+                        if (candidate && candidate !== customProfile.id && candidate !== 'label_entity') {
+                          return candidate;
+                        }
+                      }
+                    }
+                    return '';
+                  })();
                   const lName = hasRealLabelName ? rawLabelName : (lMeta.label_company_name || lMeta.label_name || '');
+                  const lSlug =
+                    customProfile.label_url_slug ||
+                    lMeta.label_url_slug ||
+                    lMeta.handle ||
+                    (lName ? lName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') : '');
+                  const lId = hasRealLabelId
+                    ? customProfile.label_id!
+                    : (lMeta.label_id || lMeta.id || existingRegLabelId || (lSlug ? `label:${lSlug}` : 'label:primary'));
                   customProfile.label_id = lId;
                   if (lName) customProfile.label_company_name = lName;
-                  if (lMeta.label_url_slug && !customProfile.label_url_slug) customProfile.label_url_slug = lMeta.label_url_slug;
+                  if (lSlug && !customProfile.label_url_slug) customProfile.label_url_slug = lSlug;
                   if (lMeta.logo_url && !customProfile.label_avatar) customProfile.label_avatar = lMeta.logo_url;
                   if (lMeta.banner_url && !customProfile.label_banner) customProfile.label_banner = lMeta.banner_url;
                   customProfile.label_metadata = { ...lMeta, id: lId, label_id: lId, is_registered: true };

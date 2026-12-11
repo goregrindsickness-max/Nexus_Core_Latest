@@ -14,39 +14,41 @@ export function useTourLogistics() {
   // Fuel calculator specific states
   const [vehicleType, setVehicleType] = useState<'van' | 'bus' | 'car'>('van');
   const [fuelPrice, setFuelPrice] = useState<string>('3.89');
-  const [customMpg, setCustomMpg] = useState<string>('12');
+  const [customMpg, setCustomMpg] = useState<string>('14');
 
   // Driver Rotation specific states
-  const [activeDriver, setActiveDriver] = useState<string>('Driver A (Guitarist)');
-  const [driveHoursElapsed, setDriveHoursElapsed] = useState<number>(1.5);
+  const [activeDriver, setActiveDriver] = useState<string>('');
+  const [driveHoursElapsed, setDriveHoursElapsed] = useState<number>(0);
 
-  // Custom pre-drive checklist state
+  // Custom pre-drive checklist state (starts unchecked at 0/6)
   const [checkedPreDriveItems, setCheckedPreDriveItems] = useState<Record<string, boolean>>({
-    tires: true,
-    trailer: true,
-    instruments: true,
+    tires: false,
+    trailer: false,
+    instruments: false,
     merch: false,
-    fluids: true,
-    gps: true
+    fluids: false,
+    gps: false
   });
 
-  // Waypoints state
-  const [waypoints, setWaypoints] = useState<Array<{ id: string; name: string; type: string; distance: string }>>([
-    { id: 'wp-1', name: 'Interstate Oasis / Rest Area', type: 'Rest Stop', distance: '45 mi' },
-    { id: 'wp-2', name: 'Pilot Travel Center (Diesel & Coffee)', type: 'Fuel / Food', distance: '120 mi' }
-  ]);
+  // Waypoints state (starts clean at 0 stops)
+  const [waypoints, setWaypoints] = useState<Array<{ id: string; name: string; type: string; distance: string }>>([]);
   const [newWaypointName, setNewWaypointName] = useState('');
   const [newWaypointType, setNewWaypointType] = useState('Rest Stop');
 
   // Real-time Geolocation Weather States & Fetcher
   const [localWeather, setLocalWeather] = useState<{
     temp: string;
+    tempValue?: number;
+    feelsLike?: string;
+    precipChance?: number;
+    windMph?: number;
+    isNight?: boolean;
     condition: string;
     wind: string;
     humidity: string;
     cityName: string;
     iconType: 'clear' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'thunder' | 'unknown';
-    forecast: { day: string; tempMax: string; tempMin: string; condition: string; iconType: string }[];
+    forecast: { day: string; tempMax: string; tempMin: string; condition: string; iconType: string; precipChance?: number }[];
   } | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
@@ -91,7 +93,7 @@ export function useTourLogistics() {
           }
 
           const weatherRes = await fetch(
-            `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto`
+            `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,apparent_temperature,precipitation_probability,is_day,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto`
           );
           if (!weatherRes.ok) {
             throw new Error('Weather status not OK');
@@ -100,6 +102,15 @@ export function useTourLogistics() {
           if (weatherData && weatherData.current) {
             const current = weatherData.current;
             const tempVal = Math.round(current.temperature_2m);
+            const feelsLikeVal = Math.round(
+              typeof current.apparent_temperature === 'number' ? current.apparent_temperature : current.temperature_2m
+            );
+            const precipProb = Math.round(
+              typeof current.precipitation_probability === 'number'
+                ? current.precipitation_probability
+                : weatherData.daily?.precipitation_probability_max?.[0] || 0
+            );
+            const isNightVal = current.is_day === 0;
             const relativeHumidity = Math.round(current.relative_humidity_2m || 0);
             const windSpeed = Math.round(current.wind_speed_10m || 0);
             const code = current.weather_code;
@@ -130,7 +141,7 @@ export function useTourLogistics() {
               iconType = 'thunder';
             }
 
-            const forecastDays: { day: string; tempMax: string; tempMin: string; condition: string; iconType: string }[] = [];
+            const forecastDays: { day: string; tempMax: string; tempMin: string; condition: string; iconType: string; precipChance?: number }[] = [];
             if (weatherData.daily && Array.isArray(weatherData.daily.time)) {
               for (let i = 0; i < Math.min(3, weatherData.daily.time.length); i++) {
                 const fCode = weatherData.daily.weather_code[i];
@@ -161,19 +172,26 @@ export function useTourLogistics() {
 
                 const dateObj = new Date(weatherData.daily.time[i] + 'T00:00:00');
                 const dayName = dateObj.toLocaleDateString('en-US', { weekday: 'short' });
+                const dayPrecip = Math.round(weatherData.daily.precipitation_probability_max?.[i] ?? 0);
 
                 forecastDays.push({
                   day: dayName,
                   tempMax: `${Math.round(weatherData.daily.temperature_2m_max[i])}°F`,
                   tempMin: `${Math.round(weatherData.daily.temperature_2m_min[i])}°F`,
                   condition: fCondition,
-                  iconType: fIcon
+                  iconType: fIcon,
+                  precipChance: dayPrecip
                 });
               }
             }
 
             setLocalWeather({
               temp: `${tempVal}°F`,
+              tempValue: tempVal,
+              feelsLike: `${feelsLikeVal}°F`,
+              precipChance: precipProb,
+              windMph: windSpeed,
+              isNight: isNightVal,
               condition: conditionStr,
               wind: `${windSpeed} mph`,
               humidity: `${relativeHumidity}%`,

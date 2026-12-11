@@ -1,5 +1,16 @@
 import { hasRegisteredWorkspace } from '../../../types';
-import { resolveBandName, resolveBandLogo, resolveCreativeName, resolveCreativeLogo, resolvePromoterLogo } from '../../../utils/bandProfileUtils';
+import {
+  resolveBandName,
+  resolveBandLogo,
+  resolveCreativeName,
+  resolveCreativeLogo,
+  resolvePromoterLogo,
+  resolveLabelLogo,
+  isLabelAvatarUrl,
+  isPromoterAvatarUrl,
+  isCreativeAvatarUrl,
+  MIGUEL_DEFAULT_AVATAR,
+} from '../../../utils/bandProfileUtils';
 import { isMiguelNameOrProfile } from './profileUtils';
 import {
   getUserManagedEntities,
@@ -50,7 +61,25 @@ export function getAvailablePersonas({
   const registeredIds = new Set<string>();
 
   const normalizedRole = (portalRole || userProfile?.active_workspace || 'industry_pro').toLowerCase();
-  const liveUserAvatar = profileAvatarUrl || userProfile?.avatar || userProfile?.avatar_url || userProfile?.profile_avatar || userProfile?.profile_image;
+  const isPersonalPortal = normalizedRole === 'industry_pro' || normalizedRole === 'fan_only' || normalizedRole === 'fan' || normalizedRole === 'pro';
+  const rawPersonalCandidates = [
+    isPersonalPortal ? profileAvatarUrl : null,
+    userProfile?.profile_avatar,
+    userProfile?.user_avatar,
+    userProfile?.avatar_url,
+    userProfile?.avatar,
+    userProfile?.profile_image,
+    typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null,
+  ];
+  const liveUserAvatar =
+    rawPersonalCandidates.find(
+      (cand) =>
+        typeof cand === 'string' &&
+        cand.trim() &&
+        !isLabelAvatarUrl(cand, userProfile) &&
+        !isPromoterAvatarUrl(cand, userProfile) &&
+        !isCreativeAvatarUrl(cand, userProfile)
+    ) || (isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : undefined);
   const legalName = profileFullLegalName || userProfile?.full_name || userProfile?.legal_name || userProfile?.name;
 
   const addPersona = (p: PostingPersona, isPrimary = false) => {
@@ -170,7 +199,7 @@ export function getAvailablePersonas({
     }, true);
   } else if (normalizedRole === 'label') {
     const labelName = userProfile?.label_company_name || userProfile?.label_name || 'Record Label';
-    const labelAvatar = userProfile?.label_logo || liveUserAvatar;
+    const labelAvatar = resolveLabelLogo(userProfile, profileAvatarUrl) || userProfile?.label_avatar || userProfile?.label_logo || '';
     addPersona({
       id: 'workspace:label',
       type: 'label',
@@ -275,7 +304,7 @@ export function getAvailablePersonas({
       id: 'workspace:label',
       type: 'label',
       name: userProfile.label_company_name,
-      avatarUrl: userProfile?.label_logo || liveUserAvatar,
+      avatarUrl: resolveLabelLogo(userProfile, profileAvatarUrl) || userProfile?.label_avatar || userProfile?.label_logo || '',
       roleBadge: 'Record Label',
       subtitle: 'Record Label Hub',
       realName: legalName,
@@ -472,9 +501,9 @@ export function resolveReactionActor(params: {
   // 2. RECORD LABEL WORKSPACE
   if (rawRole === 'label') {
     const labelName = profile?.label_company_name || profile?.label_name || 'Record Label';
-    const labelLogo = profile?.label_logo || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=150';
+    const labelLogo = resolveLabelLogo(profile) || profile?.label_avatar || profile?.label_logo || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=150';
     return {
-      id: `label:${baseUserId}`,
+      id: `label:${profile?.label_id || baseUserId}`,
       name: labelName,
       avatar: labelLogo,
       role: 'Record Label',

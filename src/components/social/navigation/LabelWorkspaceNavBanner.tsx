@@ -10,6 +10,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { UserProfile } from '../../../types';
+import { formatCaseSensitiveEntityName } from './SwipableWorkspaceEntityCard';
 
 export interface LabelWorkspaceNavBannerProps {
   userProfile?: UserProfile | null;
@@ -42,11 +43,12 @@ export function LabelWorkspaceNavBanner({
     });
   };
 
-  const labelDisplayName =
+  const labelDisplayName = formatCaseSensitiveEntityName(
     userProfile?.label_company_name ||
-    (userProfile as any)?.label_name ||
-    (userProfile as any)?.label_metadata?.label_company_name ||
-    'Record Label';
+      (userProfile as any)?.label_name ||
+      (userProfile as any)?.label_metadata?.label_company_name ||
+      'Record Label'
+  );
 
   const workspaceNavItems = [
     { id: 'ROSTER', label: 'ROSTER', icon: Users, description: 'Active Artist Roster & Signed Bands' },
@@ -98,7 +100,7 @@ export function LabelWorkspaceNavBanner({
         >
           <div className="w-2 h-2 rounded-full bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.85)] animate-pulse" />
           <div className="flex items-center gap-2">
-            <span className="text-[10px] font-mono font-black text-white group-hover:text-orange-400 tracking-widest uppercase transition-colors">
+            <span className="text-[11px] font-mono font-black text-white group-hover:text-orange-400 tracking-wide transition-colors">
               {labelDisplayName}
             </span>
             <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-orange-500/10 border border-orange-500/30 text-orange-400 font-bold tracking-wider uppercase hidden xs:inline-block">

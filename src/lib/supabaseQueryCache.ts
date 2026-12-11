@@ -43,6 +43,9 @@ export const NEXUS_POST_LIST_COLUMNS =
 export const NEXUS_POST_INTERACTION_COLUMNS =
   'id, reactions, created_at';
 
+export const NEXUS_CHAT_BOOT_COLUMNS =
+  'id, sender_id, receiver_id, recipient_id, is_read, created_at';
+
 export const NEXUS_CHAT_LIST_COLUMNS =
   'id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at';
 
@@ -401,7 +404,7 @@ export async function fetchCachedShowsList(
       ) {
         const fallback = await client
           .from('shows')
-          .select('*')
+          .select('id, creator_id, band_id, show_name, festival_name, date, status, venue, city, state_province, flyer_url, ticket_url, created_at')
           .order('date', { ascending })
           .limit(limit);
         data = fallback.data;

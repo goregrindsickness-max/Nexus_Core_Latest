@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, DollarSign, CheckCircle2, Receipt, Plus, Trash2, AlertTriangle } from 'lucide-react';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { Offer, UserProfile } from '../../../types';
 
 export type DealTermsType = 'flat_guarantee' | 'door_split' | 'guarantee_vs_split';
@@ -334,6 +335,7 @@ export default function PromoterSettlementModal({
             settled_at: allPaid ? record.updated_at : undefined,
           }
         );
+        invalidateSupabaseQueryCache('shows:');
       } catch (err) {
         console.warn('[Settlement] Supabase shows update note:', err);
       }

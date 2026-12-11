@@ -2,7 +2,8 @@
 import { supabase } from './supabaseClient';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
-import { fetchCachedShowsList } from './supabaseQueryCache';
+import { fetchCachedShowsList, invalidateSupabaseQueryCache } from './supabaseQueryCache';
+import { ensureShowFlyerUploaded } from '../services/schemaResilienceService';
 import { TourRouteConfig } from '../types';
 
 export interface TourVehicle {
@@ -33,8 +34,11 @@ export interface SharedBacklineConfig {
   stagePlotNotes?: string;
 }
 
+export type TourPackageStatus = 'ACTIVE' | 'CANCELED' | 'ARCHIVED';
+
 export interface TourPackageBand {
   id: string;
+  bandId?: string; // Canonical Nexus Core bands.id for live Promoter <-> Band sync
   name: string;
   role: 'headliner' | 'direct_support' | 'opener' | 'local_support';
   setMinutes: number;
@@ -88,6 +92,13 @@ export interface TourPackageRecord {
   headlinerClientName: string;
   publicationStatus: 'embargoed_private' | 'confirmed_routing' | 'public_announced';
   embargoUntilDate: string;
+  status: TourPackageStatus;
+  organizer_promoter_id?: string;
+  organizerPromoterName?: string;
+  creator_id?: string;
+  tour_manager_id?: string;
+  tour_manager_name?: string;
+  lineup_band_ids: string[];
   bands: TourPackageBand[];
   stops: TourPackageStop[];
   vehicles: TourVehicle[];
@@ -100,6 +111,142 @@ export interface TourPackageRecord {
   routeConfig?: TourRouteConfig;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PromoterTourFilterOptions {
+  promoterId?: string | null;
+  userId?: string | null;
+  includeInactive?: boolean;
+}
+
+export interface BandTourFilterOptions {
+  bandId?: string | null;
+  bandName?: string | null;
+  userId?: string | null;
+  includeInactive?: boolean;
+}
+
+export interface CreateTourOptions {
+  organizerPromoterId?: string;
+  organizerPromoterName?: string;
+  creatorId?: string;
+  tourManagerId?: string;
+  tourManagerName?: string;
+  status?: TourPackageStatus;
+  bands?: TourPackageBand[];
+  lineupBandIds?: string[];
+  stops?: TourPackageStop[];
+  publicationStatus?: 'embargoed_private' | 'confirmed_routing' | 'public_announced';
+}
+
+export function normalizeTourStatus(raw: any): TourPackageStatus {
+  const upper = String(raw || 'ACTIVE').trim().toUpperCase();
+  if (upper === 'CANCELED' || upper === 'CANCELLED') return 'CANCELED';
+  if (upper === 'ARCHIVED') return 'ARCHIVED';
+  return 'ACTIVE';
+}
+
+export function deriveLineupBandIds(bands?: TourPackageBand[], explicitIds?: string[]): string[] {
+  const idSet = new Set<string>();
+  if (Array.isArray(explicitIds)) {
+    for (const id of explicitIds) {
+      if (typeof id === 'string' && id.trim()) idSet.add(id.trim());
+    }
+  }
+  if (Array.isArray(bands)) {
+    for (const b of bands) {
+      if (b?.bandId && b.bandId.trim()) {
+        idSet.add(b.bandId.trim());
+      } else if (
+        b?.id &&
+        b.id.trim() &&
+        !b.id.startsWith('pkg-b') &&
+        !b.id.startsWith('pkg-band-') &&
+        !b.id.startsWith('pkg-ve')
+      ) {
+        idSet.add(b.id.trim());
+      }
+    }
+  }
+  return Array.from(idSet);
+}
+
+/**
+ * Strict Promoter ownership filter:
+ * Loads ONLY tour packages where organizer_promoter_id === activePromoter.id OR creator_id === userProfile.id.
+ * Hides CANCELED and ARCHIVED tours unless includeInactive is true.
+ */
+export function isTourVisibleToPromoter(
+  tour: Partial<TourPackageRecord> | null | undefined,
+  options: PromoterTourFilterOptions
+): boolean {
+  if (!tour || isCommunityTourPackage(tour)) return false;
+  const status = normalizeTourStatus(tour.status);
+  if (!options.includeInactive && (status === 'CANCELED' || status === 'ARCHIVED')) {
+    return false;
+  }
+  const promoterId = (options.promoterId || '').trim();
+  const userId = (options.userId || '').trim();
+  if (!promoterId && !userId) return false;
+
+  const tourOrganizerId = (tour.organizer_promoter_id || '').trim();
+  const tourCreatorId = (tour.creator_id || '').trim();
+
+  if (promoterId && tourOrganizerId && tourOrganizerId === promoterId) return true;
+  if (userId && tourCreatorId && tourCreatorId === userId) return true;
+  if (userId && tourOrganizerId && tourOrganizerId === userId) return true;
+  return false;
+}
+
+/**
+ * Strict Band & Hired Tour Manager filter:
+ * Surfaces ONLY tours where:
+ *   1. activeBand.id is on the tour lineup (lineup_band_ids or bands[].bandId / bands[].id, or exact band name slot when unlinked), OR
+ *   2. userProfile.id is explicitly assigned as tour_manager_id.
+ * Never leaks Promoter-only tour packages onto an unrelated band's map or TM view.
+ */
+export function isTourVisibleToBand(
+  tour: Partial<TourPackageRecord> | null | undefined,
+  options: BandTourFilterOptions
+): boolean {
+  if (!tour || isCommunityTourPackage(tour)) return false;
+  const status = normalizeTourStatus(tour.status);
+  if (!options.includeInactive && (status === 'CANCELED' || status === 'ARCHIVED')) {
+    return false;
+  }
+
+  const bandId = (options.bandId || '').trim();
+  const bandNameNorm = (options.bandName || '').trim().toLowerCase();
+  const userId = (options.userId || '').trim();
+
+  // Rule 2: Explicit hired Tour Manager assignment
+  if (userId && tour.tour_manager_id && tour.tour_manager_id.trim() === userId) {
+    return true;
+  }
+
+  // Rule 1a: Explicit canonical lineup_band_ids match
+  const lineupIds = deriveLineupBandIds(tour.bands, tour.lineup_band_ids);
+  if (bandId && lineupIds.includes(bandId)) {
+    return true;
+  }
+
+  // Rule 1b: Match against bands array (strict ID match, or exact unlinked name match)
+  if (Array.isArray(tour.bands) && tour.bands.length > 0) {
+    for (const b of tour.bands) {
+      if (!b) continue;
+      if (bandId && (b.bandId === bandId || b.id === bandId)) {
+        return true;
+      }
+      // Name fallback only when this lineup slot is not bound to a different real bandId
+      if (bandNameNorm && b.name && b.name.trim().toLowerCase() === bandNameNorm) {
+        if (!b.bandId || !bandId || b.bandId === bandId) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 const LOCAL_STORAGE_KEY_ALL_TOURS = 'tm_all_tour_packages_v2';
@@ -237,6 +384,8 @@ export const SEED_TOURS: TourPackageRecord[] = [
     headlinerClientName: 'Sanguisugabogg',
     publicationStatus: 'embargoed_private',
     embargoUntilDate: '2026-10-01T10:00',
+    status: 'ACTIVE',
+    lineup_band_ids: [],
     bands: [
       {
         id: 'pkg-b1',
@@ -366,6 +515,8 @@ export const SEED_TOURS: TourPackageRecord[] = [
     headlinerClientName: 'Virulent Excision',
     publicationStatus: 'confirmed_routing',
     embargoUntilDate: '2026-11-15T12:00',
+    status: 'ACTIVE',
+    lineup_band_ids: [],
     bands: [
       {
         id: 'pkg-ve1',
@@ -463,13 +614,33 @@ class TourPackageManagerService {
 
   private normalizeTour(raw: any): TourPackageRecord {
     const dataObj = raw.data || raw.payload || {};
+    const bands: TourPackageBand[] = Array.isArray(raw.bands)
+      ? raw.bands
+      : (Array.isArray(dataObj.bands) ? dataObj.bands : []);
+    const rawLineupIds = Array.isArray(raw.lineup_band_ids)
+      ? raw.lineup_band_ids
+      : Array.isArray(raw.lineupBandIds)
+        ? raw.lineupBandIds
+        : Array.isArray(dataObj.lineup_band_ids)
+          ? dataObj.lineup_band_ids
+          : Array.isArray(dataObj.lineupBandIds)
+            ? dataObj.lineupBandIds
+            : [];
+
     return {
       id: raw.id || dataObj.id || `tour-${Date.now()}`,
       title: raw.title || dataObj.title || 'Tour Package Workspace',
       headlinerClientName: raw.headlinerClientName || raw.headliner_client_name || dataObj.headlinerClientName || dataObj.headliner_client_name || 'Headliner Band',
       publicationStatus: raw.publicationStatus || raw.publication_status || dataObj.publicationStatus || dataObj.publication_status || 'embargoed_private',
       embargoUntilDate: raw.embargoUntilDate || raw.embargo_until_date || dataObj.embargoUntilDate || dataObj.embargo_until_date || new Date().toISOString().slice(0, 16),
-      bands: Array.isArray(raw.bands) ? raw.bands : (Array.isArray(dataObj.bands) ? dataObj.bands : []),
+      status: normalizeTourStatus(raw.status || raw.tour_status || dataObj.status || dataObj.tour_status),
+      organizer_promoter_id: raw.organizer_promoter_id || raw.organizerPromoterId || raw.promoterId || dataObj.organizer_promoter_id || dataObj.organizerPromoterId || undefined,
+      organizerPromoterName: raw.organizerPromoterName || raw.organizer_promoter_name || dataObj.organizerPromoterName || dataObj.organizer_promoter_name || undefined,
+      creator_id: raw.creator_id || raw.creatorId || raw.owner_id || dataObj.creator_id || dataObj.creatorId || undefined,
+      tour_manager_id: raw.tour_manager_id || raw.tourManagerId || dataObj.tour_manager_id || dataObj.tourManagerId || undefined,
+      tour_manager_name: raw.tour_manager_name || raw.tourManagerName || dataObj.tour_manager_name || dataObj.tourManagerName || undefined,
+      lineup_band_ids: deriveLineupBandIds(bands, rawLineupIds),
+      bands,
       stops: Array.isArray(raw.stops) ? raw.stops : (Array.isArray(dataObj.stops) ? dataObj.stops : []),
       vehicles: Array.isArray(raw.vehicles) && raw.vehicles.length > 0 
         ? raw.vehicles 
@@ -565,6 +736,16 @@ class TourPackageManagerService {
     return this.memoryTours.filter(t => !isCommunityTourPackage(t));
   }
 
+  public getToursForPromoter(options: PromoterTourFilterOptions): TourPackageRecord[] {
+    if (!this.hasInitialized) this.init();
+    return this.memoryTours.filter(t => isTourVisibleToPromoter(t, options));
+  }
+
+  public getToursForBand(options: BandTourFilterOptions): TourPackageRecord[] {
+    if (!this.hasInitialized) this.init();
+    return this.memoryTours.filter(t => isTourVisibleToBand(t, options));
+  }
+
   public getActiveTour(): TourPackageRecord {
     if (!this.hasInitialized) this.init();
     const tour = this.memoryTours.find(t => t.id === this.activeTourId);
@@ -582,8 +763,11 @@ class TourPackageManagerService {
   }
 
   public async saveTour(tour: TourPackageRecord, immediateSync = false): Promise<TourPackageRecord> {
+    const existing = this.memoryTours.find(t => t.id === tour.id);
     const updatedTour: TourPackageRecord = this.normalizeTour({
+      ...(existing || {}),
       ...tour,
+      lineup_band_ids: deriveLineupBandIds(tour.bands, tour.lineup_band_ids),
       updatedAt: new Date().toISOString()
     });
 
@@ -591,7 +775,7 @@ class TourPackageManagerService {
     if (index >= 0) {
       this.memoryTours[index] = updatedTour;
     } else {
-      this.memoryTours.push(updatedTour);
+      this.memoryTours.unshift(updatedTour);
     }
 
     this.saveToLocal();
@@ -616,38 +800,55 @@ class TourPackageManagerService {
     return updatedTour;
   }
 
-  public createNewTour(title: string, headlinerClientName: string): TourPackageRecord {
+  public createNewTour(
+    title: string,
+    headlinerClientName: string,
+    options?: CreateTourOptions
+  ): TourPackageRecord {
     const newId = `tour-pkg-${Date.now()}`;
-    const newTour: TourPackageRecord = {
+    const initialBands: TourPackageBand[] =
+      Array.isArray(options?.bands) && options!.bands!.length > 0
+        ? options!.bands!
+        : [
+            {
+              id: `pkg-b-${Date.now()}-1`,
+              bandId: options?.lineupBandIds?.[0],
+              name: headlinerClientName || 'Headliner Band',
+              role: 'headliner',
+              setMinutes: 60,
+              guarantee: 2000,
+              guaranteeType: 'percentage',
+              percentageSplit: 50,
+              contactName: 'Tour Director',
+              contactPhone: '',
+              contactEmail: '',
+              sharedGearNotes: 'Provides drum shells & bass cab.',
+              membersCount: 4,
+              avatarColor: 'from-amber-600 to-yellow-950',
+              city: 'USA'
+            }
+          ];
+
+    const newTour: TourPackageRecord = this.normalizeTour({
       id: newId,
-      title: title || 'New Headline Tour 2026',
-      headlinerClientName: headlinerClientName || 'Sanguisugabogg',
-      publicationStatus: 'embargoed_private',
+      title: title || 'New Tour Package 2026',
+      headlinerClientName: headlinerClientName || initialBands[0]?.name || 'Headliner Band',
+      publicationStatus: options?.publicationStatus || 'embargoed_private',
       embargoUntilDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 16),
-      bands: [
-        {
-          id: `pkg-b-${Date.now()}-1`,
-          name: headlinerClientName || 'Sanguisugabogg',
-          role: 'headliner',
-          setMinutes: 60,
-          guarantee: 2000,
-          guaranteeType: 'percentage',
-          percentageSplit: 50,
-          contactName: 'Tour Director',
-          contactPhone: '',
-          contactEmail: '',
-          sharedGearNotes: 'Provides drum shells & bass cab.',
-          membersCount: 4,
-          avatarColor: 'from-amber-600 to-yellow-950',
-          city: 'USA'
-        }
-      ],
-      stops: [],
+      status: options?.status || 'ACTIVE',
+      organizer_promoter_id: options?.organizerPromoterId,
+      organizerPromoterName: options?.organizerPromoterName,
+      creator_id: options?.creatorId,
+      tour_manager_id: options?.tourManagerId,
+      tour_manager_name: options?.tourManagerName,
+      lineup_band_ids: deriveLineupBandIds(initialBands, options?.lineupBandIds),
+      bands: initialBands,
+      stops: Array.isArray(options?.stops) ? options!.stops! : [],
       vehicles: [...DEFAULT_SEED_VEHICLES],
       backlineConfig: { ...DEFAULT_BACKLINE_CONFIG },
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
-    };
+    });
 
     this.memoryTours.unshift(newTour);
     this.activeTourId = newId;
@@ -662,14 +863,15 @@ class TourPackageManagerService {
     if (!source) return null;
 
     const clonedId = `tour-pkg-clone-${Date.now()}`;
-    const clonedTour: TourPackageRecord = {
+    const clonedTour: TourPackageRecord = this.normalizeTour({
       ...source,
       id: clonedId,
       title: newTitle || `${source.title} (Copy)`,
       publicationStatus: 'embargoed_private',
+      status: 'ACTIVE',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
-    };
+    });
 
     this.memoryTours.unshift(clonedTour);
     this.activeTourId = clonedId;
@@ -680,12 +882,11 @@ class TourPackageManagerService {
   }
 
   public deleteTour(tourId: string): boolean {
-    if (this.memoryTours.length <= 1) {
-      return false; // Prevent deleting last remaining tour
-    }
+    const exists = this.memoryTours.some(t => t.id === tourId);
+    if (!exists) return false;
     this.memoryTours = this.memoryTours.filter(t => t.id !== tourId);
     if (this.activeTourId === tourId) {
-      this.activeTourId = this.memoryTours[0].id;
+      this.activeTourId = this.memoryTours[0]?.id || '';
     }
     this.saveToLocal();
     this.notifyChanges();
@@ -803,6 +1004,11 @@ class TourPackageManagerService {
       headliner: string;
       publicationStatus?: 'embargoed_private' | 'confirmed_routing' | 'public_announced';
       embargoUntilDate?: string;
+      organizerPromoterId?: string;
+      creatorId?: string;
+      tourManagerId?: string;
+      lineupBandIds?: string[];
+      status?: TourPackageStatus;
     }>();
 
     for (const s of showsData) {
@@ -882,7 +1088,16 @@ class TourPackageManagerService {
             tourTitle: tourTitle || `${resolvedHeadliner} Tour 2026`,
             headliner: resolvedHeadliner,
             publicationStatus: resolvedPubStatus,
-            embargoUntilDate: s.embargo_until_date || extra.embargo_until_date
+            embargoUntilDate: s.embargo_until_date || extra.embargo_until_date,
+            organizerPromoterId: extra.organizer_promoter_id || s.promoter_id || undefined,
+            creatorId: extra.creator_id || s.creator_id || undefined,
+            tourManagerId: extra.tour_manager_id || undefined,
+            lineupBandIds: Array.isArray(extra.lineup_band_ids)
+              ? extra.lineup_band_ids
+              : s.band_id
+                ? [s.band_id]
+                : [],
+            status: normalizeTourStatus(extra.tour_status || 'ACTIVE'),
           });
         }
 
@@ -932,9 +1147,15 @@ class TourPackageManagerService {
           headlinerClientName: meta.headliner || 'Headliner Band',
           publicationStatus: meta.publicationStatus || 'public_announced',
           embargoUntilDate: meta.embargoUntilDate || new Date().toISOString().slice(0, 16),
+          status: meta.status || 'ACTIVE',
+          organizer_promoter_id: meta.organizerPromoterId,
+          creator_id: meta.creatorId,
+          tour_manager_id: meta.tourManagerId,
+          lineup_band_ids: meta.lineupBandIds || [],
           bands: [
             {
               id: `pkg-b-${tourId}-1`,
+              bandId: meta.lineupBandIds?.[0],
               name: meta.headliner || 'Headliner Band',
               role: 'headliner',
               setMinutes: 60,
@@ -1025,11 +1246,17 @@ class TourPackageManagerService {
       if (Array.isArray(tour.stops) && tour.stops.length > 0) {
         const { data: sessionData } = await supabase.auth.getSession();
         const sessionUserId = sessionData?.session?.user?.id || localStorage.getItem('nexus_auth_user_id') || '';
+        let sharedTourFlyerUrl = '';
+        if (typeof (tour as any).flyerUrl === 'string' && (tour as any).flyerUrl.trim()) {
+          const uploaded = await ensureShowFlyerUploaded({ id: tour.id, name: tour.title, flyer_url: (tour as any).flyerUrl }, sessionUserId || tour.id);
+          sharedTourFlyerUrl = typeof uploaded?.flyer_url === 'string' && !uploaded.flyer_url.startsWith('data:') ? uploaded.flyer_url : '';
+        }
+
         for (const stop of tour.stops) {
           const hexId = (stop.id || '').replace(/[^a-f0-9]/gi, '').padEnd(32, '0').slice(0, 32);
           const stopUuid = hexId.slice(0, 8) + '-' + hexId.slice(8, 12) + '-4' + hexId.slice(13, 16) + '-a' + hexId.slice(17, 20) + '-' + hexId.slice(20, 32);
 
-          const showRecord = {
+          const showRecord: Record<string, any> = {
             id: stopUuid,
             ...(sessionUserId ? { creator_id: sessionUserId } : {}),
             show_name: `${tour.title} - ${stop.city || 'Tour Stop'}`,
@@ -1048,9 +1275,15 @@ class TourPackageManagerService {
             parking_arrangements: stop.parkingNotes || '',
             status: 'Active',
             is_managed_client_booking: true,
+            ...(sharedTourFlyerUrl ? { flyer_url: sharedTourFlyerUrl } : {}),
             additional_notes: JSON.stringify({
               tour_id: tour.id,
               tour_title: tour.title,
+              tour_status: tour.status || 'ACTIVE',
+              organizer_promoter_id: tour.organizer_promoter_id || null,
+              creator_id: tour.creator_id || sessionUserId || null,
+              tour_manager_id: tour.tour_manager_id || null,
+              lineup_band_ids: deriveLineupBandIds(tour.bands, tour.lineup_band_ids),
               stop_id: stop.id,
               load_in_time: stop.loadInTime,
               soundcheck_time: stop.soundcheckTime,
@@ -1066,37 +1299,49 @@ class TourPackageManagerService {
             support_lineup: Array.isArray(tour.bands) ? tour.bands.map(b => b.name).join(', ') : ''
           };
 
-          supabase.from('shows').upsert(showRecord, { onConflict: 'id' }).then();
+          await supabase.from('shows').upsert(showRecord, { onConflict: 'id' });
         }
+        invalidateSupabaseQueryCache('shows:');
       }
     } catch (_) {}
 
     // 3. Attempt direct Supabase tour_packages table upsert
     try {
-      const fullPayload: Record<string, any> = {
-        id: tour.id,
-        title: tour.title,
-        headliner_client_name: tour.headlinerClientName,
-        publication_status: tour.publicationStatus,
-        embargo_until_date: tour.embargoUntilDate,
-        bands: tour.bands,
-        stops: tour.stops,
-        vehicles: tour.vehicles,
-        backline_config: tour.backlineConfig,
-        data: tour,
-        payload: tour,
-        updated_at: tour.updatedAt || new Date().toISOString()
+      const lineupIds = deriveLineupBandIds(tour.bands, tour.lineup_band_ids);
+      const enrichedTour: TourPackageRecord = {
+        ...tour,
+        status: normalizeTourStatus(tour.status),
+        lineup_band_ids: lineupIds,
       };
-      if (tour.routeConfig) {
-        fullPayload.route_config = tour.routeConfig;
-        fullPayload.tour_shape = tour.routeConfig.tourShape;
-        fullPayload.start_city = tour.routeConfig.startCity;
-        fullPayload.fly_out_city = tour.routeConfig.flyOutCity;
-        fullPayload.ideal_min_miles = tour.routeConfig.idealMinMiles;
-        fullPayload.ideal_max_miles = tour.routeConfig.idealMaxMiles;
-        fullPayload.ceiling_miles = tour.routeConfig.ceilingMiles;
-        fullPayload.off_day_policy = tour.routeConfig.offDayPolicy;
-        fullPayload.must_visit_cities = tour.routeConfig.mustVisitCities;
+      const fullPayload: Record<string, any> = {
+        id: enrichedTour.id,
+        title: enrichedTour.title,
+        headliner_client_name: enrichedTour.headlinerClientName,
+        publication_status: enrichedTour.publicationStatus,
+        embargo_until_date: enrichedTour.embargoUntilDate,
+        status: enrichedTour.status,
+        organizer_promoter_id: enrichedTour.organizer_promoter_id || null,
+        creator_id: enrichedTour.creator_id || null,
+        tour_manager_id: enrichedTour.tour_manager_id || null,
+        lineup_band_ids: lineupIds,
+        bands: enrichedTour.bands,
+        stops: enrichedTour.stops,
+        vehicles: enrichedTour.vehicles,
+        backline_config: enrichedTour.backlineConfig,
+        data: enrichedTour,
+        payload: enrichedTour,
+        updated_at: enrichedTour.updatedAt || new Date().toISOString()
+      };
+      if (enrichedTour.routeConfig) {
+        fullPayload.route_config = enrichedTour.routeConfig;
+        fullPayload.tour_shape = enrichedTour.routeConfig.tourShape;
+        fullPayload.start_city = enrichedTour.routeConfig.startCity;
+        fullPayload.fly_out_city = enrichedTour.routeConfig.flyOutCity;
+        fullPayload.ideal_min_miles = enrichedTour.routeConfig.idealMinMiles;
+        fullPayload.ideal_max_miles = enrichedTour.routeConfig.idealMaxMiles;
+        fullPayload.ceiling_miles = enrichedTour.routeConfig.ceilingMiles;
+        fullPayload.off_day_policy = enrichedTour.routeConfig.offDayPolicy;
+        fullPayload.must_visit_cities = enrichedTour.routeConfig.mustVisitCities;
       }
 
       const { error } = await supabase
@@ -1107,18 +1352,18 @@ class TourPackageManagerService {
         await supabase
           .from('tour_packages')
           .upsert({
-            id: tour.id,
-            title: tour.title,
-            headliner_client_name: tour.headlinerClientName,
-            publication_status: tour.publicationStatus,
-            embargo_until_date: tour.embargoUntilDate,
-            bands: tour.bands,
-            stops: tour.stops,
-            vehicles: tour.vehicles,
-            backline_config: tour.backlineConfig,
-            data: tour,
-            payload: tour,
-            updated_at: tour.updatedAt || new Date().toISOString()
+            id: enrichedTour.id,
+            title: enrichedTour.title,
+            headliner_client_name: enrichedTour.headlinerClientName,
+            publication_status: enrichedTour.publicationStatus,
+            embargo_until_date: enrichedTour.embargoUntilDate,
+            bands: enrichedTour.bands,
+            stops: enrichedTour.stops,
+            vehicles: enrichedTour.vehicles,
+            backline_config: enrichedTour.backlineConfig,
+            data: enrichedTour,
+            payload: enrichedTour,
+            updated_at: enrichedTour.updatedAt || new Date().toISOString()
           }, { onConflict: 'id' });
       }
     } catch (_) {}

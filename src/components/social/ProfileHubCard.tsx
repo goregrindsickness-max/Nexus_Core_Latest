@@ -18,8 +18,11 @@ import {
   resolvePromoterLogo,
   resolveEffectiveAvatar,
   resolveEffectiveCover,
+  resolveLabelLogo,
+  resolveLabelCover,
 } from '../../utils/bandProfileUtils';
 import { isMiguelNameOrProfile } from './utils/profileUtils';
+import { formatCaseSensitiveEntityName } from './navigation/SwipableWorkspaceEntityCard';
 import {
   hasScenePioneerBadge,
   SCENE_PIONEER_BADGE_LABEL,
@@ -105,12 +108,23 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
 
   const effectiveAvatar = liveAvatar || baseAvatar;
   const effectiveCover = liveCover || baseCover;
+  const isLabel = portalRole === 'label' || userProfile?.active_workspace === 'label';
+
   const effectiveName = portalRole === 'band'
     ? resolveBandName(activeBand, userProfile)
     : portalRole === 'creative'
     ? resolveCreativeName(userProfile)
     : portalRole === 'promoter'
     ? resolvePromoterName(userProfile)
+    : isLabel
+    ? formatCaseSensitiveEntityName(
+        userProfile?.label_company_name ||
+          (userProfile as any)?.label_name ||
+          profileFullLegalName ||
+          userProfile?.full_name ||
+          userProfile?.name ||
+          'Record Label'
+      )
     : (profileFullLegalName || userProfile?.full_name || userProfile?.name || 'User');
 
   const resolvedPersonalHandle =
@@ -126,6 +140,8 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
     ? resolveCreativeHandle(userProfile)
     : portalRole === 'promoter'
     ? resolvePromoterHandle(userProfile)
+    : isLabel
+    ? (userProfile?.label_url_slug || (userProfile as any)?.label_handle || resolvedPersonalHandle)
     : resolvedPersonalHandle;
 
   React.useEffect(() => {
@@ -300,42 +316,62 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
     }
 
     if (portalRole === 'label') {
-      const labelName = (userProfile as any)?.label_name || (userProfile as any)?.label_metadata?.label_name || 'Rotten Music Records';
-      const labelAvatar =
-        (userProfile as any)?.label_avatar ||
-        (userProfile as any)?.label_metadata?.logo_url ||
-        userProfile?.avatar_url ||
-        'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=150';
-      const labelBanner =
-        (userProfile as any)?.label_banner ||
-        (userProfile as any)?.label_metadata?.banner_url ||
-        userProfile?.banner_url ||
-        'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=1200';
+      const lm = (userProfile as any)?.label_metadata || {};
+      const labelName =
+        (userProfile as any)?.label_company_name ||
+        (userProfile as any)?.label_name ||
+        lm?.label_company_name ||
+        lm?.label_name ||
+        'Record Label';
+      const labelAvatar = resolveLabelLogo(userProfile) || '';
+      const labelBanner = resolveLabelCover(userProfile) || null;
       const labelBio =
-        (userProfile as any)?.label_metadata?.bio ||
-        userProfile?.bio ||
-        'Independent record label dedicated to underground extreme metal releases.';
-      const rawLabelHandle = (userProfile as any)?.label_handle || '@rottenmusic';
-      const labelHandle = rawLabelHandle.startsWith('@') ? rawLabelHandle : `@${rawLabelHandle}`;
+        (userProfile as any)?.label_bio ||
+        lm?.bio ||
+        `Official record label headquarters for ${labelName}.`;
+      const rawSlug =
+        (userProfile as any)?.label_url_slug ||
+        (userProfile as any)?.label_handle ||
+        lm?.label_url_slug ||
+        lm?.handle ||
+        labelName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+        'record-label';
+      const labelSlug = String(rawSlug).replace(/^@+/, '').trim();
+      const labelHandle = `@${labelSlug}`;
+      const labelHq = (userProfile as any)?.label_headquarters || lm?.headquarters || 'USA / Global';
+      const labelId = (userProfile as any)?.label_id || lm?.label_id || lm?.id || undefined;
 
       window.dispatchEvent(
         new CustomEvent('openPublicProfile', {
           detail: {
-            id: (userProfile as any)?.label_id || userProfile?.id || 'label:rotten',
+            id: labelId || userProfile?.id || `label:${labelSlug}`,
+            label_id: labelId,
+            owner_user_id: userProfile?.id,
             name: labelName,
-            legalName: labelName,
+            label_company_name: labelName,
+            label_name: labelName,
+            slug: labelSlug,
+            label_url_slug: labelSlug,
             handle: labelHandle,
             console_handle: labelHandle,
             username: labelHandle,
             avatar: labelAvatar,
             avatar_url: labelAvatar,
+            logo_url: labelAvatar,
+            label_avatar: labelAvatar,
             banner: labelBanner,
             banner_url: labelBanner,
             cover_url: labelBanner,
-            location: userProfile?.location || 'USA / Global',
+            label_banner: labelBanner,
+            location: labelHq,
+            headquarters: labelHq,
+            founded_year: (userProfile as any)?.label_founded_year || lm?.founded_year,
+            genres: (userProfile as any)?.label_genres || lm?.genres || [],
             role: 'Record Label',
             account_type: 'label',
             type: 'label',
+            portalRole: 'label',
+            workspace_type: 'label',
             isPersonal: false,
             isLabelProfile: true,
             isBandProfile: false,
@@ -343,7 +379,7 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
             badges: ['💿 Record Label'],
             customBadges: ['💿 Record Label'],
             bio: labelBio,
-            label_metadata: (userProfile as any)?.label_metadata || {},
+            label_metadata: lm,
           },
         })
       );
@@ -462,7 +498,11 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
             handleOpenPublicProfile();
           }
         }}
-        className={`w-full max-w-[344px] sm:max-w-2xl h-[80px] sm:h-[84px] bg-[#06060b] border border-violet-500/45 hover:border-teal-400/75 rounded-2xl overflow-hidden shadow-[0_0_24px_rgba(109,40,217,0.32),0_0_16px_rgba(20,184,166,0.18)] ${currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
+        className={`w-full max-w-[344px] sm:max-w-2xl h-[80px] sm:h-[84px] bg-[#06060b] border ${
+          isLabel
+            ? 'border-orange-500/50 hover:border-amber-400/80 shadow-[0_0_24px_rgba(249,115,22,0.28),0_0_16px_rgba(245,158,11,0.16)]'
+            : 'border-violet-500/45 hover:border-teal-400/75 shadow-[0_0_24px_rgba(109,40,217,0.32),0_0_16px_rgba(20,184,166,0.18)]'
+        } rounded-2xl overflow-hidden ${currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
       >
         {/* Subtle darkened banner background texture */}
         <div className="absolute inset-0 w-full h-full z-0 overflow-hidden pointer-events-none">
@@ -474,10 +514,22 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
               referrerPolicy="no-referrer"
             />
           ) : (
-            <div className="w-full h-full bg-gradient-to-r from-violet-950/55 via-[#090812] to-teal-950/45" />
+            <div className={`w-full h-full bg-gradient-to-r ${
+              isLabel
+                ? 'from-orange-950/50 via-[#0c0805] to-amber-950/40'
+                : 'from-violet-950/55 via-[#090812] to-teal-950/45'
+            }`} />
           )}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#05050a]/92 via-[#070710]/75 to-[#050b10]/92" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_left,rgba(139,92,246,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(20,184,166,0.16),transparent_55%)]" />
+          <div className={`absolute inset-0 bg-gradient-to-r ${
+            isLabel
+              ? 'from-[#080604]/92 via-[#090705]/75 to-[#0b0804]/92'
+              : 'from-[#05050a]/92 via-[#070710]/75 to-[#050b10]/92'
+          }`} />
+          <div className={`absolute inset-0 ${
+            isLabel
+              ? 'bg-[radial-gradient(ellipse_at_left,rgba(249,115,22,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(245,158,11,0.14),transparent_55%)]'
+              : 'bg-[radial-gradient(ellipse_at_left,rgba(139,92,246,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(20,184,166,0.16),transparent_55%)]'
+          }`} />
         </div>
 
         {/* Compact Horizontal Command Bar Contents */}
@@ -535,7 +587,7 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
                   } animate-pulse`}
                 />
               </HeaderMarqueeText>
-              <p className="text-[10px] sm:text-[11px] text-zinc-300/90 font-mono tracking-wider uppercase truncate leading-tight mt-0.5 flex items-center gap-1.5">
+              <p className="text-[10px] sm:text-[11px] text-zinc-300/90 font-mono tracking-wide truncate leading-tight mt-0.5 flex items-center gap-1.5">
                 <span className="truncate">{secondaryText}</span>
                 {pioneerUnlocked && (
                   <span
@@ -556,7 +608,11 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
               e.stopPropagation();
               handleOpenPublicProfile();
             }}
-            className="shrink-0 inline-flex items-center justify-center rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide text-white bg-zinc-950/90 hover:bg-violet-950/90 border border-teal-400/55 hover:border-teal-300 shadow-[0_0_14px_rgba(20,184,166,0.22),0_0_14px_rgba(139,92,246,0.25)] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap"
+            className={`shrink-0 inline-flex items-center justify-center rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide text-white bg-zinc-950/90 ${
+              isLabel
+                ? 'hover:bg-orange-950/85 border border-orange-500/60 hover:border-amber-400 shadow-[0_0_14px_rgba(249,115,22,0.28),0_0_12px_rgba(245,158,11,0.18)]'
+                : 'hover:bg-violet-950/90 border border-teal-400/55 hover:border-teal-300 shadow-[0_0_14px_rgba(20,184,166,0.22),0_0_14px_rgba(139,92,246,0.25)]'
+            } transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap`}
           >
             <span>View Profile</span>
           </button>

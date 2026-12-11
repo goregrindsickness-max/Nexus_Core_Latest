@@ -14,6 +14,7 @@ import {
   isEntityTargetObject
 } from '../../../utils/followSyncService';
 import {
+  cachedSupabaseQuery,
   fetchCachedProfilesDirectory,
   fetchCachedBandsDirectory,
   fetchCachedCreativesDirectory,
@@ -161,11 +162,17 @@ export function useSocialFollowsAndProfiles({
             }
 
             if (cleanUserIds.length > 0) {
-              const { data: followersData } = await supabaseClient
-                .from('follows')
-                .select('follower_id')
-                .in('followed_id', cleanUserIds)
-                .limit(500);
+              const followersCacheKey = `social_followers_of_${cleanUserIds.slice().sort().join(',')}`;
+              const { data: followersData } = await cachedSupabaseQuery(
+                followersCacheKey,
+                async () =>
+                  await supabaseClient
+                    .from('follows')
+                    .select('follower_id')
+                    .in('followed_id', cleanUserIds)
+                    .limit(500),
+                60_000
+              );
               if (followersData) {
                 whoFollowsUs = followersData.map((f: any) => String(f.follower_id || '').toLowerCase().trim());
               }

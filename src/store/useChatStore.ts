@@ -116,6 +116,10 @@ export const sendDirectMessage = async (
   }
 
   const trimmed = text.trim();
+  if (trimmed.includes('data:image/')) {
+    console.error('[Direct Chat] Send aborted: Inline base64 data:image/ payloads are not allowed in nexus_chats.');
+    return { success: false, error: 'Inline base64 images are not allowed in messages; upload to Storage first.' };
+  }
 
   let senderName = options?.senderName || '';
   if (!senderName && typeof localStorage !== 'undefined') {

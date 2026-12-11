@@ -12,6 +12,7 @@
 
 export const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const AVATAR_LOGO_MAX_DIMENSION = 512;
+export const CHAT_IMAGE_MAX_DIMENSION = 1200;
 export const GENERAL_IMAGE_MAX_DIMENSION = 1600;
 export const IMAGE_COMPRESSION_QUALITY = 0.82;
 
@@ -69,6 +70,13 @@ export function resolveImageMaxDimension(bucketName?: string, pathOrToken?: stri
     )
   ) {
     return AVATAR_LOGO_MAX_DIMENSION;
+  }
+  if (
+    /(?:^|[/_-])(chat|dm|chat[-_]?attachment|message[-_]?attachment)(?:$|[/_.-])/i.test(
+      combined
+    )
+  ) {
+    return CHAT_IMAGE_MAX_DIMENSION;
   }
   return GENERAL_IMAGE_MAX_DIMENSION;
 }

@@ -56,7 +56,8 @@ import {
   TourPackageBand,
   TourPackageStop,
   DEFAULT_SEED_VEHICLES,
-  DEFAULT_BACKLINE_CONFIG
+  DEFAULT_BACKLINE_CONFIG,
+  deriveLineupBandIds
 } from '../../../lib/tourPackageManager';
 import { searchBlackBookVenues, isVenueInBlackBook, saveVenueToBlackBook, VenueResult } from '../../../services/venueSearchService';
 import { formatTimeTo12Hour } from '../../../lib/timeUtils';
@@ -232,33 +233,51 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
   addLog,
   onSwitchToSingleBandView
 }) => {
+  // Strictly scoped Band + Hired TM tour loader:
+  // ONLY tours where activeBand.id is on the lineup OR userProfile.id === tour_manager_id
+  const loadScopedTours = useCallback(() => {
+    return tourPackageManager.getToursForBand({
+      bandId: activeBand?.id,
+      bandName: activeBand?.name,
+      userId: userProfile?.id,
+      includeInactive: false,
+    });
+  }, [activeBand?.id, activeBand?.name, userProfile?.id]);
+
   // Multi-Tour Workspace State
-  const [allTours, setAllTours] = useState<TourPackageRecord[]>(() => tourPackageManager.getAllTours());
-  const [activeTourId, setActiveTourId] = useState<string>(() => tourPackageManager.getActiveTour().id);
+  const [allTours, setAllTours] = useState<TourPackageRecord[]>(() => loadScopedTours());
+  const [activeTourId, setActiveTourId] = useState<string>(() => loadScopedTours()[0]?.id || '');
   const [isTourSwitcherOpen, setIsTourSwitcherOpen] = useState(false);
   const [isCreateTourModalOpen, setIsCreateTourModalOpen] = useState(false);
   const [newTourTitleInput, setNewTourTitleInput] = useState('');
   const [newTourClientInput, setNewTourClientInput] = useState('');
 
-  // Active Tour Data
-  const currentTour = useMemo(() => {
-    return allTours.find(t => t.id === activeTourId) || allTours[0] || tourPackageManager.getActiveTour();
+  // Re-scope immediately when active band or user changes (never leak unrelated tours)
+  useEffect(() => {
+    const scoped = loadScopedTours();
+    setAllTours(scoped);
+    setActiveTourId(prev => (scoped.some(t => t.id === prev) ? prev : (scoped[0]?.id || '')));
+  }, [loadScopedTours]);
+
+  // Active Tour Data (null when band has no lineup or assigned TM tours)
+  const currentTour = useMemo<TourPackageRecord | null>(() => {
+    return allTours.find(t => t.id === activeTourId) || allTours[0] || null;
   }, [allTours, activeTourId]);
 
   const [activeSubTab, setActiveSubTab] = useState<'itinerary' | 'bands' | 'vehicles' | 'daysheet' | 'backline' | 'settlement' | 'privacy'>('itinerary');
-  const [tourTitle, setTourTitle] = useState(currentTour.title);
+  const [tourTitle, setTourTitle] = useState(currentTour?.title || '');
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [tempTitle, setTempTitle] = useState('');
 
   // Tour Package state
-  const [bands, setBands] = useState<TourPackageBand[]>(currentTour.bands);
-  const [stops, setStops] = useState<TourPackageStop[]>(currentTour.stops);
-  const [vehicles, setVehicles] = useState<TourVehicle[]>(() => currentTour.vehicles || [...DEFAULT_SEED_VEHICLES]);
-  const [backlineConfig, setBacklineConfig] = useState<SharedBacklineConfig>(() => currentTour.backlineConfig || { ...DEFAULT_BACKLINE_CONFIG });
-  const [clientBandName, setClientBandName] = useState<string>(currentTour.headlinerClientName);
-  const [publicationStatus, setPublicationStatus] = useState<'embargoed_private' | 'confirmed_routing' | 'public_announced'>(currentTour.publicationStatus);
+  const [bands, setBands] = useState<TourPackageBand[]>(currentTour?.bands || []);
+  const [stops, setStops] = useState<TourPackageStop[]>(currentTour?.stops || []);
+  const [vehicles, setVehicles] = useState<TourVehicle[]>(() => currentTour?.vehicles || [...DEFAULT_SEED_VEHICLES]);
+  const [backlineConfig, setBacklineConfig] = useState<SharedBacklineConfig>(() => currentTour?.backlineConfig || { ...DEFAULT_BACKLINE_CONFIG });
+  const [clientBandName, setClientBandName] = useState<string>(currentTour?.headlinerClientName || activeBand?.name || '');
+  const [publicationStatus, setPublicationStatus] = useState<'embargoed_private' | 'confirmed_routing' | 'public_announced'>(currentTour?.publicationStatus || 'embargoed_private');
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
-  const [embargoUntilDate, setEmbargoUntilDate] = useState<string>(currentTour.embargoUntilDate || '2026-10-01T10:00');
+  const [embargoUntilDate, setEmbargoUntilDate] = useState<string>(currentTour?.embargoUntilDate || '2026-10-01T10:00');
 
   // Save & Persistence State
   const [isSaving, setIsSaving] = useState(false);
@@ -327,20 +346,32 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
     }
   }, [currentSnapshot]);
 
-  // Manual & initial live pull from Cloud / Supabase Shows Table
+  // Manual & initial live pull from Cloud / Supabase Shows Table (strictly filtered for Band/TM)
   const handlePullLiveFromShowsTable = useCallback(async (notify = false) => {
     setIsPullingLiveShows(true);
     try {
-      const updatedTours = await tourPackageManager.pullFromCloud();
-      setAllTours(updatedTours);
-      const matched = updatedTours.find(t => t.id === activeTourId) || updatedTours[0];
-      if (matched && !hasUnsavedChanges) {
-        loadTourIntoState(matched);
+      await tourPackageManager.pullFromCloud();
+      const scopedTours = loadScopedTours();
+      setAllTours(scopedTours);
+      const matched = scopedTours.find(t => t.id === activeTourId) || scopedTours[0] || null;
+      if (matched) {
+        if (matched.id !== activeTourId) {
+          setActiveTourId(matched.id);
+        }
+        if (!hasUnsavedChanges) {
+          loadTourIntoState(matched);
+        }
+      } else {
+        setActiveTourId('');
       }
       isCloudHydratedRef.current = true;
       if (notify) {
-        triggerNotification?.(`⚡ Pulled ${matched?.stops?.length || 0} live tour stops directly from Shows database.`);
-        addLog?.(`TM Mode: Synchronized tour package from Supabase shows table.`);
+        triggerNotification?.(
+          matched
+            ? `⚡ Synced ${scopedTours.length} tour package${scopedTours.length === 1 ? '' : 's'} (${matched.stops?.length || 0} stops in "${matched.title}").`
+            : `⚡ Cloud sync complete — no active tour packages currently assigned to ${activeBand?.name || 'this band'}.`
+        );
+        addLog?.(`TM Mode: Synchronized scoped band/TM tour packages from cloud.`);
       }
     } catch (err: any) {
       console.warn('Error pulling live shows from cloud:', err);
@@ -348,19 +379,23 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
       setIsPullingLiveShows(false);
       isCloudHydratedRef.current = true;
     }
-  }, [activeTourId, hasUnsavedChanges, loadTourIntoState, triggerNotification, addLog]);
+  }, [activeTourId, hasUnsavedChanges, loadScopedTours, loadTourIntoState, activeBand?.name, triggerNotification, addLog]);
 
-  // Listen to external/cloud updates
+  // Listen to external/cloud updates (including live updates pushed by Promoter Workspace)
   useEffect(() => {
-    const handleToursUpdated = (e: any) => {
-      if (e.detail?.tours) {
-        setAllTours(e.detail.tours);
-        if (!hasUnsavedChanges) {
-          const matched = e.detail.tours.find((t: any) => t.id === activeTourId);
-          if (matched) {
-            loadTourIntoState(matched);
-          }
+    const handleToursUpdated = () => {
+      const scopedTours = loadScopedTours();
+      setAllTours(scopedTours);
+      const matched = scopedTours.find(t => t.id === activeTourId) || scopedTours[0] || null;
+      if (matched) {
+        if (matched.id !== activeTourId) {
+          setActiveTourId(matched.id);
         }
+        if (!hasUnsavedChanges) {
+          loadTourIntoState(matched);
+        }
+      } else if (activeTourId) {
+        setActiveTourId('');
       }
     };
     window.addEventListener('tour_manager_packages_updated', handleToursUpdated);
@@ -371,11 +406,11 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
     return () => {
       window.removeEventListener('tour_manager_packages_updated', handleToursUpdated);
     };
-  }, [handlePullLiveFromShowsTable, activeTourId, hasUnsavedChanges, loadTourIntoState]);
+  }, [handlePullLiveFromShowsTable, loadScopedTours, activeTourId, hasUnsavedChanges, loadTourIntoState]);
 
   // Background auto-save to in-memory/debounced store (ONLY after cloud hydration)
   useEffect(() => {
-    if (!currentTour || !isCloudHydratedRef.current) return;
+    if (!currentTour || !activeTourId || !isCloudHydratedRef.current) return;
     const updatedRecord: TourPackageRecord = {
       ...currentTour,
       id: activeTourId,
@@ -383,6 +418,7 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
       headlinerClientName: clientBandName,
       publicationStatus: publicationStatus,
       embargoUntilDate: embargoUntilDate,
+      lineup_band_ids: deriveLineupBandIds(bands, currentTour.lineup_band_ids),
       bands: bands,
       stops: stops,
       vehicles: vehicles,
@@ -398,7 +434,7 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
       e.preventDefault();
       e.stopPropagation();
     }
-    if (!currentTour) return;
+    if (!currentTour || !activeTourId) return;
 
     setIsSaving(true);
     const updatedRecord: TourPackageRecord = {
@@ -408,6 +444,7 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
       headlinerClientName: clientBandName,
       publicationStatus: publicationStatus,
       embargoUntilDate: embargoUntilDate,
+      lineup_band_ids: deriveLineupBandIds(bands, currentTour.lineup_band_ids),
       bands: bands,
       stops: stops,
       vehicles: vehicles,
@@ -429,7 +466,7 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
         backlineConfig: saved.backlineConfig
       });
 
-      setAllTours(tourPackageManager.getAllTours());
+      setAllTours(loadScopedTours());
       setHasUnsavedChanges(false);
       setLastSavedAt(new Date());
       setSaveSuccessAnimation(true);
@@ -552,15 +589,18 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
   const handleCreateNewTour = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTourTitleInput.trim()) return;
-    const created = tourPackageManager.createNewTour(newTourTitleInput.trim(), newTourClientInput.trim() || 'Sanguisugabogg');
-    setAllTours(tourPackageManager.getAllTours());
+    const resolvedHeadliner = newTourClientInput.trim() || activeBand?.name || 'Headliner Band';
+    const created = tourPackageManager.createNewTour(newTourTitleInput.trim(), resolvedHeadliner, {
+      creatorId: userProfile?.id,
+      tourManagerId: userProfile?.id,
+      tourManagerName: userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'Tour Manager',
+      lineupBandIds: activeBand?.id ? [activeBand.id] : [],
+      status: 'ACTIVE',
+    });
+    const scoped = loadScopedTours();
+    setAllTours(scoped);
     setActiveTourId(created.id);
-    setTourTitle(created.title);
-    setBands(created.bands);
-    setStops(created.stops);
-    setClientBandName(created.headlinerClientName);
-    setPublicationStatus(created.publicationStatus);
-    setEmbargoUntilDate(created.embargoUntilDate || '2026-10-01T10:00');
+    loadTourIntoState(created);
     setNewTourTitleInput('');
     setNewTourClientInput('');
     setIsCreateTourModalOpen(false);
@@ -569,32 +609,27 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
   };
 
   const handleDuplicateCurrentTour = () => {
+    if (!activeTourId) return;
     const cloned = tourPackageManager.duplicateTour(activeTourId);
     if (cloned) {
-      setAllTours(tourPackageManager.getAllTours());
+      setAllTours(loadScopedTours());
       setActiveTourId(cloned.id);
-      setTourTitle(cloned.title);
-      setBands(cloned.bands);
-      setStops(cloned.stops);
-      setClientBandName(cloned.headlinerClientName);
-      setPublicationStatus(cloned.publicationStatus);
-      setEmbargoUntilDate(cloned.embargoUntilDate || '2026-10-01T10:00');
+      loadTourIntoState(cloned);
       triggerNotification?.(`Duplicated tour package to: "${cloned.title}"`);
       addLog?.(`TM Workspace: Duplicated to "${cloned.title}"`);
     }
   };
 
   const handleDeleteTour = (tourId: string, tourName: string) => {
-    if (allTours.length <= 1) {
-      triggerNotification?.('Cannot delete the only remaining tour package.');
-      return;
-    }
     const success = tourPackageManager.deleteTour(tourId);
     if (success) {
-      const remaining = tourPackageManager.getAllTours();
+      const remaining = loadScopedTours();
       setAllTours(remaining);
-      const newActive = tourPackageManager.getActiveTour();
-      setActiveTourId(newActive.id);
+      const nextActive = remaining[0] || null;
+      setActiveTourId(nextActive?.id || '');
+      if (nextActive) {
+        loadTourIntoState(nextActive);
+      }
       triggerNotification?.(`Deleted tour "${tourName}"`);
       addLog?.(`TM Workspace: Deleted "${tourName}"`);
     }
@@ -945,7 +980,11 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
   const totalBandsCount = bands.length;
   const totalStopsCount = stops.length;
 
-  const tmIdentityName = userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'Miguel Goregrinder Medina';
+  const tmIdentityName = userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'Tour Manager';
+  const isAssignedAsTm = Boolean(
+    userProfile?.id && currentTour?.tour_manager_id && currentTour.tour_manager_id === userProfile.id
+  );
+  const isPromoterOrganized = Boolean(currentTour?.organizer_promoter_id);
 
   return (
     <div className="p-3 sm:p-4 bg-[#08090d] border border-amber-500/25 rounded-2xl shadow-2xl relative overflow-hidden transition-all">
@@ -953,8 +992,68 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
       <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-bl from-amber-500/10 via-amber-600/5 to-transparent blur-3xl pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-80 h-80 bg-gradient-to-tr from-emerald-500/5 to-transparent blur-3xl pointer-events-none" />
 
+      {!currentTour ? (
+        <div className="relative z-10 py-10 px-4 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/35 flex items-center justify-center mx-auto">
+            <Compass className="w-6 h-6 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h3 className="font-display font-black text-lg text-white uppercase tracking-tight">
+              No Assigned Tour Packages for {activeBand?.name || 'Active Band'}
+            </h3>
+            <p className="font-mono text-[11px] text-zinc-400 leading-relaxed">
+              Tour Manager Mode only surfaces packages where <strong className="text-emerald-300">{activeBand?.name || 'this band'}</strong> is on the tour lineup or where you are assigned as <code className="text-amber-300">tour_manager_id</code>. When a promoter adds your band to a package, it syncs here automatically.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setNewTourClientInput(activeBand?.name || '');
+                setIsCreateTourModalOpen(true);
+              }}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>Create Band Tour Package</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePullLiveFromShowsTable(true)}
+              disabled={isPullingLiveShows}
+              className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isPullingLiveShows ? 'animate-spin' : ''}`} />
+              <span>Refresh Live Sync</span>
+            </button>
+            {onSwitchToSingleBandView && (
+              <button
+                type="button"
+                onClick={onSwitchToSingleBandView}
+                className="px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+              >
+                ← Band View
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+      <>
       {/* 1. Executive TM Header & Controls Full-Width Banner */}
       <div className="relative z-10 flex flex-col items-center text-center gap-4 pb-4 border-b border-zinc-800/80">
+        {isPromoterOrganized && (
+          <div className="w-full max-w-2xl px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2 text-left">
+            <div className="flex items-center gap-2 font-mono text-[10px] font-black text-emerald-300 uppercase tracking-wider">
+              <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse shrink-0" />
+              <span>
+                Promoter Organized Package • Live Synced ({currentTour.organizerPromoterName || 'Promoter HQ'})
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-black/60 border border-emerald-500/30 text-[9px] font-mono font-bold text-emerald-200 uppercase">
+              {isAssignedAsTm ? 'Hired TM Advance Access' : 'Lineup Band Advance Access'}
+            </span>
+          </div>
+        )}
         {/* Badges Grid: Suite Active and Multi-Tour Switcher */}
         <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 mx-auto">
           {/* Badge 1: Tour Manager Suite Active */}
@@ -2317,6 +2416,8 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
 
       {/* 8. Create New Tour Workspace Modal */}

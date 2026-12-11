@@ -4,6 +4,7 @@ import { UserProfile, Band, Offer, Show, hasRegisteredWorkspace } from '../../..
 import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, CheckCircle2, Circle, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Briefcase, Star, Mail, ExternalLink, ChevronUp, Camera, Zap, Edit3, ChevronLeft, ChevronRight, Music, Maximize } from 'lucide-react';
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
+import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
 import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from '../../../supabase';
 import { MASTER_GENRES } from '../../../constants/genres';
 import { formatCleanLocation, resolvePromoterLogo } from '../../../utils/bandProfileUtils';
@@ -14,6 +15,7 @@ import PromoterAlliancesView from './PromoterAlliancesView';
 import PromoterWorkspaceProtocols from './PromoterWorkspaceProtocols';
 import PromoterInboxModal from './PromoterInboxModal';
 import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
+import PromoterTourPackagesView, { PromoterRoutingMode } from './PromoterTourPackagesView';
 
 interface PromoterDashboardViewV2Props {
   userProfile: UserProfile;
@@ -204,6 +206,7 @@ export default function PromoterDashboardViewV2({
   isOfflineSimActive,
   setIsOfflineSimActive,
   isOnline,
+  onUpgradeToPro,
   setActiveTab: setPortalActiveTab
 }: PromoterDashboardViewV2Props) {
   const VALID_PROMOTER_TABS = ['ROUTING', 'WORKSPACE', 'OFFERS', 'STREET_TEAM', 'SALES', 'SOCIAL', 'SETTINGS'] as const;
@@ -231,6 +234,7 @@ export default function PromoterDashboardViewV2({
   const [pendingWorkspaceEvent, setPendingWorkspaceEvent] = useState<any | null>(null);
   const [pendingStreetTeamPrefill, setPendingStreetTeamPrefill] = useState<any | null>(null);
   const [showArchiveSyncVersion, setShowArchiveSyncVersion] = useState(0);
+  const [promoterRoutingMode, setPromoterRoutingMode] = useState<PromoterRoutingMode>('single');
 
   useEffect(() => {
     const handlePromoterNavEvent = (event: Event) => {
@@ -1938,10 +1942,10 @@ export default function PromoterDashboardViewV2({
                 {v2RoleMenuOpen && (
                   <>
                     <div className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
-                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
                       <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-zinc-300 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
                       
-                      <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
+                      <div className="flex items-center gap-3 pb-3 pr-8 border-b border-zinc-800/80">
                         <label className="relative shrink-0 cursor-pointer group">
                           <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-lime-500 text-sm font-mono uppercase relative">
                             {resolvedPromoterLogo ? (
@@ -1969,120 +1973,19 @@ export default function PromoterDashboardViewV2({
                       </div>
 
                       <div className="pt-3 pb-3 border-b border-zinc-800/80">
-                        <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase mb-1.5">CONSOLE ARCHITECTURE</span>
-                        <div className="grid grid-cols-1 gap-2">
-                          <button
-                            type="button"
-                            disabled
-                            className="flex items-center justify-center py-2 rounded-xl bg-lime-950/20 border border-lime-500/50 text-lime-400 font-black font-mono tracking-wider text-[9px]"
-                          >
-                            ⚙️ V2 CONSOLE
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="pt-3 pb-3 border-b border-zinc-800/80 space-y-2">
-                        <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase">SWITCH ACTIVE PORTAL</span>
-                        <div className="grid grid-cols-1 gap-1">
-                          {[
-                            { key: 'industry_pro', icon: '🎟️', name: 'Industry Pro', desc: 'Active social environment', bgClass: 'bg-purple-950/40 text-[#a855f7] border-purple-500/30', hoverBorderClass: 'hover:border-purple-500/50', textClass: 'text-[#a855f7]', activeIndicator: 'bg-[#a855f7] shadow-[0_0_8px_#a855f7]' },
-                            { key: 'fan_only', icon: '💙', name: 'Fan-Only Profile', desc: 'Royal Blue fan community', bgClass: 'bg-blue-950/40 text-blue-400 border-blue-500/30', hoverBorderClass: 'hover:border-blue-500/50', textClass: 'text-blue-400', activeIndicator: 'bg-cyan-500 shadow-[0_0_8px_#06b6d4]' },
-                            { key: 'band', icon: '🎸', name: 'Band / Artist Workspace', desc: 'Lineup, repertoire & presets', bgClass: 'bg-[#39ff14]/10 text-[#39ff14] border-[#39ff14]/30', hoverBorderClass: 'hover:border-[#39ff14]/50', textClass: 'text-[#39ff14]', activeIndicator: 'bg-[#39ff14] shadow-[0_0_8px_#39ff14]' },
-                            { key: 'promoter', icon: '🏟️', name: 'Venue Promoter Gateway', desc: 'Calendars, lineups & finance', bgClass: 'bg-yellow-950/40 text-yellow-400 border-yellow-500/30', hoverBorderClass: 'hover:border-yellow-500/50', textClass: 'text-yellow-400', activeIndicator: 'bg-yellow-500 shadow-[0_0_8px_#eab308]' },
-                            { key: 'creative', icon: '🛠️', name: 'Creative Hub & Crew', desc: 'Contracts, portfolio & sound crew', bgClass: 'bg-fuchsia-950/40 text-fuchsia-400 border-fuchsia-500/30', hoverBorderClass: 'hover:border-fuchsia-500/50', textClass: 'text-fuchsia-400', activeIndicator: 'bg-fuchsia-500 shadow-[0_0_8px_#d946ef]' },
-                            { key: 'label', icon: '💿', name: 'Record Label Console', desc: 'Oversee rosters & releases', bgClass: 'bg-orange-950/40 text-orange-400 border-orange-500/30', hoverBorderClass: 'hover:border-orange-500/50', textClass: 'text-orange-400', activeIndicator: 'bg-orange-500 shadow-[0_0_8px_#f97316]' }
-                          ].map((portal, idx) => {
-                            const registeredWorkspaces = userProfile?.registered_workspaces || [];
-                            const allowedWorkspaces = userProfile?.allowed_workspaces || [];
-                            const currentRole = userProfile?.active_workspace || userProfile?.account_type;
-                            const isActive = currentRole === portal.key || (portal.key === 'fan_only' && (currentRole === 'fan' || currentRole === 'fan_only')) || (portal.key === 'industry_pro' && (currentRole === 'industry_pro' || currentRole === 'industry pro'));
-                            const isIndustryPro = userProfile?.account_type === 'industry_pro' ||
-                              ['band', 'promoter', 'creative', 'label'].includes(userProfile?.account_type) ||
-                              ['band', 'promoter', 'creative', 'label'].some(w => hasRegisteredWorkspace(userProfile, w));
-
-                            if (portal.key === 'fan_only' && isIndustryPro) {
-                              return (
-                                <div key={`portal-locked-${portal.key}-${idx}`} className="w-full flex items-center justify-between p-2 rounded-xl bg-zinc-950/20 border border-zinc-900/30 text-zinc-650 opacity-40 select-none cursor-not-allowed">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs grayscale opacity-50">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">{portal.name}</p>
-                                      <p className="text-[8px] font-mono leading-none text-zinc-600">downgrade not possible</p>
-                                    </div>
-                                  </div>
-                                  <span className="text-[9px] font-mono text-zinc-700">LOCKED</span>
-                                </div>
-                              );
-                            }
-                            const isAllowed = (portal.key === 'industry_pro' || portal.key === 'fan' || portal.key === 'fan_only') || (
-                              hasRegisteredWorkspace(userProfile, portal.key) || 
-                              (userProfile?.email === 'admin@nexus.com' || userProfile?.account_type === 'admin')
-                            );
-
-                            if (isActive) {
-                              return (
-                                <div key={`portal-active-${portal.key}-${idx}`} className={`w-full flex items-center justify-between p-2 rounded-xl ${portal.bgClass} border ${portal.hoverBorderClass.replace('hover:', '')} ${portal.textClass}`}>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                      <p className="text-[8px] opacity-80 font-mono leading-none">Active Environment</p>
-                                    </div>
-                                  </div>
-                                  <span className={`w-1.5 h-1.5 rounded-full ${portal.activeIndicator} animate-pulse`} />
-                                </div>
-                              );
-                            }
-
-                            if (isAllowed) {
-                              return (
-                                <button
-                                  key={`portal-btn-${portal.key}-${idx}`}
-                                  type="button"
-                                  onClick={() => {
-                                    setV2RoleMenuOpen(false);
-                                    const targetAcc = (portal.key === 'fan' || portal.key === 'fan_only') ? 'fan_only' : (portal.key === 'industry_pro') ? 'industry_pro' : portal.key;
-                                    const updated = { ...userProfile, account_type: targetAcc as any, active_workspace: portal.key as any };
-                                    setUserProfile(updated);
-                                    try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch (_) {}
-                                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                                  }}
-                                  className={`w-full flex items-center justify-between p-2 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 ${portal.hoverBorderClass} text-zinc-400 hover:text-white transition-all cursor-pointer group`}
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs group-hover:scale-110 transition-transform">{portal.icon}</span>
-                                    <div className="text-left">
-                                      <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                      <p className="text-[8px] text-zinc-500 font-mono leading-none">{portal.desc}</p>
-                                    </div>
-                                  </div>
-                                </button>
-                              );
-                            }
-
-                            // Not allowed/locked
-                            return (
-                              <button
-                                key={`${portal.key}-${idx}`}
-                                type="button"
-                                onClick={() => {
-                                  setV2RoleMenuOpen(false);
-                                  triggerNotification?.(`💡 Upgrade clearance to unlock ${portal.name}.`);
-                                }}
-                                className="w-full flex items-center justify-between p-2 rounded-xl bg-black/40 border border-zinc-950 text-zinc-550 hover:text-zinc-400 transition-all cursor-pointer group"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span className="text-xs group-hover:scale-110 transition-transform">{portal.icon}</span>
-                                  <div className="text-left">
-                                    <p className="text-[10px] font-black uppercase tracking-wider">{portal.name}</p>
-                                    <p className="text-[8px] text-zinc-650 font-mono leading-none">Upgrade to Unlock</p>
-                                  </div>
-                                </div>
-                                <Lock className="w-3.5 h-3.5 text-zinc-700 group-hover:text-zinc-500 shrink-0" />
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <UnifiedPortalSwitcher
+                          userProfile={userProfile}
+                          setUserProfile={setUserProfile}
+                          portalRole="promoter"
+                          setActiveTab={setPortalActiveTab}
+                          activeBand={activeBand}
+                          activeBandId={activeBandId}
+                          setActiveBandId={setActiveBandId}
+                          bands={bands}
+                          onClose={() => setV2RoleMenuOpen(false)}
+                          onTriggerNotification={triggerNotification}
+                          onUpgradeToPro={onUpgradeToPro}
+                        />
                       </div>
 
                       <div className="pt-3 space-y-2">
@@ -2668,79 +2571,94 @@ export default function PromoterDashboardViewV2({
                     </button>
                   </div>
 
-                  {/* Tab Switcher Ribbon */}
-                  <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-                    <button 
-                      onClick={() => setSubTab('calendar')}
-                      className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(!subTab || subTab === 'calendar') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
-                    >
-                      Calendar & Show Itineraries
-                    </button>
-                    <button 
-                      onClick={() => setSubTab('regional')}
-                      className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(subTab === 'regional') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
-                    >
-                      Regional Routing Control
-                    </button>
-                  </div>
+                  {/* SINGLE SHOWS | TOUR PACKAGES Mode Switch + Mapbox Routing Map + Tour Package Builder */}
+                  <PromoterTourPackagesView
+                    userProfile={userProfile}
+                    bands={bands}
+                    shows={shows || []}
+                    mode={promoterRoutingMode}
+                    onModeChange={setPromoterRoutingMode}
+                    triggerNotification={triggerNotification}
+                    addLog={addLog}
+                  />
 
-                  {/* Calendar & Show Itineraries */}
-                  {(!subTab || subTab === 'calendar') && (
-                    <div className="w-full animate-fade-in -mt-2">
-                      <PromoterPortalView 
-                        isolatedTab="routing"
-                        userProfile={userProfile}
-                        setUserProfile={setUserProfile}
-                        onLogout={onLogout}
-                        triggerNotification={triggerNotification}
-                        addLog={addLog}
-                        bands={bands}
-                        offers={offers}
-                        onCreateOffer={onCreateOffer!}
-                        onUpdateOffer={onUpdateOffer!}
-                        shows={shows}
-                        showOnlyCalendar={true}
-                        promoterViewMode={promoterViewMode}
-                        onNavigateParentTab={(t) => setActiveTab(t)}
-                        onOpenWorkspaceEvent={(ev) => {
-                          setPendingWorkspaceEvent(ev);
-                          setActiveTab('WORKSPACE');
-                          setSubTab('');
-                        }}
-                        onLaunchStreetTeamRun={(prefill) => {
-                          setPendingStreetTeamPrefill(prefill);
-                          setActiveTab('STREET_TEAM');
-                          setSubTab('');
-                        }}
-                      />
-                    </div>
-                  )}
+                  {promoterRoutingMode === 'single' && (
+                    <>
+                      {/* Tab Switcher Ribbon */}
+                      <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
+                        <button 
+                          onClick={() => setSubTab('calendar')}
+                          className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(!subTab || subTab === 'calendar') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
+                        >
+                          Calendar & Show Itineraries
+                        </button>
+                        <button 
+                          onClick={() => setSubTab('regional')}
+                          className={`px-4 py-2 font-mono text-xs uppercase font-bold tracking-wider rounded-t-md transition-all ${(subTab === 'regional') ? 'text-lime-400 border-b-2 border-lime-400 bg-lime-950/20' : 'text-zinc-500 hover:text-zinc-300'}`}
+                        >
+                          Regional Routing Control
+                        </button>
+                      </div>
 
-                  {/* Regional Routing Control Room */}
-                  {subTab === 'regional' && (
-                    <div className="w-full animate-fade-in -mt-2">
-                      <PromoterPortalView 
-                        isolatedTab="routing"
-                        userProfile={userProfile}
-                        setUserProfile={setUserProfile}
-                        onLogout={onLogout}
-                        triggerNotification={triggerNotification}
-                        addLog={addLog}
-                        bands={bands}
-                        offers={offers}
-                        onCreateOffer={onCreateOffer!}
-                        onUpdateOffer={onUpdateOffer!}
-                        shows={shows}
-                        showOnlyRoutingAndAvailability={true}
-                        promoterViewMode={promoterViewMode}
-                        onNavigateParentTab={(t) => setActiveTab(t)}
-                        onFormulateOfferPrefill={(prefill) => {
-                          setPendingOfferPrefill(prefill);
-                          setActiveTab('OFFERS');
-                          setSubTab('');
-                        }}
-                      />
-                    </div>
+                      {/* Calendar & Show Itineraries */}
+                      {(!subTab || subTab === 'calendar') && (
+                        <div className="w-full animate-fade-in -mt-2">
+                          <PromoterPortalView 
+                            isolatedTab="routing"
+                            userProfile={userProfile}
+                            setUserProfile={setUserProfile}
+                            onLogout={onLogout}
+                            triggerNotification={triggerNotification}
+                            addLog={addLog}
+                            bands={bands}
+                            offers={offers}
+                            onCreateOffer={onCreateOffer!}
+                            onUpdateOffer={onUpdateOffer!}
+                            shows={shows}
+                            showOnlyCalendar={true}
+                            promoterViewMode={promoterViewMode}
+                            onNavigateParentTab={(t) => setActiveTab(t)}
+                            onOpenWorkspaceEvent={(ev) => {
+                              setPendingWorkspaceEvent(ev);
+                              setActiveTab('WORKSPACE');
+                              setSubTab('');
+                            }}
+                            onLaunchStreetTeamRun={(prefill) => {
+                              setPendingStreetTeamPrefill(prefill);
+                              setActiveTab('STREET_TEAM');
+                              setSubTab('');
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      {/* Regional Routing Control Room */}
+                      {subTab === 'regional' && (
+                        <div className="w-full animate-fade-in -mt-2">
+                          <PromoterPortalView 
+                            isolatedTab="routing"
+                            userProfile={userProfile}
+                            setUserProfile={setUserProfile}
+                            onLogout={onLogout}
+                            triggerNotification={triggerNotification}
+                            addLog={addLog}
+                            bands={bands}
+                            offers={offers}
+                            onCreateOffer={onCreateOffer!}
+                            onUpdateOffer={onUpdateOffer!}
+                            shows={shows}
+                            showOnlyRoutingAndAvailability={true}
+                            promoterViewMode={promoterViewMode}
+                            onNavigateParentTab={(t) => setActiveTab(t)}
+                            onFormulateOfferPrefill={(prefill) => {
+                              setPendingOfferPrefill(prefill);
+                              setActiveTab('OFFERS');
+                              setSubTab('');
+                            }}
+                          />
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

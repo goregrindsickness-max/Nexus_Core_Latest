@@ -8,7 +8,7 @@ import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, upsertBandToDatabase, generateUUID } from '../../../supabase';
 import { BAND_DETAIL_COLUMNS, PROFILE_CARD_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
-import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER, resolvePromoterLogo, resolveCreativeLogo, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
+import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, CommunityBandRecord, isCommunityBandRecord, loadBandDiscographyFromCache, resolveAuthenticReleaseYear, deduplicateDiscography, extractReleaseCover, findMasterReleaseCover, isValidBandImageUrl, pickBestBandImage, isGorgasmBand, isStaleGorgasmLineup, parseBandLineup, GORGASM_OFFICIAL_LINEUP, GORGASM_OFFICIAL_LOGO } from '../../../lib/communityBands';
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
@@ -1228,7 +1228,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
   const rawUserAvatarCandidates = [
     localStoredAvatar,
-    (userProfile as any)?.profileAvatarUrl,
+    userProfile?.profile_avatar,
+    userProfile?.user_avatar,
     userProfile?.avatar_url,
     userProfile?.avatar,
     fetchedProfileData?.avatar_url,
@@ -1239,7 +1240,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   let liveUserAvatarCandidate: string | null = null;
   if (isSelfTarget) {
     for (const cand of rawUserAvatarCandidates) {
-      if (cand && typeof cand === 'string' && cand.trim() && !isPromoterAvatarUrl(cand, userProfile) && !cand.includes('undefined') && !cand.includes('null')) {
+      if (
+        cand &&
+        typeof cand === 'string' &&
+        cand.trim() &&
+        !isPromoterAvatarUrl(cand, userProfile) &&
+        !isCreativeAvatarUrl(cand, userProfile) &&
+        !isLabelAvatarUrl(cand, userProfile) &&
+        !cand.includes('undefined') &&
+        !cand.includes('null')
+      ) {
         liveUserAvatarCandidate = cand.trim();
         break;
       }
@@ -1254,7 +1264,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
   const rawUserBannerCandidates = [
     localStoredBanner,
-    (userProfile as any)?.profileCoverUrl,
+    userProfile?.profile_cover,
+    userProfile?.user_banner,
     userProfile?.banner_url,
     userProfile?.banner,
     userProfile?.cover_url,
@@ -1267,7 +1278,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   let liveUserBannerCandidate: string | null = null;
   if (isSelfTarget) {
     for (const cand of rawUserBannerCandidates) {
-      if (cand && typeof cand === 'string' && cand.trim() && !isPromoterCoverUrl(cand, userProfile) && !cand.includes('undefined') && !cand.includes('null')) {
+      if (
+        cand &&
+        typeof cand === 'string' &&
+        cand.trim() &&
+        !isPromoterCoverUrl(cand, userProfile) &&
+        !isCreativeCoverUrl(cand, userProfile) &&
+        !isLabelCoverUrl(cand, userProfile) &&
+        !cand.includes('undefined') &&
+        !cand.includes('null')
+      ) {
         liveUserBannerCandidate = cand.trim();
         break;
       }
@@ -3533,8 +3553,31 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                   if (hasLabel) {
                     const name = String(rawLabelName).trim();
-                    const logo = matchingLabelProfile?.label_avatar || effTarget?.label_avatar || (isTargetSelf ? userProfile?.label_avatar : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300';
-                    const subtitle = effTarget.label_region || effTarget.location || 'Independent Label Group';
+                    const resolvedLabelId =
+                      matchingLabelProfile?.label_id ||
+                      matchingLabelProfile?.id ||
+                      effTarget?.label_id ||
+                      (isTargetSelf ? userProfile?.label_id : null) ||
+                      (typeof labelWsRef === 'object' && labelWsRef?.id) ||
+                      `label_${name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
+                    const cleanLogo =
+                      matchingLabelProfile?.label_avatar ||
+                      (isTargetSelf ? resolveLabelLogo(userProfile) : effTarget?.label_avatar) ||
+                      'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300';
+                    const cleanBanner =
+                      matchingLabelProfile?.label_banner ||
+                      (isTargetSelf ? resolveLabelCover(userProfile) : effTarget?.label_banner) ||
+                      null;
+                    const cleanSlug =
+                      matchingLabelProfile?.label_url_slug ||
+                      (isTargetSelf ? userProfile?.label_url_slug : effTarget?.label_url_slug) ||
+                      name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+                    const labelHandle = cleanSlug ? `@${cleanSlug.replace(/^@/, '')}` : `@${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+                    const subtitle =
+                      matchingLabelProfile?.label_headquarters ||
+                      (isTargetSelf ? userProfile?.label_headquarters : effTarget?.label_headquarters) ||
+                      effTarget.label_region ||
+                      'Independent Label Group';
 
                     entities.push({
                       key: 'label',
@@ -3543,24 +3586,44 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       borderHoverClass: 'hover:border-fuchsia-400/80',
                       typeLabel: 'Record Label',
                       name,
-                      logo,
+                      logo: cleanLogo,
                       subtitle,
                       onClick: () => {
                         const labelProfileObj = {
-                          ...effTarget,
-                          id: effTarget.label_id || (typeof labelWsRef === 'object' && labelWsRef?.id) || `label_${effTarget.id || Date.now()}`,
+                          id: resolvedLabelId,
+                          label_id: resolvedLabelId,
+                          owner_user_id: isTargetSelf ? userProfile?.id : (matchingLabelProfile?.owner_id || effTarget?.id),
                           name,
                           label_name: name,
                           labelName: name,
+                          label_company_name: name,
+                          slug: cleanSlug,
+                          label_url_slug: cleanSlug,
+                          handle: labelHandle,
+                          console_handle: labelHandle,
                           type: 'label',
                           role: 'Label',
                           portalRole: 'label',
                           account_type: 'label',
+                          isLabelProfile: true,
+                          isBandProfile: false,
                           isPersonal: false,
-                          avatar: logo,
-                          avatar_url: logo,
+                          isYou: isTargetSelf,
+                          avatar: cleanLogo,
+                          avatar_url: cleanLogo,
+                          label_avatar: cleanLogo,
+                          banner: cleanBanner,
+                          banner_url: cleanBanner,
+                          cover_url: cleanBanner,
+                          label_banner: cleanBanner,
                           location: subtitle,
-                          bio: effTarget.bio || `Official Record Label Profile for ${name}.`
+                          label_headquarters: subtitle,
+                          founded_year: (isTargetSelf ? userProfile?.label_founded_year : matchingLabelProfile?.founded_year) || '',
+                          genres: (isTargetSelf ? userProfile?.label_genres : matchingLabelProfile?.genres) || [],
+                          bio:
+                            matchingLabelProfile?.label_bio ||
+                            (isTargetSelf ? ((userProfile as any)?.label_bio || userProfile?.label_metadata?.bio) : '') ||
+                            `Official Record Label Profile for ${name}.`
                         };
                         setSelectedUserProfile(labelProfileObj);
                       }
@@ -4881,7 +4944,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
                             <button
                               onClick={() => {
-                                openCheckout?.('ticket', { name: event.title, price: parseFloat(event.price.replace('$','')), venue: event.venue });
+                                const eventId = (event as any).id;
+                                openCheckout?.('ticket', { id: eventId, showId: eventId, name: event.title, price: parseFloat(event.price.replace('$','')), venue: event.venue, date: event.date });
                               }}
                               className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg"
                             >
@@ -6123,6 +6187,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           labelName={storefrontBandData?.band_name || storefrontBandData?.name || selectedUserProfile?.name || 'Band Store'}
           activeBandId={storefrontBandData?.id || selectedUserProfile?.id}
           activeBand={storefrontBandData || selectedUserProfile}
+          userProfile={userProfile}
           onClose={() => setIsIsolatedStorefrontOpen(false)}
           triggerNotification={triggerNotification}
           isInline={false}

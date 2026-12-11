@@ -63,7 +63,7 @@ export function WalletOAuthModal({
       setIsAddingCard(false);
 
       const defaultEmail = userProfile?.email || (userProfile?.username ? `${userProfile.username.toLowerCase()}@gmail.com` : 'user@gmail.com');
-      const defaultName = userProfile?.full_name || userProfile?.name || userProfile?.username || 'Verified Wallet User';
+      const defaultName = userProfile?.full_name || userProfile?.legal_name || userProfile?.username || 'Verified Wallet User';
       
       setAuthEmail(defaultEmail);
       setAuthName(defaultName);
@@ -484,7 +484,7 @@ export function WalletOAuthModal({
                     </label>
                     <input
                       type="text"
-                      placeholder="Chase Sapphire / Tour Card"
+                      placeholder="Chase Sapphire / Personal Card"
                       value={newCardNickname}
                       onChange={(e) => setNewCardNickname(e.target.value)}
                       className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-white text-xs font-mono focus:outline-none"

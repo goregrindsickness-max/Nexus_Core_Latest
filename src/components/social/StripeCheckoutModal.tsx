@@ -48,6 +48,14 @@ import {
 import {
   resolvePayoutRouteForItem,
 } from '../../services/payoutRoutingService';
+import {
+  resolvePersonalBuyerName,
+  resolvePersonalBuyerEmail,
+  getInitialPersonalShipping,
+  fetchPersonalShippingFromProfile,
+  savePersonalShippingToProfile,
+  hasCompletePersonalShipping,
+} from '../../utils/buyerPersonalIdentity';
 
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
 const isRealStripeKey = typeof stripePublicKey === 'string' && stripePublicKey.startsWith('pk_') && !stripePublicKey.includes('placeholder');
@@ -190,8 +198,10 @@ export function StripeCheckoutModal({
   const selectedBundleItem = matchingShowBundleMerch.find((m: any) => m.id === bundleMerchId) || null;
   const bundleAddonPrice = selectedBundleItem ? Math.round((Number(selectedBundleItem.price) || 25) * 0.85 * 100) / 100 : 0;
 
-  // Attendees list state for tickets (names & sizes)
-  const defaultUserName = userProfile?.full_name || userProfile?.username || 'Attendee 1';
+  // Attendees list state for tickets (names & sizes) — always personal human name, never business entity
+  const personalBuyerName = resolvePersonalBuyerName(userProfile);
+  const personalBuyerEmail = resolvePersonalBuyerEmail(userProfile);
+  const defaultUserName = personalBuyerName || 'Attendee 1';
   const [attendeeDetails, setAttendeeDetails] = useState<Array<{ name: string; size: string }>>([
     { name: defaultUserName, size: 'L' }
   ]);
@@ -291,16 +301,37 @@ export function StripeCheckoutModal({
         : 0);
   const grandTotal = subtotal + processingFee + merchShippingCost;
 
-  // Shipping Configuration
+  // Personal Shipping Configuration (hydrated strictly from personal profiles row, never business/label addresses)
   const requiresShipping = (isMerch && !isBoothPickup && !isLocalPickupOnly) || (isTicket && activeTierConfig.includesMerch);
-  const [useWalletAddress, setUseWalletAddress] = useState<boolean>(true);
-  const [shippingName, setShippingName] = useState<string>(userProfile?.full_name || userProfile?.username || '');
-  const [shippingStreet, setShippingStreet] = useState<string>('');
-  const [shippingCity, setShippingCity] = useState<string>('');
-  const [shippingState, setShippingState] = useState<string>('');
-  const [shippingZip, setShippingZip] = useState<string>('');
-  const [shippingPhone, setShippingPhone] = useState<string>('');
+  const initialPersonalShipping = getInitialPersonalShipping(userProfile);
+  const [useWalletAddress, setUseWalletAddress] = useState<boolean>(!hasCompletePersonalShipping(initialPersonalShipping));
+  const [shippingName, setShippingName] = useState<string>(initialPersonalShipping.name || personalBuyerName);
+  const [shippingStreet, setShippingStreet] = useState<string>(initialPersonalShipping.street);
+  const [shippingCity, setShippingCity] = useState<string>(initialPersonalShipping.city);
+  const [shippingState, setShippingState] = useState<string>(initialPersonalShipping.state);
+  const [shippingZip, setShippingZip] = useState<string>(initialPersonalShipping.zip);
+  const [shippingPhone, setShippingPhone] = useState<string>(initialPersonalShipping.phone);
+  const [saveShippingToProfile, setSaveShippingToProfile] = useState<boolean>(true);
   const [addressErrors, setAddressErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    fetchPersonalShippingFromProfile(userProfile).then((hydrated) => {
+      if (!active) return;
+      if (hydrated.name) setShippingName((prev) => prev || hydrated.name);
+      if (hydrated.street) setShippingStreet((prev) => prev || hydrated.street);
+      if (hydrated.city) setShippingCity((prev) => prev || hydrated.city);
+      if (hydrated.state) setShippingState((prev) => prev || hydrated.state);
+      if (hydrated.zip) setShippingZip((prev) => prev || hydrated.zip);
+      if (hydrated.phone) setShippingPhone((prev) => prev || hydrated.phone);
+      if (hasCompletePersonalShipping(hydrated)) {
+        setUseWalletAddress(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [userProfile?.id]);
 
   // Payment states
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -472,6 +503,21 @@ export function StripeCheckoutModal({
         });
       }
 
+      const resolvedShippingPayload = requiresShipping
+        ? {
+            name: shippingName.trim() || personalBuyerName || 'Customer',
+            street: shippingStreet.trim(),
+            city: shippingCity.trim(),
+            state: shippingState.trim(),
+            zip: shippingZip.trim(),
+            phone: shippingPhone.trim(),
+          }
+        : undefined;
+
+      if (requiresShipping && !useWalletAddress && saveShippingToProfile && resolvedShippingPayload?.street) {
+        savePersonalShippingToProfile(userProfile, resolvedShippingPayload).catch(() => {});
+      }
+
       const response = await authFetch('/api/payments/create-cart-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -492,21 +538,12 @@ export function StripeCheckoutModal({
           paymentMethodPreference: method,
           ...(resolvedTicketShowId ? { showId: resolvedTicketShowId } : {}),
           ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
-          shippingAddress: requiresShipping
-            ? {
-                name: shippingName || userProfile?.full_name || userProfile?.username || 'Customer',
-                street: shippingStreet,
-                city: shippingCity,
-                state: shippingState,
-                zip: shippingZip,
-                phone: shippingPhone,
-              }
-            : undefined,
-          customerEmail: userProfile?.email,
+          shippingAddress: resolvedShippingPayload,
+          customerEmail: personalBuyerEmail || undefined,
           orderType: isClosetItem ? 'closet' : (isTicket ? 'ticket' : 'merch'),
           metadata: {
-            customerName: shippingName || userProfile?.full_name || 'Customer',
-            customerEmail: userProfile?.email || '',
+            customerName: shippingName.trim() || personalBuyerName || 'Customer',
+            customerEmail: personalBuyerEmail,
             paymentMethodPreference: method,
             tier: activeTierConfig.id,
             tierName: activeTierConfig.name,
@@ -1229,6 +1266,17 @@ export function StripeCheckoutModal({
                         className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-rose-500"
                       />
                     </div>
+                    {userProfile?.id && (
+                      <label className="flex items-center gap-2 pt-1 text-[10px] font-mono text-zinc-400 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={saveShippingToProfile}
+                          onChange={(e) => setSaveShippingToProfile(e.target.checked)}
+                          className="rounded border-zinc-700 bg-zinc-900 text-rose-500 focus:ring-rose-500"
+                        />
+                        <span>Save as my personal shipping address</span>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>

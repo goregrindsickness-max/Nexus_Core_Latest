@@ -36,6 +36,14 @@ import {
   FLAT_SHIPPING_PER_BAND,
   type FulfillmentMode,
 } from '../../services/shopCommerceService';
+import {
+  resolvePersonalBuyerName,
+  resolvePersonalBuyerEmail,
+  getInitialPersonalShipping,
+  fetchPersonalShippingFromProfile,
+  savePersonalShippingToProfile,
+  formatPersonalShippingOneLine,
+} from '../../utils/buyerPersonalIdentity';
 
 export interface PublicStorefrontViewProps {
   catalogReleases?: any;
@@ -47,6 +55,7 @@ export interface PublicStorefrontViewProps {
   labelName: string;
   activeBandId?: string;
   activeBand?: any;
+  userProfile?: any;
   onClose?: () => void;
   triggerNotification?: (msg: string) => void;
   isInline?: boolean;
@@ -91,6 +100,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   labelName = 'Band Store',
   activeBandId,
   activeBand,
+  userProfile,
   onClose,
   triggerNotification,
   isInline = false,
@@ -120,14 +130,37 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [isCheckingOut, setIsCheckingOut] = useState<boolean>(false);
   const [checkoutStep, setCheckoutStep] = useState<'review' | 'payment' | 'success'>('review');
-  const [buyerEmail, setBuyerEmail] = useState<string>('');
-  const [buyerAddress, setBuyerAddress] = useState<string>('');
+  const initialPersonalShipping = getInitialPersonalShipping(userProfile);
+  const [buyerEmail, setBuyerEmail] = useState<string>(() => resolvePersonalBuyerEmail(userProfile));
+  const [buyerAddress, setBuyerAddress] = useState<string>(() =>
+    formatPersonalShippingOneLine(initialPersonalShipping)
+  );
+  const [savePersonalShipping, setSavePersonalShipping] = useState<boolean>(true);
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string>('');
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>('ship');
   const [pickupShowId, setPickupShowId] = useState<string>('');
   const [stockVersion, setStockVersion] = useState<number>(0);
   const [brokenImgMap, setBrokenImgMap] = useState<Record<string, boolean>>({});
+
+  // Hydrate personal email and personal shipping address from authenticated user's profile
+  useEffect(() => {
+    const emailFromProfile = resolvePersonalBuyerEmail(userProfile);
+    if (emailFromProfile) {
+      setBuyerEmail((prev) => prev || emailFromProfile);
+    }
+    let active = true;
+    fetchPersonalShippingFromProfile(userProfile).then((hydrated) => {
+      if (!active) return;
+      const formatted = formatPersonalShippingOneLine(hydrated);
+      if (formatted) {
+        setBuyerAddress((prev) => prev || formatted);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [userProfile?.id, userProfile?.email]);
 
   // Audio preview state
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
@@ -556,18 +589,47 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         image: c.image || c.thumbnail,
       }));
 
+      const personalName = resolvePersonalBuyerName(userProfile) || 'Customer';
+      const shippingPayload =
+        fulfillmentMode === 'ship'
+          ? {
+              name: personalName,
+              street: buyerAddress.trim(),
+              email: buyerEmail.trim(),
+            }
+          : {
+              name: personalName,
+              pickupMode: 'booth_pickup',
+              showTitle: matchedShow?.title,
+              venue: matchedShow?.venue,
+            };
+
+      if (fulfillmentMode === 'ship' && savePersonalShipping && userProfile?.id && buyerAddress.trim()) {
+        const parts = buyerAddress.split(',').map((p) => p.trim()).filter(Boolean);
+        const streetPart = parts[0] || buyerAddress.trim();
+        const cityPart = parts[1] || '';
+        const stateZipParts = (parts[2] || '').split(/\s+/).filter(Boolean);
+        const statePart = stateZipParts[0] || '';
+        const zipPart = stateZipParts.slice(1).join(' ') || parts[3] || '';
+        savePersonalShippingToProfile(userProfile, {
+          name: personalName,
+          street: streetPart,
+          city: cityPart,
+          state: statePart,
+          zip: zipPart,
+          phone: String(userProfile?.phone || ''),
+        }).catch(() => {});
+      }
+
       const res = await authFetch('/api/payments/create-cart-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: enrichedItems,
+          cartItems: enrichedItems,
           shippingCost: shippingFee,
-          buyerEmail: buyerEmail.trim(),
+          customerEmail: buyerEmail.trim(),
           orderType: 'merch',
-          shippingAddress:
-            fulfillmentMode === 'ship'
-              ? { street: buyerAddress.trim(), email: buyerEmail.trim() }
-              : { pickupMode: 'booth_pickup', showTitle: matchedShow?.title, venue: matchedShow?.venue },
+          shippingAddress: shippingPayload,
           successUrl: `${window.location.origin}/?payment_success=true`,
           cancelUrl: `${window.location.origin}/?payment_canceled=true`,
         }),
@@ -1243,7 +1305,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                       </div>
 
                       {fulfillmentMode === 'ship' && (
-                        <div>
+                        <div className="space-y-2">
                           <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">
                             Shipping Street Address *
                           </label>
@@ -1254,6 +1316,17 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                             placeholder="123 Main St, Apt 4B, City, State, ZIP"
                             className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-rose-500 font-mono"
                           />
+                          {userProfile?.id && (
+                            <label className="flex items-center gap-2 text-[10px] font-mono text-zinc-400 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={savePersonalShipping}
+                                onChange={(e) => setSavePersonalShipping(e.target.checked)}
+                                className="rounded border-zinc-700 bg-zinc-900 text-rose-500 focus:ring-rose-500"
+                              />
+                              <span>Save as my personal shipping address</span>
+                            </label>
+                          )}
                         </div>
                       )}
 

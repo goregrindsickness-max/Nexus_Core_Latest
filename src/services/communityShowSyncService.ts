@@ -6,7 +6,8 @@ import {
   ensureUUID,
 } from './schemaResilienceService';
 import { enqueueOfflineAction } from './offlineSyncService';
-import { uploadBase64ToStorage } from './storageService';
+import { uploadShowFlyerToStorage } from './storageService';
+import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { showsStore } from '../utils/indexedDB';
 import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
 
@@ -149,14 +150,21 @@ export async function syncCommunityShowToCloud(
     ? ensureUUID(authUserId)
     : ensureUUID(rawShow?.creator_id || options?.userProfileId || '00000000-0000-4000-a000-000000000000');
 
-  let resolvedFlyerUrl = rawShow?.flyer_url;
-  if (typeof resolvedFlyerUrl === 'string' && resolvedFlyerUrl.startsWith('data:image/')) {
+  let resolvedFlyerUrl: string | undefined =
+    typeof rawShow?.flyer_url === 'string' && rawShow.flyer_url.trim()
+      ? rawShow.flyer_url.trim()
+      : undefined;
+  if (resolvedFlyerUrl && resolvedFlyerUrl.startsWith('data:')) {
     try {
-      const uploaded = await uploadBase64ToStorage(resolvedFlyerUrl, 'feed_media', resolvedCreatorId, 'show_flyer');
-      if (uploaded && !uploaded.startsWith('data:')) {
-        resolvedFlyerUrl = uploaded;
-      }
-    } catch (_) {}
+      const uploaded = await uploadShowFlyerToStorage(
+        resolvedFlyerUrl,
+        resolvedCreatorId,
+        String(rawShow?.name || rawShow?.headliner || 'show_flyer')
+      );
+      resolvedFlyerUrl = uploaded && !uploaded.startsWith('data:') ? uploaded : undefined;
+    } catch {
+      resolvedFlyerUrl = undefined;
+    }
   }
 
   const enrichedShow = {
@@ -219,10 +227,10 @@ export async function syncCommunityShowToCloud(
       };
     }
 
+    invalidateSupabaseQueryCache('shows:');
+
     markExtendedSyncState(showId, enrichedShow, false);
     try {
-      const { invalidateSupabaseQueryCache } = await import('../lib/supabaseQueryCache');
-      invalidateSupabaseQueryCache('shows:');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
       }

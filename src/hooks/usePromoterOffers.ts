@@ -3,6 +3,7 @@ import { Offer, Show } from '../types';
 import { useOffersManagement } from './useOffersManagement';
 import { offersStore } from '../utils/indexedDB';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, ensureUUID } from '../supabase';
+import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 
 interface UsePromoterOffersOptions {
   isHydrated: boolean;
@@ -209,6 +210,7 @@ export function usePromoterOffers({
         async (clean) => await supabase.from('shows').upsert(clean, { onConflict: 'id' }),
         dbShow
       );
+      invalidateSupabaseQueryCache('shows:');
     } catch (err) {
       console.warn('[usePromoterOffers] Failed to insert accepted offer show into public.shows:', err);
     }

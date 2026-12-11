@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { hasAuthenticatedSupabaseSession } from '../lib/supabaseQueryCache';
+import { hasAuthenticatedSupabaseSession, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 import { InventoryItem, Sale, Flight, Show, UserReview, AssetRevenueSplit } from '../types';
 import {
@@ -13,6 +13,7 @@ import {
   getSupabase,
   sanitizeInventoryItemForDb,
   sanitizeShowForDb,
+  ensureShowFlyerUploaded,
   ensureValidSupabaseAuthSession,
   executeWithSchemaResilience,
   isBypassRequiredError,
@@ -91,17 +92,24 @@ export function useGlobalDataSync({
               if (!error) successCount++;
             }
           } else if (type === 'show') {
-            const prunedDbShow = sanitizeShowForDb(payload);
+            const uploadedPayload = await ensureShowFlyerUploaded(payload);
+            const prunedDbShow = sanitizeShowForDb(uploadedPayload);
             if (!prunedDbShow.city) {
               prunedDbShow.city = 'Tour City';
             }
 
             if (operation === 'insert') {
               const { error } = await supabase.from('shows').insert([prunedDbShow]);
-              if (!error) successCount++;
+              if (!error) {
+                successCount++;
+                invalidateSupabaseQueryCache('shows:');
+              }
             } else if (operation === 'update') {
               const { error } = await supabase.from('shows').update(prunedDbShow).eq('id', payload.id);
-              if (!error) successCount++;
+              if (!error) {
+                successCount++;
+                invalidateSupabaseQueryCache('shows:');
+              }
             }
           } else if (type === 'inventory') {
             const cleanDbItem = sanitizeInventoryItemForDb(payload);
@@ -259,6 +267,57 @@ export function useGlobalDataSync({
     });
   };
 
+  const sanitizeFlightForDb = (flight: any): Record<string, any> => {
+    const rawId = String(flight?.id || '');
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId);
+    const dbPayload: Record<string, any> = {
+      id: isUuid ? rawId : generateUUID(),
+      band_id: flight?.band_id || undefined,
+      tour_id: flight?.tour_id || undefined,
+      traveler_name: flight?.travelerName ?? flight?.traveler_name ?? '',
+      flight_number: flight?.flightNumber ?? flight?.flight_number ?? '',
+      airline: flight?.airline ?? '',
+      origin: flight?.departureAirport ?? flight?.origin ?? flight?.departure_airport ?? '',
+      destination: flight?.arrivalAirport ?? flight?.destination ?? flight?.arrival_airport ?? '',
+      departure_airport: flight?.departureAirport ?? flight?.departure_airport ?? flight?.origin ?? '',
+      arrival_airport: flight?.arrivalAirport ?? flight?.arrival_airport ?? flight?.destination ?? '',
+      departure_time: flight?.departureTime ?? flight?.departure_time ?? '',
+      arrival_time: flight?.arrivalTime ?? flight?.arrival_time ?? '',
+      terminal: flight?.terminal ?? undefined,
+      gate: flight?.gate ?? undefined,
+      seat: flight?.seat ?? undefined,
+      status: flight?.status ?? 'Scheduled',
+      notes: flight?.notes ?? undefined,
+    };
+    Object.keys(dbPayload).forEach((k) => {
+      if (dbPayload[k] === undefined) delete dbPayload[k];
+    });
+    return dbPayload;
+  };
+
+  const mapDbFlightToClient = (row: any, fallback?: any): Flight => ({
+    id: row?.id || fallback?.id || generateUUID(),
+    band_id: row?.band_id ?? fallback?.band_id,
+    tour_id: row?.tour_id ?? fallback?.tour_id,
+    travelerName: row?.traveler_name ?? row?.travelerName ?? fallback?.travelerName ?? '',
+    airline: row?.airline ?? fallback?.airline ?? '',
+    flightNumber: row?.flight_number ?? row?.flightNumber ?? fallback?.flightNumber ?? '',
+    departureAirport:
+      row?.origin ?? row?.departure_airport ?? row?.departureAirport ?? fallback?.departureAirport ?? '',
+    arrivalAirport:
+      row?.destination ?? row?.arrival_airport ?? row?.arrivalAirport ?? fallback?.arrivalAirport ?? '',
+    departureTime: row?.departure_time ?? row?.departureTime ?? fallback?.departureTime ?? '',
+    arrivalTime: row?.arrival_time ?? row?.arrivalTime ?? fallback?.arrivalTime ?? '',
+    departureDate: row?.departure_date ?? fallback?.departureDate,
+    status: (row?.status ?? fallback?.status ?? 'Scheduled') as Flight['status'],
+    terminal: row?.terminal ?? fallback?.terminal,
+    gate: row?.gate ?? fallback?.gate,
+    seat: row?.seat ?? fallback?.seat,
+    confirmationCode: row?.confirmation_code ?? fallback?.confirmationCode,
+    notes: row?.notes ?? fallback?.notes,
+    is_synced: true,
+  });
+
   const commitFlightMutation = (itemsData: Flight | Flight[]) => {
     hasPendingSyncRef.current = true;
     const mutations = Array.isArray(itemsData) ? itemsData : [itemsData];
@@ -266,13 +325,30 @@ export function useGlobalDataSync({
       let updated = [...prev];
       mutations.forEach(newItemData => {
         let mutatedItem: any = { ...newItemData };
-        if (!mutatedItem.id) mutatedItem.id = `temp_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        const isUuid =
+          typeof mutatedItem.id === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mutatedItem.id);
+        if (!mutatedItem.id || !isUuid) {
+          mutatedItem.id = generateUUID();
+        }
         mutatedItem.client_id = mutatedItem.id;
         mutatedItem.is_synced = false;
         mutatedItem.local_mutation_timestamp = new Date().toISOString();
         const existsIndex = updated.findIndex(item => item.id === mutatedItem.id || item.client_id === mutatedItem.client_id);
         if (existsIndex >= 0) updated[existsIndex] = mutatedItem;
         else updated = [mutatedItem, ...updated];
+
+        // Push snake_case flight row to Supabase immediately if online
+        const supabase = getSupabase();
+        if (supabase && navigator.onLine) {
+          const cleanPayload = sanitizeFlightForDb(mutatedItem);
+          executeWithSchemaResilience(
+            async (p) => await supabase.from('flights').upsert([p]),
+            cleanPayload
+          ).catch((err) => {
+            console.warn('[Flight Sync] Deferred flight upsert to background queue:', err);
+          });
+        }
       });
       itinerariesStore.setItem('nexus_master_itineraries', JSON.stringify(updated)).catch(e => console.warn('Storage limit exceeded during itineraries commit', e));
       return updated;
@@ -299,10 +375,11 @@ export function useGlobalDataSync({
       // Push to Supabase if online
       const supabase = getSupabase();
       if (supabase && navigator.onLine) {
-        supabase.auth.getUser().then(({ data: authData }) => {
+        supabase.auth.getUser().then(async ({ data: authData }) => {
           const activeAuthId = authData?.user?.id;
-          mutations.forEach(m => {
-            const prunedDbShow = sanitizeShowForDb(m);
+          for (const m of mutations) {
+            const uploadedShow = await ensureShowFlyerUploaded(m, activeAuthId);
+            const prunedDbShow = sanitizeShowForDb(uploadedShow);
             if (!prunedDbShow.creator_id && activeAuthId) {
               prunedDbShow.creator_id = activeAuthId;
             }
@@ -320,12 +397,13 @@ export function useGlobalDataSync({
               prunedDbShow.id = hexId.slice(0, 8) + '-' + hexId.slice(8, 12) + '-4' + hexId.slice(13, 16) + '-a' + hexId.slice(17, 20) + '-' + hexId.slice(20, 32);
             }
 
-            supabase.from('shows').upsert(prunedDbShow, { onConflict: 'id' }).then(({ error }) => {
-              if (error) {
-                console.warn('Failed to sync show to Supabase:', error.message);
-              }
-            });
-          });
+            const { error } = await supabase.from('shows').upsert(prunedDbShow, { onConflict: 'id' });
+            if (error) {
+              console.warn('Failed to sync show to Supabase:', error.message);
+            } else {
+              invalidateSupabaseQueryCache('shows:');
+            }
+          }
         }).catch(() => {});
       }
       return updated;
@@ -518,6 +596,12 @@ export function useGlobalDataSync({
                 async (p) => await supabase.from(tableName).upsert([p]).select().single(),
                 cleanPayload
               );
+            } else if (tableName === 'flights') {
+              const cleanPayload = sanitizeFlightForDb(payload);
+              res = await executeWithSchemaResilience(
+                async (p) => await supabase.from(tableName).upsert([p]).select().single(),
+                cleanPayload
+              );
             } else {
               res = await executeWithSchemaResilience(
                 async (p) => await supabase.from(tableName).upsert([p]).select().single(),
@@ -548,7 +632,10 @@ export function useGlobalDataSync({
               break;
             }
             if (data) {
-               items[i] = { ...item, ...data, client_id: undefined, is_synced: true };
+               items[i] =
+                 tableName === 'flights'
+                   ? mapDbFlightToClient(data, item)
+                   : { ...item, ...data, client_id: undefined, is_synced: true };
                remainingUnsyncedCount = Math.max(0, remainingUnsyncedCount - 1);
                needsUpdate = true;
             }

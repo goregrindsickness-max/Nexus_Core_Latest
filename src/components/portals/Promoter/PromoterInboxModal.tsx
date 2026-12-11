@@ -88,7 +88,7 @@ export default function PromoterInboxModal({
         .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
         .or(orConditions.join(','))
         .order('created_at', { ascending: false })
-        .limit(80);
+        .limit(50);
 
       if (!error && Array.isArray(data)) {
         const chronological = data.slice().reverse() as DirectMessageRow[];
@@ -187,6 +187,10 @@ export default function PromoterInboxModal({
     if (!draftReply.trim() || !selectedPartnerId || !userProfile?.id) return;
 
     const text = draftReply.trim();
+    if (text.includes('data:image/')) {
+      triggerNotification?.('Inline base64 images are not allowed in messages.');
+      return;
+    }
     setIsSending(true);
     const optimisticId =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'

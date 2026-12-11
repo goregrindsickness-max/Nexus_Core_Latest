@@ -1113,12 +1113,17 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   }
 
   const isIndustry = isIndustryChecklistRole(portalRole, userProfile);
+  const isLabel = portalRole === 'label' || userProfile?.active_workspace === 'label';
 
   // Minimized Compact Pill State (never overlaps bottom Scene Radio player or floating side tabs)
   if (persistedState.minimized) {
     return (
       <div
-        className="mb-3 flex items-center justify-between gap-2 rounded-full bg-[#0b0b12]/95 border border-violet-500/45 hover:border-teal-400/70 px-3.5 py-2 shadow-[0_0_20px_rgba(139,92,246,0.18)] transition-all"
+        className={`mb-3 flex items-center justify-between gap-2 rounded-full bg-[#0b0b12]/95 border px-3.5 py-2 transition-all ${
+          isLabel
+            ? 'border-orange-500/45 hover:border-amber-400/75 shadow-[0_0_20px_rgba(249,115,22,0.18)]'
+            : 'border-violet-500/45 hover:border-teal-400/70 shadow-[0_0_20px_rgba(139,92,246,0.18)]'
+        }`}
         data-testid="onboarding-checklist-pill"
       >
         <button
@@ -1127,14 +1132,20 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
           aria-label="Expand Profile Setup Checklist"
         >
-          <span className="w-6 h-6 rounded-full bg-violet-500/20 border border-teal-400/40 flex items-center justify-center shrink-0">
+          <span className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 ${
+            isLabel
+              ? 'bg-orange-500/20 border-amber-400/40'
+              : 'bg-violet-500/20 border-teal-400/40'
+          }`}>
             {summary.isComplete ? (
               <Award className="w-3.5 h-3.5 text-amber-400" />
             ) : (
-              <Sparkles className="w-3.5 h-3.5 text-teal-300" />
+              <Sparkles className={`w-3.5 h-3.5 ${isLabel ? 'text-amber-300' : 'text-teal-300'}`} />
             )}
           </span>
-          <span className="text-xs font-extrabold tracking-tight text-white font-mono tabular-nums truncate group-hover:text-teal-300 transition-colors">
+          <span className={`text-xs font-extrabold tracking-tight text-white font-mono tabular-nums truncate transition-colors ${
+            isLabel ? 'group-hover:text-amber-300' : 'group-hover:text-teal-300'
+          }`}>
             {summary.pillLabel}
           </span>
           {summary.isComplete && (
@@ -1144,11 +1155,15 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
           )}
           <div className="hidden sm:flex items-center w-20 h-1.5 bg-zinc-800 rounded-full overflow-hidden shrink-0">
             <div
-              className="h-full bg-gradient-to-r from-violet-500 to-teal-400 transition-all duration-300"
+              className={`h-full transition-all duration-300 ${
+                isLabel
+                  ? 'bg-gradient-to-r from-orange-500 to-amber-400'
+                  : 'bg-gradient-to-r from-violet-500 to-teal-400'
+              }`}
               style={{ width: `${summary.percentage}%` }}
             />
           </div>
-          <ChevronDown className="w-4 h-4 text-zinc-400 group-hover:text-teal-300 shrink-0 ml-auto" />
+          <ChevronDown className={`w-4 h-4 text-zinc-400 shrink-0 ml-auto ${isLabel ? 'group-hover:text-amber-300' : 'group-hover:text-teal-300'}`} />
         </button>
 
         <button
@@ -1194,24 +1209,38 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
 
   return (
     <div
-      className="mb-3 rounded-2xl bg-gradient-to-br from-[#0e0b16] via-[#09090e] to-[#071517] border border-violet-500/45 shadow-[0_0_24px_rgba(139,92,246,0.18)] p-3.5 sm:p-4 text-left relative overflow-hidden"
+      className={`mb-3 rounded-2xl border p-3.5 sm:p-4 text-left relative overflow-hidden ${
+        isLabel
+          ? 'bg-gradient-to-br from-[#160d07] via-[#09090b] to-[#140e06] border-orange-500/45 shadow-[0_0_24px_rgba(249,115,22,0.18)]'
+          : 'bg-gradient-to-br from-[#0e0b16] via-[#09090e] to-[#071517] border-violet-500/45 shadow-[0_0_24px_rgba(139,92,246,0.18)]'
+      }`}
       data-testid="onboarding-checklist-card"
     >
       {/* Top Header with Role Badge, Progress Pill, Minimize (—) & Dismiss (×) */}
       <div className="flex items-start justify-between gap-2 mb-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/20 border border-violet-400/40 flex items-center justify-center shrink-0">
-            <Sparkles className="w-4 h-4 text-teal-300" />
+          <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+            isLabel ? 'bg-orange-500/20 border-orange-400/40' : 'bg-violet-500/20 border-violet-400/40'
+          }`}>
+            <Sparkles className={`w-4 h-4 ${isLabel ? 'text-amber-300' : 'text-teal-300'}`} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
                 Welcome to Nexus Core
               </h3>
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums bg-teal-500/15 text-teal-300 border border-teal-400/30">
+              <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums border ${
+                isLabel
+                  ? 'bg-orange-500/15 text-amber-300 border-orange-400/35'
+                  : 'bg-teal-500/15 text-teal-300 border-teal-400/30'
+              }`}>
                 {summary.completedCount}/{summary.totalCount} ({summary.percentage}%)
               </span>
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider bg-violet-500/20 text-violet-300 border border-violet-400/30">
+              <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider border ${
+                isLabel
+                  ? 'bg-amber-500/15 text-orange-300 border-orange-500/35'
+                  : 'bg-violet-500/20 text-violet-300 border-violet-400/30'
+              }`}>
                 {isIndustry ? 'Industry Track' : 'Fan Track'}
               </span>
             </div>
@@ -1228,7 +1257,9 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
             onClick={() => handleMinimizeToggle(true)}
             aria-label="Minimize setup checklist"
             title="Minimize to compact pill"
-            className="w-7 h-7 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-teal-300 flex items-center justify-center transition-colors cursor-pointer"
+            className={`w-7 h-7 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 flex items-center justify-center transition-colors cursor-pointer ${
+              isLabel ? 'hover:text-amber-300' : 'hover:text-teal-300'
+            }`}
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -1247,7 +1278,11 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       {/* Progress Bar */}
       <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden mb-3 border border-zinc-800/80">
         <div
-          className="h-full bg-gradient-to-r from-violet-500 via-fuchsia-500 to-teal-400 transition-all duration-500"
+          className={`h-full transition-all duration-500 ${
+            isLabel
+              ? 'bg-gradient-to-r from-orange-600 via-amber-500 to-orange-400'
+              : 'bg-gradient-to-r from-violet-500 via-fuchsia-500 to-teal-400'
+          }`}
           style={{ width: `${summary.percentage}%` }}
         />
       </div>
@@ -1297,6 +1332,8 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
               className={`min-h-[48px] flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-all ${
                 step.completed
                   ? 'bg-emerald-950/20 border-emerald-500/35 text-emerald-300 cursor-default'
+                  : isLabel
+                  ? 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-orange-500/55 text-zinc-100 cursor-pointer group active:scale-[0.99]'
                   : 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-teal-400/55 text-zinc-100 cursor-pointer group active:scale-[0.99]'
               }`}
             >
@@ -1305,6 +1342,8 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
                   className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 font-mono text-[10px] font-bold ${
                     step.completed
                       ? 'bg-emerald-500 text-black shadow-[0_0_10px_rgba(16,185,129,0.4)]'
+                      : isLabel
+                      ? 'bg-zinc-800 text-amber-300 group-hover:bg-orange-500/25 border border-zinc-700'
                       : 'bg-zinc-800 text-teal-300 group-hover:bg-violet-500/30 border border-zinc-700'
                   }`}
                 >
@@ -1319,6 +1358,8 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
                     className={`text-xs font-bold leading-tight truncate ${
                       step.completed
                         ? 'line-through text-emerald-300/85'
+                        : isLabel
+                        ? 'text-white group-hover:text-amber-300'
                         : 'text-white group-hover:text-teal-300'
                     }`}
                   >
@@ -1329,7 +1370,9 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
               </div>
 
               {isInteractive && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-teal-300 group-hover:text-teal-200 shrink-0">
+                <span className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold shrink-0 ${
+                  isLabel ? 'text-amber-300 group-hover:text-amber-200' : 'text-teal-300 group-hover:text-teal-200'
+                }`}>
                   <span className="hidden xs:inline">{step.ctaLabel}</span>
                   <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                 </span>

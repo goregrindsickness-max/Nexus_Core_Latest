@@ -1,7 +1,8 @@
 import { getSupabase } from '../supabase';
 import { executeWithSchemaResilience, ensureUUID } from './schemaResilienceService';
+import { authFetch } from '../utils/apiConfig';
 
-export type TicketPassStatus = 'valid' | 'checked_in' | 'cancelled';
+export type TicketPassStatus = 'valid' | 'checked_in' | 'cancelled' | 'listed_for_resale';
 
 export interface EventTicketPass {
   id: string;
@@ -20,6 +21,7 @@ export interface EventTicketPass {
   status: TicketPassStatus;
   checked_in_at?: string | null;
   created_at: string;
+  source?: 'show_tickets' | 'event_tickets' | 'local';
 }
 
 export interface IssueTicketOrderItem {
@@ -202,6 +204,38 @@ function mapRowToPass(row: any): EventTicketPass {
   };
 }
 
+function mapShowTicketRowToPass(row: any): EventTicketPass {
+  const rawStatus = String(row?.status || 'valid').toLowerCase();
+  const status: TicketPassStatus =
+    rawStatus === 'checked_in' || Boolean(row?.checked_in_at)
+      ? 'checked_in'
+      : rawStatus === 'listed_for_resale'
+      ? 'listed_for_resale'
+      : rawStatus === 'cancelled' || rawStatus === 'refunded'
+      ? 'cancelled'
+      : 'valid';
+  const ticketCode = String(row?.qr_secret || row?.ticket_code || row?.id || '').trim();
+  const faceValueCents = Number(row?.face_value_cents);
+  return {
+    id: String(row?.id || ticketCode || `show-tix-${Date.now()}`),
+    ticket_code: ticketCode,
+    show_id: String(row?.show_id || ''),
+    show_name: String(row?.show_title || row?.show_name || 'Live Event Pass'),
+    show_date: row?.show_date || undefined,
+    venue_name: [row?.venue_name, row?.city].filter(Boolean).join(' • ') || undefined,
+    tier_name: String(row?.tier_name || 'General Admission'),
+    price: Number.isFinite(faceValueCents) && faceValueCents > 0 ? faceValueCents / 100 : undefined,
+    buyer_user_id: row?.owner_user_id || null,
+    buyer_email: row?.attendee_email || undefined,
+    buyer_name: String(row?.attendee_name || 'Verified Attendee'),
+    order_id: row?.order_id || undefined,
+    status,
+    checked_in_at: row?.checked_in_at || null,
+    created_at: row?.created_at || new Date().toISOString(),
+    source: 'show_tickets',
+  };
+}
+
 function getCurrentLoggedInUser(): { id?: string; email?: string; name?: string } {
   try {
     const raw = localStorage.getItem('nexus_core_user_profile');
@@ -210,7 +244,7 @@ function getCurrentLoggedInUser(): { id?: string; email?: string; name?: string 
     return {
       id: parsed?.id,
       email: parsed?.email,
-      name: parsed?.full_name || parsed?.username || parsed?.promoter_metadata?.business_name,
+      name: parsed?.full_name || parsed?.username,
     };
   } catch {
     return {};
@@ -332,69 +366,90 @@ export async function issueTicketPassesForOrder(params: IssueTicketOrderParams):
 
 export async function fetchTicketsForUser(
   userId?: string | null,
-  email?: string | null
+  _email?: string | null
 ): Promise<EventTicketPass[]> {
-  const localAll = readLocalTickets();
-  const normEmail = (email || '').trim().toLowerCase();
   const normUid = (userId || '').trim();
+  if (!normUid) {
+    return [];
+  }
 
-  const matchingLocal = localAll.filter((t) => {
-    if (!normUid && !normEmail) return true;
-    const uidMatch =
-      normUid &&
-      t.buyer_user_id &&
-      (t.buyer_user_id === normUid || ensureUUID(t.buyer_user_id) === ensureUUID(normUid));
-    const emailMatch = normEmail && t.buyer_email && t.buyer_email.toLowerCase() === normEmail;
-    // Also include guest-bought tickets on this browser if buyer_user_id was null
-    const sameDeviceUnowned = !t.buyer_user_id && (!normEmail || !t.buyer_email || t.buyer_email.toLowerCase() === normEmail);
-    return Boolean(uidMatch || emailMatch || sameDeviceUnowned);
-  });
+  const normalizedUuid = ensureUUID(normUid);
+  const uidCandidates = Array.from(new Set([normUid, normalizedUuid].filter(Boolean)));
 
-  const remotePasses: EventTicketPass[] = [];
-  const supabase = getSupabase();
-  if (supabase && (normUid || normEmail)) {
-    try {
-      const filters: string[] = [];
-      if (normUid) {
-        filters.push(`buyer_user_id.eq.${ensureUUID(normUid)}`);
-        if (ensureUUID(normUid) !== normUid) {
-          filters.push(`buyer_user_id.eq.${normUid}`);
+  // 1. Primary authoritative source: server-side show_tickets strictly owned by auth.uid()
+  const authoritativePasses: EventTicketPass[] = [];
+  const authoritativeOrderIds = new Set<string>();
+  try {
+    const res = await authFetch('/api/tickets/my');
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json?.tickets)) {
+        for (const row of json.tickets) {
+          const mapped = mapShowTicketRowToPass(row);
+          if (mapped.ticket_code || mapped.id) {
+            authoritativePasses.push(mapped);
+            if (mapped.order_id) authoritativeOrderIds.add(String(mapped.order_id));
+          }
         }
       }
-      if (normEmail) {
-        filters.push(`buyer_email.ilike.${normEmail}`);
-      }
+    }
+  } catch {
+    // Non-fatal: continue with strict legacy fallback below
+  }
 
+  // 2. Local cache strictly scoped to buyer_user_id === userId (no email OR or unowned device leaks)
+  const localAll = readLocalTickets();
+  const matchingLocal = localAll
+    .filter((t) => {
+      if (!t?.buyer_user_id) return false;
+      const uidMatch =
+        t.buyer_user_id === normUid || ensureUUID(t.buyer_user_id) === normalizedUuid;
+      if (!uidMatch) return false;
+      if (t.order_id && authoritativeOrderIds.has(String(t.order_id))) return false;
+      return true;
+    })
+    .map((t) => ({ ...t, source: t.source || ('local' as const) }));
+
+  // 3. Secondary legacy Supabase tables strictly filtered by buyer_user_id
+  const legacyRemotePasses: EventTicketPass[] = [];
+  const supabase = getSupabase();
+  if (supabase) {
+    try {
       const { data, error } = await supabase
         .from('event_tickets')
         .select('*')
-        .or(filters.join(','))
+        .in('buyer_user_id', uidCandidates)
         .order('created_at', { ascending: false })
         .limit(100);
 
       if (!error && Array.isArray(data)) {
         for (const row of data) {
-          if (row?.ticket_code) remotePasses.push(mapRowToPass(row));
+          if (!row?.ticket_code) continue;
+          if (row.order_id && authoritativeOrderIds.has(String(row.order_id))) continue;
+          legacyRemotePasses.push({ ...mapRowToPass(row), source: 'event_tickets' });
         }
       } else if (error) {
         const { data: orderData } = await supabase
           .from('ticket_orders')
           .select('*')
-          .or(filters.join(','))
+          .in('buyer_user_id', uidCandidates)
           .order('created_at', { ascending: false })
           .limit(100);
         if (Array.isArray(orderData)) {
           for (const row of orderData) {
-            if (row?.ticket_code) remotePasses.push(mapRowToPass(row));
+            if (!row?.ticket_code) continue;
+            if (row.order_id && authoritativeOrderIds.has(String(row.order_id))) continue;
+            legacyRemotePasses.push({ ...mapRowToPass(row), source: 'event_tickets' });
           }
         }
       }
     } catch {
-      // Ignore if table doesn't exist yet; local tickets still work
+      // Ignore if legacy table doesn't exist
     }
   }
 
-  return mergeTicketLists(remotePasses, matchingLocal);
+  const mergedLegacy = mergeTicketLists(legacyRemotePasses, matchingLocal);
+  return mergeTicketLists(authoritativePasses, mergedLegacy);
 }
 
 export async function fetchTicketsForShow(showId: string): Promise<EventTicketPass[]> {

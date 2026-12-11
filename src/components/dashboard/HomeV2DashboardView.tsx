@@ -1253,6 +1253,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                     setEditingItem={setEditingItem}
                     setActiveTab={setActiveTab}
                     bandViewMode={bandViewMode}
+                    userProfile={userProfile}
                   />
                )}
                {false && (

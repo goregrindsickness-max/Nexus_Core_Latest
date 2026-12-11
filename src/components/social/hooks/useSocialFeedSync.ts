@@ -14,7 +14,7 @@ import {
   normalizeNotificationItem,
 } from '../utils/notificationUtils';
 import { profileStore, socialFeedStore } from '../../../utils/indexedDB';
-import { hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
+import { cachedSupabaseQuery, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
 import { extractUUID } from '../../../utils/socialFeedUtils';
 
 const NOTIFICATION_COLUMNS =
@@ -66,12 +66,17 @@ export function useSocialFeedSync({
       const currentUserId = extractUUID(userProfile?.id) || null;
       if (supabase && currentUserId && (await hasAuthenticatedSupabaseSession(supabase))) {
         try {
-          const { data, error } = await supabase
-            .from('nexus_notifications')
-            .select(NOTIFICATION_COLUMNS)
-            .eq('user_id', currentUserId)
-            .order('created_at', { ascending: false })
-            .limit(40);
+          const { data, error } = await cachedSupabaseQuery(
+            `social_user_notifs_${currentUserId}`,
+            async () =>
+              await supabase
+                .from('nexus_notifications')
+                .select(NOTIFICATION_COLUMNS)
+                .eq('user_id', currentUserId)
+                .order('created_at', { ascending: false })
+                .limit(40),
+            30_000
+          );
 
           if (!error && data && Array.isArray(data)) {
             remoteNotifs = filterAndDeduplicateNotifications(data, userProfile, feed);

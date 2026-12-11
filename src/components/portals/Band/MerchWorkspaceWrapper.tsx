@@ -22,6 +22,7 @@ interface MerchWorkspaceWrapperProps {
   setEditingItem: (item: any) => void;
   setActiveTab: (tab: any) => void;
   bandViewMode?: 'simple' | 'full';
+  userProfile?: any;
 }
 
 export default function MerchWorkspaceWrapper({
@@ -38,7 +39,8 @@ export default function MerchWorkspaceWrapper({
   setStagedDistroItems,
   setEditingItem,
   setActiveTab,
-  bandViewMode = 'simple'
+  bandViewMode = 'simple',
+  userProfile
 }: MerchWorkspaceWrapperProps) {
   const [labelRosterData, setLabelRosterData] = useState<any[]>([
     {
@@ -374,6 +376,7 @@ export default function MerchWorkspaceWrapper({
             labelName={activeBand?.name || 'MANAGED BAND'}
             activeBandId={activeBandId}
             activeBand={activeBand}
+            userProfile={userProfile}
             onClose={() => setIsPublicStorefrontOpen(false)}
             triggerNotification={triggerNotification}
             isInline={true}
@@ -390,6 +393,7 @@ export default function MerchWorkspaceWrapper({
           labelName={activeBand?.name || 'MANAGED BAND'}
           activeBandId={activeBandId}
           activeBand={activeBand}
+          userProfile={userProfile}
           onClose={() => setIsPublicStorefrontOpen(false)}
           triggerNotification={triggerNotification}
         />

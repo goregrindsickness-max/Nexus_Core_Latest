@@ -449,14 +449,11 @@ export function resolvePayoutRouteForSeller(
     return matchedBand.payout_route as SellerPayoutRoute;
   }
 
-  // 4. Look up seller profile from allProfiles or active userProfile
+  // 4. Look up seller profile strictly from allProfiles (never inject the buyer's ctx.userProfile)
   let matchedProfile: any = null;
   const candidateProfiles: any[] = Array.isArray(ctx.allProfiles)
     ? [...ctx.allProfiles]
     : [];
-  if (ctx.userProfile) {
-    candidateProfiles.push(ctx.userProfile);
-  }
   if (candidateProfiles.length > 0) {
     matchedProfile = candidateProfiles.find((p: any) => {
       const pId = normalizeEntityToken(p?.id);
@@ -501,7 +498,6 @@ export function resolvePayoutRouteForSeller(
     matchedProfile?.promoter_metadata?.payout_method ||
     undefined;
 
-  const wallets = getStoredWallets(matchedProfile || ctx.userProfile);
   const recipientType: 'band' | 'profile' = hasSpecificBand ? 'band' : 'profile';
   const recipientName =
     (hasSpecificBand ? cleanBandName : cleanSellerName) ||
@@ -513,14 +509,57 @@ export function resolvePayoutRouteForSeller(
     ? ctx.bandId || matchedBand?.id
     : ctx.sellerId || matchedProfile?.id;
 
-  return buildFallbackRouteFromWallets(
-    recipientType,
-    recipientName,
-    recipientId,
-    wallets,
-    preferredMethodHint,
-    resolvedStripeAccountId
-  );
+  // Only consult stored personal wallets when the seller explicitly matched IS the currently
+  // authenticated user viewing their own personal profile payout settings and has an explicit wallet hint.
+  const isSelfPersonalProfilePayout =
+    !hasSpecificBand &&
+    Boolean(normSellerId) &&
+    Boolean(ctx.userProfile?.id) &&
+    normSellerId === normalizeEntityToken(ctx.userProfile.id) &&
+    (preferredMethodHint === 'paypal' ||
+      preferredMethodHint === 'google_wallet' ||
+      preferredMethodHint === 'apple_wallet');
+
+  if (isSelfPersonalProfilePayout) {
+    const wallets = getStoredWallets(ctx.userProfile);
+    return buildFallbackRouteFromWallets(
+      recipientType,
+      recipientName,
+      recipientId,
+      wallets,
+      preferredMethodHint,
+      resolvedStripeAccountId
+    );
+  }
+
+  const entityKey = buildEntityKey(recipientType, recipientName || recipientId || 'default');
+  const now = new Date().toISOString();
+  if (resolvedStripeAccountId) {
+    const shortAcct =
+      resolvedStripeAccountId.length > 14
+        ? `${resolvedStripeAccountId.slice(0, 9)}...${resolvedStripeAccountId.slice(-4)}`
+        : resolvedStripeAccountId;
+    return {
+      entityKey,
+      entityId: recipientId,
+      entityName: recipientName,
+      entityType: recipientType,
+      preferredMethod: 'stripe',
+      stripeAccountId: resolvedStripeAccountId,
+      destinationLabel: `Stripe Connect (${shortAcct})`,
+      updatedAt: now,
+    };
+  }
+
+  return {
+    entityKey,
+    entityId: recipientId,
+    entityName: recipientName,
+    entityType: recipientType,
+    preferredMethod: 'stripe',
+    destinationLabel: `${recipientName} Direct Artist Account (92.23% Payout Split)`,
+    updatedAt: now,
+  };
 }
 
 /**

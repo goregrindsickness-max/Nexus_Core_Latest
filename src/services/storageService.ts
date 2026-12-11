@@ -13,6 +13,8 @@ export {
   uploadBase64ToStorage,
   uploadCommunityBandMedia,
   uploadArchiveFlyer,
+  uploadShowFlyerToStorage,
+  uploadChatAttachmentToStorage,
   testPhotoPitStorageConnection,
   ensureImagesUploadedToStorage,
   uploadClipVideoFile,

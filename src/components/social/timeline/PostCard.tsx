@@ -56,7 +56,19 @@ import {
 } from '../embeds';
 import { GigProximityPill } from './GigProximityPill';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
-import { resolveCreativeLogo, resolveBandLogo, resolvePromoterLogo, DEFAULT_PERSONAL_AVATAR, MIGUEL_DEFAULT_AVATAR, resolveCommentAvatar, resolveCommentAuthorName } from '../../../utils/bandProfileUtils';
+import {
+  resolveCreativeLogo,
+  resolveBandLogo,
+  resolvePromoterLogo,
+  resolveLabelLogo,
+  isLabelAvatarUrl,
+  isPromoterAvatarUrl,
+  isCreativeAvatarUrl,
+  DEFAULT_PERSONAL_AVATAR,
+  MIGUEL_DEFAULT_AVATAR,
+  resolveCommentAvatar,
+  resolveCommentAuthorName,
+} from '../../../utils/bandProfileUtils';
 import { getResilientFallback } from '../../../utils/imageFallbacks';
 import { CommentMediaPicker } from './CommentMediaPicker';
 import { BirthdayShoutoutBadge } from '../BirthdayShoutoutBadge';
@@ -748,8 +760,23 @@ export const PostCard: React.FC<PostCardProps> = ({
     }
   }
 
-  const liveSelfAvatar = userProfile?.avatar || userProfile?.avatar_url || userProfile?.profile_avatar || (userProfile as any)?.profile_image || localStoredAvatar;
-  const validLiveSelfAvatar = (liveSelfAvatar && isValidStorageOrImageUrl(liveSelfAvatar)) ? liveSelfAvatar : null;
+  const liveSelfAvatarCandidate = [
+    userProfile?.profile_avatar,
+    userProfile?.user_avatar,
+    userProfile?.avatar,
+    userProfile?.avatar_url,
+    (userProfile as any)?.profile_image,
+    localStoredAvatar,
+  ].find(
+    (cand) =>
+      typeof cand === 'string' &&
+      cand.trim() &&
+      isValidStorageOrImageUrl(cand) &&
+      !isLabelAvatarUrl(cand, userProfile) &&
+      !isPromoterAvatarUrl(cand, userProfile) &&
+      !isCreativeAvatarUrl(cand, userProfile)
+  );
+  const validLiveSelfAvatar = liveSelfAvatarCandidate || (isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : null);
   
   const rawPostAvatar = 
     post.authorAvatar || 
@@ -791,6 +818,8 @@ export const PostCard: React.FC<PostCardProps> = ({
       ? resolveBandLogo(post, userProfile)
       : isPromoter
       ? resolvePromoterLogo(userProfile, validRawPostAvatar)
+      : isLabel
+      ? (resolveLabelLogo(userProfile, validRawPostAvatar) || validRawPostAvatar)
       : validLiveSelfAvatar
   ) : null;
 
@@ -804,15 +833,26 @@ export const PostCard: React.FC<PostCardProps> = ({
     )
   );
 
-  // For dedicated workspace posts (Creative Pro, Venue Promoter, Band / Artist), if validRawPostAvatar is missing or is just the author's personal user avatar, force the dedicated workspace logo!
+  // For dedicated workspace posts (Creative Pro, Venue Promoter, Band / Artist, Record Label), if validRawPostAvatar is missing or is just the author's personal user avatar, force the dedicated workspace logo!
   const isWorkspaceRole = isCreative || isPromoter || isArtistOrBand || isLabel;
   const useWorkspaceLogo = isWorkspaceRole && isAuthorSelf && (isPersonalAvatarUrl || !validRawPostAvatar);
+  const isLeakedWorkspaceAvatarOnPersonalPost =
+    !isWorkspaceRole &&
+    isAuthorSelf &&
+    Boolean(
+      validRawPostAvatar &&
+      (isLabelAvatarUrl(validRawPostAvatar, userProfile) ||
+        isPromoterAvatarUrl(validRawPostAvatar, userProfile) ||
+        isCreativeAvatarUrl(validRawPostAvatar, userProfile))
+    );
 
   const fallbackNonSelfAvatar = isPostAuthorMiguel ? MIGUEL_DEFAULT_AVATAR : null;
 
-  // Priority: Use workspace logo for workspace posts; otherwise fall back to raw post avatar
+  // Priority: Use workspace logo for workspace posts; otherwise fall back to clean personal/raw post avatar
   const displayAvatar = (useWorkspaceLogo && liveAuthorAvatar)
     ? liveAuthorAvatar
+    : isLeakedWorkspaceAvatarOnPersonalPost
+    ? (validLiveSelfAvatar || fallbackNonSelfAvatar)
     : ((!isRawAvatarKnownFailed && validRawPostAvatar)
         ? validRawPostAvatar
         : (isAuthorSelf ? (liveAuthorAvatar || validLiveSelfAvatar || null) : (isRawAvatarKnownFailed ? fallbackNonSelfAvatar : (validRawPostAvatar || fallbackNonSelfAvatar))));
@@ -1157,18 +1197,22 @@ export const PostCard: React.FC<PostCardProps> = ({
           className="flex items-start gap-3 cursor-pointer group flex-1 min-w-0 pt-0.5"
           onClick={() => {
             const authorPayload = {
+              ...((post as any).author || {}),
               id: targetPostAuthorId,
               name: post.authorName || (post as any).author?.name || (post as any).author?.full_name || handleDisplay,
               full_name: (post as any).author?.full_name || post.authorName,
               avatar: displayAvatar || rawPostAvatar,
               avatar_url: displayAvatar || rawPostAvatar,
               role: post.authorRole || (post as any).author?.role || roleTheme.tagLabel,
-              workspace_type: postWorkspaceType,
-              workspaceType: postWorkspaceType,
+              workspace_type: postWorkspaceType || (!isWorkspaceRole ? (isIndustryPro ? 'industry_pro' : 'fan_only') : undefined),
+              workspaceType: postWorkspaceType || (!isWorkspaceRole ? (isIndustryPro ? 'industry_pro' : 'fan_only') : undefined),
               isYou: isCurrentUser,
+              isPersonal: !isWorkspaceRole,
+              isLabelProfile: isLabel,
+              isCreativeProfile: isCreative,
+              isPromoterProfile: isPromoter,
               isBandProfile: isArtistOrBand,
               band_name: isArtistOrBand ? (post.authorName || (post as any).author?.name) : undefined,
-              ...((post as any).author || {})
             };
             onOpenProfile?.(targetPostAuthorId || post.authorName, authorPayload as any);
           }}

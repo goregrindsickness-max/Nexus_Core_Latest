@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
-  createEgressMonitoredFetch,
+  getEgressMonitoredFetch,
   installGlobalEgressCircuitBreaker,
 } from './egressCircuitBreaker';
 import { guardAndPrepareUpload, UploadSizeLimitError } from './uploadGuard';
@@ -8,8 +8,7 @@ import { guardAndPrepareUpload, UploadSizeLimitError } from './uploadGuard';
 // Install global /rest/v1/ egress circuit-breaker once at module load
 installGlobalEgressCircuitBreaker();
 
-const monitoredFetch: typeof fetch | undefined =
-  typeof fetch === 'function' ? createEgressMonitoredFetch(fetch.bind(globalThis)) : undefined;
+const monitoredFetch: typeof fetch | undefined = getEgressMonitoredFetch();
 
 // Canonical single-source-of-truth Supabase client and portal management module
 export const DEFAULT_SUPABASE_URL = 'https://cyjnpuneruonskfzpmqo.supabase.co';

@@ -1,9 +1,8 @@
 import React, { useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Calendar, MapPin, Sparkles, Clock, Users, DollarSign, Image as ImageIcon, Flame, Lock, Check, Upload, Trash2, Ticket, AlertTriangle } from 'lucide-react';
-import { compressImageInSocialFeed } from '../../../utils/socialFeedUtils';
 import { checkDuplicateCommunityEvent } from '../../../utils/communityEventUtils';
-import { uploadBase64ToStorage } from '../../../services/storageService';
+import { uploadShowFlyerToStorage } from '../../../services/storageService';
 
 export interface CreateDIYEventModalProps {
   isOpen: boolean;
@@ -92,29 +91,23 @@ export const CreateDIYEventModal: React.FC<CreateDIYEventModalProps> = ({
     });
   }, [eventTitle, eventDate, eventLocationName, eventTicketUrl]);
 
-  const handleFlyerFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFlyerFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 10 * 1024 * 1024) {
-        triggerNotification?.('⚠️ Flyer photo exceeds 10MB limit.');
-        return;
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      triggerNotification?.('⚠️ Flyer photo exceeds 10MB limit.');
+      return;
+    }
+    try {
+      const uploadedUrl = await uploadShowFlyerToStorage(file, 'diy-event', eventTitle || 'flyer');
+      if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
+        throw new Error('Flyer upload did not return a remote storage URL.');
       }
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const base64 = reader.result as string;
-          const compressed = await compressImageInSocialFeed(base64, 1024, 1024, 0.8);
-          const uploadedUrl = await uploadBase64ToStorage(compressed, 'flyers', 'diy-event', 'flyer');
-          if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
-            throw new Error('Flyer upload did not return a remote storage URL.');
-          }
-          setEventFlyerUrl(uploadedUrl);
-        } catch (err: any) {
-          console.error('Flyer upload error:', err);
-          triggerNotification?.(err?.message || '⚠️ Failed to upload flyer image. Please try again.');
-        }
-      };
-      reader.readAsDataURL(file);
+      setEventFlyerUrl(uploadedUrl);
+    } catch (err: any) {
+      console.error('Flyer upload error:', err);
+      triggerNotification?.(err?.message || '⚠️ Failed to upload flyer image. Please try again.');
     }
   };
   const handleSave = () => {

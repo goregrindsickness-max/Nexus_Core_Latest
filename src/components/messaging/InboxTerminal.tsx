@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import { supabase } from '../../lib/supabase';
 import { markChatAsRead, handleMarkAllAsRead } from '../../lib/chat';
 import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
+import { uploadChatAttachmentToStorage } from '../../lib/storageManager';
 import {
   Search,
   Settings,
@@ -357,6 +358,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
   // Media & Attachments
   const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [showImageInput, setShowImageInput] = useState(false);
   const [customImageUrl, setCustomImageUrl] = useState('');
   const [activeLightboxImage, setActiveLightboxImage] = useState<{
@@ -1735,6 +1737,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       });
       const fullMembers = Array.from(membersMap.values());
 
+      let safeMediaUrl = opts.mediaUrl;
+      if (safeMediaUrl && safeMediaUrl.trim().startsWith('data:')) {
+        try {
+          safeMediaUrl = await uploadChatAttachmentToStorage(safeMediaUrl, myUid);
+        } catch (uploadErr: any) {
+          setToastMessage(uploadErr?.message || 'Failed to upload attachment to storage.');
+          return;
+        }
+      }
+
       const msgId = createClientMsgId();
       const nowIso = new Date().toISOString();
       const groupTitle =
@@ -1750,7 +1762,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         senderName: senderDisplayName,
         senderAvatar,
         text: opts.text,
-        mediaUrl: opts.mediaUrl,
+        mediaUrl: safeMediaUrl,
         systemAction: opts.systemAction,
         replyTo: opts.replyTo,
         audioCard: opts.audioCard,
@@ -2029,14 +2041,34 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     }
 
     const trimmed = (opts.text || '').trim();
-    const sentMediaUrl = opts.mediaUrl || undefined;
+    let sentMediaUrl = opts.mediaUrl ? opts.mediaUrl.trim() : undefined;
     const replyRef = opts.replyTo || undefined;
+
+    if (trimmed.includes('data:image/')) {
+      setToastMessage('Inline base64 images are not allowed in message text. Use the attach button instead.');
+      return;
+    }
 
     notifyTyping(false);
     setReplyingToMsg(null);
     setIsSending(true);
 
     try {
+      const myUid = currentUserId || (await resolveCurrentUser()).uid;
+      if (!myUid) {
+        console.warn('[InboxTerminal] Send aborted: Missing active user ID');
+        return;
+      }
+
+      if (sentMediaUrl && sentMediaUrl.startsWith('data:')) {
+        try {
+          sentMediaUrl = await uploadChatAttachmentToStorage(sentMediaUrl, myUid);
+        } catch (uploadErr: any) {
+          setToastMessage(uploadErr?.message || 'Image upload failed. Please try again.');
+          return;
+        }
+      }
+
       if (contact.isGroup && contact.groupId) {
         await dispatchGroupEnvelope(contact, {
           text: trimmed,
@@ -2045,12 +2077,6 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           audioCard: opts.audioCard,
           offerCard: opts.offerCard,
         });
-        return;
-      }
-
-      const myUid = currentUserId || (await resolveCurrentUser()).uid;
-      if (!myUid) {
-        console.warn('[InboxTerminal] Send aborted: Missing active user ID');
         return;
       }
 
@@ -2436,14 +2462,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     });
   }, []);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAttachmentUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingAttachment(true);
+    try {
+      const publicUrl = await uploadChatAttachmentToStorage(file, currentUserId || 'chat');
+      setAttachmentUrl(publicUrl);
+    } catch (err: any) {
+      setToastMessage(err?.message || 'Failed to compress and upload image.');
+    } finally {
+      setIsUploadingAttachment(false);
     }
   };
 
@@ -3712,16 +3742,31 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    if (customImageUrl.trim()) {
-                      setAttachmentUrl(customImageUrl.trim());
-                      setCustomImageUrl('');
-                      setShowImageInput(false);
+                  disabled={isUploadingAttachment}
+                  onClick={async () => {
+                    const candidate = customImageUrl.trim();
+                    if (!candidate) return;
+                    if (candidate.startsWith('data:')) {
+                      setIsUploadingAttachment(true);
+                      try {
+                        const uploaded = await uploadChatAttachmentToStorage(candidate, currentUserId || 'chat');
+                        setAttachmentUrl(uploaded);
+                        setCustomImageUrl('');
+                        setShowImageInput(false);
+                      } catch (err: any) {
+                        setToastMessage(err?.message || 'Inline data URIs must upload to storage first.');
+                      } finally {
+                        setIsUploadingAttachment(false);
+                      }
+                      return;
                     }
+                    setAttachmentUrl(candidate);
+                    setCustomImageUrl('');
+                    setShowImageInput(false);
                   }}
-                  className={`px-3.5 min-h-[36px] text-xs rounded-xl font-semibold cursor-pointer ${activeThreadTheme.sendButtonClass}`}
+                  className={`px-3.5 min-h-[36px] text-xs rounded-xl font-semibold cursor-pointer disabled:opacity-50 ${activeThreadTheme.sendButtonClass}`}
                 >
-                  Attach
+                  {isUploadingAttachment ? 'Uploading…' : 'Attach'}
                 </button>
                 <button
                   type="button"
@@ -3801,12 +3846,17 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
               <button
                 type="button"
+                disabled={isUploadingAttachment}
                 onClick={() => fileInputRef.current?.click()}
-                className="w-11 h-11 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer shrink-0"
-                title="Attach Image File"
+                className="w-11 h-11 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
+                title={isUploadingAttachment ? 'Uploading image…' : 'Attach Image File'}
                 aria-label="Attach image file"
               >
-                <Paperclip className="w-4 h-4" />
+                {isUploadingAttachment ? (
+                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+                ) : (
+                  <Paperclip className="w-4 h-4" />
+                )}
               </button>
 
               <button

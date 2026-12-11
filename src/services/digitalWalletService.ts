@@ -51,7 +51,30 @@ export interface UserWalletsState {
   preferredWallet: 'google' | 'apple' | 'paypal';
 }
 
-const STORAGE_KEY = 'nexus_digital_wallets_v3';
+const STORAGE_KEY_PREFIX = 'nexus_digital_wallets_v3';
+
+function resolveWalletUserId(userProfile?: any): string {
+  const directId = String(userProfile?.id || '').trim();
+  if (directId) return directId;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem('nexus_core_user_profile');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const storedId = String(parsed?.id || '').trim();
+        if (storedId) return storedId;
+      }
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return '';
+}
+
+function getWalletStorageKey(userProfile?: any): string {
+  const userId = resolveWalletUserId(userProfile);
+  return userId ? `${STORAGE_KEY_PREFIX}_${userId}` : `${STORAGE_KEY_PREFIX}_guest`;
+}
 
 // DISCONNECTED BY DEFAULT - All 3 digital wallets start unlinked
 export const DEFAULT_WALLETS_STATE: UserWalletsState = {
@@ -97,16 +120,6 @@ export const DEFAULT_WALLET_CARDS: Record<'google' | 'apple' | 'paypal', WalletC
       isDefault: true,
       fundingType: 'credit',
       nickname: 'Chase Sapphire Preferred (Visa)'
-    },
-    {
-      id: 'gcard_mc_8812',
-      brand: 'Mastercard',
-      last4: '8812',
-      cardholderName: 'Touring Expenses Card',
-      expiry: '11/27',
-      isDefault: false,
-      fundingType: 'debit',
-      nickname: 'Band Business Debit (Mastercard)'
     },
     {
       id: 'gcard_amex_1004',
@@ -177,9 +190,10 @@ export const DEFAULT_WALLET_CARDS: Record<'google' | 'apple' | 'paypal', WalletC
  * Retrieve the current digital wallets configuration for the user.
  * Default is strictly DISCONNECTED for all 3 wallets.
  */
-export function getStoredWallets(_userProfile?: any): UserWalletsState {
+export function getStoredWallets(userProfile?: any): UserWalletsState {
+  const storageKey = getWalletStorageKey(userProfile);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.google && parsed.apple && parsed.paypal) {
@@ -209,7 +223,7 @@ export function getStoredWallets(_userProfile?: any): UserWalletsState {
     console.warn('[DigitalWalletService] Failed to parse stored wallets:', e);
   }
 
-  // Clear legacy v2 storage if present
+  // Clear legacy unscoped storage keys if present
   try {
     localStorage.removeItem('nexus_digital_wallets_v2');
   } catch {}
@@ -219,18 +233,19 @@ export function getStoredWallets(_userProfile?: any): UserWalletsState {
   };
 
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+    localStorage.setItem(storageKey, JSON.stringify(initial));
   } catch {}
 
   return initial;
 }
 
 /**
- * Save updated wallets state to localStorage and broadcast change.
+ * Save updated wallets state to user-scoped localStorage and broadcast change.
  */
-export function saveStoredWallets(state: UserWalletsState): void {
+export function saveStoredWallets(state: UserWalletsState, userProfile?: any): void {
+  const storageKey = getWalletStorageKey(userProfile);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(storageKey, JSON.stringify(state));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nexus-wallets-changed', { detail: state }));
     }
@@ -259,7 +274,7 @@ export async function connectWalletWithOAuth(
   const expires = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000); // 30 day OAuth grant
 
   const email = authDetails.accountEmail || userProfile?.email || (userProfile?.username ? `${userProfile.username.toLowerCase()}@gmail.com` : 'user@gmail.com');
-  const name = authDetails.accountName || userProfile?.full_name || userProfile?.name || userProfile?.username || 'Verified Wallet User';
+  const name = authDetails.accountName || userProfile?.full_name || userProfile?.legal_name || userProfile?.username || 'Verified Wallet User';
 
   const defaultCards = DEFAULT_WALLET_CARDS[provider];
   const cards = authDetails.cards && authDetails.cards.length > 0 ? authDetails.cards : defaultCards;
@@ -329,7 +344,7 @@ export async function connectWalletWithOAuth(
     current.paypal = updatedWallet;
   }
 
-  saveStoredWallets(current);
+  saveStoredWallets(current, userProfile);
   return updatedWallet;
 }
 
@@ -354,7 +369,7 @@ export function selectWalletCard(
       ...c,
       isDefault: c.id === cardId
     }));
-    saveStoredWallets(current);
+    saveStoredWallets(current, userProfile);
   }
   return current;
 }
@@ -378,7 +393,7 @@ export function addCardToWallet(
   };
 
   wallet.cards = [...(wallet.cards || []), newCard];
-  saveStoredWallets(current);
+  saveStoredWallets(current, userProfile);
   return current;
 }
 
@@ -401,7 +416,7 @@ export function removeCardFromWallet(
     wallet.cardLast4 = wallet.cards[0].last4;
     wallet.cards[0].isDefault = true;
   }
-  saveStoredWallets(current);
+  saveStoredWallets(current, userProfile);
   return current;
 }
 
@@ -455,7 +470,7 @@ export function disconnectWalletProvider(
     };
   }
 
-  saveStoredWallets(current);
+  saveStoredWallets(current, userProfile);
   return current;
 }
 
@@ -468,7 +483,7 @@ export function setPreferredWallet(
 ): UserWalletsState {
   const current = getStoredWallets(userProfile);
   current.preferredWallet = wallet;
-  saveStoredWallets(current);
+  saveStoredWallets(current, userProfile);
   return current;
 }
 
@@ -481,7 +496,7 @@ export function toggleSingleTapBuying(
 ): UserWalletsState {
   const current = getStoredWallets(userProfile);
   current.singleTapEnabled = enabled;
-  saveStoredWallets(current);
+  saveStoredWallets(current, userProfile);
   return current;
 }
 

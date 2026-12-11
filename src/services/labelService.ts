@@ -1,5 +1,5 @@
 import { getSupabase } from './clientService';
-import { executeWithSchemaResilience, generateUUID } from './schemaResilienceService';
+import { executeWithSchemaResilience, generateUUID, ensureUUID } from './schemaResilienceService';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { UserProfile, normalizeRegisteredWorkspaces } from '../types';
 
@@ -27,9 +27,41 @@ export interface LabelRosterBand {
   advance_amount?: number;
   recouped_amount?: number;
   unrecouped_balance?: number;
+  release_pipeline_stage?: number;
+  master_files_url?: string;
+  artwork_files_url?: string;
+  pressing_plant?: string;
+  vault_notes?: string;
   vehicle_id?: string;
   location_label?: string;
   created_at?: string;
+}
+
+export const RELEASE_PIPELINE_STAGES = [
+  'Masters',
+  'Test Press',
+  'Print Art',
+  'Pressing',
+  'Street Date',
+] as const;
+
+export interface LabelDemoSubmission {
+  id: string;
+  band_id?: string;
+  owner_user_id?: string;
+  band_name: string;
+  handle?: string;
+  genre?: string;
+  city?: string;
+  state?: string;
+  contact_email?: string;
+  demo_title: string;
+  demo_url: string;
+  pitch_notes?: string;
+  avatar_url?: string;
+  source: 'nexus_pitch' | 'manual';
+  status: 'pending' | 'converted' | 'archived';
+  submitted_at: string;
 }
 
 export interface NexusBandSearchResult {
@@ -66,12 +98,16 @@ export interface LabelOrderRecord {
 export interface LabelTransactionRecord {
   id: string;
   source: string;
+  category?: string;
+  entryType?: 'income' | 'expense';
   gross: number;
   bandId: string;
   bandName: string;
   splitPct: number;
+  recoupApplied?: number;
+  recoupmentBalanceAfter?: number;
   timestamp: string;
-  status?: 'SETTLED' | 'PROCESSING';
+  status?: 'SETTLED' | 'PROCESSING' | 'POSTED' | string;
   payment_method?: 'cash' | 'stripe' | 'offline' | string;
 }
 
@@ -141,6 +177,7 @@ export interface LabelWorkspaceSnapshot {
   vanApparelStocks: Record<string, LabelVanApparelStock>;
   bandTaxProfiles: Record<string, LabelTaxProfile>;
   teamMembers: LabelTeamMember[];
+  demoSubmissions?: LabelDemoSubmission[];
   planTier?: 'independent_imprint' | 'underground_syndicate' | 'sovereign_record_group';
   billingCycle?: 'monthly' | 'annual';
   podItems?: Record<string, boolean>;
@@ -192,12 +229,31 @@ export async function registerOrUpdateLabelEntity(
   const supabase = getSupabase();
   const cleanName = input.companyName.trim().toUpperCase();
   const cleanSlug = sanitizeSlug(input.urlSlug || cleanName) || `label-${Date.now().toString(36)}`;
-  const existingLabelId =
+  let existingLabelId =
     userProfile?.label_id &&
     userProfile.label_id !== userProfile.id &&
     isValidLabelUuid(userProfile.label_id)
       ? userProfile.label_id
-      : generateUUID();
+      : '';
+
+  if (!existingLabelId && supabase && userProfile?.id) {
+    try {
+      const { data: existingLabelRow } = await supabase
+        .from('labels')
+        .select('id')
+        .eq('owner_id', userProfile.id)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existingLabelRow?.id && isValidLabelUuid(existingLabelRow.id)) {
+        existingLabelId = existingLabelRow.id;
+      }
+    } catch {}
+  }
+
+  if (!existingLabelId) {
+    existingLabelId = generateUUID();
+  }
 
   const existingRegistered = (userProfile.registered_workspaces || []).filter((w: any) => {
     const str = typeof w === 'string' ? w.toLowerCase().trim() : String(w?.type || '').toLowerCase().trim();
@@ -304,12 +360,13 @@ export async function registerOrUpdateLabelEntity(
       // Table may not exist yet; continue to profiles sync
     }
 
-    // 2. Persist onto `profiles` with schema resilience (mirrors metadata inside creative_metadata.label_profile fallback)
+    // 2. Persist onto `profiles` with schema resilience (strictly in label_* columns; never cross-pollinate creative_metadata)
     try {
       const existingCreativeMeta =
         (userProfile.creative_metadata && typeof userProfile.creative_metadata === 'object'
           ? userProfile.creative_metadata
           : {}) as Record<string, any>;
+      const { label_profile: _staleLabelProfile, ...cleanCreativeMeta } = existingCreativeMeta;
 
       const profilePayload: Record<string, any> = {
         account_type: 'industry_pro',
@@ -330,10 +387,7 @@ export async function registerOrUpdateLabelEntity(
         label_banner: labelMetadataBlob.banner_url,
         label_view_mode: (userProfile as any).label_view_mode || 'simple',
         label_metadata: labelMetadataBlob,
-        creative_metadata: {
-          ...existingCreativeMeta,
-          label_profile: labelMetadataBlob,
-        },
+        ...(existingCreativeMeta.label_profile ? { creative_metadata: cleanCreativeMeta } : {}),
         updated_at: new Date().toISOString(),
       };
 
@@ -367,11 +421,35 @@ export async function saveLabelProfileSettingsToSupabase(
   const supabase = getSupabase();
   if (!supabase || !userProfile?.id) return false;
 
-  const labelId = userProfile.label_id || undefined;
+  let labelId =
+    userProfile.label_id && isValidLabelUuid(userProfile.label_id)
+      ? userProfile.label_id
+      : ((userProfile as any)?.label_metadata?.label_id && isValidLabelUuid((userProfile as any).label_metadata.label_id)
+          ? (userProfile as any).label_metadata.label_id
+          : undefined);
+
+  if (!labelId) {
+    try {
+      const { data: existingLabelRow } = await supabase
+        .from('labels')
+        .select('id')
+        .eq('owner_id', userProfile.id)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existingLabelRow?.id && isValidLabelUuid(existingLabelRow.id)) {
+        labelId = existingLabelRow.id;
+      }
+    } catch {}
+  }
+
+  if (!labelId && userProfile.label_company_name) {
+    labelId = generateUUID();
+  }
+
   const labelMetadataBlob: Record<string, any> = {
     ...((userProfile as any)?.label_metadata || {}),
-    id: labelId,
-    label_id: labelId,
+    ...(labelId ? { id: labelId, label_id: labelId } : {}),
     label_name: userProfile.label_company_name || '',
     label_company_name: userProfile.label_company_name || '',
     handle: userProfile.label_url_slug || '',
@@ -439,10 +517,11 @@ export async function saveLabelProfileSettingsToSupabase(
       (userProfile.creative_metadata && typeof userProfile.creative_metadata === 'object'
         ? userProfile.creative_metadata
         : {}) as Record<string, any>;
+    const { label_profile: _staleLabelProfile, ...cleanCreativeMeta } = existingCreativeMeta;
 
     const profilePayload: Record<string, any> = {
       active_workspace: 'label',
-      label_id: labelId,
+      ...(labelId ? { label_id: labelId } : {}),
       label_company_name: userProfile.label_company_name || '',
       label_url_slug: userProfile.label_url_slug || '',
       label_headquarters: userProfile.label_headquarters || '',
@@ -464,10 +543,7 @@ export async function saveLabelProfileSettingsToSupabase(
       paypal_email: userProfile.paypal_email || null,
       label_setup_payment_later: Boolean(userProfile.label_setup_payment_later),
       label_metadata: labelMetadataBlob,
-      creative_metadata: {
-        ...existingCreativeMeta,
-        label_profile: labelMetadataBlob,
-      },
+      ...(existingCreativeMeta.label_profile ? { creative_metadata: cleanCreativeMeta } : {}),
       updated_at: new Date().toISOString(),
     };
 
@@ -525,12 +601,12 @@ export async function hydrateLabelOwnershipForProfile(
       try {
         // 1. Check `labels` table first (explicit scalar columns only)
         let labelRow: any = null;
+        const labelColumns =
+          'id, owner_id, name, company_name, slug, handle, headquarters, founded_year, legal_entity_type, tax_registration_number, master_distro_model, default_contract_split, genres, logo_url, avatar_url, banner_url, metadata';
         try {
           const { data } = await supabase
             .from('labels')
-            .select(
-              'id, owner_id, name, company_name, slug, handle, headquarters, founded_year, legal_entity_type, tax_registration_number, master_distro_model, default_contract_split, genres, logo_url, avatar_url, banner_url, metadata'
-            )
+            .select(labelColumns)
             .eq('owner_id', userProfile.id)
             .order('updated_at', { ascending: false })
             .limit(1)
@@ -540,7 +616,7 @@ export async function hydrateLabelOwnershipForProfile(
           // Table may not exist or lack owner_id
         }
 
-        // 2. Fallback to `profiles` metadata (creative_metadata.label_profile or label_metadata)
+        // 2. Fallback to `profiles` metadata (strictly label_metadata or legacy creative_metadata.label_profile read-only)
         const existingCreativeMeta = (userProfile.creative_metadata || {}) as Record<string, any>;
         let profileLabelMeta: Record<string, any> | null =
           (userProfile as any).label_metadata || existingCreativeMeta.label_profile || null;
@@ -549,12 +625,12 @@ export async function hydrateLabelOwnershipForProfile(
           try {
             const { data } = await supabase
               .from('profiles')
-              .select('label_id, label_company_name, label_url_slug, label_avatar, label_banner, creative_metadata')
+              .select('label_id, label_company_name, label_url_slug, label_avatar, label_banner, label_metadata, creative_metadata')
               .eq('id', userProfile.id)
               .maybeSingle();
             if (data) {
               const cm = (data.creative_metadata || {}) as Record<string, any>;
-              profileLabelMeta = cm.label_profile || null;
+              profileLabelMeta = (data as any).label_metadata || cm.label_profile || null;
               if (!profileLabelMeta && (data.label_id || data.label_company_name)) {
                 profileLabelMeta = {
                   id: data.label_id,
@@ -570,11 +646,45 @@ export async function hydrateLabelOwnershipForProfile(
           } catch {}
         }
 
+        // 2b. Fallback lookup in `labels` by slug/company_name if owner_id row was absent
+        if (!labelRow) {
+          const fallbackSlug = sanitizeSlug(
+            userProfile.label_url_slug || profileLabelMeta?.label_url_slug || profileLabelMeta?.handle || ''
+          );
+          const fallbackName = String(
+            userProfile.label_company_name || profileLabelMeta?.label_company_name || profileLabelMeta?.label_name || ''
+          ).trim();
+          if (fallbackSlug || fallbackName) {
+            try {
+              const query = supabase.from('labels').select(labelColumns);
+              const { data } = fallbackSlug
+                ? await query.eq('slug', fallbackSlug).limit(1).maybeSingle()
+                : await query.ilike('company_name', fallbackName).limit(1).maybeSingle();
+              if (data) labelRow = data;
+            } catch {}
+          }
+        }
+
+        const existingWorkspaceLabelId = (() => {
+          const rw = Array.isArray(userProfile.registered_workspaces) ? userProfile.registered_workspaces : [];
+          for (const entry of rw) {
+            if (entry && typeof entry === 'object' && String((entry as any).type || '').toLowerCase() === 'label') {
+              const cand = String((entry as any).id || '').trim();
+              if (cand && cand !== userProfile.id && cand !== 'label_entity') {
+                return cand;
+              }
+            }
+          }
+          return '';
+        })();
+
         const resolvedId =
           labelRow?.id ||
+          (userProfile.label_id && userProfile.label_id !== userProfile.id ? userProfile.label_id : '') ||
           profileLabelMeta?.label_id ||
           profileLabelMeta?.id ||
-          (userProfile.label_id && userProfile.label_id !== userProfile.id ? userProfile.label_id : '');
+          existingWorkspaceLabelId ||
+          '';
         const resolvedName =
           labelRow?.company_name ||
           labelRow?.name ||
@@ -586,11 +696,19 @@ export async function hydrateLabelOwnershipForProfile(
         if (!resolvedId && !resolvedName) return null;
 
         const meta = { ...(profileLabelMeta || {}), ...(labelRow?.metadata || {}) };
+        const canonicalSlug =
+          labelRow?.slug ||
+          labelRow?.handle ||
+          meta.label_url_slug ||
+          meta.handle ||
+          userProfile.label_url_slug ||
+          sanitizeSlug(resolvedName);
+        const finalLabelId = resolvedId || (canonicalSlug ? `label:${canonicalSlug}` : 'label:primary');
 
         return {
-          label_id: resolvedId || generateUUID(),
+          label_id: finalLabelId,
           label_company_name: resolvedName,
-          label_url_slug: labelRow?.slug || labelRow?.handle || meta.label_url_slug || meta.handle || userProfile.label_url_slug || sanitizeSlug(resolvedName),
+          label_url_slug: canonicalSlug,
           label_headquarters: labelRow?.headquarters || meta.headquarters || userProfile.label_headquarters || '',
           label_founded_year: labelRow?.founded_year || meta.founded_year || userProfile.label_founded_year || '',
           label_legal_entity_type: labelRow?.legal_entity_type || meta.legal_entity_type || userProfile.label_legal_entity_type || 'LLC',
@@ -605,7 +723,7 @@ export async function hydrateLabelOwnershipForProfile(
           label_shipping_postal_code: meta.shipping_postal_code || userProfile.label_shipping_postal_code || '',
           label_shipping_country: meta.shipping_country || userProfile.label_shipping_country || 'US',
           label_digital_accreditation_scheme: meta.digital_accreditation_scheme || userProfile.label_digital_accreditation_scheme || 'LABEL_PROVIDES_INDEPENDENT_CODES',
-          label_metadata: { ...meta, is_registered: true },
+          label_metadata: { ...meta, id: finalLabelId, label_id: finalLabelId, is_registered: true },
         } as Partial<UserProfile>;
       } catch {
         return null;
@@ -652,23 +770,7 @@ export async function fetchLabelWorkspaceSnapshot(
     `label_snapshot_${effectiveKey}`,
     async () => {
       try {
-        // 1. Try `labels.workspace_state` / `labels.metadata`
-        if (labelId && isValidLabelUuid(labelId)) {
-          try {
-            const { data } = await supabase
-              .from('labels')
-              .select('id, metadata')
-              .eq('id', labelId)
-              .maybeSingle();
-            const ws = (data?.metadata as any)?.workspace_snapshot;
-            if (ws && typeof ws === 'object') {
-              saveLocalLabelSnapshot(effectiveKey, ws as LabelWorkspaceSnapshot);
-              return ws as LabelWorkspaceSnapshot;
-            }
-          } catch {}
-        }
-
-        // 2. Try `profiles.creative_metadata.label_workspace_snapshot`
+        // Read authoritative snapshot from `profiles.creative_metadata.label_workspace_snapshot`
         try {
           const { data } = await supabase
             .from('profiles')
@@ -688,7 +790,7 @@ export async function fetchLabelWorkspaceSnapshot(
         return localFallback;
       }
     },
-    15_000
+    60_000
   );
 }
 
@@ -732,29 +834,7 @@ export async function persistLabelWorkspaceSnapshot(
 
   const cleanSnapshot = stripLargeBlobs(stamped);
 
-  // 1. Persist into `labels.metadata.workspace_snapshot` if `labels` table exists
-  if (labelId && isValidLabelUuid(labelId)) {
-    try {
-      const existingMeta = ((userProfile as any)?.label_metadata || {}) as Record<string, any>;
-      await executeWithSchemaResilience(
-        async (sanitized) => {
-          return await supabase.from('labels').upsert(sanitized, { onConflict: 'id' });
-        },
-        {
-          id: labelId,
-          owner_id: userProfile.id,
-          name: userProfile.label_company_name || '',
-          metadata: {
-            ...existingMeta,
-            workspace_snapshot: cleanSnapshot,
-          },
-          updated_at: stamped.updatedAt,
-        }
-      );
-    } catch {}
-  }
-
-  // 2. Mirror into `profiles.creative_metadata.label_workspace_snapshot[effectiveKey]` for universal reliability
+  // Persist into `profiles.creative_metadata.label_workspace_snapshot[effectiveKey]` for universal reliability
   try {
     const { data: currentRow } = await supabase
       .from('profiles')
@@ -810,65 +890,73 @@ export async function fetchLabelInboxFromSupabase(userId: string | undefined): P
   const supabase = getSupabase();
   if (!supabase || !userId) return { channels: [], messages: {} };
 
-  try {
-    const { data, error } = await supabase
-      .from('nexus_chats')
-      .select('id, sender_id, receiver_id, sender_name, receiver_name, content, message, created_at')
-      .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-      .order('created_at', { ascending: true })
-      .limit(100);
+  return await cachedSupabaseQuery(
+    `label_inbox_${userId}`,
+    async () => {
+      try {
+        const { data, error } = await supabase
+          .from('nexus_chats')
+          .select('id, sender_id, receiver_id, sender_name, receiver_name, content, message, created_at')
+          .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+          .order('created_at', { ascending: false })
+          .limit(50);
 
-    if (error || !Array.isArray(data) || data.length === 0) {
-      return { channels: [], messages: {} };
-    }
+        if (error || !Array.isArray(data) || data.length === 0) {
+          return { channels: [], messages: {} };
+        }
 
-    const channelMap = new Map<
-      string,
-      { id: string; name: string; category: string; avatarText: string; badgeColor: string; partnerId?: string }
-    >();
-    const msgMap: Record<string, Array<{ id: string; sender: 'label' | 'band'; text: string; timestamp: string }>> = {};
+        const chronological = data.slice().reverse();
 
-    data.forEach((row: any) => {
-      const isMe = row.sender_id === userId;
-      const partnerId = isMe ? row.receiver_id : row.sender_id;
-      if (!partnerId) return;
-      const partnerName = (isMe ? row.receiver_name : row.sender_name) || `Contact ${String(partnerId).slice(0, 6)}`;
-      const initials = partnerName
-        .split(/\s+/)
-        .map((w: string) => w[0] || '')
-        .join('')
-        .toUpperCase()
-        .slice(0, 2) || 'NX';
+        const channelMap = new Map<
+          string,
+          { id: string; name: string; category: string; avatarText: string; badgeColor: string; partnerId?: string }
+        >();
+        const msgMap: Record<string, Array<{ id: string; sender: 'label' | 'band'; text: string; timestamp: string }>> = {};
 
-      if (!channelMap.has(partnerId)) {
-        channelMap.set(partnerId, {
-          id: partnerId,
-          name: partnerName,
-          category: 'Direct Thread',
-          avatarText: initials,
-          badgeColor: 'text-[#f97316] bg-orange-950/30 border-[#f97316]/30',
-          partnerId,
+        chronological.forEach((row: any) => {
+          const isMe = row.sender_id === userId;
+          const partnerId = isMe ? row.receiver_id : row.sender_id;
+          if (!partnerId) return;
+          const partnerName = (isMe ? row.receiver_name : row.sender_name) || `Contact ${String(partnerId).slice(0, 6)}`;
+          const initials = partnerName
+            .split(/\s+/)
+            .map((w: string) => w[0] || '')
+            .join('')
+            .toUpperCase()
+            .slice(0, 2) || 'NX';
+
+          if (!channelMap.has(partnerId)) {
+            channelMap.set(partnerId, {
+              id: partnerId,
+              name: partnerName,
+              category: 'Direct Thread',
+              avatarText: initials,
+              badgeColor: 'text-[#f97316] bg-orange-950/30 border-[#f97316]/30',
+              partnerId,
+            });
+          }
+
+          if (!msgMap[partnerId]) msgMap[partnerId] = [];
+          msgMap[partnerId].push({
+            id: String(row.id || generateUUID()),
+            sender: isMe ? 'label' : 'band',
+            text: row.content || row.message || '',
+            timestamp: row.created_at
+              ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              : 'Now',
+          });
         });
+
+        return {
+          channels: Array.from(channelMap.values()),
+          messages: msgMap,
+        };
+      } catch {
+        return { channels: [], messages: {} };
       }
-
-      if (!msgMap[partnerId]) msgMap[partnerId] = [];
-      msgMap[partnerId].push({
-        id: String(row.id || generateUUID()),
-        sender: isMe ? 'label' : 'band',
-        text: row.content || row.message || '',
-        timestamp: row.created_at
-          ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          : 'Now',
-      });
-    });
-
-    return {
-      channels: Array.from(channelMap.values()),
-      messages: msgMap,
-    };
-  } catch {
-    return { channels: [], messages: {} };
-  }
+    },
+    45_000
+  );
 }
 
 export async function sendLabelInboxMessageToSupabase(
@@ -878,7 +966,7 @@ export async function sendLabelInboxMessageToSupabase(
   text: string
 ): Promise<boolean> {
   const supabase = getSupabase();
-  if (!supabase || !userProfile?.id || !partnerId || !text.trim()) return false;
+  if (!supabase || !userProfile?.id || !partnerId || !text.trim() || text.includes('data:image/')) return false;
   try {
     const { error } = await executeWithSchemaResilience(
       async (sanitized) => {
@@ -894,6 +982,9 @@ export async function sendLabelInboxMessageToSupabase(
         created_at: new Date().toISOString(),
       }
     );
+    if (!error) {
+      invalidateSupabaseQueryCache(`label_inbox_${userProfile.id}`);
+    }
     return !error;
   } catch {
     return false;
@@ -950,15 +1041,57 @@ export async function searchNexusBandsForLabel(query: string): Promise<NexusBand
   const cleaned = query.trim().replace(/[%_,]/g, '');
   if (!supabase || cleaned.length < 1) return [];
 
+  const slugQuery = sanitizeSlug(cleaned);
   const resultsMap = new Map<string, NexusBandSearchResult>();
 
+  const extractPrimaryGenre = (raw: any): string | undefined => {
+    if (!raw) return undefined;
+    if (Array.isArray(raw)) {
+      const first = raw.find((item) => typeof item === 'string' && item.trim().length > 0);
+      return first ? first.trim() : undefined;
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return undefined;
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed) && parsed[0]) return String(parsed[0]).trim();
+        } catch {
+          // fall through to comma split
+        }
+      }
+      return trimmed.split(',')[0]?.trim() || undefined;
+    }
+    return undefined;
+  };
+
   try {
-    const { data, error } = await supabase
+    const orClauses = [
+      `band_name.ilike.%${cleaned}%`,
+      `custom_slug.ilike.%${cleaned}%`,
+      ...(slugQuery && slugQuery !== cleaned.toLowerCase() ? [`custom_slug.ilike.%${slugQuery}%`] : []),
+    ].join(',');
+
+    let { data, error } = await supabase
       .from('bands')
-      .select('id, band_name, custom_slug, logo_url, avatar_url, city, state_province, genre, user_id, owner_id, created_by')
-      .or(`band_name.ilike.%${cleaned}%,custom_slug.ilike.%${cleaned}%`)
+      .select('id, band_name, custom_slug, logo_url, city, state_province, micro_genres, creator_id')
+      .or(orClauses)
       .order('band_name', { ascending: true })
       .limit(12);
+
+    // Schema-resilient fallback if micro_genres or state_province differs on older DB instances
+    if (error) {
+      console.warn('[labelService] searchNexusBandsForLabel primary bands query error, retrying minimal projection:', error.message);
+      const retry = await supabase
+        .from('bands')
+        .select('id, band_name, custom_slug, logo_url, city, creator_id')
+        .or(orClauses)
+        .order('band_name', { ascending: true })
+        .limit(12);
+      data = retry.data as any;
+      error = retry.error;
+    }
 
     if (!error && Array.isArray(data)) {
       data.forEach((row: any) => {
@@ -968,11 +1101,11 @@ export async function searchNexusBandsForLabel(query: string): Promise<NexusBand
           id: String(row.id),
           band_name: String(row.band_name),
           custom_slug: slug,
-          logo_url: row.logo_url || row.avatar_url || undefined,
+          logo_url: row.logo_url || undefined,
           city: row.city || undefined,
           state_province: row.state_province || undefined,
-          genre: Array.isArray(row.genre) ? row.genre[0] : row.genre || undefined,
-          owner_user_id: row.owner_id || row.user_id || row.created_by || undefined,
+          genre: extractPrimaryGenre(row.micro_genres),
+          owner_user_id: row.creator_id || undefined,
         });
       });
     }
@@ -985,7 +1118,7 @@ export async function searchNexusBandsForLabel(query: string): Promise<NexusBand
     try {
       const { data: pRows, error: pErr } = await supabase
         .from('profiles')
-        .select('id, band_name, full_name, avatar_url, city, state_province, genre')
+        .select('id, band_name, full_name, avatar_url, city, state_province, genre_tags')
         .eq('account_type', 'band')
         .or(`band_name.ilike.%${cleaned}%,full_name.ilike.%${cleaned}%`)
         .limit(8);
@@ -1005,7 +1138,7 @@ export async function searchNexusBandsForLabel(query: string): Promise<NexusBand
               logo_url: p.avatar_url || undefined,
               city: p.city || undefined,
               state_province: p.state_province || undefined,
-              genre: Array.isArray(p.genre) ? p.genre[0] : p.genre || undefined,
+              genre: extractPrimaryGenre(p.genre_tags),
               owner_user_id: String(p.id),
             });
           }
@@ -1115,4 +1248,745 @@ export async function persistLabelRosterBandAndOffer(
 
   return { rosterPersisted, notificationSent };
 }
+
+/**
+ * Updates an existing roster band's Release Pipeline stage, Deal Terms, or Asset Vault fields in Supabase `label_roster`.
+ */
+export async function updateLabelRosterBandInSupabase(
+  userProfile: UserProfile,
+  labelId: string | undefined,
+  band: LabelRosterBand
+): Promise<boolean> {
+  const supabase = getSupabase();
+  if (!supabase || !userProfile?.id) return false;
+
+  try {
+    const resolvedLabelName = userProfile.label_company_name || 'Record Label';
+    const rowPayload: Record<string, any> = {
+      id: isValidLabelUuid(band.id) ? band.id : undefined,
+      label_id: labelId && isValidLabelUuid(labelId) ? labelId : userProfile.id,
+      owner_id: userProfile.id,
+      band_id: band.band_id && isValidLabelUuid(band.band_id) ? band.band_id : null,
+      band_name: band.name,
+      handle: band.handle,
+      imprint: band.imprint || resolvedLabelName,
+      deal_scope: band.deal_scope || 'Album / EP Deal',
+      cycle_status: band.status,
+      status: band.contract_status || 'active',
+      physical_split: band.revenue_split,
+      digital_split: band.digital_split ?? 70,
+      advance_amount: band.advance_amount ?? 0,
+      recouped_amount: band.recouped_amount ?? 0,
+      unrecouped_balance: band.unrecouped_balance ?? 0,
+      release_pipeline_stage: band.release_pipeline_stage ?? 0,
+      master_files_url: band.master_files_url || null,
+      artwork_files_url: band.artwork_files_url || null,
+      pressing_plant: band.pressing_plant || null,
+      vault_notes: band.vault_notes || null,
+      active_lp: band.active_lp,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (!rowPayload.id) {
+      delete rowPayload.id;
+    }
+
+    const { error } = await executeWithSchemaResilience(
+      async (sanitized) => {
+        if (sanitized.id) {
+          return await supabase.from('label_roster').upsert(sanitized, { onConflict: 'id' });
+        }
+        return await supabase
+          .from('label_roster')
+          .update(sanitized)
+          .eq('owner_id', userProfile.id)
+          .eq('band_name', band.name);
+      },
+      rowPayload
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetches incoming A&R demo submissions from `nexus_notifications` and `label_demo_submissions` (bounded).
+ */
+export async function fetchIncomingLabelDemoPitches(
+  userId: string | undefined,
+  labelId: string | undefined
+): Promise<LabelDemoSubmission[]> {
+  const supabase = getSupabase();
+  if (!supabase || !userId) return [];
+
+  return await cachedSupabaseQuery(
+    `label_demo_pitches_${userId}_${labelId || 'default'}`,
+    async () => {
+      const results: LabelDemoSubmission[] = [];
+      const seenIds = new Set<string>();
+
+      // 1. Check incoming demo pitch notifications sent to the label owner
+      try {
+        const { data, error } = await supabase
+          .from('nexus_notifications')
+          .select('id, actor_id, title, message, type, data, created_at')
+          .eq('user_id', userId)
+          .in('type', ['demo_submission', 'label_demo_pitch', 'ar_demo'])
+          .order('created_at', { ascending: false })
+          .limit(25);
+
+        if (!error && Array.isArray(data)) {
+          data.forEach((row: any) => {
+            const d = (row.data && typeof row.data === 'object' ? row.data : {}) as Record<string, any>;
+            const bandName = String(d.band_name || row.title || 'Nexus Core Band').trim();
+            const id = `pitch_${row.id}`;
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            results.push({
+              id,
+              band_id: d.band_id || undefined,
+              owner_user_id: d.owner_user_id || row.actor_id || undefined,
+              band_name: bandName,
+              handle: d.handle || sanitizeSlug(bandName),
+              genre: d.genre || undefined,
+              city: d.city || undefined,
+              state: d.state || undefined,
+              contact_email: d.contact_email || undefined,
+              demo_title: String(d.demo_title || row.title || 'Unreleased Demo Pitch'),
+              demo_url: String(d.demo_url || d.audio_url || d.link || ''),
+              pitch_notes: String(d.pitch_notes || row.message || ''),
+              avatar_url: d.avatar_url || undefined,
+              source: 'nexus_pitch',
+              status: d.status === 'archived' || d.status === 'converted' ? d.status : 'pending',
+              submitted_at: row.created_at || new Date().toISOString(),
+            });
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+
+      // 2. Check optional dedicated `label_demo_submissions` table
+      try {
+        const targetLabelId = labelId && isValidLabelUuid(labelId) ? labelId : userId;
+        const { data, error } = await supabase
+          .from('label_demo_submissions')
+          .select('id, band_id, owner_user_id, band_name, handle, genre, city, state, contact_email, demo_title, demo_url, pitch_notes, avatar_url, source, status, created_at')
+          .or(`label_id.eq.${targetLabelId},owner_id.eq.${userId}`)
+          .order('created_at', { ascending: false })
+          .limit(25);
+
+        if (!error && Array.isArray(data)) {
+          data.forEach((row: any) => {
+            const id = String(row.id);
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            results.push({
+              id,
+              band_id: row.band_id || undefined,
+              owner_user_id: row.owner_user_id || undefined,
+              band_name: String(row.band_name || 'Demo Band'),
+              handle: row.handle || sanitizeSlug(row.band_name || 'demo'),
+              genre: row.genre || undefined,
+              city: row.city || undefined,
+              state: row.state || undefined,
+              contact_email: row.contact_email || undefined,
+              demo_title: String(row.demo_title || 'Demo Recording'),
+              demo_url: String(row.demo_url || ''),
+              pitch_notes: row.pitch_notes || undefined,
+              avatar_url: row.avatar_url || undefined,
+              source: row.source === 'manual' ? 'manual' : 'nexus_pitch',
+              status: row.status === 'archived' || row.status === 'converted' ? row.status : 'pending',
+              submitted_at: row.created_at || new Date().toISOString(),
+            });
+          });
+        }
+      } catch {
+        // Table may not exist yet; snapshot persistence remains authoritative
+      }
+
+      return results;
+    },
+    60_000
+  );
+}
+
+/**
+ * Persists a logged/updated A&R demo submission to `label_demo_submissions` with schema resilience.
+ */
+export async function persistLabelDemoSubmissionToSupabase(
+  userProfile: UserProfile,
+  labelId: string | undefined,
+  submission: LabelDemoSubmission
+): Promise<boolean> {
+  const supabase = getSupabase();
+  if (!supabase || !userProfile?.id) return false;
+
+  try {
+    const payload: Record<string, any> = {
+      id: isValidLabelUuid(submission.id) ? submission.id : generateUUID(),
+      label_id: labelId && isValidLabelUuid(labelId) ? labelId : userProfile.id,
+      owner_id: userProfile.id,
+      band_id: submission.band_id && isValidLabelUuid(submission.band_id) ? submission.band_id : null,
+      owner_user_id: submission.owner_user_id && isValidLabelUuid(submission.owner_user_id) ? submission.owner_user_id : null,
+      band_name: submission.band_name,
+      handle: submission.handle || sanitizeSlug(submission.band_name),
+      genre: submission.genre || null,
+      city: submission.city || null,
+      state: submission.state || null,
+      contact_email: submission.contact_email || null,
+      demo_title: submission.demo_title,
+      demo_url: submission.demo_url,
+      pitch_notes: submission.pitch_notes || null,
+      avatar_url: submission.avatar_url || null,
+      source: submission.source,
+      status: submission.status,
+      created_at: submission.submitted_at || new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error } = await executeWithSchemaResilience(
+      async (sanitized) => await supabase.from('label_demo_submissions').upsert(sanitized, { onConflict: 'id' }),
+      payload
+    );
+    if (!error) {
+      invalidateSupabaseQueryCache(`label_demo_pitches_${userProfile.id}_${labelId || 'default'}`);
+    }
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export interface CommunityReleaseCandidate {
+  source_release_id: string;
+  band_id: string;
+  band_name: string;
+  title: string;
+  year: string;
+  type: 'Album' | 'EP' | 'Single' | 'Demo' | 'Split';
+  cover_url: string;
+  label_tag: string;
+  catalog_id?: string;
+  tracks: Array<{
+    id: string;
+    num: string;
+    title: string;
+    duration: string;
+    lyrics: string;
+    stream_url?: string;
+  }>;
+  matchedImprint?: string;
+  isImprintMatch: boolean;
+}
+
+function normalizeImprintStem(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\b(records|recordings|music|productions|distro|distribution|llc|inc)\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function matchLabelImprint(
+  releaseLabelTag: string,
+  parentLabelName: string,
+  subImprints: string[] = []
+): { isMatch: boolean; matchedImprint?: string } {
+  const rawTag = String(releaseLabelTag || '').trim();
+  if (!rawTag) return { isMatch: false };
+
+  const configured = Array.from(
+    new Set([parentLabelName, ...(subImprints || [])].map((s) => String(s || '').trim()).filter(Boolean))
+  );
+  if (configured.length === 0) return { isMatch: false };
+
+  const tagSegments = rawTag
+    .split(/[\/,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const imp of configured) {
+    const impLower = imp.toLowerCase();
+    const impStem = normalizeImprintStem(imp);
+    for (const seg of tagSegments) {
+      const segLower = seg.toLowerCase();
+      if (segLower === impLower) {
+        return { isMatch: true, matchedImprint: imp };
+      }
+      const segStem = normalizeImprintStem(seg);
+      if (
+        segStem.length >= 4 &&
+        impStem.length >= 4 &&
+        (segStem === impStem || segStem.includes(impStem) || impStem.includes(segStem))
+      ) {
+        return { isMatch: true, matchedImprint: imp };
+      }
+    }
+  }
+
+  return { isMatch: false };
+}
+
+function normalizeReleaseType(raw?: string): 'Album' | 'EP' | 'Single' | 'Demo' | 'Split' {
+  const lower = String(raw || '').toLowerCase().trim();
+  if (lower.includes('ep')) return 'EP';
+  if (lower.includes('single')) return 'Single';
+  if (lower.includes('demo')) return 'Demo';
+  if (lower.includes('split')) return 'Split';
+  return 'Album';
+}
+
+function normalizeReleaseYear(rawDateOrYear?: string): string {
+  const str = String(rawDateOrYear || '').trim();
+  const match = str.match(/\b(19\d{2}|20\d{2})\b/);
+  return match ? match[1] : str.slice(0, 4);
+}
+
+/**
+ * Queries a band's community discography across Supabase (`bands`, `band_releases`, `releases`)
+ * and seeded Nexus Core community records (`communityBandManager`), tagging imprint matches.
+ */
+export async function fetchBandCommunityDiscography(params: {
+  bandId?: string;
+  bandName: string;
+  parentLabelName: string;
+  subImprints?: string[];
+}): Promise<CommunityReleaseCandidate[]> {
+  const { bandId, bandName, parentLabelName, subImprints = [] } = params;
+  const supabase = getSupabase();
+  const cleanName = bandName.trim();
+  const normBandName = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const rawItems: Array<{
+    id?: string;
+    title: string;
+    year: string;
+    type?: string;
+    cover_url?: string;
+    label_tag?: string;
+    catalog_id?: string;
+    tracks?: any[];
+  }> = [];
+
+  // 1. Seeded / live communityBandManager archive (fast, authoritative seeded metadata)
+  try {
+    const { communityBandManager } = await import('../lib/communityBands');
+    const matched =
+      (bandId ? communityBandManager.getById(bandId) : undefined) ||
+      (cleanName ? communityBandManager.findByName(cleanName) : undefined);
+    if (matched && Array.isArray(matched.discography)) {
+      matched.discography.forEach((rel: any) => {
+        if (!rel?.title) return;
+        rawItems.push({
+          id: rel.id,
+          title: String(rel.title).trim(),
+          year: normalizeReleaseYear(rel.year || rel.release_date || rel.releaseDate || rel.release_year),
+          type: rel.type,
+          cover_url:
+            rel.cover_url ||
+            rel.cover_image ||
+            rel.coverUrl ||
+            rel.coverImage ||
+            rel.image_url ||
+            rel.artwork ||
+            '',
+          label_tag: String(rel.label || rel.record_label || rel.release_info || '').trim(),
+          catalog_id: rel.catalog_id || rel.catalogId,
+          tracks: Array.isArray(rel.tracks) ? rel.tracks : [],
+        });
+      });
+    }
+  } catch (err) {
+    console.warn('[labelService] communityBandManager lookup notice:', err);
+  }
+
+  if (supabase) {
+    // 2. Supabase `bands` row (`discography` JSON field if column exists)
+    try {
+      const targetUuid = bandId && isValidLabelUuid(bandId) ? bandId : undefined;
+      let query = supabase.from('bands').select('id, band_name, record_label, discography');
+      query = targetUuid
+        ? query.eq('id', targetUuid)
+        : query.ilike('band_name', `%${cleanName.replace(/[%_,]/g, '')}%`);
+      const { data, error } = await query.limit(1).maybeSingle();
+      if (!error && data) {
+        const bandDisc = Array.isArray((data as any).discography) ? (data as any).discography : [];
+        bandDisc.forEach((rel: any) => {
+          if (!rel?.title) return;
+          rawItems.push({
+            id: rel.id,
+            title: String(rel.title).trim(),
+            year: normalizeReleaseYear(rel.year || rel.release_date || rel.releaseDate),
+            type: rel.type,
+            cover_url:
+              rel.cover_url ||
+              rel.cover_image ||
+              rel.coverUrl ||
+              rel.coverImage ||
+              rel.image_url ||
+              '',
+            label_tag: String(rel.label || rel.record_label || rel.release_info || '').trim(),
+            catalog_id: rel.catalog_id || rel.catalogId,
+            tracks: Array.isArray(rel.tracks) ? rel.tracks : [],
+          });
+        });
+      }
+    } catch {
+      // `discography` column may not exist on `bands`; safe silent fallback
+    }
+
+    // 3. Optional Supabase `band_releases` table (bounded by band_id)
+    if (bandId && isValidLabelUuid(bandId)) {
+      try {
+        const { data, error } = await supabase
+          .from('band_releases')
+          .select('id, band_id, title, release_date, year, type, cover_url, cover_image, label, record_label, catalog_id, tracks')
+          .eq('band_id', bandId)
+          .limit(50);
+        if (!error && Array.isArray(data)) {
+          data.forEach((rel: any) => {
+            if (!rel?.title) return;
+            rawItems.push({
+              id: rel.id,
+              title: String(rel.title).trim(),
+              year: normalizeReleaseYear(rel.year || rel.release_date),
+              type: rel.type,
+              cover_url: rel.cover_url || rel.cover_image || '',
+              label_tag: String(rel.label || rel.record_label || '').trim(),
+              catalog_id: rel.catalog_id,
+              tracks: Array.isArray(rel.tracks) ? rel.tracks : [],
+            });
+          });
+        }
+      } catch {
+        // `band_releases` table may not exist; safe silent fallback
+      }
+    }
+
+    // 4. Supabase `releases` table (community releases synced to `releases`)
+    try {
+      const { fetchReleasesFromDatabase } = await import('./releasesService');
+      const allDbReleases = await fetchReleasesFromDatabase();
+      const targetUuid = bandId ? ensureUUID(bandId).toLowerCase() : '';
+      allDbReleases.forEach((rel: any) => {
+        if (!rel?.title) return;
+        const rBandId = String(rel.band_id || '').toLowerCase();
+        const rBandNorm = String(rel.band || rel.band_name || rel.artist || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        const matchesBand =
+          (bandId && (rBandId === bandId.toLowerCase() || (targetUuid && rBandId === targetUuid))) ||
+          (normBandName.length > 2 && rBandNorm === normBandName);
+        if (!matchesBand) return;
+        // Skip items already flagged as label catalog imports for another context unless original community release
+        if (rel.formats?.meta?.importedFromCommunity) return;
+        rawItems.push({
+          id: rel.id,
+          title: String(rel.title).trim(),
+          year: normalizeReleaseYear(rel.releaseDate || rel.release_date),
+          type: rel.type,
+          cover_url: rel.coverImage || rel.coverUrl || rel.cover_image || rel.cover_url || '',
+          label_tag: String(rel.label || '').trim(),
+          catalog_id: rel.catalogId || rel.catalog_id,
+          tracks: Array.isArray(rel.tracks) ? rel.tracks : [],
+        });
+      });
+    } catch {
+      // non-fatal
+    }
+  }
+
+  // Deduplicate by normalized (title + year), preferring richer cover URL (Supabase) & tracklist
+  const dedupedMap = new Map<string, CommunityReleaseCandidate>();
+  rawItems.forEach((item) => {
+    const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!normTitle) return;
+    const dedupKey = `${normTitle}|${item.year || 'unknown'}`;
+    const existing = dedupedMap.get(dedupKey);
+
+    const cover = String(item.cover_url || '').trim();
+    const tracks = (item.tracks || []).map((t: any, idx: number) => ({
+      id: String(t.id || `tr_${normTitle}_${idx + 1}`),
+      num: String(t.num || t.number || idx + 1),
+      title: String(t.title || `Track ${idx + 1}`),
+      duration: String(t.duration || '3:30'),
+      lyrics: String(t.lyrics || ''),
+      stream_url: t.stream_url || t.audioUrl || t.url || t.previewUrl || undefined,
+    }));
+
+    const labelTag = item.label_tag || existing?.label_tag || '';
+    const matchInfo = matchLabelImprint(labelTag, parentLabelName, subImprints);
+    const sourceId =
+      item.id && String(item.id).trim()
+        ? String(item.id).trim()
+        : ensureUUID(`comm_${bandId || normBandName}_${normTitle}_${item.year || 'na'}`);
+
+    if (!existing) {
+      dedupedMap.set(dedupKey, {
+        source_release_id: sourceId,
+        band_id: bandId || ensureUUID(normBandName),
+        band_name: cleanName,
+        title: item.title,
+        year: item.year,
+        type: normalizeReleaseType(item.type),
+        cover_url: cover,
+        label_tag: labelTag,
+        catalog_id: item.catalog_id,
+        tracks,
+        matchedImprint: matchInfo.matchedImprint,
+        isImprintMatch: matchInfo.isMatch,
+      });
+    } else {
+      const preferNewCover =
+        (!existing.cover_url && cover) ||
+        (cover.includes('supabase.co') && !existing.cover_url.includes('supabase.co'));
+      const preferNewTracks = tracks.length > existing.tracks.length;
+      const mergedMatch = matchInfo.isMatch
+        ? matchInfo
+        : { isMatch: existing.isImprintMatch, matchedImprint: existing.matchedImprint };
+      dedupedMap.set(dedupKey, {
+        ...existing,
+        cover_url: preferNewCover ? cover : existing.cover_url,
+        tracks: preferNewTracks ? tracks : existing.tracks,
+        label_tag: existing.label_tag || labelTag,
+        catalog_id: existing.catalog_id || item.catalog_id,
+        isImprintMatch: mergedMatch.isMatch,
+        matchedImprint: mergedMatch.matchedImprint,
+      });
+    }
+  });
+
+  return Array.from(dedupedMap.values()).sort(
+    (a, b) => (parseInt(b.year || '0', 10) || 0) - (parseInt(a.year || '0', 10) || 0)
+  );
+}
+
+/**
+ * Imports selected community releases into the Label's catalog (`releases` + `label_catalog_items`)
+ * without duplicating existing `source_release_id` or matching `(title + year)` entries.
+ */
+export async function importCommunityReleasesToLabelCatalog(params: {
+  userProfile: UserProfile;
+  labelId: string | undefined;
+  parentLabelName: string;
+  bandId: string;
+  bandName: string;
+  bandImprint?: string;
+  existingReleases: any[];
+  candidates: CommunityReleaseCandidate[];
+}): Promise<{ importedReleases: any[]; skippedCount: number }> {
+  const {
+    userProfile,
+    labelId,
+    parentLabelName,
+    bandId,
+    bandName,
+    bandImprint,
+    existingReleases = [],
+    candidates,
+  } = params;
+
+  const existingSourceIds = new Set<string>();
+  const existingTitleYears = new Set<string>();
+
+  existingReleases.forEach((rel) => {
+    const srcId = rel?.source_release_id || rel?.formats?.meta?.sourceReleaseId;
+    if (srcId) existingSourceIds.add(String(srcId).trim());
+    const tNorm = String(rel?.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const yNorm = normalizeReleaseYear(rel?.releaseDate || rel?.release_date || rel?.year);
+    if (tNorm) existingTitleYears.add(`${tNorm}|${yNorm || 'unknown'}`);
+  });
+
+  const supabase = getSupabase();
+  const { upsertReleaseToDatabase } = await import('./releasesService');
+
+  const importedReleases: any[] = [];
+  let skippedCount = 0;
+
+  for (const cand of candidates) {
+    const tNorm = cand.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const tyKey = `${tNorm}|${cand.year || 'unknown'}`;
+    if (existingSourceIds.has(cand.source_release_id) || existingTitleYears.has(tyKey)) {
+      skippedCount++;
+      continue;
+    }
+
+    const resolvedImprint = cand.matchedImprint || bandImprint || parentLabelName;
+    const catNum = formatCatalogNumber(
+      cand.catalog_id,
+      resolvedImprint,
+      parentLabelName,
+      existingReleases.length + importedReleases.length + 1
+    );
+    const releaseId = ensureUUID(`lrel_${labelId || userProfile?.id || 'lbl'}_${cand.source_release_id}`);
+    const releaseDate = cand.year
+      ? cand.year.length === 4
+        ? `${cand.year}-01-01`
+        : cand.year
+      : '';
+
+    const digitalTracks = cand.tracks.map((tr, idx) => ({
+      id: `d_${releaseId.slice(0, 8)}_${idx + 1}`,
+      title: tr.title,
+      duration: tr.duration || '3:30',
+      audioUrl: tr.stream_url,
+      url: tr.stream_url,
+      platforms: { spotify: true, apple: true, bandcamp: true },
+    }));
+
+    const newReleaseObj = {
+      id: releaseId,
+      source_release_id: cand.source_release_id,
+      label_id: labelId || undefined,
+      band_id: bandId,
+      band: bandName,
+      imprint: resolvedImprint,
+      catalogId: catNum,
+      catalog_id: catNum,
+      title: cand.title,
+      type: cand.type || 'Album',
+      releaseDate,
+      release_date: releaseDate,
+      label: resolvedImprint,
+      coverImage: cand.cover_url,
+      coverUrl: cand.cover_url,
+      cover_image: cand.cover_url,
+      cover_url: cand.cover_url,
+      tracks: cand.tracks,
+      digital: digitalTracks,
+      formats: {
+        vinyl: {
+          warehouse_qty: 100,
+          variants: [
+            {
+              id: 'v1',
+              name: 'Pitch Black Wax',
+              colorHex: '#111114',
+              pressingLabel: '1st Pressing',
+              qty: 100,
+            },
+          ],
+        },
+        cd: { warehouse_qty: 200 },
+        cassette: { warehouse_qty: 0 },
+        meta: {
+          retailPrice: 28,
+          wholesalePrice: 16,
+          pressingRunTotal: 300,
+          unitsSold: 0,
+          sourceReleaseId: cand.source_release_id,
+          importedFromCommunity: true,
+          originalLabelTag: cand.label_tag,
+        },
+      },
+      retailPrice: 28,
+      wholesalePrice: 16,
+      pressingRunTotal: 300,
+      unitsSold: 0,
+      status: 'active',
+    };
+
+    // 1. Persist to `releases` table & local cache
+    await upsertReleaseToDatabase(newReleaseObj as any, bandId).catch(() => {});
+
+    // 2. Mirror commercial catalog item into `label_catalog_items` with schema resilience
+    if (supabase && userProfile?.id) {
+      try {
+        await executeWithSchemaResilience(
+          async (sanitized) =>
+            await supabase.from('label_catalog_items').upsert(sanitized, { onConflict: 'id' }),
+          {
+            id: releaseId,
+            label_id: isValidLabelUuid(labelId) ? labelId : userProfile.id,
+            owner_id: userProfile.id,
+            band_id: isValidLabelUuid(bandId) ? bandId : null,
+            band_name: bandName,
+            source_release_id: cand.source_release_id,
+            imprint: resolvedImprint,
+            catalog_number: catNum,
+            title: cand.title,
+            release_year: cand.year || '',
+            format: cand.type || 'Album',
+            cover_url: cand.cover_url || null,
+            tracks: cand.tracks,
+            pressing_run: 300,
+            stock_remaining: 300,
+            retail_price: 28,
+            wholesale_price: 16,
+            status: 'active',
+            updated_at: new Date().toISOString(),
+          }
+        );
+      } catch {
+        // `label_catalog_items` table optional; `releases` & snapshot remain authoritative
+      }
+    }
+
+    existingSourceIds.add(cand.source_release_id);
+    existingTitleYears.add(tyKey);
+    importedReleases.push(newReleaseObj);
+  }
+
+  return { importedReleases, skippedCount };
+}
+
+/**
+ * Persists a logged or edited Master Warehouse item to Supabase `label_catalog_items` with schema resilience.
+ */
+export async function upsertWarehouseCatalogItemToSupabase(params: {
+  userProfile: UserProfile;
+  labelId: string | undefined;
+  bandId: string;
+  bandName: string;
+  item: Record<string, any>;
+}): Promise<boolean> {
+  const supabase = getSupabase();
+  const { userProfile, labelId, bandId, bandName, item } = params;
+  if (!supabase || !userProfile?.id || !item) return false;
+
+  const itemId = isValidLabelUuid(item.id)
+    ? item.id
+    : ensureUUID(`lwh_${labelId || userProfile.id}_${item.id || item.title || item.name || Date.now()}`);
+  const title = String(item.title || item.name || 'Warehouse SKU').trim();
+  const stockRemaining = Number(
+    item.warehouse_qty ??
+      ((Number(item.table_stock) || 0) + (Number(item.van_stock) || 0))
+  ) || 0;
+  const retailPrice = Number(item.price || 0) || 0;
+  const wholesalePrice = Number(item.wholesale_cost || item.cost || Math.round(retailPrice * 0.6)) || 0;
+
+  try {
+    const { error } = await executeWithSchemaResilience(
+      async (sanitized) =>
+        await supabase.from('label_catalog_items').upsert(sanitized, { onConflict: 'id' }),
+      {
+        id: itemId,
+        label_id: isValidLabelUuid(labelId) ? labelId : userProfile.id,
+        owner_id: userProfile.id,
+        band_id: isValidLabelUuid(bandId) ? bandId : null,
+        band_name: bandName || userProfile.label_company_name || 'Record Label',
+        catalog_number: item.sku || item.catalogId || item.catalog_id || null,
+        title,
+        format: String(item.type || item.item_type || 'Apparel'),
+        cover_url: item.image_url || item.coverImage || item.cover_url || null,
+        pressing_run: Number(item.initial_batch_size || stockRemaining) || 0,
+        stock_remaining: stockRemaining,
+        retail_price: retailPrice,
+        wholesale_price: wholesalePrice,
+        sizes: item.sizes || null,
+        status: item.isStorefrontActive === false ? 'archived' : 'active',
+        updated_at: new Date().toISOString(),
+      }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+
+
 

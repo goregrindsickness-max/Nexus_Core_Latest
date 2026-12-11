@@ -442,6 +442,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
               setActiveTab('guestlist');
             }}
             activeBand={activeBand}
+            userProfile={userProfile}
             isOffline={isOfflineSimActive || !isOnline}
             activeClearanceLevel={activeClearanceLevel}
           />

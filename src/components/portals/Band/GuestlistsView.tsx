@@ -39,6 +39,7 @@ interface GuestlistsViewProps {
   initialShowId?: string;
   bandName?: string;
   activeBandId?: string;
+  embedded?: boolean;
 }
 
 export default function GuestlistsView({
@@ -49,7 +50,8 @@ export default function GuestlistsView({
   addLog,
   initialShowId = '',
   bandName = 'Artist',
-  activeBandId = ''
+  activeBandId = '',
+  embedded = false
 }: GuestlistsViewProps) {
   // Filter out community shows unless the band created them or is added to them
   const eligibleShows = useMemo(() => {
@@ -462,7 +464,7 @@ export default function GuestlistsView({
   };
 
   return (
-    <div className="bg-[#0c0e12] min-h-screen text-zinc-100 flex flex-col font-sans mb-28 relative">
+    <div className={`${embedded ? 'bg-black' : 'bg-[#0c0e12]'} ${embedded || !activeShow ? '' : 'min-h-screen mb-28'} text-zinc-100 flex flex-col font-sans relative`}>
       
       {/* HEADER SECTION */}
       <div className="relative w-full border-b border-zinc-900 pb-6 pt-6 flex flex-col items-center justify-center text-center bg-[#0f1116] sticky top-0 z-40 gap-4" style={{ height: '170.565px' }}>
@@ -516,7 +518,7 @@ export default function GuestlistsView({
             SELECT SHOW TO MANAGE
           </label>
           {eligibleShows.length === 0 ? (
-            <div className="text-xs text-zinc-500 italic py-1">No scheduled band shows available. Please create a schedule in Shows tab.</div>
+            <div className="text-xs text-zinc-400 italic py-1">No scheduled band shows available. Please create a schedule above in Events.</div>
           ) : (
             <select
               value={activeShowId}
@@ -801,8 +803,13 @@ export default function GuestlistsView({
             </div>
           </>
         ) : (
-          <div className="py-20 text-center text-xs text-zinc-500 font-mono">
-            No active schedules selected. Create a show scheduling record first.
+          <div className="min-h-[80px] px-4 py-4 rounded-xl border border-dashed border-zinc-800 bg-black/70 flex flex-col items-center justify-center text-center gap-1">
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+              No Active Show Selected
+            </span>
+            <span className="text-[10px] font-mono text-zinc-500">
+              Please create a schedule above in Events to manage door guestlists.
+            </span>
           </div>
         )}
       </div>

@@ -29,12 +29,12 @@ export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicke
   const loadTickets = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await fetchTicketsForUser(userProfile?.id, userProfile?.email);
+      const list = await fetchTicketsForUser(userProfile?.id);
       setTickets(list);
     } finally {
       setLoading(false);
     }
-  }, [userProfile?.id, userProfile?.email]);
+  }, [userProfile?.id]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -166,11 +166,12 @@ export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicke
           ) : (
             filtered.map((pass) => {
               const isScanned = pass.status === 'checked_in';
+              const isListedForResale = pass.status === 'listed_for_resale';
               return (
                 <div
-                  key={pass.ticket_code}
+                  key={pass.id || pass.ticket_code}
                   className={`rounded-2xl border overflow-hidden transition-all ${
-                    isScanned
+                    isScanned || isListedForResale
                       ? 'border-zinc-800 bg-zinc-950/70'
                       : 'border-amber-500/40 bg-[#0b0b0d] shadow-[0_0_24px_rgba(245,158,11,0.08)]'
                   }`}
@@ -186,6 +187,10 @@ export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicke
                         <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                         SCANNED {pass.checked_in_at ? `• ${formatCheckedInTime(pass.checked_in_at)}` : ''}
                       </span>
+                    ) : isListedForResale ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-black uppercase tracking-wider shrink-0">
+                        LISTED FOR RESALE
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[9px] font-black uppercase tracking-wider shrink-0">
                         <ShieldCheck className="w-3 h-3" />
@@ -197,19 +202,31 @@ export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicke
                   {/* Pass Body */}
                   <div className="p-4 flex flex-col sm:flex-row items-center gap-4">
                     {/* Scannable QR Frame */}
-                    <div
-                      className={`p-3 rounded-xl bg-white shrink-0 border-2 ${
-                        isScanned ? 'border-zinc-700 opacity-65' : 'border-amber-400 shadow-lg'
-                      }`}
-                    >
-                      <QRCode
-                        value={pass.ticket_code}
-                        size={132}
-                        level="M"
-                        bgColor="#FFFFFF"
-                        fgColor="#000000"
-                      />
-                    </div>
+                    {isListedForResale ? (
+                      <div className="w-[156px] h-[156px] p-3 rounded-xl bg-zinc-950 shrink-0 border-2 border-dashed border-amber-500/40 flex flex-col items-center justify-center text-center gap-1.5">
+                        <Ticket className="w-6 h-6 text-amber-400" />
+                        <span className="text-[9px] font-black uppercase tracking-wider text-amber-300">
+                          QR SUSPENDED
+                        </span>
+                        <span className="text-[8px] text-zinc-500 font-sans leading-tight">
+                          Active while listed on the fan resale exchange.
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        className={`p-3 rounded-xl bg-white shrink-0 border-2 ${
+                          isScanned ? 'border-zinc-700 opacity-65' : 'border-amber-400 shadow-lg'
+                        }`}
+                      >
+                        <QRCode
+                          value={pass.ticket_code}
+                          size={132}
+                          level="M"
+                          bgColor="#FFFFFF"
+                          fgColor="#000000"
+                        />
+                      </div>
+                    )}
 
                     {/* Show & Holder Info */}
                     <div className="flex-1 min-w-0 w-full space-y-2 text-center sm:text-left">

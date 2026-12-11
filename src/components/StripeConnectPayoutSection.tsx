@@ -240,7 +240,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
     activeRoute.preferredMethod || 'stripe'
   );
   const [paypalEmailInput, setPaypalEmailInput] = useState<string>(
-    activeRoute.paypalEmail || wallets.paypal?.accountEmail || userProfile?.email || ''
+    activeRoute.paypalEmail || (activeEntity.entityType === 'profile' ? userProfile?.email || '' : '')
   );
   const [selectedWalletCardId, setSelectedWalletCardId] = useState<string>(
     activeRoute.walletCardId || ''
@@ -302,8 +302,10 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
     }
     setActiveRoute(resolved);
     setSelectedMethod(resolved.preferredMethod || 'stripe');
-    if (resolved.paypalEmail) setPaypalEmailInput(resolved.paypalEmail);
-    if (resolved.walletCardId) setSelectedWalletCardId(resolved.walletCardId);
+    setPaypalEmailInput(
+      resolved.paypalEmail || (activeEntity.entityType === 'profile' ? userProfile?.email || '' : '')
+    );
+    setSelectedWalletCardId(resolved.walletCardId || '');
     setBankNameInput(resolved.bankName || '');
     setAccountHolderInput(resolved.accountHolderName || activeEntity.entityName);
     setRoutingLast4Input(resolved.routingLast4 || '');
@@ -658,7 +660,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
           : stripeAccountId;
       destinationLabel = `Stripe Connect (${shortId})`;
     } else if (targetMethod === 'paypal') {
-      const cleanEmail = paypalEmailInput.trim() || wallets.paypal?.accountEmail || '';
+      const cleanEmail = paypalEmailInput.trim();
       if (!cleanEmail) {
         notifyUser('PayPal Email Required', 'Enter your PayPal payout email first.', 'error');
         return;
@@ -776,7 +778,11 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
             provider === 'paypal'
               ? paypalEmailInput || userProfile?.email || ''
               : userProfile?.email || '',
-          accountName: activeEntity.entityName,
+          accountName:
+            userProfile?.full_name ||
+            userProfile?.legal_name ||
+            userProfile?.username ||
+            activeEntity.entityName,
         },
         userProfile
       );

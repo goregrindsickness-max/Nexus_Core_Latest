@@ -2029,6 +2029,14 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
     if (!rawText && !resolvedMediaUrl) {
       return res.status(400).json({ error: 'Message content or attachment is required' });
     }
+    if (
+      (typeof resolvedMediaUrl === 'string' && resolvedMediaUrl.trim().startsWith('data:image/')) ||
+      rawText.includes('data:image/')
+    ) {
+      return res.status(400).json({
+        error: 'Inline base64 images are not allowed in nexus_chats. Upload to Supabase Storage first.',
+      });
+    }
 
     const verifiedSenderId =
       requestedSenderId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
@@ -2236,6 +2244,11 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
 
     if (!groupId || targets.length === 0 || !encodedPayload) {
       return res.status(400).json({ error: 'groupId, recipientIds, and encodedPayload are required' });
+    }
+    if (String(encodedPayload).includes('data:image/')) {
+      return res.status(400).json({
+        error: 'Inline base64 images are not allowed in nexus_chats. Upload to Supabase Storage first.',
+      });
     }
 
     const verifiedSenderId =

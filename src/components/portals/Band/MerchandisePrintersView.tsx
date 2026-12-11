@@ -32,159 +32,213 @@ interface MerchandisePrintersViewProps {
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
   inventory: InventoryItem[];
+  variant?: 'band' | 'label';
 }
+
+const PLACEHOLDER_PHONES = new Set([
+  '+1-800-555-0199',
+  '+44-20-7946-0192',
+  '+1-216-555-0144',
+  '+1-503-555-0182',
+]);
+
+const DEFAULT_SEEDED_PRINTERS = [
+  {
+    id: 'p1',
+    name: 'Apex Screenprinting & Stitch',
+    company_name: 'Apex Merch Co.',
+    email: 'orders@apexprints.com',
+    phone: '',
+    notes: 'Premium heavy tees, tour apparel, custom embroidery, and fast turnaround hoodies.',
+    rating: 4.9,
+    price_range: 'moderate',
+    region: 'Austin, TX',
+    specialties: ['T-Shirts, Hoodies, Shorts (Screen-print)', 'T-Shirts, Hoodies, Shorts (DTF/DTG)'],
+    likes: 89,
+    liked_by_user: false,
+    offers_dtg: true,
+    offers_dtf: true,
+    max_screen_colors: 8,
+    reviews: [
+      { name: 'Dave G. (Bassist)', rating: 5, text: 'The best screenprinting for our US tour. Extremely fast turnaround.', date: '2026-05-15' },
+      { name: 'Sarah L. (Tour Mgr)', rating: 4.8, text: 'Custom embroidery looks pristine, t-shirts are heavy-weight and durable.', date: '2026-04-20' }
+    ],
+    finished_works: [
+      {
+        id: 'fw_p1_1',
+        url: 'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?w=500&auto=format&fit=crop&q=60',
+        description: 'Double-sided vintage heavyweight tee with 6-color screen print. High resolution distress effect.',
+        submittedBy: 'Apex Merch Co.',
+        date: '2026-05-15',
+        likes: 18
+      },
+      {
+        id: 'fw_p1_2',
+        url: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=500&auto=format&fit=crop&q=60',
+        description: 'Premium heavyweight pull-over hoodie with custom gold-thread sleeve embroidery detail.',
+        submittedBy: 'Sarah L. (Tour Mgr)',
+        date: '2026-04-20',
+        likes: 24
+      }
+    ]
+  },
+  {
+    id: 'p2',
+    name: 'Classic Merch Press Ltd.',
+    company_name: 'Classic Merch Ltd.',
+    email: 'sales@classicmerchpress.co.uk',
+    phone: '',
+    notes: 'Europe & UK support. CD duplication, 180g vinyl pressings, caps, sew-on patches, and stickers.',
+    rating: 4.7,
+    price_range: 'premium',
+    region: 'London, UK',
+    specialties: ['Vinyl Pressing', 'CD / Cassette Duplication', 'Stickers (Standard/ Holographic)', 'Vinyl Logo Stickers'],
+    likes: 54,
+    liked_by_user: false,
+    offers_dtg: false,
+    offers_dtf: false,
+    max_screen_colors: 6,
+    reviews: [
+      { name: 'Marcus K. (Guitar)', rating: 5, text: 'Vinyl pressing arrived right in time for the London headliner show. Exceptional! Def recommended.', date: '2026-05-10' }
+    ],
+    finished_works: [
+      {
+        id: 'fw_p2_1',
+        url: 'https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=500&auto=format&fit=crop&q=60',
+        description: 'Split-color custom vinyl pressings. High gloss custom gatefold packaging printed perfectly.',
+        submittedBy: 'Marcus K. (Guitar)',
+        date: '2026-05-10',
+        likes: 31
+      },
+      {
+        id: 'fw_p2_2',
+        url: 'https://images.unsplash.com/photo-1588850561407-ed78c282e89b?w=500&auto=format&fit=crop&q=60',
+        description: 'Structured custom snapback caps with 3D embroidery and custom inner tape printing.',
+        submittedBy: 'Grave Digger (Tour Lead)',
+        date: '2026-05-01',
+        likes: 14
+      }
+    ]
+  },
+  {
+    id: 'p5',
+    name: 'Cascade Pressing & Duplication',
+    company_name: 'Cascade Wax Works',
+    email: 'pressing@cascadewax.com',
+    phone: '',
+    notes: 'Dedicated 12" LP / 7" pressing plant, splatter wax runs, jewel-case CDs, and pro-dubbed ferro cassettes with OBI strips.',
+    rating: 4.9,
+    price_range: 'moderate',
+    region: 'Portland, OR',
+    specialties: ['Vinyl Pressing', 'CD / Cassette Duplication'],
+    likes: 92,
+    liked_by_user: false,
+    offers_dtg: false,
+    offers_dtf: false,
+    max_screen_colors: 4,
+    reviews: [
+      { name: 'Apex Brutality HQ', rating: 5, text: 'Test pressings approved in 18 days and zero warping across 500 splatter LPs.', date: '2026-06-04' }
+    ],
+    finished_works: []
+  },
+  {
+    id: 'p3',
+    name: 'Black Harbor Print Co.',
+    company_name: 'Black Harbor Printing',
+    email: 'sales@blackharborprint.com',
+    phone: '',
+    notes: 'Excellent wholesale budgets, amazing tour packages, screen printing, and custom canvas tour flags.',
+    rating: 4.8,
+    price_range: 'budget',
+    region: 'Cleveland, OH',
+    specialties: ['T-Shirts, Hoodies, Shorts (Screen-print)', 'Sublimation (Wall Flags/ Accessories)'],
+    likes: 67,
+    liked_by_user: false,
+    offers_dtg: false,
+    offers_dtf: false,
+    max_screen_colors: 4,
+    reviews: [
+      { name: 'Jimmy T.', rating: 5, text: 'Best budget bundles for screenprints. Very easy to work with!', date: '2026-03-12' }
+    ],
+    finished_works: [
+      {
+        id: 'fw_p3_1',
+        url: 'https://images.unsplash.com/photo-1576566588028-4147f3842f27?w=500&auto=format&fit=crop&q=60',
+        description: 'Standard budget bundle tees. Screen printed front-print, extremely soft discharge ink.',
+        submittedBy: 'Jimmy T.',
+        date: '2026-03-12',
+        likes: 9
+      }
+    ]
+  },
+  {
+    id: 'p4',
+    name: 'Sticker Ninja',
+    company_name: 'Sticker Ninja Corp',
+    email: 'support@stickerninja.com',
+    phone: '',
+    notes: 'Specialists in high quality die-cut tour stickers, high-gloss holographic stickers, and patches.',
+    rating: 4.9,
+    price_range: 'budget',
+    region: 'Portland, OR',
+    specialties: ['Stickers (Standard/ Holographic)', 'Vinyl Logo Stickers'],
+    likes: 104,
+    liked_by_user: false,
+    offers_dtg: false,
+    offers_dtf: true,
+    max_screen_colors: 0,
+    reviews: [
+      { name: 'Renee S.', rating: 5, text: 'Holographic stickers sold out in two nights! Top quality material.', date: '2026-05-02' }
+    ],
+    finished_works: [
+      {
+        id: 'fw_p4_1',
+        url: 'https://images.unsplash.com/photo-1572375995301-3b188a101c40?w=500&auto=format&fit=crop&q=60',
+        description: 'Premium laptop die-cut stickers. 100% waterproof high-gloss vinyl material.',
+        submittedBy: 'Renee S.',
+        date: '2026-05-02',
+        likes: 42
+      }
+    ]
+  }
+];
 
 export default function MerchandisePrintersView({ 
   onBack, 
   triggerNotification, 
   addLog, 
-  inventory = [] 
+  inventory = [],
+  variant = 'band',
 }: MerchandisePrintersViewProps) {
+  const isLabel = variant === 'label';
+
   // Printer contacts & Reordering setup
   const [printers, setPrinters] = useState<any[]>(() => {
     try {
       const saved = localStorage.getItem('nexus_core_printers');
-      if (saved) return JSON.parse(saved);
-    } catch (_) {}
-    return [
-      {
-        id: 'p1',
-        name: 'Apex Screenprinting & Stitch',
-        company_name: 'Apex Merch Co.',
-        email: 'orders@apexprints.com',
-        phone: '+1-800-555-0199',
-        notes: 'Premium heavy tees, tour apparel, custom embroidery, and fast turnaround hoodies.',
-        rating: 4.9,
-        price_range: 'moderate',
-        region: 'Austin, TX',
-        specialties: ['T-Shirts, Hoodies, Shorts (Screen-print)', 'T-Shirts, Hoodies, Shorts (DTF/DTG)'],
-        likes: 89,
-        liked_by_user: false,
-        offers_dtg: true,
-        offers_dtf: true,
-        max_screen_colors: 8,
-        reviews: [
-          { name: 'Dave G. (Bassist)', rating: 5, text: 'The best screenprinting for our US tour. Extremely fast turnaround.', date: '2026-05-15' },
-          { name: 'Sarah L. (Tour Mgr)', rating: 4.8, text: 'Custom embroidery looks pristine, t-shirts are heavy-weight and durable.', date: '2026-04-20' }
-        ],
-        finished_works: [
-          {
-            id: 'fw_p1_1',
-            url: 'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?w=500&auto=format&fit=crop&q=60',
-            description: 'Double-sided vintage heavyweight tee with 6-color screen print. High resolution distress effect.',
-            submittedBy: 'Apex Merch Co.',
-            date: '2026-05-15',
-            likes: 18
-          },
-          {
-            id: 'fw_p1_2',
-            url: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=500&auto=format&fit=crop&q=60',
-            description: 'Premium heavyweight pull-over hoodie with custom gold-thread sleeve embroidery detail.',
-            submittedBy: 'Sarah L. (Tour Mgr)',
-            date: '2026-04-20',
-            likes: 24
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const cleaned = parsed.map((p: any) => {
+            const cleanPhone = PLACEHOLDER_PHONES.has(String(p?.phone || '').trim()) ? '' : p?.phone || '';
+            if (p?.id === 'p2' && Array.isArray(p?.specialties) && !p.specialties.includes('Vinyl Pressing')) {
+              return {
+                ...p,
+                phone: cleanPhone,
+                specialties: ['Vinyl Pressing', 'CD / Cassette Duplication', ...p.specialties],
+              };
+            }
+            return { ...p, phone: cleanPhone };
+          });
+          if (!cleaned.some((p: any) => p?.id === 'p5')) {
+            const p5 = DEFAULT_SEEDED_PRINTERS.find((d) => d.id === 'p5');
+            if (p5) cleaned.splice(2, 0, p5);
           }
-        ]
-      },
-      {
-        id: 'p2',
-        name: 'Classic Merch Press Ltd.',
-        company_name: 'Classic Merch Ltd.',
-        email: 'sales@classicmerchpress.co.uk',
-        phone: '+44-20-7946-0192',
-        notes: 'Europe & UK tours support. CD duplication, vinyl pressings, caps, sew-on patches, and stickers.',
-        rating: 4.7,
-        price_range: 'premium',
-        region: 'London, UK',
-        specialties: ['Stickers (Standard/ Holographic)', 'Vinyl Logo Stickers'],
-        likes: 54,
-        liked_by_user: false,
-        offers_dtg: false,
-        offers_dtf: false,
-        max_screen_colors: 6,
-        reviews: [
-          { name: 'Marcus K. (Guitar)', rating: 5, text: 'Vinyl pressing arrived right in time for the London headliner show. Exceptional! Def recommended.', date: '2026-05-10' }
-        ],
-        finished_works: [
-          {
-            id: 'fw_p2_1',
-            url: 'https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=500&auto=format&fit=crop&q=60',
-            description: 'Split-color custom vinyl pressings. High gloss custom gatefold packaging printed perfectly.',
-            submittedBy: 'Marcus K. (Guitar)',
-            date: '2026-05-10',
-            likes: 31
-          },
-          {
-            id: 'fw_p2_2',
-            url: 'https://images.unsplash.com/photo-1588850561407-ed78c282e89b?w=500&auto=format&fit=crop&q=60',
-            description: 'Structured custom snapback caps with 3D embroidery and custom inner tape printing.',
-            submittedBy: 'Grave Digger (Tour Lead)',
-            date: '2026-05-01',
-            likes: 14
-          }
-        ]
-      },
-      {
-        id: 'p3',
-        name: 'Black Harbor Print Co.',
-        company_name: 'Black Harbor Printing',
-        email: 'sales@blackharborprint.com',
-        phone: '+1-216-555-0144',
-        notes: 'Excellent wholesale budgets, amazing tour packages, screen printing, and custom canvas tour flags.',
-        rating: 4.8,
-        price_range: 'budget',
-        region: 'Cleveland, OH',
-        specialties: ['T-Shirts, Hoodies, Shorts (Screen-print)', 'Sublimation (Wall Flags/ Accessories)'],
-        likes: 67,
-        liked_by_user: false,
-        offers_dtg: false,
-        offers_dtf: false,
-        max_screen_colors: 4,
-        reviews: [
-          { name: 'Jimmy T.', rating: 5, text: 'Best budget bundles for screenprints. Very easy to work with!', date: '2026-03-12' }
-        ],
-        finished_works: [
-          {
-            id: 'fw_p3_1',
-            url: 'https://images.unsplash.com/photo-1576566588028-4147f3842f27?w=500&auto=format&fit=crop&q=60',
-            description: 'Standard budget bundle tees. Screen printed front-print, extremely soft discharge ink.',
-            submittedBy: 'Jimmy T.',
-            date: '2026-03-12',
-            likes: 9
-          }
-        ]
-      },
-      {
-        id: 'p4',
-        name: 'Sticker Ninja',
-        company_name: 'Sticker Ninja Corp',
-        email: 'support@stickerninja.com',
-        phone: '+1-503-555-0182',
-        notes: 'Specialists in high quality die-cut tour stickers, high-gloss holographic stickers, and patches.',
-        rating: 4.9,
-        price_range: 'budget',
-        region: 'Portland, OR',
-        specialties: ['Stickers (Standard/ Holographic)', 'Vinyl Logo Stickers'],
-        likes: 104,
-        liked_by_user: false,
-        offers_dtg: false,
-        offers_dtf: true,
-        max_screen_colors: 0,
-        reviews: [
-          { name: 'Renee S.', rating: 5, text: 'Holographic stickers sold out in two nights! Top quality material.', date: '2026-05-02' }
-        ],
-        finished_works: [
-          {
-            id: 'fw_p4_1',
-            url: 'https://images.unsplash.com/photo-1572375995301-3b188a101c40?w=500&auto=format&fit=crop&q=60',
-            description: 'Premium laptop die-cut stickers. 100% waterproof high-gloss vinyl material.',
-            submittedBy: 'Renee S.',
-            date: '2026-05-02',
-            likes: 42
-          }
-        ]
+          return cleaned;
+        }
       }
-    ];
+    } catch (_) {}
+    return DEFAULT_SEEDED_PRINTERS;
   });
 
   // Database alignment
@@ -681,74 +735,104 @@ export default function MerchandisePrintersView({
   const lowStockItems = inventory.filter(isLow10Percent);
 
   return (
-    <div className="flex flex-col h-full bg-[#0a0a0c] text-white relative">
+    <div className={isLabel ? 'flex flex-col w-full bg-[#000000] text-white relative' : 'flex flex-col h-full bg-[#0a0a0c] text-white relative'}>
       {/* PAGE HEADER */}
-      <div className="relative border-b border-zinc-800 pb-3 pt-3 md:pt-14 md:pb-12 flex flex-col items-center justify-center text-center bg-[#0a0a0c]/95 backdrop-blur sticky top-0 z-40 gap-2">
-        {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3 }}
-            className="flex items-center gap-2"
-          >
-            <h1 
-              style={{ fontSize: '26px', lineHeight: '1.2' }}
-              className="font-display font-extrabold text-white tracking-tight uppercase text-center"
-            >
-              <span className="text-[#df55ff]">Merchandise</span> Printers Database
+      {isLabel ? (
+        <div className="border-b border-[#1A1A1A] pb-5 pt-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-[#000000]">
+          <div className="text-left space-y-1">
+            <h1 className="text-xl sm:text-2xl font-display font-black text-white tracking-tight uppercase">
+              <span className="text-[#f97316]">Merchandise &amp; Pressing</span> Suppliers
             </h1>
-          </motion.div>
-          <p 
-            className="text-zinc-400 font-mono tracking-wide leading-relaxed text-center"
-            style={{ marginTop: '-4px', fontSize: '10px', width: '315px' }}
-          >
-            A battle-tested network of vetted merchandise suppliers globally. Cross-reference crowd-verified quality ratings and bypass agency gatekeepers with direct contact channels embedded into every card
-          </p>
-        </div>
-
-        {/* Sync Status on the right */}
-        <div className="md:absolute md:right-6 md:top-6 pr-5 md:pr-0 z-20">
-          <div className="flex items-center gap-2">
+            <p className="text-zinc-400 font-mono text-[11px] max-w-2xl leading-relaxed">
+              Vetted pressing plants, CD/cassette duplicators, and merch print houses with verified community reviews and direct contact channels.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             {printersSyncStatus === 'connecting' && (
-              <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20 font-bold uppercase">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span className="text-[10px] font-mono px-2.5 py-1 rounded border border-[#f97316]/30 bg-[#f97316]/10 text-[#fb923c] font-bold uppercase whitespace-nowrap">
                 Syncing
               </span>
             )}
             {printersSyncStatus === 'connected' && (
-              <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold uppercase">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Live Cloud Pool
+              <span className="text-[10px] font-mono px-2.5 py-1 rounded border border-[#10b981]/30 bg-[#10b981]/10 text-[#10b981] font-bold uppercase whitespace-nowrap">
+                Live Directory
               </span>
             )}
             {printersSyncStatus === 'local_resilience' && (
-              <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-zinc-800/80 text-zinc-400 border border-zinc-700 font-bold uppercase">
-                Offline Resilient
+              <span className="text-[10px] font-mono px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 text-zinc-400 font-bold uppercase whitespace-nowrap">
+                Local Cache
               </span>
             )}
           </div>
         </div>
-      </div>
-      <div className="flex-1 overflow-y-auto p-5 pb-16 space-y-5 scrollbar-thin">
+      ) : (
+        <div className="relative border-b border-zinc-800 pb-3 pt-3 md:pt-14 md:pb-12 flex flex-col items-center justify-center text-center bg-[#0a0a0c]/95 backdrop-blur sticky top-0 z-40 gap-2">
+          {/* Centered Title Lockup */}
+          <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2">
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3 }}
+              className="flex items-center gap-2"
+            >
+              <h1 
+                style={{ fontSize: '26px', lineHeight: '1.2' }}
+                className="font-display font-extrabold text-white tracking-tight uppercase text-center"
+              >
+                <span className="text-[#df55ff]">Merchandise</span> Printers Database
+              </h1>
+            </motion.div>
+            <p 
+              className="text-zinc-400 font-mono tracking-wide leading-relaxed text-center"
+              style={{ marginTop: '-4px', fontSize: '10px', width: '315px' }}
+            >
+              A battle-tested network of vetted merchandise suppliers globally. Cross-reference crowd-verified quality ratings and bypass agency gatekeepers with direct contact channels embedded into every card
+            </p>
+          </div>
+
+          {/* Sync Status on the right */}
+          <div className="md:absolute md:right-6 md:top-6 pr-5 md:pr-0 z-20">
+            <div className="flex items-center gap-2">
+              {printersSyncStatus === 'connecting' && (
+                <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20 font-bold uppercase">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Syncing
+                </span>
+              )}
+              {printersSyncStatus === 'connected' && (
+                <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold uppercase">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  Live Cloud Pool
+                </span>
+              )}
+              {printersSyncStatus === 'local_resilience' && (
+                <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-zinc-800/80 text-zinc-400 border border-zinc-700 font-bold uppercase">
+                  Offline Resilient
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      <div className={isLabel ? 'pt-5 pb-12 space-y-5' : 'flex-1 overflow-y-auto p-5 pb-16 space-y-5 scrollbar-barely-visible'}>
 
         {/* Low stock alerts panel */}
         {lowStockItems.length > 0 && (
-          <div className="bg-gradient-to-r from-red-950/40 to-[#12141c] border border-red-500/30 shadow-[0_0_20px_rgba(239,68,68,0.1)] rounded-xl p-4 space-y-3">
+          <div className={`bg-gradient-to-r from-red-950/40 ${isLabel ? 'to-[#050505]' : 'to-[#12141c]'} border border-red-500/30 shadow-[0_0_20px_rgba(239,68,68,0.1)] rounded-xl p-4 space-y-3`}>
             <div className="flex items-center gap-2 text-red-400">
-              <AlertTriangle className="w-5 h-5 text-red-500 animate-pulse drop-shadow-md" />
+              <AlertTriangle className="w-5 h-5 text-red-500 drop-shadow-md" />
               <span className="text-xs font-bold uppercase tracking-wider font-mono">Low Inventory Warnings ({lowStockItems.length} styles require printing)</span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed text-left">The following styles are functioning at 10% or below initial batch allocation. Re-trigger a bulk run batch instantly via any active production suppliers:</p>
             
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-40 overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-40 overflow-y-auto scrollbar-barely-visible pr-1">
               {lowStockItems.map((item, idx) => {
                 const totalSec = item.table_stock + item.van_stock;
                 return (
                   <div key={`${item.id}-${idx}`} className="flex items-center justify-between bg-black/40 p-3 rounded-lg border border-zinc-800 hover:border-red-500/50 transition-colors">
                     <div className="text-left">
                       <span className="text-xs text-white truncate block max-w-[200px] font-semibold">{item?.name}</span>
-                      <span className="text-[10px] font-mono text-zinc-500 block">Remaining: {totalSec} / {item.initial_batch_size || 100} ({Math.round(totalSec / (item.initial_batch_size || 100) * 100)}%)</span>
+                      <span className="text-[10px] font-mono text-zinc-500 block tabular-nums">Remaining: {totalSec} / {item.initial_batch_size || 100} ({Math.round(totalSec / (item.initial_batch_size || 100) * 100)}%)</span>
                     </div>
                     <button
                       type="button"
@@ -765,13 +849,17 @@ export default function MerchandisePrintersView({
         )}
 
         {/* Filters and searching controls bar */}
-        <div className="bg-[#12141c] border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
-            <span className="text-xs font-mono uppercase tracking-widest text-[#00ffcc] font-bold text-left">Search & Filter Controls</span>
+        <div className={isLabel ? 'bg-[#050505] border border-[#1A1A1A] rounded-xl p-4 sm:p-5 space-y-4' : 'bg-[#12141c] border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4'}>
+          <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3 ${isLabel ? 'border-[#1A1A1A]' : 'border-zinc-800'}`}>
+            <span className={`text-xs font-mono uppercase tracking-widest font-bold text-left ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}>Search &amp; Filter Controls</span>
             <button
               type="button"
               onClick={() => setShowAddPrinterForm(!showAddPrinterForm)}
-              className="w-full sm:w-auto justify-center bg-[#00ffcc] text-black font-mono font-bold text-[10px] px-3.5 py-1.5 rounded uppercase hover:bg-[#00ffcc]/80 transition-all cursor-pointer flex items-center gap-1.5 shadow-[0_0_10px_rgba(0,255,204,0.1)] whitespace-nowrap"
+              className={`w-full sm:w-auto justify-center font-mono font-bold text-[10px] px-3.5 py-1.5 rounded uppercase transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                isLabel
+                  ? 'bg-[#f97316] hover:bg-[#fb923c] text-black'
+                  : 'bg-[#00ffcc] text-black hover:bg-[#00ffcc]/80 shadow-[0_0_10px_rgba(0,255,204,0.1)]'
+              }`}
             >
               <Plus className="w-3.5 h-3.5" />
               {showAddPrinterForm ? 'Close Recommender' : 'Recommend a Workshop'}
@@ -786,7 +874,7 @@ export default function MerchandisePrintersView({
                 onChange={() => setPrinterTechFilter(prev => prev === 'screen' ? 'All' : 'screen')}
                 className="sr-only"
               />
-              <span className={printerTechFilter === 'screen' ? 'text-[#00ffcc]' : 'text-zinc-600'}>
+              <span className={printerTechFilter === 'screen' ? (isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]') : 'text-zinc-600'}>
                 {printerTechFilter === 'screen' ? '☑' : '☐'}
               </span> 
               <span>TRADITIONAL SCREEN</span>
@@ -798,7 +886,7 @@ export default function MerchandisePrintersView({
                 onChange={() => setPrinterTechFilter(prev => prev === 'digital' ? 'All' : 'digital')}
                 className="sr-only"
               />
-              <span className={printerTechFilter === 'digital' ? 'text-[#00ffcc]' : 'text-zinc-600'}>
+              <span className={printerTechFilter === 'digital' ? (isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]') : 'text-zinc-600'}>
                 {printerTechFilter === 'digital' ? '☑' : '☐'}
               </span> 
               <span>DIGITAL PRODUCTION (DTG / DTF)</span>
@@ -807,10 +895,15 @@ export default function MerchandisePrintersView({
             <div className="w-[1px] h-4 bg-zinc-800 mx-2 hidden sm:block"></div>
             
             <button
+              type="button"
               onClick={() => setPrinterSortBy(prev => prev === 'proximity' ? 'rating' : 'proximity')}
-              className={`font-mono text-[10.5px] uppercase tracking-wider font-bold transition-colors select-none flex items-center gap-1.5 cursor-pointer ${printerSortBy === 'proximity' ? 'text-[#A855F7]' : 'text-zinc-500 hover:text-white'}`}
+              className={`font-mono text-[10.5px] uppercase tracking-wider font-bold transition-colors select-none flex items-center gap-1.5 cursor-pointer ${
+                printerSortBy === 'proximity'
+                  ? (isLabel ? 'text-[#fb923c]' : 'text-[#A855F7]')
+                  : 'text-zinc-500 hover:text-white'
+              }`}
             >
-               [ SORT BY: TOUR ROUTE PROXIMITY 📡 ]
+               Sort by Tour Route Proximity
             </button>
           </div>
 
@@ -822,7 +915,7 @@ export default function MerchandisePrintersView({
                 placeholder="Search name, region, notes..."
                 value={printerSearchQuery}
                 onChange={(e) => setPrinterSearchQuery(e.target.value)}
-                className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg py-2 pl-9 pr-3 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-[#00ffcc] transition-all"
+                className={`w-full bg-[#000000] border border-zinc-800 rounded-lg py-2 pl-9 pr-3 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none transition-all ${isLabel ? 'focus:border-[#f97316]' : 'focus:border-[#00ffcc]'}`}
               />
             </div>
 
@@ -830,9 +923,11 @@ export default function MerchandisePrintersView({
               <select
                 value={printerSpecialtyFilter}
                 onChange={(e) => setPrinterSpecialtyFilter(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 text-[11px] font-mono text-zinc-300 rounded-lg p-2 focus:outline-none cursor-pointer h-9.5"
+                className={`w-full bg-[#000000] border border-zinc-800 text-[11px] font-mono text-zinc-300 rounded-lg p-2 focus:outline-none cursor-pointer h-9.5 ${isLabel ? 'focus:border-[#f97316]' : ''}`}
               >
                 <option value="All">All Specialties</option>
+                <option value="Vinyl Pressing">Vinyl Pressing</option>
+                <option value="CD / Cassette Duplication">CD / Cassette Duplication</option>
                 <option value="T-Shirts, Hoodies, Shorts (Screen-print)">T-Shirts, Hoodies, Shorts (Screen-print)</option>
                 <option value="T-Shirts, Hoodies, Shorts (DTF/DTG)">T-Shirts, Hoodies, Shorts (DTF/DTG)</option>
                 <option value="Stickers (Standard/ Holographic)">Stickers (Standard/ Holographic)</option>
@@ -846,7 +941,7 @@ export default function MerchandisePrintersView({
               <select
                 value={printerPriceFilter}
                 onChange={(e) => setPrinterPriceFilter(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 text-[11px] font-mono text-zinc-300 rounded-lg p-2 focus:outline-none cursor-pointer h-9.5"
+                className={`w-full bg-[#000000] border border-zinc-800 text-[11px] font-mono text-zinc-300 rounded-lg p-2 focus:outline-none cursor-pointer h-9.5 ${isLabel ? 'focus:border-[#f97316]' : ''}`}
               >
                 <option value="All">All Pricing Bands</option>
                 <option value="budget">$ Budget Supplier</option>
@@ -859,24 +954,26 @@ export default function MerchandisePrintersView({
               <select
                 value={printerSortBy}
                 onChange={(e) => setPrinterSortBy(e.target.value)}
-                className="w-full sm:flex-1 bg-zinc-950 border border-zinc-800 text-[11px] font-mono text-[#00ffcc] rounded-lg p-2 focus:outline-none cursor-pointer h-9.5"
+                className={`w-full sm:flex-1 bg-[#000000] border border-zinc-800 text-[11px] font-mono rounded-lg p-2 focus:outline-none cursor-pointer h-9.5 ${isLabel ? 'text-[#f97316] focus:border-[#f97316]' : 'text-[#00ffcc]'}`}
               >
                 <option value="rating">Sort: High Rating ★</option>
                 <option value="likes">Sort: Upvote Count</option>
                 <option value="name">Sort: Shop A-Z</option>
               </select>
 
-              <div className="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 h-9.5 items-center justify-around sm:justify-start">
+              <div className="flex bg-[#000000] p-1 rounded-lg border border-zinc-800 h-9.5 items-center justify-around sm:justify-start">
                 {['active', 'blacklisted', 'all'].map((mode, idx) => (
                   <button
                     key={`${mode}-${idx}`}
                     type="button"
                     onClick={() => setPrinterViewMode(mode as any)}
-                    className={`px-2.5 py-1 text-[9px] font-mono uppercase font-bold rounded transition-all h-full flex items-center ${
+                    className={`px-2.5 py-1 text-[9px] font-mono uppercase font-bold rounded transition-all h-full flex items-center cursor-pointer ${
                       printerViewMode === mode 
                         ? mode === 'blacklisted' 
                           ? 'bg-red-500/20 text-red-400 border border-red-500/30'
-                          : 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/30 shadow-md'
+                          : isLabel
+                            ? 'bg-[#f97316]/15 text-[#f97316] border border-[#f97316]/40'
+                            : 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/30 shadow-md'
                         : 'text-zinc-500 hover:text-zinc-300'
                     }`}
                   >
@@ -896,10 +993,10 @@ export default function MerchandisePrintersView({
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               onSubmit={handleAddPrinter} 
-              className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-5 space-y-4 text-left overflow-hidden"
+              className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-5 space-y-4 text-left overflow-hidden"
             >
               <div className="flex items-center justify-between border-b border-zinc-900 pb-2 mb-2">
-                <h4 className="text-xs font-mono font-bold text-[#00ffcc] uppercase tracking-wider">Introduce Verified Production Supplier</h4>
+                <h4 className={`text-xs font-mono font-bold uppercase tracking-wider ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}>Introduce Verified Production Supplier</h4>
                 <button
                   type="button"
                   onClick={() => setShowAddPrinterForm(false)}
@@ -1023,9 +1120,13 @@ export default function MerchandisePrintersView({
 
               <button
                 type="submit"
-                className="w-full bg-[#00ffcc] text-black font-mono font-black text-xs py-3 rounded-lg uppercase hover:bg-[#57ffd9] transition-colors"
+                className={`w-full font-mono font-black text-xs py-3 rounded-lg uppercase transition-colors cursor-pointer ${
+                  isLabel
+                    ? 'bg-[#f97316] hover:bg-[#fb923c] text-black'
+                    : 'bg-[#00ffcc] text-black hover:bg-[#57ffd9]'
+                }`}
               >
-                Register Supplier into shared pool ✓
+                Register Supplier into Shared Pool
               </button>
             </motion.form>
           )}
@@ -1034,12 +1135,12 @@ export default function MerchandisePrintersView({
         {/* Database List segment */}
         <div className="space-y-4">
           <div className="text-left border-b border-zinc-900 pb-2 flex justify-between items-center">
-            <span className="text-xs font-mono uppercase tracking-widest text-zinc-400 font-bold">Registers ({filteredPrinters.length} supplier nodes)</span>
+            <span className="text-xs font-mono uppercase tracking-widest text-zinc-400 font-bold tabular-nums">Registers ({filteredPrinters.length} supplier nodes)</span>
             <span className="text-[10px] font-mono text-zinc-600">Sync is persistent</span>
           </div>
 
           {filteredPrinters.length === 0 ? (
-            <div className="text-center py-12 bg-[#12141c]/30 rounded-xl border border-dashed border-zinc-805">
+            <div className="text-center py-12 bg-[#050505] rounded-xl border border-dashed border-zinc-800">
               <Printer className="w-8 h-8 text-zinc-800 mx-auto mb-3" />
               <p className="text-xs text-zinc-500 font-mono">No matching suppliers registered. Refine searching guidelines.</p>
             </div>
@@ -1050,13 +1151,17 @@ export default function MerchandisePrintersView({
                 return (
                   <div 
                     key={`${printer.id}-${idx}`}
-                    className={`relative p-5 text-left transition-all duration-300 rounded-none border flex flex-col justify-between gap-4 group ${
+                    className={`relative p-5 text-left transition-all duration-300 flex flex-col justify-between gap-4 group ${
+                      isLabel ? 'rounded-xl' : 'rounded-none'
+                    } border ${
                       printer.blacklisted
                         ? 'bg-[#000000] border-red-900/35 shadow-[inset_0_0_15px_rgba(239,68,68,0.05)]'
-                        : 'bg-[#000000] border-[#262626] hover:border-[#A855F7] hover:shadow-[0_0_15px_rgba(168,85,247,0.3)] overflow-hidden'
+                        : isLabel
+                          ? 'bg-[#050505] border-[#1A1A1A] hover:border-[#f97316]/70 overflow-hidden'
+                          : 'bg-[#000000] border-[#262626] hover:border-[#A855F7] hover:shadow-[0_0_15px_rgba(168,85,247,0.3)] overflow-hidden'
                     }`}
                   >
-                    {!printer.blacklisted && (
+                    {!printer.blacklisted && !isLabel && (
                       <div className="absolute top-0 right-0 w-24 h-24 bg-purple-500/5 rounded-bl-full pointer-events-none group-hover:bg-[#A855F7]/10 transition-colors duration-500" />
                     )}
                     {/* Trash can for registered entries */}
@@ -1078,10 +1183,12 @@ export default function MerchandisePrintersView({
                             <h4 className={`text-sm font-bold font-sans ${printer.blacklisted ? 'text-red-400/80 line-through' : 'text-white'}`}>
                               {printer.company_name}
                             </h4>
-                            <span className={`text-[8.5px] font-mono px-1 py-0.2 rounded font-bold uppercase tracking-wider ${
+                            <span className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded font-bold uppercase tracking-wider whitespace-nowrap ${
                               printer.blacklisted 
                                 ? 'bg-red-950 text-red-400' 
-                                : 'bg-[#00ffcc]/10 text-[#00ffcc]'
+                                : isLabel
+                                  ? 'bg-[#f97316]/15 text-[#fb923c]'
+                                  : 'bg-[#00ffcc]/10 text-[#00ffcc]'
                             }`}>
                               {printer.price_range === 'budget' ? '$ Budget' : printer.price_range === 'premium' ? '$$$ Premium' : '$$ Mid'}
                             </span>
@@ -1093,7 +1200,7 @@ export default function MerchandisePrintersView({
 
                         {/* Star Rating & upvotes badges */}
                         <div className="flex flex-col items-end shrink-0 gap-1 select-none">
-                          <div className="flex items-center gap-1 bg-[#0c0617] px-2 py-0.5 rounded border border-purple-950/70 text-[10.5px] font-mono text-yellow-400">
+                          <div className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10.5px] font-mono text-yellow-400 tabular-nums ${isLabel ? 'bg-zinc-950 border-zinc-800' : 'bg-[#0c0617] border-purple-950/70'}`}>
                             <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
                             <span>{printer.rating ? printer.rating.toFixed(1) : '5.0'}</span>
                           </div>
@@ -1101,13 +1208,21 @@ export default function MerchandisePrintersView({
                             <button
                               type="button"
                               onClick={() => handleToggleLikePrinter(printer.id)}
-                              className={`flex items-center gap-1.5 text-[9px] font-mono px-1.5 py-0.5 rounded border transition-colors ${
+                              className={`flex items-center gap-1.5 text-[9px] font-mono px-1.5 py-0.5 rounded border transition-colors tabular-nums cursor-pointer ${
                                 printer.liked_by_user
-                                  ? 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
-                                  : 'bg-[#0c0617] border-purple-950/70 text-zinc-400 hover:text-white'
+                                  ? isLabel
+                                    ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316]'
+                                    : 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
+                                  : isLabel
+                                    ? 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
+                                    : 'bg-[#0c0617] border-purple-950/70 text-zinc-400 hover:text-white'
                               }`}
                             >
-                              {printer.liked_by_user ? <Heart className="w-2.5 h-2.5 fill-[#00ffcc] text-[#00ffcc]" /> : <ThumbsUp className="w-2.5 h-2.5" />}
+                              {printer.liked_by_user ? (
+                                <Heart className={`w-2.5 h-2.5 ${isLabel ? 'fill-[#f97316] text-[#f97316]' : 'fill-[#00ffcc] text-[#00ffcc]'}`} />
+                              ) : (
+                                <ThumbsUp className="w-2.5 h-2.5" />
+                              )}
                               <span>{printer.likes || 0}</span>
                             </button>
                           )}
@@ -1116,40 +1231,52 @@ export default function MerchandisePrintersView({
 
                       <div className="flex items-center gap-2 flex-wrap">
                         {/* Region indicator */}
-                        <div className="text-[10.5px] text-purple-300 font-mono flex items-center gap-1 bg-[#0c0617]/50 px-2 py-1 rounded border border-purple-950/60 w-fit">
-                          <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                        <div className={`text-[10.5px] font-mono flex items-center gap-1 px-2 py-1 rounded border w-fit ${isLabel ? 'bg-[#000000] border-zinc-800 text-zinc-300' : 'text-purple-300 bg-[#0c0617]/50 border-purple-950/60'}`}>
+                          <MapPin className={`w-3.5 h-3.5 ${isLabel ? 'text-[#f97316]' : 'text-rose-500'}`} />
                           <span>{printer.region || 'Austin, TX'}</span>
                         </div>
 
                         {/* Technology Cap Badge */}
                         <div className={`text-[9px] font-mono font-bold uppercase tracking-widest px-2 py-1.5 rounded border ${
-                          printer.offers_dtg || printer.offers_dtf
-                            ? 'text-cyan-400 bg-cyan-950/30 border-cyan-500/30'
-                            : 'text-amber-400 bg-amber-950/30 border-amber-500/30'
+                          isLabel
+                            ? 'text-[#fb923c] bg-[#f97316]/10 border-[#f97316]/30'
+                            : printer.offers_dtg || printer.offers_dtf
+                              ? 'text-cyan-400 bg-cyan-950/30 border-cyan-500/30'
+                              : 'text-amber-400 bg-amber-950/30 border-amber-500/30'
                         }`}>
-                          {(printer.offers_dtg || printer.offers_dtf) 
-                            ? '[ PRINT METHOD // DIGITAL: DTG/DTF ]' 
-                            : `[ PRINT METHOD // SCREEN: MAX ${printer.max_screen_colors || 6} COLORS ]`}
+                          {isLabel
+                            ? ((printer.offers_dtg || printer.offers_dtf)
+                                ? 'Digital: DTG / DTF'
+                                : `Screen · Max ${printer.max_screen_colors || 6} Colors`)
+                            : ((printer.offers_dtg || printer.offers_dtf) 
+                                ? '[ PRINT METHOD // DIGITAL: DTG/DTF ]' 
+                                : `[ PRINT METHOD // SCREEN: MAX ${printer.max_screen_colors || 6} COLORS ]`)}
                         </div>
 
                         {/* Route Proximity Badge */}
                         {printerSortBy === 'proximity' && (ACTIVE_TOUR_ROUTE || []).some(loc => (printer.region || '').includes(loc) || loc.includes(printer.region || '')) && (
-                          <div className="text-[9px] font-mono font-bold uppercase tracking-widest px-2 py-1.5 rounded border text-[#A855F7] bg-[#A855F7]/10 border-[#A855F7]/40 shadow-[0_0_8px_rgba(168,85,247,0.3)]">
-                            [ LOGISTICS // PROXIMITY: ON-ROUTE ]
+                          <div className={`text-[9px] font-mono font-bold uppercase tracking-widest px-2 py-1.5 rounded border ${
+                            isLabel
+                              ? 'text-[#10b981] bg-[#10b981]/10 border-[#10b981]/30'
+                              : 'text-[#A855F7] bg-[#A855F7]/10 border-[#A855F7]/40 shadow-[0_0_8px_rgba(168,85,247,0.3)]'
+                          }`}>
+                            {isLabel ? 'On Tour Route' : '[ LOGISTICS // PROXIMITY: ON-ROUTE ]'}
                           </div>
                         )}
                       </div>
 
                       {/* Specialties tags list */}
                       {printer.specialties && printer.specialties.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-1">
+                        <div className="flex flex-wrap gap-1.5 pt-1">
                           {printer.specialties.map((spec: string, idx) => (
                             <span 
                               key={`${spec}-${idx}`}
-                              className={`text-[8.5px] font-mono font-bold uppercase rounded px-1.5 py-0.5 border ${
+                              className={`text-[9px] font-mono font-bold uppercase rounded px-2 py-0.5 border ${
                                 printer.blacklisted
-                                  ? 'bg-zinc-900/50 border-zinc-950 text-zinc-650'
-                                  : 'bg-[#0c0617]/80 border border-purple-950/60 text-purple-300'
+                                  ? 'bg-zinc-900/50 border-zinc-950 text-zinc-600'
+                                  : isLabel
+                                    ? 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                                    : 'bg-[#0c0617]/80 border border-purple-950/60 text-purple-300'
                               }`}
                             >
                               {spec}
@@ -1160,7 +1287,11 @@ export default function MerchandisePrintersView({
 
                       {/* Supplier notes remarks */}
                       {printer.notes && (
-                        <p className="text-[11px] font-mono text-purple-200 italic bg-[#0c0617]/40 p-2.5 rounded border border-purple-950/30 leading-relaxed">
+                        <p className={`text-[11px] font-mono italic p-2.5 rounded border leading-relaxed ${
+                          isLabel
+                            ? 'bg-[#000000] border-zinc-900 text-zinc-300'
+                            : 'text-purple-200 bg-[#0c0617]/40 border-purple-950/30'
+                        }`}>
                           "{printer.notes}"
                         </p>
                       )}
@@ -1179,21 +1310,29 @@ export default function MerchandisePrintersView({
                     </div>
 
                     {/* Bottom Actions Row */}
-                    <div className="pt-2 border-t border-purple-950/50 flex flex-wrap items-center justify-between gap-2.5">
-                      <div className="flex flex-wrap gap-1">
+                    <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2.5 ${isLabel ? 'border-zinc-900' : 'border-purple-950/50'}`}>
+                      <div className="flex flex-wrap gap-1.5">
                         {!printer.blacklisted ? (
                           <>
                             <a
                               href={`mailto:${printer.email}`}
-                              className="bg-[#0c0617] hover:bg-purple-950 border border-purple-950/60 py-1 px-2.5 rounded text-[10px] font-mono flex items-center gap-1.5 transition-all text-left text-zinc-300 hover:text-white"
+                              className={`py-1 px-2.5 rounded text-[10px] font-mono flex items-center gap-1.5 transition-all text-left text-zinc-300 hover:text-white border ${
+                                isLabel
+                                  ? 'bg-[#000000] hover:bg-zinc-900 border-zinc-800 hover:border-[#f97316]/50'
+                                  : 'bg-[#0c0617] hover:bg-purple-950 border-purple-950/60'
+                              }`}
                             >
-                              <Mail className="w-3 h-3 text-[#00ffcc]" />
+                              <Mail className={`w-3 h-3 ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`} />
                               <span>{printer.email}</span>
                             </a>
                             {printer.phone && (
                               <a
                                 href={`tel:${printer.phone}`}
-                                className="bg-[#0c0617] hover:bg-purple-950 border border-purple-950/60 py-1 px-2.5 rounded text-[10px] font-mono flex items-center gap-1.5 transition-all text-left text-zinc-300 hover:text-white"
+                                className={`py-1 px-2.5 rounded text-[10px] font-mono flex items-center gap-1.5 transition-all text-left text-zinc-300 hover:text-white border ${
+                                  isLabel
+                                    ? 'bg-[#000000] hover:bg-zinc-900 border-zinc-800'
+                                    : 'bg-[#0c0617] hover:bg-purple-950 border-purple-950/60'
+                                }`}
                               >
                                 <Phone className="w-3 h-3 text-amber-500" />
                                 <span>{printer.phone}</span>
@@ -1202,7 +1341,7 @@ export default function MerchandisePrintersView({
                           </>
                         ) : (
                           <span className="text-[10px] font-mono text-red-500 uppercase font-black flex items-center gap-1">
-                            🚫 comms locked
+                            Comms Locked
                           </span>
                         )}
                       </div>
@@ -1220,7 +1359,9 @@ export default function MerchandisePrintersView({
                               className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded cursor-pointer border ${
                                 blacklistingId === printer.id
                                   ? 'bg-red-500 text-white border-red-500'
-                                  : 'bg-[#0c0617] border-purple-950/70 text-zinc-500 hover:text-red-400 hover:border-red-900/60'
+                                  : isLabel
+                                    ? 'bg-[#000000] border-zinc-800 text-zinc-500 hover:text-red-400 hover:border-red-900/60'
+                                    : 'bg-[#0c0617] border-purple-950/70 text-zinc-500 hover:text-red-400 hover:border-red-900/60'
                               }`}
                             >
                               Block
@@ -1231,13 +1372,17 @@ export default function MerchandisePrintersView({
                                 setExpandedPrinterId(expandedPrinterId === printer.id && (printerActiveTabs[printer.id] || 'reviews') === 'reviews' ? null : printer.id);
                                 setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'reviews' }));
                               }}
-                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded border transition-all cursor-pointer ${
+                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded border transition-all cursor-pointer tabular-nums ${
                                 isExpanded && (printerActiveTabs[printer.id] || 'reviews') === 'reviews'
-                                  ? 'bg-[#00ffcc]/10 border-[#00ffcc] text-[#00ffcc]'
-                                  : 'bg-[#0c0617] border-purple-950/40 text-zinc-400 hover:text-white'
+                                  ? isLabel
+                                    ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316]'
+                                    : 'bg-[#00ffcc]/10 border-[#00ffcc] text-[#00ffcc]'
+                                  : isLabel
+                                    ? 'bg-[#000000] border-zinc-800 text-zinc-400 hover:text-white'
+                                    : 'bg-[#0c0617] border-purple-950/40 text-zinc-400 hover:text-white'
                               }`}
                             >
-                              <MessageSquare className="w-3.5 h-3.5 text-[#00ffcc]" />
+                              <MessageSquare className={`w-3.5 h-3.5 ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`} />
                               <span>Reviews ({printer.reviews?.length || 0})</span>
                             </button>
                             <button
@@ -1246,13 +1391,17 @@ export default function MerchandisePrintersView({
                                 setExpandedPrinterId(expandedPrinterId === printer.id && (printerActiveTabs[printer.id] || 'reviews') === 'gallery' ? null : printer.id);
                                 setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'gallery' }));
                               }}
-                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded border transition-all cursor-pointer ${
+                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded border transition-all cursor-pointer tabular-nums ${
                                 isExpanded && (printerActiveTabs[printer.id] || 'reviews') === 'gallery'
-                                  ? 'bg-purple-500/10 border-[#A855F7] text-purple-300'
-                                  : 'bg-[#0c0617] border-purple-950/40 text-zinc-400 hover:text-white'
+                                  ? isLabel
+                                    ? 'bg-[#f97316]/15 border-[#f97316] text-[#fb923c]'
+                                    : 'bg-purple-500/10 border-[#A855F7] text-purple-300'
+                                  : isLabel
+                                    ? 'bg-[#000000] border-zinc-800 text-zinc-400 hover:text-white'
+                                    : 'bg-[#0c0617] border-purple-950/40 text-zinc-400 hover:text-white'
                               }`}
                             >
-                              <Camera className="w-3.5 h-3.5 text-[#A855F7]" />
+                              <Camera className={`w-3.5 h-3.5 ${isLabel ? 'text-[#fb923c]' : 'text-[#A855F7]'}`} />
                               <span>Gallery ({printer.finished_works?.length || 0})</span>
                             </button>
                           </>
@@ -1260,7 +1409,7 @@ export default function MerchandisePrintersView({
                           <button
                             type="button"
                             onClick={() => handleUnblacklistPrinter(printer.id)}
-                            className="bg-red-500/15 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white px-2.5 py-1 text-[10px] font-mono font-bold rounded cursor-pointer text-red-400"
+                            className="bg-red-500/15 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white px-2.5 py-1 text-[10px] font-mono font-bold rounded cursor-pointer"
                           >
                             Restore Shop
                           </button>
@@ -1317,28 +1466,28 @@ export default function MerchandisePrintersView({
                               onClick={() => setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'reviews' }))}
                               className={`text-[10px] font-mono uppercase tracking-wider font-bold py-1 px-3.5 rounded border transition-all cursor-pointer ${
                                 (printerActiveTabs[printer.id] || 'reviews') === 'reviews'
-                                  ? 'bg-[#00ffcc] text-black border-[#00ffcc]'
-                                  : 'bg-[#0c0617] text-zinc-400 border-zinc-900 hover:text-white'
+                                  ? (isLabel ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#00ffcc] text-black border-[#00ffcc]')
+                                  : 'bg-[#000000] text-zinc-400 border-zinc-900 hover:text-white'
                               }`}
                             >
-                              📋 Verification Logs ({printer.reviews?.length || 0})
+                              Verification Logs ({printer.reviews?.length || 0})
                             </button>
                             <button
                               type="button"
                               onClick={() => setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'gallery' }))}
                               className={`text-[10px] font-mono uppercase tracking-wider font-bold py-1 px-3.5 rounded border transition-all cursor-pointer ${
                                 (printerActiveTabs[printer.id] || 'reviews') === 'gallery'
-                                  ? 'bg-[#A855F7] text-black border-[#A855F7]'
-                                  : 'bg-[#0c0617] text-zinc-400 border-zinc-900 hover:text-white'
+                                  ? (isLabel ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#A855F7] text-black border-[#A855F7]')
+                                  : 'bg-[#000000] text-zinc-400 border-zinc-900 hover:text-white'
                               }`}
                             >
-                              🖼️ Finished Work Gallery ({printer.finished_works?.length || 0})
+                              Finished Work Gallery ({printer.finished_works?.length || 0})
                             </button>
                           </div>
                           
                           {/* Indicator */}
                           <span className="text-[9px] font-mono text-zinc-600 uppercase tracking-widest hidden sm:inline">
-                            {(printerActiveTabs[printer.id] || 'reviews') === 'reviews' ? 'Supplier Audits' : 'CROWD-SOURCED PROOF'}
+                            {(printerActiveTabs[printer.id] || 'reviews') === 'reviews' ? 'Supplier Audits' : 'Crowd-Sourced Proof'}
                           </span>
                         </div>
 
@@ -1348,7 +1497,7 @@ export default function MerchandisePrintersView({
                             {(!printer.reviews || printer.reviews.length === 0) ? (
                               <p className="text-[10.51px] font-mono text-zinc-550 italic text-center py-2 font-light">No comments found. Be the first tour manager to verify!</p>
                             ) : (
-                              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                              <div className="space-y-2 max-h-52 overflow-y-auto scrollbar-barely-visible pr-1">
                                 {printer.reviews.map((rev: any, rIdx: number) => (
                                   <div key={`printer-rev-${rIdx}`} className="bg-black/30 border border-zinc-900 p-2.5 rounded-lg text-left text-xs">
                                     <div className="flex justify-between items-center text-[9px] font-mono text-zinc-500">
@@ -1368,7 +1517,7 @@ export default function MerchandisePrintersView({
 
                             {/* Add Review input block */}
                             <form onSubmit={(e) => handleAddReview(e, printer.id)} className="space-y-2 pt-3 border-t border-zinc-900">
-                              <span className="text-[9.51px] font-mono uppercase tracking-wider text-[#00ffcc] block font-bold">Write Verification Log</span>
+                              <span className={`text-[9.5px] font-mono uppercase tracking-wider block font-bold ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}>Write Verification Log</span>
                               <div className="grid grid-cols-2 gap-2">
                                 <input
                                   type="text"
@@ -1376,12 +1525,12 @@ export default function MerchandisePrintersView({
                                   placeholder="Owner / Tour Lead"
                                   value={newReviewForm.name}
                                   onChange={(e) => setNewReviewForm(prev => ({ ...prev, name: e.target.value }))}
-                                  className="bg-black/50 border border-zinc-800 rounded p-1.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                                  className={`bg-black/50 border border-zinc-800 rounded p-1.5 text-xs text-white focus:outline-none ${isLabel ? 'focus:border-[#f97316]' : 'focus:border-[#00ffcc]'}`}
                                 />
                                 <select
                                   value={newReviewForm.rating}
                                   onChange={(e) => setNewReviewForm(prev => ({ ...prev, rating: parseInt(e.target.value, 10) }))}
-                                  className="bg-zinc-900 border border-zinc-800 p-1.5 rounded text-[11px] font-mono text-[#00ffcc] cursor-pointer"
+                                  className={`bg-zinc-900 border border-zinc-800 p-1.5 rounded text-[11px] font-mono cursor-pointer ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}
                                 >
                                   <option value="5">★★★★★ 5/5 Stars</option>
                                   <option value="4">★★★★☆ 4/5 Stars</option>
@@ -1391,14 +1540,18 @@ export default function MerchandisePrintersView({
                               <textarea
                                 required
                                 rows={2}
-                                placeholder=" garment weight, screen print resolution comments..."
+                                placeholder="Garment weight, pressing quality, turnaround comments..."
                                 value={newReviewForm.text}
                                 onChange={(e) => setNewReviewForm(prev => ({ ...prev, text: e.target.value }))}
-                                className="w-full bg-black/50 border border-zinc-805 rounded p-2 text-xs text-zinc-300 font-mono resize-none focus:outline-none focus:border-[#00ffcc]"
+                                className={`w-full bg-black/50 border border-zinc-800 rounded p-2 text-xs text-zinc-300 font-mono resize-none focus:outline-none ${isLabel ? 'focus:border-[#f97316]' : 'focus:border-[#00ffcc]'}`}
                               />
                               <button
                                 type="submit"
-                                className="w-full bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc] hover:text-black py-1.5 text-[9.5px] font-mono font-bold rounded uppercase tracking-wider transition-all cursor-pointer"
+                                className={`w-full py-1.5 text-[9.5px] font-mono font-bold rounded uppercase tracking-wider transition-all cursor-pointer border ${
+                                  isLabel
+                                    ? 'bg-[#f97316]/10 border-[#f97316]/30 text-[#f97316] hover:bg-[#f97316] hover:text-black'
+                                    : 'bg-[#00ffcc]/10 border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc] hover:text-black'
+                                }`}
                               >
                                 Submit Verification
                               </button>
@@ -1418,7 +1571,11 @@ export default function MerchandisePrintersView({
                               <button
                                 type="button"
                                 onClick={() => setShowAddWorkFormId(showAddWorkFormId === printer.id ? null : printer.id)}
-                                className="text-[9.5px] font-mono font-bold bg-[#A855F7]/10 border border-[#A855F7]/30 text-[#A855F7] px-2.5 py-1 rounded hover:bg-[#A855F7] hover:text-black transition-all cursor-pointer flex items-center gap-1.5"
+                                className={`text-[9.5px] font-mono font-bold px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 border ${
+                                  isLabel
+                                    ? 'bg-[#f97316]/10 border-[#f97316]/30 text-[#f97316] hover:bg-[#f97316] hover:text-black'
+                                    : 'bg-[#A855F7]/10 border-[#A855F7]/30 text-[#A855F7] hover:bg-[#A855F7] hover:text-black'
+                                }`}
                               >
                                 <Camera className="w-3 h-3" />
                                 <span>{showAddWorkFormId === printer.id ? 'Hide Upload Form' : 'Share Finished Work'}</span>
@@ -1633,7 +1790,7 @@ export default function MerchandisePrintersView({
                     )}
 
                     {/* ALLIANCE STAGING UI */}
-                    {isExpanded && stagingAlliancePrinterId !== printer.id && (
+                    {!isLabel && isExpanded && stagingAlliancePrinterId !== printer.id && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();

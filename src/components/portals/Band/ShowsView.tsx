@@ -55,7 +55,9 @@ import {
   ShoppingCart,
   Users,
   QrCode,
-  RotateCw
+  RotateCw,
+  Clock,
+  Radar
 } from 'lucide-react';
 import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
 
@@ -65,7 +67,8 @@ export { getShowWeatherAndWarnings };
 import { Offer, Show, Sale } from '../../../types';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { getSupabase, sanitizeShowForDb, ensureValidSupabaseAuthSession, executeWithSchemaResilience, enqueueOfflineAction, generateUUID, ensureUUID } from '../../../supabase';
+import { getSupabase, sanitizeShowForDb, ensureShowFlyerUploaded, ensureValidSupabaseAuthSession, executeWithSchemaResilience, enqueueOfflineAction, generateUUID, ensureUUID } from '../../../supabase';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { requestLocationPermission } from '../../../services/locationService';
 import ShowFormModal from './ShowFormModal';
 import ShowExpandedView from './ShowExpandedView';
@@ -145,6 +148,7 @@ interface ShowsViewProps {
   onOpenGuestlistForShow?: (showId: string) => void;
   onCreateBatchOffers?: (newOffers: Offer[]) => void;
   activeBand?: any;
+  userProfile?: any;
 }
 
 // Tour layer palette for distinguishing individual tours on Mapbox
@@ -291,7 +295,8 @@ export default function ShowsView({
   onOpenPosForShow,
   onOpenGuestlistForShow,
   onCreateBatchOffers,
-  activeBand
+  activeBand,
+  userProfile
 }: ShowsViewProps) {
   // Direct Offers local panel toggle & renegotiation states
   const [localRenegotiateId, setLocalRenegotiateId] = useState<string | null>(null);
@@ -305,6 +310,8 @@ export default function ShowsView({
   const [advanceSheetShow, setAdvanceSheetShow] = useState<Show | null>(null);
   const [isImporterOpen, setIsImporterOpen] = useState(false);
   const [itineraryCountsByShowId, setItineraryCountsByShowId] = useState<Record<string, number>>({});
+  const [radarExpandedWhenEmpty, setRadarExpandedWhenEmpty] = useState(false);
+  const [progressExpandedWhenEmpty, setProgressExpandedWhenEmpty] = useState(false);
 
   // Navigation & Filtering State
   const [searchQuery, setSearchQuery] = useState('');
@@ -368,14 +375,26 @@ export default function ShowsView({
   const [tokenInputVal, setTokenInputVal] = useState<string>('');
   const [mapError, setMapError] = useState(false);
 
-  // Tour Package Layers & Separate Tour Management State
-  const [allTourPackages, setAllTourPackages] = useState<TourPackageRecord[]>(() => 
-    tourPackageManager.getAllTours().filter(t => !isCommunityTourPackage(t))
+  // Tour Package Layers & Separate Tour Management State (Strictly scoped to active band lineup OR hired TM assignment)
+  const resolvedBandIdForTours = activeBandId || activeBand?.id || '';
+  const resolvedBandNameForTours = bandName || activeBand?.name || '';
+  const resolvedUserIdForTours = userProfile?.id || (typeof window !== 'undefined' ? localStorage.getItem('nexus_auth_user_id') || '' : '');
+
+  const getScopedBandTourPackages = () =>
+    tourPackageManager.getToursForBand({
+      bandId: resolvedBandIdForTours,
+      bandName: resolvedBandNameForTours,
+      userId: resolvedUserIdForTours,
+      includeInactive: false,
+    });
+
+  const [allTourPackages, setAllTourPackages] = useState<TourPackageRecord[]>(() =>
+    getScopedBandTourPackages()
   );
   const [selectedTourId, setSelectedTourId] = useState<string | null>(null);
   const [showPersonalShowsLayer, setShowPersonalShowsLayer] = useState<boolean>(true);
-  const [activeTourLayerIds, setActiveTourLayerIds] = useState<Set<string>>(() => 
-    new Set(tourPackageManager.getAllTours().filter(t => !isCommunityTourPackage(t)).map(t => t.id))
+  const [activeTourLayerIds, setActiveTourLayerIds] = useState<Set<string>>(() =>
+    new Set(getScopedBandTourPackages().map(t => t.id))
   );
   const [isLayersPanelOpen, setIsLayersPanelOpen] = useState<boolean>(false);
   const [isMapLoaded, setIsMapLoaded] = useState<boolean>(false);
@@ -385,13 +404,19 @@ export default function ShowsView({
     color: { hex: string; ring: string; name: string };
   } | null>(null);
 
-  // Tour markers ref separate from personal markers
+  // Tour markers & route layer IDs refs separate from personal markers
   const tourMarkersRef = useRef<Record<string, mapboxgl.Marker>>({});
+  const renderedTourRouteIdsRef = useRef<Set<string>>(new Set());
 
-  // Sync allTourPackages whenever tourManager fires events
+  // Sync allTourPackages whenever active band/user changes or tourPackageManager fires updates
   useEffect(() => {
     const handleUpdate = () => {
-      const fresh = tourPackageManager.getAllTours().filter(t => !isCommunityTourPackage(t));
+      const fresh = tourPackageManager.getToursForBand({
+        bandId: resolvedBandIdForTours,
+        bandName: resolvedBandNameForTours,
+        userId: resolvedUserIdForTours,
+        includeInactive: false,
+      });
       setAllTourPackages(fresh);
       setActiveTourLayerIds(prev => {
         const next = new Set<string>();
@@ -402,13 +427,14 @@ export default function ShowsView({
         return next;
       });
     };
+    handleUpdate();
     window.addEventListener('tour_manager_packages_updated', handleUpdate);
     window.addEventListener('tour_manager_package_saved', handleUpdate);
     return () => {
       window.removeEventListener('tour_manager_packages_updated', handleUpdate);
       window.removeEventListener('tour_manager_package_saved', handleUpdate);
     };
-  }, []);
+  }, [resolvedBandIdForTours, resolvedBandNameForTours, resolvedUserIdForTours]);
 
   const handleSaveMapboxToken = (newToken: string) => {
     const trimmed = newToken.trim();
@@ -649,11 +675,24 @@ export default function ShowsView({
     const sb = getSupabase();
     if (sb) {
       const session = await ensureValidSupabaseAuthSession(sb);
+      const uploadedFlyerCache = new Map<string, string>();
       for (const sh of createdShows) {
-        const dbPayload = sanitizeShowForDb({
+        let preparedShow: any = {
           ...sh,
           creator_id: session?.user?.id || ensureUUID(sh.band_id || activeBandId || '00000000-0000-4000-a000-000000000000'),
-        });
+        };
+        const rawFlyer = typeof preparedShow.flyer_url === 'string' ? preparedShow.flyer_url.trim() : '';
+        if (rawFlyer && rawFlyer.startsWith('data:')) {
+          if (uploadedFlyerCache.has(rawFlyer)) {
+            preparedShow.flyer_url = uploadedFlyerCache.get(rawFlyer);
+          } else {
+            preparedShow = await ensureShowFlyerUploaded(preparedShow, preparedShow.creator_id);
+            if (preparedShow.flyer_url && !String(preparedShow.flyer_url).startsWith('data:')) {
+              uploadedFlyerCache.set(rawFlyer, preparedShow.flyer_url);
+            }
+          }
+        }
+        const dbPayload = sanitizeShowForDb(preparedShow);
         if (session) {
           await executeWithSchemaResilience(
             async (p) => await sb.from('shows').upsert([p], { onConflict: 'id' }),
@@ -670,10 +709,7 @@ export default function ShowsView({
           });
         }
       }
-      try {
-        const { invalidateSupabaseQueryCache } = await import('../../../lib/supabaseQueryCache');
-        invalidateSupabaseQueryCache('shows:');
-      } catch (_) {}
+      invalidateSupabaseQueryCache('shows:');
     }
   };
 
@@ -701,6 +737,22 @@ export default function ShowsView({
       nextShow
     };
   }, [personalShows, sales]);
+
+  // Quick-glance Next 3 Upcoming Stops strip (auto-hidden when 0 upcoming shows)
+  const nextThreeUpcomingShows = useMemo(() => {
+    const todayIso = getLocalIsoDate();
+    return [...personalShows]
+      .filter((s) => {
+        const normalizedDate = getNormalizedShowDate(s);
+        if (!normalizedDate) return false;
+        if (s.status === 'Closed') return false;
+        const isArchived = s.additional_notes && String(s.additional_notes).includes('"archived":true');
+        if (isArchived) return false;
+        return normalizedDate >= todayIso;
+      })
+      .sort((a, b) => (getNormalizedShowDate(a) || '').localeCompare(getNormalizedShowDate(b) || ''))
+      .slice(0, 3);
+  }, [personalShows]);
 
   // Milestone checklist state management with localStorage serialization
   const [showMilestones, setShowMilestones] = useState<Record<string, string[]>>(() => {
@@ -1193,12 +1245,30 @@ export default function ShowsView({
             });
           } catch (_) {}
         }
+        renderedTourRouteIdsRef.current.add(tour.id);
       };
 
       if (map.isStyleLoaded()) {
         updateTourRoute();
       } else {
         map.once('style.load', updateTourRoute);
+      }
+    });
+
+    // Clear route lines for any tour IDs no longer visible for this band/user
+    const currentVisibleTourIds = new Set(allTourPackages.map(t => t.id));
+    renderedTourRouteIdsRef.current.forEach(prevTourId => {
+      if (!currentVisibleTourIds.has(prevTourId)) {
+        const staleSourceId = `tour-pkg-route-${prevTourId}`;
+        const staleSource = map.getSource(staleSourceId) as mapboxgl.GeoJSONSource | undefined;
+        if (staleSource) {
+          staleSource.setData({
+            type: 'Feature',
+            properties: {},
+            geometry: { type: 'LineString', coordinates: [] }
+          });
+        }
+        renderedTourRouteIdsRef.current.delete(prevTourId);
       }
     });
 
@@ -1399,12 +1469,14 @@ export default function ShowsView({
         addLog(`Database session invalid. Duplicated show cached locally.`);
         return;
       }
-      const prunedDbShow = sanitizeShowForDb(duplicated);
+      const uploadedDup = await ensureShowFlyerUploaded(duplicated, duplicated.id);
+      const prunedDbShow = sanitizeShowForDb(uploadedDup);
       const { error } = await supabase.from('shows').insert([prunedDbShow]);
       if (error) {
         addLog(`Database insert error on duplicate: ${error.message}`);
       } else {
         addLog(`Postgres sync finalized for duplicated show.`);
+        invalidateSupabaseQueryCache('shows:');
       }
     }
   };
@@ -1425,6 +1497,7 @@ export default function ShowsView({
           band_id: 'community_hub',
           is_community_submitted: true
         }).eq('id', id);
+        invalidateSupabaseQueryCache('shows:');
         addLog(`Database sync: Show detached from band roster and published to community.`);
       } catch (err: any) {
         addLog(`Database detach error: ${err?.message || err}`);
@@ -1460,6 +1533,7 @@ export default function ShowsView({
       if (error) {
         addLog(`Database remove error: ${error.message}`);
       } else {
+        invalidateSupabaseQueryCache('shows:');
         addLog(`Postgres sync finalized for deleted show.`);
       }
     }
@@ -1489,6 +1563,7 @@ export default function ShowsView({
       if (error) {
         addLog(`Database update error on settlement toggle: ${error.message}`);
       } else {
+        invalidateSupabaseQueryCache('shows:');
         addLog(`Postgres sync finalized for updated settlement status.`);
       }
     }
@@ -1586,7 +1661,11 @@ export default function ShowsView({
         id: ensureUUID(newShow.id),
         creator_id: session?.user?.id || ensureUUID(newShow.band_id || activeBandId || '00000000-0000-4000-a000-000000000000'),
       };
-      const prunedDbShow = sanitizeShowForDb(showForDb);
+      const uploadedShow = await ensureShowFlyerUploaded(
+        { ...showForDb, ...(payload.flyer_url ? { flyer_url: payload.flyer_url } : {}) },
+        showForDb.creator_id
+      );
+      const prunedDbShow = sanitizeShowForDb(uploadedShow);
 
       if (!session) {
         enqueueOfflineAction({
@@ -1623,15 +1702,13 @@ export default function ShowsView({
       } else {
         addLog(`Show coordinates successfully synchronized to live cloud.`);
       }
-    }
-
-    try {
-      const { invalidateSupabaseQueryCache } = await import('../../../lib/supabaseQueryCache');
       invalidateSupabaseQueryCache('shows:');
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
-      }
-    } catch (_) {}
+      try {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
+        }
+      } catch (_) {}
+    }
 
     // Reset modals
     setIsFormModalOpen(false);
@@ -2137,6 +2214,7 @@ export default function ShowsView({
         triggerNotification={triggerNotification}
         activeBandName={bandName}
         activeBandId={activeBandId}
+        activeBandHomebase={activeBand?.homebase || [activeBand?.city, activeBand?.state || activeBand?.state_province].filter(Boolean).join(', ') || ''}
         onCreateBatchOffers={onCreateBatchOffers}
         onCommitImportedShows={handleBatchCommitImportedStops}
       />
@@ -2376,22 +2454,59 @@ export default function ShowsView({
       
       {/* 10-DAY SHOW RADAR COMMAND HEADER */}
       {!onlyMap && (
-        <ShowRadarBanner
-          entries={radarEntries}
-          onOpenAdvanceSheet={(showId) => {
-            const target = personalShows.find(s => s.id === showId);
-            if (target) setAdvanceSheetShow(target);
-          }}
-          onSelectOfferStage={(stage) => {
-            setPipelineStage(stage);
-            setIsOffersPanelExpanded(true);
-            setOfferFilter(stage === 'offers' ? 'pending' : 'renegotiating');
-          }}
-          onOpenShowDay={(showId) => {
-            handleSelectShow(showId);
-            setExpandedShowCards(prev => ({ ...prev, [showId]: true }));
-          }}
-        />
+        personalShows.length === 0 && radarEntries.length === 0 && !radarExpandedWhenEmpty ? (
+          <button
+            type="button"
+            onClick={() => setRadarExpandedWhenEmpty(true)}
+            className="w-full bg-[#121216] border border-zinc-800/90 hover:border-emerald-500/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Radar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="text-[10px] font-mono font-black uppercase tracking-widest text-zinc-200 truncate">
+                10-Day Show Radar
+              </span>
+              <span className="text-[9px] font-mono font-bold text-zinc-500 uppercase hidden sm:inline">
+                • 0 Active
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded">
+                Radar Clear
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+            </div>
+          </button>
+        ) : (
+          <div className="space-y-1">
+            {personalShows.length === 0 && radarEntries.length === 0 && radarExpandedWhenEmpty && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setRadarExpandedWhenEmpty(false)}
+                  className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 hover:text-zinc-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronUp className="w-3 h-3" /> Collapse Radar
+                </button>
+              </div>
+            )}
+            <ShowRadarBanner
+              entries={radarEntries}
+              onOpenAdvanceSheet={(showId) => {
+                const target = personalShows.find(s => s.id === showId);
+                if (target) setAdvanceSheetShow(target);
+              }}
+              onSelectOfferStage={(stage) => {
+                setPipelineStage(stage);
+                setIsOffersPanelExpanded(true);
+                setOfferFilter(stage === 'offers' ? 'pending' : 'renegotiating');
+              }}
+              onOpenShowDay={(showId) => {
+                handleSelectShow(showId);
+                setExpandedShowCards(prev => ({ ...prev, [showId]: true }));
+              }}
+            />
+          </div>
+        )
       )}
 
       {/* DIRECT BOOKING PROPOSALS & OFFERS BANNER */}
@@ -3028,81 +3143,107 @@ export default function ShowsView({
       {/* REPLACED POSITION: FULL INTERACTIVE CALENDAR SYSTEM */}
       <div className="flex flex-col gap-4" id="calendar-view-system">
 
+        {/* NEXT 3 UPCOMING STOPS QUICK-GLANCE STRIP (AUTO-HIDDEN WHEN 0 UPCOMING SHOWS) */}
+        {nextThreeUpcomingShows.length > 0 && (
+          <div className="bg-[#0e1014] border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5 shadow-lg">
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <CalendarIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-[10px] font-mono font-black uppercase tracking-widest text-white truncate">
+                  Next {nextThreeUpcomingShows.length} Upcoming {nextThreeUpcomingShows.length === 1 ? 'Stop' : 'Stops'}
+                </span>
+              </div>
+              <span className="text-[9px] font-mono uppercase tracking-wider text-emerald-400 shrink-0">
+                Tap for Day-Sheet
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              {nextThreeUpcomingShows.map((stop) => {
+                const normalizedStopDate = getNormalizedShowDate(stop);
+                const parsedDate = normalizedStopDate ? new Date(`${normalizedStopDate}T12:00:00`) : null;
+                const monthShort = parsedDate && !isNaN(parsedDate.getTime())
+                  ? parsedDate.toLocaleDateString(undefined, { month: 'short' }).toUpperCase()
+                  : 'TBD';
+                const dayNum = parsedDate && !isNaN(parsedDate.getTime())
+                  ? parsedDate.getDate()
+                  : '--';
+                const locationLabel = [stop.city, stop.state_province].filter(Boolean).join(', ') || 'Location TBD';
+                const venueLabel = stop.festival_name ? `${stop.festival_name} • ${stop.name}` : (stop.name || 'Venue TBD');
+                const loadInLabel = stop.load_in_time || 'TBD';
+                const setLabel = stop.set_time || 'TBD';
+
+                return (
+                  <button
+                    key={`next-stop-${stop.id}`}
+                    type="button"
+                    onClick={() => {
+                      handleSelectShow(stop.id);
+                      setDaySheetShow(stop);
+                    }}
+                    className="w-full text-left bg-black/70 hover:bg-zinc-900/90 border border-zinc-800 hover:border-emerald-500/50 rounded-lg p-2.5 flex items-center gap-3 transition-all cursor-pointer group"
+                  >
+                    <div className="w-11 h-11 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex flex-col items-center justify-center shrink-0">
+                      <span className="text-[9px] font-mono font-black text-emerald-400 leading-none">{monthShort}</span>
+                      <span className="text-sm font-display font-black text-white leading-tight">{dayNum}</span>
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-white truncate group-hover:text-emerald-300 transition-colors">
+                          {venueLabel}
+                        </p>
+                        <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-emerald-400 shrink-0 transition-colors" />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono text-zinc-400">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                          <span className="truncate">{locationLabel}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-zinc-500 shrink-0">
+                          <Clock className="w-2.5 h-2.5 text-zinc-500 shrink-0" />
+                          Load-In {loadInLabel} • Set {setLabel}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col gap-2">
-          {/* Animated flashing "add new show" button above the calendar */}
-          <motion.button
+          {/* Consolidated primary CTA (Tour Stop vs One-Off / Festival toggle inside modal) */}
+          <button
             type="button"
             onClick={() => {
               setFormInitialType('tour date');
               setIsFormModalOpen(true);
-              triggerNotification('Opening form to log new tour date slots...');
+              triggerNotification('Opening form to schedule a new show or tour date...');
             }}
-            animate={{
-              boxShadow: [
-                "0 0 4px rgba(0,255,204,0.2)",
-                "0 0 20px rgba(0,255,204,0.6)",
-                "0 0 4px rgba(0,255,204,0.2)"
-              ],
-              scale: [1, 1.015, 1]
-            }}
-            transition={{
-              duration: 1.8,
-              repeat: Infinity,
-              ease: "easeInOut"
-            }}
-            className="w-full py-3.5 bg-gradient-to-r from-teal-500 via-emerald-400 to-teal-500 text-black font-extrabold text-[11px] font-mono uppercase tracking-widest rounded-xl hover:brightness-110 active:scale-[0.985] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_15px_rgba(0,255,204,0.3)] border border-emerald-300/40"
+            className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 text-black font-extrabold text-[11px] font-mono uppercase tracking-widest rounded-xl hover:brightness-110 active:scale-[0.985] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.28)] border border-emerald-300/50"
           >
-            <span className="flex h-2.5 w-2.5 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-black opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-black"></span>
-            </span>
-            <Plus className="w-4.5 h-4.5 stroke-[3] text-black" /> ADD NEW TOUR DATE
-          </motion.button>
-          
-          <motion.button
-            type="button"
-            onClick={() => {
-              setFormInitialType('one-off');
-              setIsFormModalOpen(true);
-              triggerNotification('Opening form to log new one-off date...');
-            }}
-            animate={{
-              boxShadow: [
-                "0 0 4px rgba(56,189,248,0.2)",
-                "0 0 20px rgba(56,189,248,0.6)",
-                "0 0 4px rgba(56,189,248,0.2)"
-              ],
-              scale: [1, 1.015, 1]
-            }}
-            transition={{
-              duration: 1.8,
-              repeat: Infinity,
-              ease: "easeInOut",
-              delay: 0.9
-            }}
-            className="w-full py-3.5 bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 text-black font-extrabold text-[11px] font-mono uppercase tracking-widest rounded-xl hover:brightness-110 active:scale-[0.985] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.3)] border border-cyan-300/40"
-          >
-            <span className="flex h-2.5 w-2.5 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-black opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-black"></span>
-            </span>
-            <Plus className="w-4.5 h-4.5 stroke-[3] text-black" /> ADD NEW ONE-OFF OR FESTIVAL DATE
-          </motion.button>
+            <Plus className="w-4 h-4 stroke-[3] text-black shrink-0" />
+            <span>ADD SHOW / TOUR DATE</span>
+          </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <button
               type="button"
               onClick={() => setIsImporterOpen(true)}
-              className="w-full py-3 bg-[#121216] hover:bg-[#18181b] text-[#00ffcc] border border-[#00ffcc]/40 hover:border-[#00ffcc] font-mono font-extrabold text-[11px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 py-2.5 px-3 bg-[#121216] hover:bg-[#18181b] text-emerald-400 border border-emerald-500/35 hover:border-emerald-400 font-mono font-extrabold text-[10px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Upload className="w-4 h-4" /> Import Dates from Text or Flyer
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>Import Dates from Text or Flyer</span>
             </button>
             <button
               type="button"
               onClick={() => setIsCoOpStagingActive(true)}
-              className="w-full py-3 bg-[#121216] hover:bg-[#18181b] text-[#A855F7] border border-[#A855F7]/40 hover:border-[#A855F7] font-mono font-extrabold text-[11px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="py-2.5 px-3.5 bg-transparent hover:bg-purple-950/20 text-purple-300 hover:text-purple-200 border border-purple-500/30 hover:border-purple-400/60 font-mono font-bold text-[10px] uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
-              <Route className="w-4 h-4" /> Tour Package Router &amp; Co-Op Staging
+              <Route className="w-3.5 h-3.5 shrink-0" />
+              <span>Tour Package Router &amp; Co-Op Staging</span>
             </button>
           </div>
         </div>
@@ -3179,7 +3320,8 @@ export default function ShowsView({
           </div>
         </div>
 
-        {/* Selected Day Show Panel - Full Width */}
+        {/* Selected Day Show Panel - Hidden when 0 total shows to prevent duplicate empty-state boxes */}
+        {personalShows.length > 0 && (
         <div className="w-full flex flex-col space-y-3">
           
           <div className="bg-[#0e1014] border border-zinc-800 rounded-xl p-4 flex-grow flex flex-col justify-between">
@@ -3194,14 +3336,11 @@ export default function ShowsView({
               </div>
 
               {showsOnSelectedDate.length === 0 ? (
-                <div className="py-3 flex flex-col items-center justify-center text-center space-y-2">
-                  <span className="text-2xl opacity-60">💤</span>
-                  <div>
-                    <h4 className="text-xs font-semibold text-zinc-400 uppercase font-mono">No Scheduled Stops</h4>
-                    <p className="text-[10px] text-zinc-600 font-mono mt-1 max-w-[200px]">
-                      No bands booked on this date. Keep routing efficient.
-                    </p>
-                  </div>
+                <div className="py-3 flex flex-col items-center justify-center text-center space-y-1.5">
+                  <h4 className="text-xs font-semibold text-zinc-300 uppercase font-mono">No Scheduled Stops</h4>
+                  <p className="text-[11px] text-zinc-500 font-mono max-w-[240px]">
+                    No shows scheduled for this date.
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -3349,6 +3488,7 @@ export default function ShowsView({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* 5-STAGE BOOKING-TO-SETTLEMENT PIPELINE TABS */}
@@ -3539,60 +3679,67 @@ export default function ShowsView({
           </div>
 
           {/* Expanded Filter Selector directly under the search bar */}
-          <div className="flex flex-col md:flex-row gap-2 w-full justify-between items-stretch">
-            {/* Filter Tab buttons stretched evenly */}
-            <div className="flex bg-[#1c1f26] border border-zinc-800 rounded p-0.5 gap-0.5 text-[9px] font-mono font-bold uppercase tracking-wider flex-grow justify-between md:justify-start">
-              <button
-                onClick={() => { setPipelineStage('all'); setFilterTab('upcoming'); }}
-                className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  pipelineStage === 'all' && filterTab === 'upcoming' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
-                }`}
-              >
-                Upcoming
-              </button>
-              <button
-                onClick={() => { setPipelineStage('all'); setFilterTab('past'); }}
-                className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  pipelineStage === 'all' && filterTab === 'past' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
-                }`}
-              >
-                Past / Archives
-              </button>
-              <button
-                onClick={() => { setPipelineStage('all'); setFilterTab('embargoed'); }}
-                className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center flex items-center justify-center gap-1 ${
-                  pipelineStage === 'all' && filterTab === 'embargoed' 
-                    ? 'bg-rose-500 text-black font-extrabold shadow-sm' 
-                    : embargoedCount > 0 
-                    ? 'text-rose-400 hover:text-rose-300' 
-                    : 'text-zinc-450 hover:text-white'
-                }`}
-                title="View confidential & embargoed tour stops"
-              >
-                <Lock className="w-2.5 h-2.5" />
-                <span>Embargoed</span>
-                {embargoedCount > 0 && (
-                  <span className={`text-[8px] px-1 py-0.2 rounded font-black ${pipelineStage === 'all' && filterTab === 'embargoed' ? 'bg-black text-rose-400' : 'bg-rose-950 text-rose-300 border border-rose-800/60'}`}>
-                    {embargoedCount}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => { setPipelineStage('all'); setFilterTab('all'); }}
-                className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  pipelineStage === 'all' && filterTab === 'all' ? 'bg-[#00ffcc] text-black font-extrabold' : 'text-zinc-450 hover:text-white'
-                }`}
-              >
-                All Stops
-              </button>
-              <button
-                onClick={() => { setPipelineStage('all'); setFilterTab('discovery'); }}
-                className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                  filterTab === 'discovery' ? 'bg-[#A855F7] text-white font-extrabold' : 'text-purple-300 hover:text-white'
-                }`}
-              >
-                Discovery
-              </button>
+          <div className="flex flex-col md:flex-row gap-2 w-full min-w-0 justify-between items-stretch">
+            {/* Horizontally scrollable filter pill bar so Discover never clips on mobile */}
+            <div className="w-full md:flex-1 min-w-0 overflow-x-auto scrollbar-none bg-[#1c1f26] border border-zinc-800 rounded-lg p-0.5">
+              <div className="flex flex-nowrap gap-0.5 min-w-max sm:min-w-0 sm:w-full text-[9px] font-mono font-bold uppercase tracking-wider">
+                <button
+                  type="button"
+                  onClick={() => { setPipelineStage('all'); setFilterTab('upcoming'); }}
+                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
+                    pipelineStage === 'all' && filterTab === 'upcoming' ? 'bg-emerald-400 text-black font-extrabold' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Upcoming
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPipelineStage('all'); setFilterTab('past'); }}
+                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
+                    pipelineStage === 'all' && filterTab === 'past' ? 'bg-emerald-400 text-black font-extrabold' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Past / Archives
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPipelineStage('all'); setFilterTab('embargoed'); }}
+                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center flex items-center justify-center gap-1 ${
+                    pipelineStage === 'all' && filterTab === 'embargoed' 
+                      ? 'bg-rose-500 text-black font-extrabold shadow-sm' 
+                      : embargoedCount > 0 
+                      ? 'text-rose-400 hover:text-rose-300' 
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                  title="View confidential & embargoed tour stops"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Embargoed</span>
+                  {embargoedCount > 0 && (
+                    <span className={`text-[8px] px-1 py-0.2 rounded font-black ${pipelineStage === 'all' && filterTab === 'embargoed' ? 'bg-black text-rose-400' : 'bg-rose-950 text-rose-300 border border-rose-800/60'}`}>
+                      {embargoedCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPipelineStage('all'); setFilterTab('all'); }}
+                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
+                    pipelineStage === 'all' && filterTab === 'all' ? 'bg-emerald-400 text-black font-extrabold' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  All Stops
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPipelineStage('all'); setFilterTab('discovery'); }}
+                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
+                    filterTab === 'discovery' ? 'bg-[#A855F7] text-white font-extrabold' : 'text-purple-300 hover:text-white'
+                  }`}
+                >
+                  Discover
+                </button>
+              </div>
             </div>
 
             {/* Sort options/refresh controls stretched evenly */}
@@ -3649,13 +3796,20 @@ export default function ShowsView({
       <div className="grid grid-cols-1 gap-4 pb-6 animate-fadeIn" id="shows-listing-flow">
         {personalShows.length === 0 ? (
           <div 
-            className="p-5 text-left border border-zinc-800 bg-[#0e1014] rounded-2xl font-mono text-zinc-300 space-y-3 shadow-lg md:col-span-2"
+            className="p-5 text-left border border-dashed border-zinc-800 bg-[#0e1014] rounded-xl font-mono text-zinc-300 space-y-3 shadow-lg md:col-span-2"
           >
-            <p className="text-xs font-bold text-white uppercase tracking-wider text-[#FF9900]">
-              📅 TOUR ROUTE EMPTY
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-black text-emerald-400 uppercase tracking-wider">
+                No Shows Scheduled Yet
+              </p>
+              {selectedDate && (
+                <span className="text-[10px] font-mono text-zinc-500">
+                  Selected: {selectedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-zinc-400 leading-relaxed font-sans">
-              Get your calendar moving by creating your first event node using the buttons above. Place coordinates to track driving distances.
+              No shows scheduled for this date. Add your first tour stop or one-off gig above—or import dates from a flyer—to populate your calendar, map routing, and day-sheets.
             </p>
           </div>
         ) : filteredShows.length === 0 ? (
@@ -4330,110 +4484,149 @@ export default function ShowsView({
       </div>
       )}
 
-      {/* IDEA 1: Dynamic Tour Progress Metrics & Countdown Header (MOVED UNDER SHOW CARDS) */}
-      <div className="bg-[#13161d]/85 border border-[#2e3444] rounded-xl p-4 space-y-3 shadow-lg backdrop-blur-sm select-none my-2">
-        <div className="flex justify-between items-center">
-          <div className="flex items-center gap-2">
-            <span className="flex h-2 w-2 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
-            </span>
-            <span className="text-[10px] uppercase font-mono font-bold tracking-widest text-zinc-400">Tour Campaign Progress</span>
-          </div>
-          <span className="text-xs font-mono font-bold text-[#00ffcc]">
-            {tourProgression.completed} of {tourProgression.total} Stops Finalized
-          </span>
-        </div>
-
-        {/* Graphical Progression Bar */}
-        <div className="w-full bg-zinc-900 h-2.5 rounded-full overflow-hidden border border-zinc-800 p-[1.5px]">
-          <div 
-            style={{ width: `${tourProgression.progressPercent}%` }} 
-            className="bg-gradient-to-r from-emerald-500 to-[#00ffcc] h-full rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(0,255,204,0.4)]"
-          />
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 pt-1 font-sans">
-          <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left">
-            <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase">Completion</span>
-            <span className="text-sm font-bold text-white tracking-tight">{tourProgression.progressPercent}%</span>
-          </div>
-          <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left">
-            <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase">Projected Rev</span>
-            <span className="text-sm font-bold text-emerald-400 tracking-tight">${tourProgression.totalProjectedRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
-          </div>
-          <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left">
-            <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase">Next Active</span>
-            <span className="text-[10px] font-bold text-[#c084fc] tracking-tight truncate block">
-              {tourProgression.nextShow ? new Date(tourProgression.nextShow.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Tour Done!'}
+      {/* TOUR CAMPAIGN PROGRESS (SLIM SINGLE-LINE HEADER WHEN 0 STOPS) */}
+      {personalShows.length === 0 && !progressExpandedWhenEmpty ? (
+        <button
+          type="button"
+          onClick={() => setProgressExpandedWhenEmpty(true)}
+          className="w-full bg-[#13161d]/85 border border-zinc-800 hover:border-emerald-500/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer my-1"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="h-2 w-2 rounded-full bg-zinc-600 shrink-0" />
+            <span className="text-[10px] uppercase font-mono font-bold tracking-widest text-zinc-400 truncate">
+              Tour Campaign Progress
             </span>
           </div>
-        </div>
-      </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-[10px] font-mono font-bold text-zinc-500">
+              0 Stops • <span className="text-zinc-300">No Stops</span>
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+          </div>
+        </button>
+      ) : (
+        <div className="bg-[#13161d]/85 border border-[#2e3444] rounded-xl p-4 space-y-3 shadow-lg backdrop-blur-sm select-none my-2">
+          <div className="flex justify-between items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="flex h-2 w-2 relative shrink-0">
+                {tourProgression.total > 0 && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                )}
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${tourProgression.total > 0 ? 'bg-emerald-400' : 'bg-zinc-600'}`}></span>
+              </span>
+              <span className="text-[10px] uppercase font-mono font-bold tracking-widest text-zinc-400 truncate">Tour Campaign Progress</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-mono font-bold text-emerald-400">
+                {tourProgression.completed} of {tourProgression.total} Stops
+              </span>
+              {personalShows.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setProgressExpandedWhenEmpty(false)}
+                  className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                  title="Collapse"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
 
-      {/* MOVED POSITION: THE 5 DYNAMIC TILES (MOVED TO BOTTOM) */}
-      <div className="w-full overflow-x-auto scrollbar-none">
-        <div className="flex gap-2.5 pt-2 pb-1 min-w-[680px]" id="bottom-metric-tiles">
+          {/* Graphical Progression Bar */}
+          <div className="w-full bg-zinc-900 h-2 rounded-full overflow-hidden border border-zinc-800 p-[1.5px]">
+            <div 
+              style={{ width: `${tourProgression.progressPercent}%` }} 
+              className="bg-gradient-to-r from-emerald-500 to-[#00ffcc] h-full rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 pt-1 font-sans">
+            <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
+              <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Completion</span>
+              <span className="text-sm font-bold text-white tracking-tight">{tourProgression.progressPercent}%</span>
+            </div>
+            <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
+              <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Projected Rev</span>
+              <span className="text-sm font-bold text-emerald-400 tracking-tight truncate block">${tourProgression.totalProjectedRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+            </div>
+            <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
+              <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Next Active</span>
+              <span className="text-[11px] font-bold text-[#c084fc] tracking-tight truncate block">
+                {tourProgression.nextShow
+                  ? new Date(tourProgression.nextShow.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                  : tourProgression.total === 0
+                  ? 'No Stops'
+                  : 'Tour Done!'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RESPONSIVE 3-COLUMN KPI GRID (NO HORIZONTAL CLIPPING ON MOBILE) */}
+      <div className="w-full space-y-2 pt-1" id="bottom-metric-tiles">
+        <div className="grid grid-cols-3 gap-2">
           {/* SHOW GUARANTEES */}
-          <div className="bg-[#13161d] border border-[#00ffcc]/25 rounded-xl p-2.5 flex-1 flex flex-col items-center justify-center text-center hover:border-[#00ffcc]/50 transition-all shadow-md min-w-[125px]">
-            <div className="flex items-center gap-1 justify-center whitespace-nowrap">
-              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 whitespace-nowrap">Show Guarantees</span>
-              <DollarSign className="w-3 h-3 text-[#00ffcc] shrink-0" />
+          <div className="bg-[#13161d] border border-emerald-500/25 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center hover:border-emerald-400/50 transition-all shadow-md">
+            <div className="flex items-center gap-1 justify-center w-full min-w-0">
+              <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Show Guarantees</span>
+              <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" />
             </div>
-            <div className="mt-1 flex flex-col items-center whitespace-nowrap">
-              <span className="text-xl font-display font-black text-[#00ffcc] whitespace-nowrap" style={{ fontSize: '18px' }}>${stats.totalGuarantees.toLocaleString()}</span>
-              <span className="text-[8px] text-zinc-500 font-mono block mt-0.5 whitespace-nowrap">Aggregate flat guarantees</span>
-            </div>
+            <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 truncate max-w-full">
+              ${stats.totalGuarantees.toLocaleString()}
+            </span>
+            <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
+              Flat guarantees
+            </span>
           </div>
 
           {/* TOTAL SALES */}
-          <div className="bg-[#13161d] border border-emerald-500/20 rounded-xl p-2.5 flex-1 flex flex-col items-center justify-center text-center hover:border-emerald-500/40 transition-all shadow-md min-w-[120px]">
-            <div className="flex items-center gap-1 justify-center whitespace-nowrap">
-              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 whitespace-nowrap">Total Sales</span>
-              <DollarSign className="w-3 h-3 text-emerald-400 shrink-0" />
+          <div className="bg-[#13161d] border border-emerald-500/20 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center hover:border-emerald-500/40 transition-all shadow-md">
+            <div className="flex items-center gap-1 justify-center w-full min-w-0">
+              <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Total Sales</span>
+              <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" />
             </div>
-            <div className="mt-1 flex flex-col items-center whitespace-nowrap">
-              <span className="text-xl font-display font-black text-emerald-400 whitespace-nowrap" style={{ fontSize: '18px' }}>${stats.totalSales.toFixed(2)}</span>
-              <span className="text-[8px] text-zinc-500 font-mono block mt-0.5 whitespace-nowrap">Aggregate tour gross</span>
-            </div>
+            <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 truncate max-w-full">
+              ${stats.totalSales.toFixed(2)}
+            </span>
+            <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
+              Tour merch gross
+            </span>
           </div>
 
-          {/* ITEMS SOLD */}
-          <div className="bg-[#13161d] border border-purple-500/20 rounded-xl p-2.5 flex-1 flex flex-col items-center justify-center text-center hover:border-purple-500/40 transition-all shadow-md min-w-[120px]">
-            <div className="flex items-center gap-1 justify-center whitespace-nowrap">
-              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 whitespace-nowrap">Items Sold</span>
-              <TrendingUp className="w-3 h-3 text-purple-400 shrink-0" />
+          {/* MERCH UNITS */}
+          <div className="bg-[#13161d] border border-purple-500/20 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center hover:border-purple-500/40 transition-all shadow-md">
+            <div className="flex items-center gap-1 justify-center w-full min-w-0">
+              <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Merch Units</span>
+              <TrendingUp className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-purple-400 shrink-0" />
             </div>
-            <div className="mt-1 flex flex-col items-center whitespace-nowrap">
-              <span className="text-xl font-display font-black text-purple-400 whitespace-nowrap" style={{ fontSize: '18px' }}>{stats.itemsSold} units</span>
-              <span className="text-[8px] text-zinc-500 font-mono block mt-0.5 whitespace-nowrap">Table merc volume</span>
-            </div>
-          </div>
-
-          {/* AVG/SHOW */}
-          <div className="bg-[#13161d] border border-amber-500/20 rounded-xl p-2.5 flex-1 flex flex-col items-center justify-center text-center hover:border-amber-500/40 transition-all shadow-md min-w-[120px]">
-            <div className="flex items-center gap-1 justify-center whitespace-nowrap">
-              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 whitespace-nowrap">Avg / Show</span>
-              <DollarSign className="w-3 h-3 text-amber-500 shrink-0" />
-            </div>
-            <div className="mt-1 flex flex-col items-center whitespace-nowrap">
-              <span className="text-xl font-display font-black text-amber-400 whitespace-nowrap" style={{ fontSize: '18px' }}>${stats.avgPerShow.toFixed(2)}</span>
-              <span className="text-[8px] text-zinc-500 font-mono block mt-0.5 whitespace-nowrap">Show revenue average</span>
-            </div>
-          </div>
-
-          {/* CITIES */}
-          <div className="bg-[#13161d] border border-pink-500/20 rounded-xl p-2.5 flex-1 flex flex-col items-center justify-center text-center hover:border-pink-500/40 transition-all shadow-md min-w-[120px]">
-            <div className="flex items-center gap-1 justify-center whitespace-nowrap">
-              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 whitespace-nowrap">Cities</span>
-              <Globe className="w-3 h-3 text-pink-500 shrink-0" />
-            </div>
-            <div className="mt-1 flex flex-col items-center whitespace-nowrap">
-              <span className="text-xl font-display font-black text-pink-500 whitespace-nowrap" style={{ fontSize: '18px' }}>{stats.citiesCount}</span>
-              <span className="text-[8px] text-zinc-500 font-mono block mt-0.5 whitespace-nowrap">Stops with location</span>
-            </div>
+            <span className="mt-1 text-sm sm:text-lg font-display font-black text-purple-400 truncate max-w-full">
+              {stats.itemsSold}
+            </span>
+            <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
+              Table units sold
+            </span>
           </div>
         </div>
+
+        {/* Secondary metrics shown neatly when stops exist */}
+        {personalShows.length > 0 && (
+          <div className="grid grid-cols-2 gap-2">
+            <div className="bg-[#13161d] border border-amber-500/20 rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
+              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Avg / Show</span>
+              <span className="text-xs sm:text-sm font-display font-black text-amber-400 shrink-0">
+                ${stats.avgPerShow.toFixed(2)}
+              </span>
+            </div>
+            <div className="bg-[#13161d] border border-pink-500/20 rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
+              <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Cities Routed</span>
+              <span className="text-xs sm:text-sm font-display font-black text-pink-400 shrink-0">
+                {stats.citiesCount}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       <ShowFormModal
@@ -5190,6 +5383,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
           .from('shows')
           .update({ status: 'Closed', revenue: bandNetPayout })
           .eq('id', show.id);
+        invalidateSupabaseQueryCache('shows:');
       }
 
       localStorage.setItem(`nexus_core_settlement_final_${show.id}`, JSON.stringify(settlementPayload));

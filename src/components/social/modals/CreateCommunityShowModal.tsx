@@ -39,9 +39,10 @@ import {
   getSupabase,
   generateUUID,
   ensureUUID,
-  uploadBase64ToStorage,
+  uploadShowFlyerToStorage,
   syncCommunityShowToCloud,
 } from '../../../supabase';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { CustomTicketTiersBuilder } from '../../shows/CustomTicketTiersBuilder';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import type { TicketTier } from '../../../types';
@@ -746,37 +747,23 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
   if (!isOpen) return null;
 
-  // Process manual flyer upload with compression & Storage upload
-  const processImageFile = (file: File, onSuccess: (publicUrl: string) => void) => {
+  // Process manual flyer upload with compression & Storage upload (never saves base64)
+  const processImageFile = async (file: File, onSuccess: (publicUrl: string) => void) => {
     if (!file) return;
     if (file.size > 12 * 1024 * 1024) {
       triggerNotification?.('⚠️ Flyer image exceeds 12MB limit.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const raw = reader.result as string;
-        const compressed = await compressImageInSocialFeed(raw, 1080, 1080, 0.8);
-        let uploadedUrl = '';
-        try {
-          uploadedUrl = await uploadBase64ToStorage(compressed, 'feed_media', 'community_show', 'flyer');
-        } catch {
-          uploadedUrl = '';
-        }
-        if (!uploadedUrl || uploadedUrl.startsWith('data:')) {
-          uploadedUrl = await uploadBase64ToStorage(compressed, 'archives', 'community_show', 'flyer');
-        }
-        if (uploadedUrl && !uploadedUrl.startsWith('data:')) {
-          onSuccess(uploadedUrl);
-        } else {
-          triggerNotification?.('⚠️ Failed to upload flyer to storage. Please try again.');
-        }
-      } catch (err: any) {
-        triggerNotification?.(err?.message || '⚠️ Failed to upload flyer to storage. Please try again.');
+    try {
+      const uploadedUrl = await uploadShowFlyerToStorage(file, 'community_show', 'flyer');
+      if (uploadedUrl && !uploadedUrl.startsWith('data:')) {
+        onSuccess(uploadedUrl);
+      } else {
+        triggerNotification?.('⚠️ Failed to upload flyer to storage. Please try again.');
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err: any) {
+      triggerNotification?.(err?.message || '⚠️ Failed to upload flyer to storage. Please try again.');
+    }
   };
 
   // Multi-Band Parse & Add Helper (supports comma/semicolon/newline separated paste)
@@ -1141,6 +1128,21 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     const sharedLineup = tourSupportBands.map((b) => ({ band_name: b, set_duration: '35 mins' }));
 
     try {
+      // Upload shared tour flyer ONCE before creating stops so all dates share a single Storage URL
+      let sharedTourFlyerUrl = typeof tourFlyerUrl === 'string' ? tourFlyerUrl.trim() : '';
+      if (sharedTourFlyerUrl && sharedTourFlyerUrl.startsWith('data:')) {
+        try {
+          sharedTourFlyerUrl = await uploadShowFlyerToStorage(
+            sharedTourFlyerUrl,
+            'community_tour',
+            activeTourName
+          );
+        } catch {
+          sharedTourFlyerUrl = '';
+        }
+      }
+      const existingFlyerUploadCache = new Map<string, string>();
+
       const existingShowsList: any[] = [];
       try {
         await showsStore.iterate((val: any) => {
@@ -1179,8 +1181,25 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
             .catch(() => {});
         }
 
-        const resolvedStopFlyer =
-          tourFlyerUrl || existingShow?.flyer_url || existingShow?.flyerUrl || undefined;
+        let resolvedStopFlyer: string | undefined =
+          sharedTourFlyerUrl ||
+          (typeof existingShow?.flyer_url === 'string' ? existingShow.flyer_url.trim() : '') ||
+          (typeof existingShow?.flyerUrl === 'string' ? existingShow.flyerUrl.trim() : '') ||
+          undefined;
+        if (resolvedStopFlyer && resolvedStopFlyer.startsWith('data:')) {
+          const cachedExisting = existingFlyerUploadCache.get(resolvedStopFlyer);
+          if (cachedExisting) {
+            resolvedStopFlyer = cachedExisting;
+          } else {
+            try {
+              const uploadedExisting = await uploadShowFlyerToStorage(resolvedStopFlyer, showId, activeTourName);
+              existingFlyerUploadCache.set(resolvedStopFlyer, uploadedExisting);
+              resolvedStopFlyer = uploadedExisting;
+            } catch {
+              resolvedStopFlyer = undefined;
+            }
+          }
+        }
         const resolvedStopEndDate = stop.end_date || existingShow?.end_date || undefined;
         const {
           isPast: _staleIsPast,
@@ -1256,6 +1275,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         createdCount++;
       }
 
+      invalidateSupabaseQueryCache('shows:');
       window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
       triggerNotification?.(
         `🎉 Successfully created ${createdCount} tour show events! Each stop now has its own event page you can edit anytime.`

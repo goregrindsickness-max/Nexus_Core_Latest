@@ -1625,7 +1625,10 @@ showsRouter.get(
             tour.creator_id,
             tour.owner_id,
             tour.promoterId,
+            tour.organizer_promoter_id,
+            tour.tour_manager_id,
             tour.headlinerClientId,
+            ...(Array.isArray(tour.lineup_band_ids) ? tour.lineup_band_ids : []),
             ...(Array.isArray(tour.bands)
               ? tour.bands.flatMap((b: any) => [b?.id, b?.bandId])
               : []),
@@ -1637,7 +1640,10 @@ showsRouter.get(
             tour.creator_id,
             tour.owner_id,
             tour.promoterId,
+            tour.organizer_promoter_id,
+            tour.tour_manager_id,
             tour.headlinerClientId,
+            ...(Array.isArray(tour.lineup_band_ids) ? tour.lineup_band_ids : []),
             ...(Array.isArray(tour.bands)
               ? tour.bands.flatMap((b: any) => [b?.id, b?.bandId])
               : []),
@@ -1688,22 +1694,40 @@ showsRouter.post(
         if (!tour || !tour.id) continue;
         const existing = existingMap.get(tour.id);
         if (existing) {
-          const isOwner = hasAnyOwnershipMatch(user, ownedIds, [
+          const isAuthorizedEditor = hasAnyOwnershipMatch(user, ownedIds, [
             existing.creator_id,
             existing.owner_id,
             existing.promoterId,
+            existing.organizer_promoter_id,
+            existing.tour_manager_id,
             existing.headlinerClientId,
+            ...(Array.isArray(existing.lineup_band_ids) ? existing.lineup_band_ids : []),
+            ...(Array.isArray(existing.bands)
+              ? existing.bands.flatMap((b: any) => [b?.id, b?.bandId])
+              : []),
           ]);
-          if (!isOwner) {
+          if (!isAuthorizedEditor) {
             return res
               .status(403)
               .json({ error: `Forbidden: Not authorized to modify tour package ${tour.id}` });
           }
         }
+        const mergedLineupBandIds = Array.from(
+          new Set([
+            ...(Array.isArray(tour.lineup_band_ids) ? tour.lineup_band_ids : []),
+            ...(Array.isArray(tour.bands)
+              ? tour.bands.map((b: any) => b?.bandId).filter(Boolean)
+              : []),
+          ])
+        );
         authorizedToursToSave.push({
           ...tour,
-          creator_id: existing?.creator_id || user.id,
-          owner_id: existing?.owner_id || user.id,
+          creator_id: existing?.creator_id || tour.creator_id || user.id,
+          owner_id: existing?.owner_id || tour.owner_id || user.id,
+          organizer_promoter_id: tour.organizer_promoter_id ?? existing?.organizer_promoter_id,
+          tour_manager_id: tour.tour_manager_id ?? existing?.tour_manager_id,
+          lineup_band_ids: mergedLineupBandIds,
+          status: tour.status || existing?.status || 'ACTIVE',
         });
       }
 
@@ -1803,6 +1827,11 @@ showsRouter.post(
                   additional_notes: JSON.stringify({
                     tour_id: tour.id,
                     tour_title: tour.title,
+                    tour_status: tour.status || 'ACTIVE',
+                    organizer_promoter_id: tour.organizer_promoter_id || null,
+                    creator_id: tour.creator_id || user.id,
+                    tour_manager_id: tour.tour_manager_id || null,
+                    lineup_band_ids: Array.isArray(tour.lineup_band_ids) ? tour.lineup_band_ids : [],
                     stop_id: stop.id,
                     venue_id: resolvedVenue.venueId || null,
                     load_in_time: stop.loadInTime,
@@ -1861,6 +1890,7 @@ showsRouter.delete(
           target.creator_id,
           target.owner_id,
           target.promoterId,
+          target.organizer_promoter_id,
           target.headlinerClientId,
         ]);
         if (!isOwner) {

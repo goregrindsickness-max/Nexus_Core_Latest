@@ -8,6 +8,7 @@ import { isMiguelNameOrProfile } from '../utils/profileUtils';
 import { fetchGlobalInteractions } from '../../../services/postInteractionsService';
 import { MIGUEL_DEFAULT_AVATAR, DEFAULT_PERSONAL_AVATAR } from '../../../utils/bandProfileUtils';
 import {
+  cachedSupabaseQuery,
   hasAuthenticatedSupabaseSession,
   NEXUS_POST_LIST_COLUMNS,
   POST_AUTHOR_PROFILE_COLUMNS,
@@ -90,24 +91,31 @@ export function useFeedLocalCache({
         const supabaseClient = getSupabase();
         if (supabaseClient) {
           try {
-            const initialRes = await supabaseClient
-              .from('nexus_posts')
-              .select(`${NEXUS_POST_LIST_COLUMNS}, profiles:profile_id(${POST_AUTHOR_PROFILE_COLUMNS})`)
-              .order('created_at', { ascending: false })
-              .limit(FEED_PAGE_SIZE);
+            const postsQueryResult = await cachedSupabaseQuery(
+              `social_nexus_posts_p1_${FEED_PAGE_SIZE}`,
+              async () => {
+                const initialRes = await supabaseClient
+                  .from('nexus_posts')
+                  .select(`${NEXUS_POST_LIST_COLUMNS}, profiles:profile_id(${POST_AUTHOR_PROFILE_COLUMNS})`)
+                  .order('created_at', { ascending: false })
+                  .limit(FEED_PAGE_SIZE);
 
-            let data: any[] | null = initialRes.data;
-            let error = initialRes.error;
+                if (!initialRes.error) {
+                  return { data: initialRes.data, error: null };
+                }
 
-            if (error) {
-              const fallbackRes = await supabaseClient
-                .from('nexus_posts')
-                .select(NEXUS_POST_LIST_COLUMNS)
-                .order('created_at', { ascending: false })
-                .limit(FEED_PAGE_SIZE);
-              data = fallbackRes.data;
-              error = fallbackRes.error;
-            }
+                const fallbackRes = await supabaseClient
+                  .from('nexus_posts')
+                  .select(NEXUS_POST_LIST_COLUMNS)
+                  .order('created_at', { ascending: false })
+                  .limit(FEED_PAGE_SIZE);
+                return { data: fallbackRes.data, error: fallbackRes.error };
+              },
+              30_000
+            );
+
+            let data: any[] | null = postsQueryResult.data;
+            let error = postsQueryResult.error;
 
             if (!error && data) {
               feedPageOffsetRef.current = data.length;
@@ -408,13 +416,19 @@ export function useFeedLocalCache({
                     )
                   ).slice(0, 50);
 
+                  const commentsCacheKey = `social_post_comments_${visiblePostIds.slice(0, 10).join('_')}_${visiblePostIds.length}`;
                   const { data: commentsRows } = visiblePostIds.length > 0
-                    ? await supabaseClient
-                        .from('nexus_post_comments')
-                        .select('id, post_id, user_id, author_name, content, parent_comment_id, created_at')
-                        .in('post_id', visiblePostIds)
-                        .order('created_at', { ascending: false })
-                        .limit(100)
+                    ? await cachedSupabaseQuery(
+                        commentsCacheKey,
+                        async () =>
+                          await supabaseClient
+                            .from('nexus_post_comments')
+                            .select('id, post_id, user_id, author_name, content, parent_comment_id, created_at')
+                            .in('post_id', visiblePostIds)
+                            .order('created_at', { ascending: false })
+                            .limit(100),
+                        45_000
+                      )
                     : { data: [] };
 
                   if (commentsRows && commentsRows.length > 0) {
@@ -470,10 +484,15 @@ export function useFeedLocalCache({
                 // Query polls (guarded behind authenticated session to prevent 401 on boot)
                 try {
                   if (await hasAuthenticatedSupabaseSession(supabaseClient)) {
-                    const [{ data: pollsRows }, { data: votesRows }] = await Promise.all([
-                      supabaseClient.from('nexus_polls').select('id, post_id, question, category, is_unbiased, expires_at, options').limit(100),
-                      supabaseClient.from('nexus_poll_votes').select('poll_id, selected_option_index').limit(500),
-                    ]);
+                    const [{ data: pollsRows }, { data: votesRows }] = await cachedSupabaseQuery(
+                      'social_polls_and_votes_v1',
+                      async () =>
+                        await Promise.all([
+                          supabaseClient.from('nexus_polls').select('id, post_id, question, category, is_unbiased, expires_at, options').limit(100),
+                          supabaseClient.from('nexus_poll_votes').select('poll_id, selected_option_index').limit(500),
+                        ]),
+                      60_000
+                    );
 
                   if (pollsRows && pollsRows.length > 0) {
                     const pollsByPost = pollsRows.reduce((acc, p) => { acc[p.post_id] = p; return acc; }, {} as Record<string, any>);

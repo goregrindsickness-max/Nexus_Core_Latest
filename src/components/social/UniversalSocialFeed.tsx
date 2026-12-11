@@ -18,6 +18,7 @@ import { filterAndDeduplicateNotifications } from "./utils/notificationUtils";
 import { initialForumThreads } from '../../data/forumMockData';
 import { deduplicateStorefrontItems, isPhysicalMediaItem } from '../../services/shopCommerceService';
 import { getAvatarBorderColorClass, getRoleBorderAndGlowClass, compressImage, isValidUUID, isValidUUIDLocal } from './utils/socialUtils';
+import { SHOW_LIST_COLUMNS, cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
 import { generateDeterministicUUID } from './follows/followService';
 import { fanTheme, royalBlueTheme, getSocialTheme } from './utils/themeUtils';
 import { useSocialPortalRole } from './hooks/useSocialPortalRole';
@@ -47,7 +48,16 @@ import {
   resolvePromoterLogo,
   resolvePromoterCover,
   resolvePromoterBio,
-  resolvePromoterLocation
+  resolvePromoterLocation,
+  resolveLabelLogo,
+  resolveLabelCover,
+  isLabelAvatarUrl,
+  isLabelCoverUrl,
+  isPromoterAvatarUrl,
+  isPromoterCoverUrl,
+  isCreativeAvatarUrl,
+  isCreativeCoverUrl,
+  MIGUEL_DEFAULT_AVATAR
 } from '../../utils/bandProfileUtils';
 import {
   loadDiscoverProfilesCache,
@@ -2144,19 +2154,91 @@ export function UniversalSocialFeed({
 
       const newAvatarUrl = detail.avatarUrl || detail.avatar_url || detail.logo_url;
       if (newAvatarUrl && typeof newAvatarUrl === 'string') {
-        const isUserExplicit = Boolean(
+        const rawAuthorRole = String(detail.authorRole || detail.workspace_type || detail.portalRole || '').toLowerCase().trim();
+        const isLabelEvent = rawAuthorRole === 'label' || rawAuthorRole.includes('record label');
+        const isPromoterEvent = !isLabelEvent && (rawAuthorRole === 'promoter' || rawAuthorRole.includes('promoter') || rawAuthorRole.includes('venue'));
+        const isCreativeEvent = !isLabelEvent && !isPromoterEvent && (rawAuthorRole === 'creative' || rawAuthorRole.includes('creative'));
+        const isBandEvent = !isLabelEvent && !isPromoterEvent && !isCreativeEvent && (rawAuthorRole === 'band' || rawAuthorRole.includes('artist'));
+        const isWorkspaceEvent = isLabelEvent || isPromoterEvent || isCreativeEvent || isBandEvent;
+
+        const isUserMatch = Boolean(
           detail.isUserAvatar ||
           detail.target === 'user' ||
           (detail.id && userProfile?.id && detail.id === userProfile.id) ||
+          (detail.entityId && userProfile?.label_id && detail.entityId === userProfile.label_id) ||
           (detail.authorName && userProfile?.name && detail.authorName.toLowerCase().trim() === userProfile.name.toLowerCase().trim())
         );
 
-        // Do not default to current user if ID belongs to someone else
-        const targetUserId = detail.id || (isUserExplicit ? userProfile?.id : null);
-        const targetName = (detail.authorName || detail.name || (isUserExplicit ? userProfile?.name : '') || '').toLowerCase().trim();
+        const isPersonalAvatarUpdate = Boolean(isUserMatch && !isWorkspaceEvent);
 
-        if (isUserExplicit) {
-          setProfileAvatarUrl(newAvatarUrl);
+        // Do not default to current user if ID belongs to someone else
+        const targetUserId = detail.id || (isUserMatch ? userProfile?.id : null);
+        const targetName = (detail.authorName || detail.name || (isPersonalAvatarUpdate ? userProfile?.name : '') || '').toLowerCase().trim();
+
+        if (isLabelEvent && isUserMatch) {
+          if (portalRole === 'label') {
+            setProfileAvatarUrl(newAvatarUrl);
+          }
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('nexus_label_avatar', newAvatarUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              label_avatar: newAvatarUrl,
+              label_metadata: { ...(prev.label_metadata || {}), logo_url: newAvatarUrl }
+            } : prev);
+          }
+          setSelectedUserProfile((prev: any) => {
+            if (!prev) return prev;
+            const prevRole = String(prev.type || prev.account_type || prev.portalRole || prev.role || '').toLowerCase();
+            if (prevRole === 'label' || prev.isLabelProfile === true || (detail.entityId && prev.id === detail.entityId)) {
+              return { ...prev, avatar: newAvatarUrl, avatar_url: newAvatarUrl, logo_url: newAvatarUrl, label_avatar: newAvatarUrl };
+            }
+            return prev;
+          });
+        } else if (isPromoterEvent && isUserMatch) {
+          if (portalRole === 'promoter') {
+            setProfileAvatarUrl(newAvatarUrl);
+          }
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('nexus_promoter_logo', newAvatarUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              promoter_logo: newAvatarUrl,
+              promoter_metadata: { ...(prev.promoter_metadata || {}), logo_url: newAvatarUrl }
+            } : prev);
+          }
+        } else if (isCreativeEvent && isUserMatch) {
+          if (portalRole === 'creative') {
+            setProfileAvatarUrl(newAvatarUrl);
+          }
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('nexus_creative_avatar', newAvatarUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              creative_avatar: newAvatarUrl,
+              creative_metadata: { ...(prev.creative_metadata || {}), avatar_url: newAvatarUrl }
+            } : prev);
+          }
+        } else if (isBandEvent && isUserMatch) {
+          if (portalRole === 'band') {
+            setProfileAvatarUrl(newAvatarUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              band_logo: newAvatarUrl,
+            } : prev);
+          }
+        } else if (isPersonalAvatarUpdate) {
+          if (portalRole !== 'label' && portalRole !== 'promoter' && portalRole !== 'creative' && portalRole !== 'band') {
+            setProfileAvatarUrl(newAvatarUrl);
+          }
           if (typeof window !== 'undefined') {
             localStorage.setItem('nexus_user_avatar', newAvatarUrl);
             localStorage.setItem('nexus_avatar', newAvatarUrl);
@@ -2166,12 +2248,15 @@ export function UniversalSocialFeed({
               ...prev,
               avatar: newAvatarUrl,
               avatar_url: newAvatarUrl,
+              profile_avatar: newAvatarUrl,
               logo_url: newAvatarUrl
             } : prev);
           }
           setSelectedUserProfile((prev: any) => {
             if (!prev) return prev;
-            if (prev.isYou || prev.id === userProfile?.id) {
+            const prevRole = String(prev.type || prev.account_type || prev.portalRole || '').toLowerCase();
+            const isPrevWorkspace = prevRole === 'label' || prevRole === 'promoter' || prevRole === 'creative' || prevRole === 'band' || prev.isLabelProfile || prev.isPromoterProfile || prev.isCreativeProfile || prev.isBandProfile;
+            if (!isPrevWorkspace && (prev.isYou || prev.id === userProfile?.id)) {
               return { ...prev, avatar: newAvatarUrl, avatar_url: newAvatarUrl, logo_url: newAvatarUrl };
             }
             return prev;
@@ -2180,16 +2265,25 @@ export function UniversalSocialFeed({
 
         if (!targetUserId && !targetName) return;
 
-        // Dynamically update the author avatar across in-memory feed items without creating a duplicate post
+        // Dynamically update the author avatar across in-memory feed items strictly within the matching role
         setFeed(prev => prev.map(item => {
           const rawItem = item as any;
           const itemUserId = rawItem.user_id || rawItem.author_id || rawItem.authorId || rawItem.profile_id || item.author?.id;
           const itemName = (item.author?.name || rawItem.authorName || '').toLowerCase().trim();
           const itemHandle = ((item.author as any)?.handle || (item.author as any)?.console_handle || rawItem.authorHandle || '').toLowerCase().trim();
-          const itemIsBand = Boolean((item.author as any)?.isBand || rawItem.isBand || rawItem.workspace_type === 'band' || rawItem.authorRole === 'Band / Artist' || item.author?.role === 'Band / Artist');
+          const itemWs = String(rawItem.workspace_type || rawItem.workspaceType || (item.author as any)?.workspace_type || '').toLowerCase();
+          const itemRoleLower = String(rawItem.authorRole || item.author?.role || '').toLowerCase();
+          const itemIsBand = Boolean((item.author as any)?.isBand || rawItem.isBand || itemWs === 'band' || itemRoleLower.includes('band') || itemRoleLower.includes('artist'));
+          const itemIsLabel = Boolean(!itemIsBand && (itemWs === 'label' || itemRoleLower.includes('label')));
+          const itemIsCreative = Boolean(!itemIsBand && !itemIsLabel && (itemWs === 'creative' || itemRoleLower.includes('creative')));
+          const itemIsPromoter = Boolean(!itemIsBand && !itemIsLabel && !itemIsCreative && (itemWs === 'promoter' || itemRoleLower.includes('promoter') || itemRoleLower.includes('venue')));
+          const itemIsAnyWorkspace = itemIsBand || itemIsLabel || itemIsCreative || itemIsPromoter;
 
-          // If this is a personal user avatar update and post was made strictly by another band entity, skip
-          if (isUserExplicit && itemIsBand && !detail.authorRole?.toLowerCase().includes('band')) return item;
+          if (isLabelEvent && !itemIsLabel) return item;
+          if (isPromoterEvent && !itemIsPromoter) return item;
+          if (isCreativeEvent && !itemIsCreative) return item;
+          if (isBandEvent && !itemIsBand) return item;
+          if (isPersonalAvatarUpdate && itemIsAnyWorkspace) return item;
 
           const isMatchingPost = Boolean(
             (targetUserId && itemUserId === targetUserId) ||
@@ -2200,7 +2294,7 @@ export function UniversalSocialFeed({
               (targetName.includes('miguel') && (itemName.includes('bdmceo') || itemHandle.includes('bdmceo'))) ||
               (targetName.includes('bdmceo') && itemName.includes('miguel'))
             )) ||
-            (isUserExplicit && (rawItem.isYou === true || item.author?.isYou === true))
+            (isUserMatch && (rawItem.isYou === true || item.author?.isYou === true))
           );
 
           if (isMatchingPost) {
@@ -2227,22 +2321,90 @@ export function UniversalSocialFeed({
       if (!detail) return;
       const newCoverUrl = detail.coverUrl || detail.cover_url || detail.banner_url || detail.bannerUrl;
       if (newCoverUrl && typeof newCoverUrl === 'string') {
-        const isUserExplicit = Boolean(
+        const rawAuthorRole = String(detail.authorRole || detail.workspace_type || detail.portalRole || '').toLowerCase().trim();
+        const isLabelEvent = rawAuthorRole === 'label' || rawAuthorRole.includes('record label');
+        const isPromoterEvent = !isLabelEvent && (rawAuthorRole === 'promoter' || rawAuthorRole.includes('promoter') || rawAuthorRole.includes('venue'));
+        const isCreativeEvent = !isLabelEvent && !isPromoterEvent && (rawAuthorRole === 'creative' || rawAuthorRole.includes('creative'));
+        const isBandEvent = !isLabelEvent && !isPromoterEvent && !isCreativeEvent && (rawAuthorRole === 'band' || rawAuthorRole.includes('artist'));
+        const isWorkspaceEvent = isLabelEvent || isPromoterEvent || isCreativeEvent || isBandEvent;
+
+        const isUserMatch = Boolean(
           (detail.id && userProfile?.id && detail.id === userProfile.id) ||
+          (detail.entityId && userProfile?.label_id && detail.entityId === userProfile.label_id) ||
           (detail.authorName && userProfile?.name && detail.authorName.toLowerCase().trim() === userProfile.name.toLowerCase().trim()) ||
           detail.isUser ||
           !detail.id
         );
 
-        if (isUserExplicit) {
-          setProfileCoverUrl(newCoverUrl);
+        if (!isUserMatch) return;
+
+        if (isLabelEvent) {
+          if (portalRole === 'label') {
+            setProfileCoverUrl(newCoverUrl);
+          }
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('nexus_label_banner', newCoverUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              label_banner: newCoverUrl,
+              label_metadata: { ...(prev.label_metadata || {}), banner_url: newCoverUrl }
+            } : prev);
+          }
+          setSelectedUserProfile((prev: any) => {
+            if (!prev) return prev;
+            const prevRole = String(prev.type || prev.account_type || prev.portalRole || prev.role || '').toLowerCase();
+            if (prevRole === 'label' || prev.isLabelProfile === true || (detail.entityId && prev.id === detail.entityId)) {
+              return { ...prev, banner: newCoverUrl, banner_url: newCoverUrl, cover_url: newCoverUrl, label_banner: newCoverUrl };
+            }
+            return prev;
+          });
+        } else if (isPromoterEvent) {
+          if (portalRole === 'promoter') {
+            setProfileCoverUrl(newCoverUrl);
+          }
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('nexus_promoter_cover', newCoverUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              promoter_cover_image: newCoverUrl,
+              promoter_metadata: { ...(prev.promoter_metadata || {}), banner_url: newCoverUrl }
+            } : prev);
+          }
+        } else if (isCreativeEvent) {
+          if (portalRole === 'creative') {
+            setProfileCoverUrl(newCoverUrl);
+          }
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('nexus_creative_banner', newCoverUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              creative_banner: newCoverUrl,
+              creative_metadata: { ...(prev.creative_metadata || {}), banner_url: newCoverUrl }
+            } : prev);
+          }
+        } else if (isBandEvent) {
+          if (portalRole === 'band') {
+            setProfileCoverUrl(newCoverUrl);
+          }
+          if (setUserProfile) {
+            setUserProfile((prev: any) => prev ? {
+              ...prev,
+              band_cover: newCoverUrl,
+            } : prev);
+          }
+        } else if (!isWorkspaceEvent) {
+          if (portalRole !== 'label' && portalRole !== 'promoter' && portalRole !== 'creative' && portalRole !== 'band') {
+            setProfileCoverUrl(newCoverUrl);
+          }
           if (typeof window !== 'undefined') {
             localStorage.setItem('nexus_user_banner', newCoverUrl);
             localStorage.setItem('nexus_banner', newCoverUrl);
-            localStorage.setItem('nexus_promoter_cover', newCoverUrl);
-            localStorage.setItem('nexus_creative_banner', newCoverUrl);
-            localStorage.setItem('nexus_label_banner', newCoverUrl);
-            localStorage.setItem('nexus_band_cover', newCoverUrl);
           }
           if (setUserProfile) {
             setUserProfile((prev: any) => prev ? {
@@ -2250,15 +2412,17 @@ export function UniversalSocialFeed({
               banner: newCoverUrl,
               banner_url: newCoverUrl,
               cover_url: newCoverUrl,
-              promoter_cover_image: newCoverUrl,
-              creative_banner: newCoverUrl,
-              label_banner: newCoverUrl,
-              band_cover: newCoverUrl
+              profile_cover: newCoverUrl,
             } : prev);
           }
           setSelectedUserProfile((prev: any) => {
             if (!prev) return prev;
-            return { ...prev, banner: newCoverUrl, banner_url: newCoverUrl, cover_url: newCoverUrl };
+            const prevRole = String(prev.type || prev.account_type || prev.portalRole || '').toLowerCase();
+            const isPrevWorkspace = prevRole === 'label' || prevRole === 'promoter' || prevRole === 'creative' || prevRole === 'band' || prev.isLabelProfile || prev.isPromoterProfile || prev.isCreativeProfile || prev.isBandProfile;
+            if (!isPrevWorkspace && (prev.isYou || prev.id === userProfile?.id)) {
+              return { ...prev, banner: newCoverUrl, banner_url: newCoverUrl, cover_url: newCoverUrl };
+            }
+            return prev;
           });
         }
       }
@@ -2711,16 +2875,17 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           if (sb) {
             const { data: showRow } = await sb
               .from('shows')
-              .select('*')
+              .select(SHOW_LIST_COLUMNS)
               .eq('id', targetShowId)
               .maybeSingle();
             if (showRow) {
+              const row = showRow as any;
               matched = {
-                ...showRow,
-                headliner: showRow.headliner || showRow.name || showRow.show_name || 'Live Show',
-                venue: showRow.venue_name || showRow.venue || 'Venue',
-                date: showRow.show_date || showRow.date || 'Upcoming',
-                time: showRow.doors_time ? `Doors ${showRow.doors_time}` : 'Doors TBA',
+                ...row,
+                headliner: row.headliner || row.name || row.show_name || 'Live Show',
+                venue: row.venue_name || row.venue || 'Venue',
+                date: row.show_date || row.date || 'Upcoming',
+                time: row.doors_time ? `Doors ${row.doors_time}` : 'Doors TBA',
               };
             }
           }
@@ -3893,12 +4058,15 @@ const getProfileForUser = (userParam: any) => {
   ));
 
   if (isCurrentUser) {
-    const isExplicitBand = (typeof userParam === 'object' && (userParam.isBandProfile || userParam.type === 'band' || userParam.role === 'Artist' || userParam.role === 'Band' || userParam.account_type === 'band')) ||
+    const postWorkspaceType = (
+      typeof userParam === 'object'
+        ? (userParam.workspace_type || userParam.workspaceType || '')
+        : ''
+    ).toLowerCase().trim();
+
+    const isExplicitBand = (typeof userParam === 'object' && (userParam.isBandProfile || userParam.type === 'band' || postWorkspaceType === 'band' || userParam.role === 'Artist' || userParam.role === 'Band' || userParam.account_type === 'band')) ||
       (cleanHandleLower === (activeBand?.name || '').toLowerCase().replace(/\s+/g, '') && cleanHandleLower !== '') ||
       (targetNameLower === (activeBand?.name || '').toLowerCase() && targetNameLower !== '');
-
-    const isExplicitIndustryPro = (typeof userParam === 'object' && (userParam.role === 'Industry Pro' || userParam.account_type === 'industry_pro')) ||
-      cleanHandleLower === 'bdmceo' || targetNameLower === 'bdmceo';
 
     const isExplicitCreative = Boolean(
       (typeof userParam === 'object' && (
@@ -3906,19 +4074,31 @@ const getProfileForUser = (userParam: any) => {
         userParam.account_type?.toLowerCase() === 'creative' ||
         userParam.type?.toLowerCase() === 'creative' ||
         userParam.portalRole?.toLowerCase() === 'creative' ||
+        postWorkspaceType === 'creative' ||
         userParam.isCreativeProfile === true ||
         (userParam.name && String(userParam.name).toLowerCase().includes('vortex')) ||
         (userParam.creative_name && String(userParam.creative_name).toLowerCase().includes('vortex')) ||
         (userParam.business_name && String(userParam.business_name).toLowerCase().includes('vortex'))
       ))
     );
-    const isExplicitLabel = typeof userParam === 'object' && (userParam.role?.toLowerCase() === 'label' || userParam.account_type?.toLowerCase() === 'label' || userParam.type?.toLowerCase() === 'label');
+    const isExplicitLabel = Boolean(
+      typeof userParam === 'object' && (
+        userParam.role?.toLowerCase() === 'label' ||
+        userParam.role?.toLowerCase() === 'record label' ||
+        userParam.account_type?.toLowerCase() === 'label' ||
+        userParam.type?.toLowerCase() === 'label' ||
+        userParam.portalRole?.toLowerCase() === 'label' ||
+        postWorkspaceType === 'label' ||
+        userParam.isLabelProfile === true
+      )
+    );
     const isExplicitPromoter = Boolean(
       (typeof userParam === 'object' && (
         userParam.role?.toLowerCase() === 'promoter' || 
         userParam.account_type?.toLowerCase() === 'promoter' ||
         userParam.type?.toLowerCase() === 'promoter' ||
         userParam.portalRole?.toLowerCase() === 'promoter' ||
+        postWorkspaceType === 'promoter' ||
         userParam.isPromoterProfile === true ||
         userParam.is_promoter === true ||
         (userParam.name && String(userParam.name).toLowerCase().includes('nexus live')) ||
@@ -3926,6 +4106,44 @@ const getProfileForUser = (userParam: any) => {
         (userParam.agency_name && String(userParam.agency_name).toLowerCase().includes('nexus live')) ||
         (userParam.promoter_name && String(userParam.promoter_name).toLowerCase().includes('nexus live'))
       ))
+    );
+
+    const isExplicitPersonalTarget = Boolean(
+      typeof userParam === 'object' &&
+      userParam?.isPersonal === true &&
+      !isExplicitBand &&
+      !isExplicitCreative &&
+      !isExplicitPromoter &&
+      !isExplicitLabel
+    );
+
+    const isExplicitIndustryPro = Boolean(
+      (typeof userParam === 'object' && (
+        userParam.role === 'Industry Pro' ||
+        userParam.account_type === 'industry_pro' ||
+        postWorkspaceType === 'industry_pro' ||
+        postWorkspaceType === 'pro' ||
+        (isExplicitPersonalTarget && (userProfile?.account_type === 'industry_pro' || userProfile?.is_pro))
+      )) ||
+      (!isExplicitLabel && !isExplicitBand && !isExplicitCreative && !isExplicitPromoter && (cleanHandleLower === 'bdmceo' || targetNameLower === 'bdmceo'))
+    );
+
+    const isExplicitFanOnly = Boolean(
+      !isExplicitBand &&
+      !isExplicitCreative &&
+      !isExplicitPromoter &&
+      !isExplicitLabel &&
+      !isExplicitIndustryPro &&
+      typeof userParam === 'object' && (
+        postWorkspaceType === 'fan' ||
+        postWorkspaceType === 'fan_only' ||
+        postWorkspaceType === 'member' ||
+        postWorkspaceType === 'listener' ||
+        userParam.role === 'Fan Listener' ||
+        userParam.account_type === 'fan_only' ||
+        userParam.account_type === 'fan' ||
+        isExplicitPersonalTarget
+      )
     );
 
     const activeRole = (isExplicitCreative && !isExplicitBand) ? 'creative'
@@ -3936,6 +4154,7 @@ const getProfileForUser = (userParam: any) => {
       : isExplicitPromoter ? 'promoter'
       : isExplicitLabel ? 'label'
       : isExplicitIndustryPro ? 'industry_pro'
+      : isExplicitFanOnly ? 'fan_only'
       : (portalRole || userProfile?.active_workspace || userProfile?.account_type || 'fan_only');
 
     if (activeRole === 'band' || (isExplicitBand && !isExplicitCreative && !isExplicitPromoter)) {
@@ -3970,7 +4189,7 @@ const getProfileForUser = (userParam: any) => {
       };
     }
 
-    if (activeRole === 'creative' || isExplicitCreative || userProfile?.account_type === 'creative') {
+    if (activeRole === 'creative' || isExplicitCreative) {
       const cBizName = resolveCreativeName(userProfile);
       const cHandle = resolveCreativeHandle(userProfile);
       const cAvatar = resolveCreativeLogo(userProfile, typeof userParam === 'object' ? userParam.avatar || userParam.avatar_url : null);
@@ -4014,40 +4233,112 @@ const getProfileForUser = (userParam: any) => {
       };
     }
 
-    if (activeRole === 'label' || userProfile?.account_type === 'label') {
-      const labelName = userProfile?.label_company_name || profileFullLegalName || userProfile?.name || 'Record Label';
-      const labelHandle = profileHandle || userProfile?.label_url_slug || 'record_label';
+    if (activeRole === 'label' || isExplicitLabel) {
+      const lm = (userProfile as any)?.label_metadata || {};
+      const labelId =
+        (userProfile as any)?.label_id ||
+        (typeof userParam === 'object' ? (userParam.label_id || (userParam.type === 'label' ? userParam.id : null)) : null) ||
+        lm?.label_id ||
+        lm?.id ||
+        null;
+      const rawLabelName =
+        (typeof userParam === 'object' && (userParam.label_company_name || (userParam.type === 'label' ? userParam.name : null))) ||
+        userProfile?.label_company_name ||
+        (userProfile as any)?.label_name ||
+        lm?.label_company_name ||
+        lm?.label_name ||
+        'Record Label';
+      const labelName = String(rawLabelName).trim() || 'Record Label';
+      const rawSlug =
+        (typeof userParam === 'object' && (userParam.label_url_slug || userParam.slug)) ||
+        userProfile?.label_url_slug ||
+        (userProfile as any)?.label_handle ||
+        lm?.label_url_slug ||
+        lm?.handle ||
+        labelName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+        'record-label';
+      const labelSlug = String(rawSlug).replace(/^@+/, '').trim() || 'record-label';
+      const labelSlugHandle = `@${labelSlug}`;
+      const paramLabelAvatar =
+        typeof userParam === 'object'
+          ? (userParam.label_avatar || (userParam.type === 'label' ? (userParam.avatar || userParam.avatar_url) : null))
+          : null;
+      const resolvedLabelAvatar =
+        resolveLabelLogo(
+          userProfile,
+          paramLabelAvatar || (portalRole === 'label' ? profileAvatarUrl : null)
+        ) || '';
+      const paramLabelBanner =
+        typeof userParam === 'object'
+          ? (userParam.label_banner || (userParam.type === 'label' ? (userParam.banner || userParam.banner_url || userParam.cover_url) : null))
+          : null;
+      const resolvedLabelBanner =
+        resolveLabelCover(
+          userProfile,
+          paramLabelBanner || (portalRole === 'label' ? profileCoverUrl : null)
+        ) || null;
+      const labelBio =
+        (userProfile as any)?.label_bio ||
+        lm?.bio ||
+        (portalRole === 'label' ? profileBlurb : '') ||
+        `Official record label headquarters for ${labelName}.`;
+      const labelHeadquarters =
+        (userProfile as any)?.label_headquarters ||
+        lm?.headquarters ||
+        'USA / Global';
+      const labelFoundedYear =
+        (userProfile as any)?.label_founded_year ||
+        lm?.founded_year ||
+        undefined;
+      const labelGenres = Array.isArray((userProfile as any)?.label_genres)
+        ? (userProfile as any).label_genres
+        : Array.isArray(lm?.genres)
+          ? lm.genres
+          : [];
+
       return {
-        id: userProfile?.id || null,
+        id: labelId || userProfile?.id || null,
+        label_id: labelId || undefined,
+        owner_user_id: userProfile?.id || null,
         name: labelName,
         label_company_name: labelName,
-        legalName: profileFullLegalName || userProfile?.full_name || userProfile?.name,
-        avatar: profileAvatarUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_avatar') || localStorage.getItem('nexus_user_avatar')) : null) || userProfile?.label_logo || userProfile?.avatar_url || 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=150',
-        avatar_url: profileAvatarUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_avatar') || localStorage.getItem('nexus_user_avatar')) : null) || userProfile?.label_logo || userProfile?.avatar_url || 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=150',
-        banner: profileCoverUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_banner') || localStorage.getItem('nexus_user_banner')) : null) || userProfile?.label_banner || userProfile?.banner_url || null,
-        banner_url: profileCoverUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_banner') || localStorage.getItem('nexus_user_banner')) : null) || userProfile?.label_banner || userProfile?.banner_url || null,
-        cover_url: profileCoverUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_label_banner') || localStorage.getItem('nexus_user_banner')) : null) || userProfile?.label_banner || userProfile?.banner_url || null,
-        location: userProfile?.location || 'USA / Global',
-        role: 'Label',
+        label_name: labelName,
+        avatar: resolvedLabelAvatar || null,
+        avatar_url: resolvedLabelAvatar || null,
+        logo_url: resolvedLabelAvatar || null,
+        label_avatar: resolvedLabelAvatar || null,
+        banner: resolvedLabelBanner,
+        banner_url: resolvedLabelBanner,
+        cover_url: resolvedLabelBanner,
+        label_banner: resolvedLabelBanner,
+        location: labelHeadquarters,
+        headquarters: labelHeadquarters,
+        founded_year: labelFoundedYear,
+        genres: labelGenres,
+        role: 'Record Label',
         account_type: 'label',
         type: 'label',
         portalRole: 'label',
+        workspace_type: 'label',
+        isLabelProfile: true,
         isPersonal: false,
         isBandProfile: false,
         isYou: true,
         badges: ['💿 Record Label'],
         customBadges: ['💿 Record Label'],
-        bio: userProfile?.bio || profileBlurb || 'Official record label account on Nexus.',
-        handle: labelHandle,
-        console_handle: labelHandle,
+        bio: labelBio,
+        handle: labelSlugHandle,
+        console_handle: labelSlugHandle,
+        slug: labelSlug,
+        label_url_slug: labelSlug,
         followersCount: currentUserStats?.followers ?? 0,
         followingCount: currentUserStats?.following ?? 0,
-        hasProAccess: true
+        hasProAccess: true,
       };
     }
 
     const hasRegisteredPromoterAccess = hasRegisteredWorkspace(userProfile, 'promoter') || isMiguelNameOrProfile(userProfile);
-    if (hasRegisteredPromoterAccess && (activeRole === 'promoter' || isExplicitPromoter || userProfile?.account_type === 'promoter' || userProfile?.active_workspace === 'promoter')) {
+    if (hasRegisteredPromoterAccess && (activeRole === 'promoter' || isExplicitPromoter)) {
       const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
       const promoterName = userProfile?.promoter_metadata?.brand_name || userProfile?.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : (userProfile?.name ? `${userProfile.name} Productions` : 'Promoter Operations'));
       const promoterHandle = resolvePromoterHandle(userProfile) || profileHandle || (isOwnerMiguel ? 'NexusLive' : 'promoter_ops');
@@ -4091,7 +4382,7 @@ const getProfileForUser = (userParam: any) => {
       };
     }
 
-    if (activeRole === 'industry_pro' || userProfile?.account_type === 'industry_pro') {
+    if (activeRole === 'industry_pro' || (userProfile?.account_type === 'industry_pro' && activeRole !== 'fan_only')) {
       const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
       const pName = profileFullLegalName || userProfile?.full_name || userProfile?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Industry Pro');
       const rawHandle = profileHandle || userProfile?.console_handle || userProfile?.handle;
@@ -4101,15 +4392,39 @@ const getProfileForUser = (userParam: any) => {
         : (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`);
       const savedUserBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
       const promoterBio = userProfile?.promoter_metadata?.bio || userProfile?.promoter_bio;
-      const personalBio = (savedUserBio && savedUserBio !== promoterBio)
+      const labelBioVal = (userProfile as any)?.label_bio || (userProfile as any)?.label_metadata?.bio;
+      const personalBio = (savedUserBio && savedUserBio !== promoterBio && savedUserBio !== labelBioVal)
         ? savedUserBio
-        : ((userProfile?.bio && userProfile.bio !== promoterBio)
+        : ((userProfile?.bio && userProfile.bio !== promoterBio && userProfile.bio !== labelBioVal)
           ? userProfile.bio
           : (isOwnerMiguel ? 'Extreme metal musician, archivist, and underground pit warrior.' : 'Underground music supporter and scene regular.'));
-      const effectiveBanner = profileCoverUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_banner') || localStorage.getItem('nexus_banner')) : null) || userProfile?.banner_url || userProfile?.banner || null;
-      const cleanUserBanner = effectiveBanner;
-      const effectiveUserAvatar = profileAvatarUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null) || userProfile?.avatar_url || userProfile?.avatar;
-      const cleanAvatar = (effectiveUserAvatar && isValidStorageOrImageUrl(effectiveUserAvatar)) ? effectiveUserAvatar : (userProfile?.avatar_url || profileAvatarUrl || null);
+      const effectivePersonalCoverCandidate = resolveEffectiveCover(
+        'industry_pro',
+        null,
+        userProfile,
+        portalRole === 'industry_pro' ? profileCoverUrl : null
+      );
+      const cleanUserBanner =
+        effectivePersonalCoverCandidate &&
+        !isLabelCoverUrl(effectivePersonalCoverCandidate, userProfile) &&
+        !isPromoterCoverUrl(effectivePersonalCoverCandidate) &&
+        !isCreativeCoverUrl(effectivePersonalCoverCandidate)
+          ? effectivePersonalCoverCandidate
+          : null;
+      const effectivePersonalAvatarCandidate = resolveEffectiveAvatar(
+        'industry_pro',
+        null,
+        userProfile,
+        portalRole === 'industry_pro' ? profileAvatarUrl : null
+      );
+      const cleanAvatar =
+        effectivePersonalAvatarCandidate &&
+        isValidStorageOrImageUrl(effectivePersonalAvatarCandidate) &&
+        !isLabelAvatarUrl(effectivePersonalAvatarCandidate, userProfile) &&
+        !isPromoterAvatarUrl(effectivePersonalAvatarCandidate) &&
+        !isCreativeAvatarUrl(effectivePersonalAvatarCandidate)
+          ? effectivePersonalAvatarCandidate
+          : (isOwnerMiguel ? MIGUEL_DEFAULT_AVATAR : null);
 
       return {
         id: userProfile?.id || null,
@@ -4148,15 +4463,39 @@ const getProfileForUser = (userParam: any) => {
       : (rawFHandle.startsWith('@') ? rawFHandle : `@${rawFHandle}`);
     const savedUserBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
     const promoterBio = userProfile?.promoter_metadata?.bio || userProfile?.promoter_bio;
-    const personalBio = (savedUserBio && savedUserBio !== promoterBio)
+    const labelBioVal = (userProfile as any)?.label_bio || (userProfile as any)?.label_metadata?.bio;
+    const personalBio = (savedUserBio && savedUserBio !== promoterBio && savedUserBio !== labelBioVal)
       ? savedUserBio
-      : ((userProfile?.bio && userProfile.bio !== promoterBio)
+      : ((userProfile?.bio && userProfile.bio !== promoterBio && userProfile.bio !== labelBioVal)
         ? userProfile.bio
         : (isOwnerMiguel ? 'Extreme metal musician, archivist, and underground pit warrior.' : 'Underground music supporter and scene regular.'));
-    const userBannerCandF = profileCoverUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_banner') || localStorage.getItem('nexus_banner')) : null) || userProfile?.banner_url || userProfile?.banner || null;
-    const cleanUserBannerF = userBannerCandF;
-    const effectiveFanAvatar = profileAvatarUrl || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null) || userProfile?.avatar_url || userProfile?.avatar;
-    const cleanFanAvatar = (effectiveFanAvatar && isValidStorageOrImageUrl(effectiveFanAvatar)) ? effectiveFanAvatar : (userProfile?.avatar_url || profileAvatarUrl || null);
+    const fanCoverCandidate = resolveEffectiveCover(
+      'fan_only',
+      null,
+      userProfile,
+      portalRole === 'fan_only' || portalRole === 'fan' ? profileCoverUrl : null
+    );
+    const cleanUserBannerF =
+      fanCoverCandidate &&
+      !isLabelCoverUrl(fanCoverCandidate, userProfile) &&
+      !isPromoterCoverUrl(fanCoverCandidate) &&
+      !isCreativeCoverUrl(fanCoverCandidate)
+        ? fanCoverCandidate
+        : null;
+    const fanAvatarCandidate = resolveEffectiveAvatar(
+      'fan_only',
+      null,
+      userProfile,
+      portalRole === 'fan_only' || portalRole === 'fan' ? profileAvatarUrl : null
+    );
+    const cleanFanAvatar =
+      fanAvatarCandidate &&
+      isValidStorageOrImageUrl(fanAvatarCandidate) &&
+      !isLabelAvatarUrl(fanAvatarCandidate, userProfile) &&
+      !isPromoterAvatarUrl(fanAvatarCandidate) &&
+      !isCreativeAvatarUrl(fanAvatarCandidate)
+        ? fanAvatarCandidate
+        : (isOwnerMiguel ? MIGUEL_DEFAULT_AVATAR : null);
 
     return {
       id: userProfile?.id || null,
@@ -4846,6 +5185,18 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       const supabaseClient = getSupabase();
       const hasAuth = await hasAuthenticatedSupabaseSession(supabaseClient);
       try {
+        const cacheKey = 'nexus_vault_masters_scan_v1';
+        let preloadedVaultEntries: Array<[string, any]> | null = null;
+        try {
+          const cachedRaw = sessionStorage.getItem(cacheKey);
+          if (cachedRaw) {
+            const parsed = JSON.parse(cachedRaw);
+            if (parsed?.ts && Date.now() - parsed.ts < 10 * 60 * 1000 && Array.isArray(parsed.entries)) {
+              preloadedVaultEntries = parsed.entries;
+            }
+          }
+        } catch {}
+
         // Shop & Closet listings load lazily inside StorefrontView / ProfileMarketplaceTab
         // with explicit column projections and pagination (eliminating eager select('*') egress).
         const [releasesResult, bandsDirResult, tracksResult, vaultMastersList] = await Promise.all([
@@ -4854,13 +5205,18 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
             ? fetchCachedBandsDirectory(supabaseClient, { limit: 50 }).catch(() => [])
             : Promise.resolve([]),
           supabaseClient && hasAuth
-            ? supabaseClient
-                .from('nexus_tracks')
-                .select('id, title, band_id, band_name, artist, album, cover_url, audio_url, duration, genre, created_at')
-                .order('created_at', { ascending: false })
-                .limit(50)
+            ? cachedSupabaseQuery(
+                'social_nexus_tracks_v1',
+                async () =>
+                  await supabaseClient
+                    .from('nexus_tracks')
+                    .select('id, title, band_id, band_name, artist, album, cover_url, audio_url, duration, genre, created_at')
+                    .order('created_at', { ascending: false })
+                    .limit(50),
+                60_000
+              ).catch(() => ({ data: [], error: null } as any))
             : Promise.resolve({ data: [], error: null } as any),
-          supabaseClient && hasAuth
+          supabaseClient && hasAuth && !preloadedVaultEntries
             ? supabaseClient.storage
                 .from('audio-vault')
                 .list('masters', { limit: 25 })
@@ -4912,19 +5268,12 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
           { folderName: string; files: Array<{ name: string; publicUrl: string }> }
         >();
 
-        if (supabaseClient && hasAuth && Array.isArray(vaultMastersList?.data)) {
-          const cacheKey = 'nexus_vault_masters_scan_v1';
-          let usedCachedVault = false;
-          try {
-            const cachedRaw = sessionStorage.getItem(cacheKey);
-            if (cachedRaw) {
-              const parsed = JSON.parse(cachedRaw);
-              if (parsed?.ts && Date.now() - parsed.ts < 10 * 60 * 1000 && Array.isArray(parsed.entries)) {
-                parsed.entries.forEach(([k, v]: [string, any]) => vaultFolderFiles.set(k, v));
-                usedCachedVault = true;
-              }
-            }
-          } catch {}
+        if (preloadedVaultEntries) {
+          preloadedVaultEntries.forEach(([k, v]: [string, any]) => vaultFolderFiles.set(k, v));
+        }
+
+        if (supabaseClient && hasAuth && !preloadedVaultEntries && Array.isArray(vaultMastersList?.data)) {
+          const usedCachedVault = false;
 
           const subFolders: string[] = [];
           if (!usedCachedVault) {
@@ -5315,6 +5664,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       }
     });
     const handleTracksUpdated = () => {
+      invalidateSupabaseQueryCache('social_nexus_tracks_v1');
       fetchTracksOnly();
     };
     window.addEventListener('nexus_band_tracks_updated', handleTracksUpdated);
@@ -5820,20 +6170,22 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
   };
 
   const openCheckout = (type: 'merch' | 'ticket' | 'music', data: any) => {
+    const personalBuyerName = userProfile?.full_name || userProfile?.legal_name || userProfile?.username || '';
     setCheckoutItem({ type, data });
     setQuantity(1);
     setPurchaseStep('details');
     setBottomSheetOpen(true);
-    setShippingName(profileFullLegalName || '');
-    setShippingStreet('');
-    setShippingCity('');
-    setShippingState('');
-    setShippingZip('');
-    setShippingPhone('');
+    setShippingName(personalBuyerName);
+    setShippingStreet(userProfile?.shipping_street || '');
+    setShippingCity(userProfile?.shipping_city || '');
+    setShippingState(userProfile?.shipping_state || '');
+    setShippingZip(userProfile?.shipping_zip || '');
+    setShippingPhone(userProfile?.phone || '');
     setShippingErrors({});
   };
 
   const handlePurchase = () => {
+    const personalBuyerName = userProfile?.full_name || userProfile?.legal_name || userProfile?.username || '';
     setPurchaseStep('processing');
     setTimeout(() => {
       setPurchaseStep('success');
@@ -5852,7 +6204,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
               band: item.bandName,
               sizes: item.size ? [item.size] : [],
               shippingAddress: {
-                name: shippingName || profileFullLegalName || 'Customer',
+                name: shippingName || personalBuyerName || 'Customer',
                 street: shippingStreet || 'N/A',
                 city: shippingCity || 'N/A',
                 state: shippingState || 'N/A',
@@ -5919,7 +6271,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
             purchaseData = {
               ...checkoutItem.data,
               shippingAddress: {
-                name: shippingName || profileFullLegalName || 'Customer',
+                name: shippingName || personalBuyerName || 'Customer',
                 street: shippingStreet || 'N/A',
                 city: shippingCity || 'N/A',
                 state: shippingState || 'N/A',
@@ -5972,7 +6324,8 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
   const validateAndPurchase = () => {
     if (checkoutItem?.type === 'merch' || checkoutItem?.type === 'cart') {
       const errors: any = {};
-      const targetName = shippingName || profileFullLegalName;
+      const personalBuyerName = userProfile?.full_name || userProfile?.legal_name || userProfile?.username || '';
+      const targetName = shippingName || personalBuyerName;
       if (!targetName?.trim()) errors.name = 'Full name is required';
       if (!shippingStreet?.trim()) errors.street = 'Street address is required';
       if (!shippingCity?.trim()) errors.city = 'City is required';
@@ -6405,6 +6758,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
               avatarUrl={triggerPersona.avatarUrl}
               personaName={triggerPersona.name}
               postingLabel={triggerPostingLabel}
+              portalRole={portalRole}
               onOpenComposer={() => setIsComposerModalOpen(true)}
             />
           );

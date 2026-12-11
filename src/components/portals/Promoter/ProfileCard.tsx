@@ -2082,21 +2082,69 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       logo,
                       subtitle,
                       onClick: () => {
+                        const rawLabelObj = typeof labelWsRef === 'object' ? labelWsRef : null;
+                        const labelId =
+                          matchingLabelProfile?.id ||
+                          confirmedLabelId ||
+                          rawLabelObj?.id ||
+                          `label_${effTarget.id || Date.now()}`;
+                        const labelSlugRaw =
+                          matchingLabelProfile?.slug ||
+                          matchingLabelProfile?.label_url_slug ||
+                          effTarget?.label_url_slug ||
+                          effTarget?.label_metadata?.label_url_slug ||
+                          (isTargetSelf ? userProfile?.label_url_slug : null) ||
+                          name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+                          'record-label';
+                        const labelSlug = String(labelSlugRaw).replace(/^@+/, '').trim();
+                        const labelHandle = `@${labelSlug}`;
+                        const labelBanner =
+                          matchingLabelProfile?.banner_url ||
+                          matchingLabelProfile?.label_banner ||
+                          effTarget?.label_banner ||
+                          effTarget?.label_metadata?.banner_url ||
+                          (isTargetSelf ? userProfile?.label_banner : null) ||
+                          null;
+                        const labelBio =
+                          matchingLabelProfile?.bio ||
+                          effTarget?.label_bio ||
+                          effTarget?.label_metadata?.bio ||
+                          (isTargetSelf ? (userProfile as any)?.label_bio || (userProfile as any)?.label_metadata?.bio : null) ||
+                          `Official Record Label Profile for ${name}.`;
                         const labelProfileObj = {
-                          ...effTarget,
-                          id: effTarget.label_id || (typeof labelWsRef === 'object' && labelWsRef?.id) || `label_${effTarget.id || Date.now()}`,
+                          id: labelId,
+                          label_id: labelId,
+                          owner_user_id: effTarget?.id || undefined,
                           name,
+                          label_company_name: name,
                           label_name: name,
                           labelName: name,
+                          handle: labelHandle,
+                          console_handle: labelHandle,
+                          slug: labelSlug,
+                          label_url_slug: labelSlug,
                           type: 'label',
-                          role: 'Label',
+                          role: 'Record Label',
                           portalRole: 'label',
+                          workspace_type: 'label',
                           account_type: 'label',
+                          isLabelProfile: true,
                           isPersonal: false,
+                          isBandProfile: false,
+                          isYou: isTargetSelf,
                           avatar: logo,
                           avatar_url: logo,
+                          logo_url: logo,
+                          label_avatar: logo,
+                          banner: labelBanner,
+                          banner_url: labelBanner,
+                          cover_url: labelBanner,
+                          label_banner: labelBanner,
                           location: subtitle,
-                          bio: effTarget.bio || `Official Record Label Profile for ${name}.`
+                          headquarters: subtitle,
+                          founded_year: effTarget?.label_founded_year || effTarget?.label_metadata?.founded_year,
+                          genres: effTarget?.label_genres || effTarget?.label_metadata?.genres || [],
+                          bio: labelBio,
                         };
                         setSelectedUserProfile(labelProfileObj);
                       }
@@ -3260,7 +3308,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
                               <button
                                 onClick={() => {
-                                  openCheckout?.('ticket', { name: event.title, price: parseFloat(String(event.price).replace(/[^0-9.]/g, '')) || 25, venue: event.venue });
+                                  openCheckout?.('ticket', { id: event.id, showId: event.id, name: event.title, price: parseFloat(String(event.price).replace(/[^0-9.]/g, '')) || 25, venue: event.venue, date: event.date });
                                 }}
                                 className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg cursor-pointer"
                               >
@@ -3505,8 +3553,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'timeline' && (
                   <TimelineTab
-                    profileId={selectedUserProfile?.id}
-                    userId={selectedUserProfile?.id}
+                    profileId={selectedUserProfile?.promoter_id || selectedUserProfile?.id}
+                    userId={selectedUserProfile?.promoter_id || selectedUserProfile?.id}
                     profileName={selectedUserProfile?.name}
                     isYou={selectedUserProfile?.isYou}
                     selectedUserProfile={selectedUserProfile}
@@ -3514,6 +3562,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     portalRole="promoter"
                     triggerPictureViewer={triggerPictureViewer}
                     triggerNotification={triggerNotification}
+                    feed={feed}
                   />
                 )}
 
@@ -4092,6 +4141,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           labelName={storefrontPromoterData?.name || selectedUserProfile?.name || 'Promoter Store'}
           activeBandId={storefrontPromoterData?.id || selectedUserProfile?.id}
           activeBand={storefrontPromoterData || selectedUserProfile}
+          userProfile={userProfile}
           onClose={() => setIsIsolatedStorefrontOpen(false)}
           triggerNotification={triggerNotification}
           isInline={false}

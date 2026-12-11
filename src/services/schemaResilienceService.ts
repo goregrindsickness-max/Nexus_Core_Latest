@@ -1,6 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
 import { getSupabase } from './clientService';
-import { ensureImagesUploadedToStorage } from './storageService';
+import {
+  ensureImagesUploadedToStorage,
+  uploadArchiveFlyer,
+  uploadBase64ToStorage,
+  uploadChatAttachmentToStorage,
+  uploadShowFlyerToStorage,
+} from './storageService';
+import { getPayloadByteSize } from '../lib/uploadGuard';
+import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 type SanitizerRegistry = {
   sanitizeProfilePayload?: (payload: any) => any;
   sanitizeBandPayload?: (payload: any) => any;
@@ -198,19 +206,10 @@ export function sanitizeShowForDb(show: any): any {
   if (show.age) dbShow.age = show.age;
   if (show.safety_code) dbShow.safety_code = show.safety_code;
   if (show.flyer_url) {
-    if (typeof show.flyer_url === 'string' && show.flyer_url.startsWith('data:image/')) {
-      // Base64 image detected: Never write raw base64 string directly to Postgres column
+    if (typeof show.flyer_url === 'string' && show.flyer_url.trim().startsWith('data:')) {
+      // Base64 image detected: Never write raw base64 string directly to Postgres column.
+      // Callers should await ensureShowFlyerUploaded() prior to sanitizeShowForDb().
       dbShow.flyer_url = null;
-      if (typeof window !== 'undefined' && show.id) {
-        ensureImagesUploadedToStorage({ id: show.id, flyer_url: show.flyer_url }).then((cleaned) => {
-          if (cleaned?.flyer_url && !cleaned.flyer_url.startsWith('data:')) {
-            const client = getSupabase();
-            if (client) {
-              client.from('shows').update({ flyer_url: cleaned.flyer_url }).eq('id', show.id).then();
-            }
-          }
-        }).catch(() => {});
-      }
     } else {
       dbShow.flyer_url = show.flyer_url;
     }
@@ -1082,105 +1081,391 @@ export function subscribeToTable(
 }
 
 /**
- * One-time migration utility that scans public.shows, releases, bands, profiles, and nexus_posts
- * for column values starting with 'data:image/', uploads the binary to Supabase Storage, and updates the row.
+ * Pre-write helper: guarantees any inline data:image/ flyer_url on a show payload is
+ * compressed & uploaded to Supabase Storage BEFORE database persistence.
+ * Never falls back to saving data:image/ strings.
  */
-export async function runBase64StorageMigration(): Promise<{ processed: number; errors: number }> {
-  const supabase = getSupabase();
-  if (!supabase) return { processed: 0, errors: 0 };
+export async function ensureShowFlyerUploaded<T extends Record<string, any>>(
+  show: T,
+  fallbackId?: string
+): Promise<T> {
+  if (!show || typeof show !== 'object') return show;
+  const rawFlyer =
+    (typeof show.flyer_url === 'string' ? show.flyer_url.trim() : '') ||
+    (typeof (show as any).flyerUrl === 'string' ? String((show as any).flyerUrl).trim() : '');
 
-  let processed = 0;
-  let errors = 0;
+  if (!rawFlyer) return show;
+  if (!rawFlyer.startsWith('data:')) {
+    return show;
+  }
 
   try {
-    // 1. Shows (flyer_url)
-    const { data: showsData } = await supabase.from('shows').select('id, flyer_url').ilike('flyer_url', 'data:image%');
-    if (showsData && showsData.length > 0) {
-      for (const show of showsData) {
-        if (show.flyer_url && show.flyer_url.startsWith('data:image/')) {
-          try {
-            const cleaned = await ensureImagesUploadedToStorage({ id: show.id, flyer_url: show.flyer_url });
-            if (cleaned?.flyer_url && !cleaned.flyer_url.startsWith('data:')) {
-              await supabase.from('shows').update({ flyer_url: cleaned.flyer_url }).eq('id', show.id);
-              processed++;
-            }
-          } catch { errors++; }
-        }
-      }
+    const publicUrl = await uploadShowFlyerToStorage(
+      rawFlyer,
+      String(show.id || fallbackId || 'show_flyer'),
+      String(show.name || show.headliner || show.show_name || 'flyer')
+    );
+    if (publicUrl && !publicUrl.startsWith('data:')) {
+      return {
+        ...show,
+        flyer_url: publicUrl,
+        ...('flyerUrl' in show ? { flyerUrl: publicUrl } : {}),
+      };
+    }
+  } catch (err) {
+    console.warn('[ensureShowFlyerUploaded] Storage upload failed; omitting inline base64 flyer:', err);
+  }
+
+  return {
+    ...show,
+    flyer_url: null,
+    ...('flyerUrl' in show ? { flyerUrl: null } : {}),
+  };
+}
+
+export interface Base64MigrationProgress {
+  phase: 'scanning' | 'migrating' | 'complete' | 'error';
+  showsFound: number;
+  showsMigrated: number;
+  chatsFound: number;
+  chatsMigrated: number;
+  otherMigrated: number;
+  uniqueImagesUploaded: number;
+  bytesSaved: number;
+  errors: number;
+  statusMessage: string;
+}
+
+function hashBase64Signature(dataUri: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < dataUri.length; i++) {
+    const c = dataUri.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + (i & 255)), 0x85ebca6b) >>> 0;
+  }
+  return `${dataUri.length}_${h1.toString(16)}_${h2.toString(16)}`;
+}
+
+const DATA_IMAGE_REGEX = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=_-]+/g;
+
+/**
+ * Owner/Admin one-click migration utility:
+ * Scans shows (flyer_url) and nexus_chats (message/content, including rich/media/group envelopes)
+ * plus legacy releases/bands/profiles/nexus_posts for inline base64 data:image/ strings,
+ * deduplicates identical images by hash+length so shared flyers upload once,
+ * uploads them to Supabase Storage (cacheControl: '31536000'), and updates DB rows.
+ */
+export async function runBase64StorageMigration(
+  onProgress?: (progress: Base64MigrationProgress) => void
+): Promise<Base64MigrationProgress & { processed: number }> {
+  const progress: Base64MigrationProgress = {
+    phase: 'scanning',
+    showsFound: 0,
+    showsMigrated: 0,
+    chatsFound: 0,
+    chatsMigrated: 0,
+    otherMigrated: 0,
+    uniqueImagesUploaded: 0,
+    bytesSaved: 0,
+    errors: 0,
+    statusMessage: 'Scanning shows and nexus_chats for inline base64 images...',
+  };
+  const emit = () => {
+    try {
+      onProgress?.({ ...progress });
+    } catch (_) {}
+  };
+  emit();
+
+  const supabase = getSupabase();
+  if (!supabase) {
+    progress.phase = 'error';
+    progress.statusMessage = 'Supabase client unavailable.';
+    emit();
+    return { ...progress, processed: 0 };
+  }
+
+  const dedupedUploadCache = new Map<string, string>();
+
+  const uploadUniqueDataUri = async (
+    dataUri: string,
+    kind: 'show' | 'chat' | 'other',
+    ownerId: string,
+    token: string
+  ): Promise<string | null> => {
+    const trimmed = String(dataUri || '').trim();
+    if (!trimmed.startsWith('data:image/')) return null;
+
+    const sig = hashBase64Signature(trimmed);
+    const cachedUrl = dedupedUploadCache.get(sig);
+    if (cachedUrl) {
+      return cachedUrl;
     }
 
-    // 2. Releases (cover_image, cover_url)
-    const { data: relData } = await supabase.from('releases').select('id, cover_image, cover_url').or('cover_image.ilike.data:image%,cover_url.ilike.data:image%');
+    let uploadedUrl = '';
+    if (kind === 'show') {
+      uploadedUrl = await uploadArchiveFlyer(trimmed, ownerId || 'show', token || 'flyer');
+    } else if (kind === 'chat') {
+      uploadedUrl = await uploadChatAttachmentToStorage(trimmed, ownerId || 'chat');
+    } else {
+      uploadedUrl = await uploadBase64ToStorage(trimmed, token.includes('cover') ? 'community-bands' : 'feed_media', ownerId || 'asset', token || 'asset');
+    }
+
+    if (uploadedUrl && !uploadedUrl.startsWith('data:')) {
+      dedupedUploadCache.set(sig, uploadedUrl);
+      progress.uniqueImagesUploaded += 1;
+      return uploadedUrl;
+    }
+    return null;
+  };
+
+  try {
+    // 1. Scan shows (flyer_url)
+    const { data: showsData, error: showsQueryErr } = await supabase
+      .from('shows')
+      .select('id, flyer_url, show_name, headliner')
+      .ilike('flyer_url', 'data:image%');
+    if (showsQueryErr) {
+      console.warn('[runBase64StorageMigration] shows scan warning:', showsQueryErr.message);
+    }
+
+    // 2. Scan nexus_chats (message & content — plain or [[NX_*]] envelopes)
+    const { data: chatsData, error: chatsQueryErr } = await supabase
+      .from('nexus_chats')
+      .select('id, message, content')
+      .or('message.ilike.%data:image/%,content.ilike.%data:image/%');
+    if (chatsQueryErr) {
+      console.warn('[runBase64StorageMigration] nexus_chats scan warning:', chatsQueryErr.message);
+    }
+
+    const showRows = Array.isArray(showsData) ? showsData : [];
+    const chatRows = Array.isArray(chatsData) ? chatsData : [];
+    progress.showsFound = showRows.length;
+    progress.chatsFound = chatRows.length;
+    progress.phase = 'migrating';
+    progress.statusMessage = `Found ${showRows.length} show flyer(s) and ${chatRows.length} chat row(s) with inline base64 images.`;
+    emit();
+
+    // Migrate shows
+    for (const show of showRows) {
+      const rawFlyer = typeof show?.flyer_url === 'string' ? show.flyer_url.trim() : '';
+      if (!rawFlyer.startsWith('data:image/')) continue;
+      try {
+        const publicUrl = await uploadUniqueDataUri(
+          rawFlyer,
+          'show',
+          String(show.id),
+          String(show.headliner || show.show_name || 'flyer')
+        );
+        if (publicUrl) {
+          const { error: updErr } = await supabase
+            .from('shows')
+            .update({ flyer_url: publicUrl })
+            .eq('id', show.id);
+          if (updErr) {
+            progress.errors += 1;
+          } else {
+            progress.showsMigrated += 1;
+            progress.bytesSaved += Math.max(0, getPayloadByteSize(rawFlyer) - publicUrl.length);
+          }
+        } else {
+          progress.errors += 1;
+        }
+      } catch {
+        progress.errors += 1;
+      }
+      progress.statusMessage = `Migrated ${progress.showsMigrated}/${progress.showsFound} shows and ${progress.chatsMigrated}/${progress.chatsFound} chat attachments...`;
+      emit();
+    }
+
+    // Migrate nexus_chats (handles raw data:image/... and [[NX_MEDIA_V1]] / [[NX_RICH_V1]] / [[NX_GROUP_V1]])
+    for (const row of chatRows) {
+      try {
+        const origMsg = typeof row?.message === 'string' ? row.message : '';
+        const origContent = typeof row?.content === 'string' ? row.content : '';
+        let nextMsg = origMsg;
+        let nextContent = origContent;
+        let rowBytesSaved = 0;
+
+        const replaceFieldDataUris = async (fieldValue: string): Promise<string> => {
+          if (!fieldValue || !fieldValue.includes('data:image/')) return fieldValue;
+          const matches = Array.from(new Set(fieldValue.match(DATA_IMAGE_REGEX) || []));
+          let updated = fieldValue;
+          for (const dataUri of matches) {
+            const publicUrl = await uploadUniqueDataUri(dataUri, 'chat', String(row.id), 'chat_attachment');
+            if (publicUrl) {
+              rowBytesSaved += Math.max(0, getPayloadByteSize(dataUri) - publicUrl.length);
+              updated = updated.split(dataUri).join(publicUrl);
+            }
+          }
+          return updated;
+        };
+
+        if (origMsg.includes('data:image/')) {
+          nextMsg = await replaceFieldDataUris(origMsg);
+        }
+        if (origContent.includes('data:image/')) {
+          if (origContent === origMsg && nextMsg !== origMsg) {
+            nextContent = nextMsg;
+          } else {
+            nextContent = await replaceFieldDataUris(origContent);
+          }
+        }
+
+        const msgChanged = nextMsg !== origMsg;
+        const contentChanged = nextContent !== origContent;
+        if (msgChanged || contentChanged) {
+          const updatePatch: Record<string, any> = {};
+          if (msgChanged) updatePatch.message = nextMsg;
+          if (contentChanged) updatePatch.content = nextContent;
+
+          const { error: chatUpdErr } = await supabase
+            .from('nexus_chats')
+            .update(updatePatch)
+            .eq('id', row.id);
+          if (chatUpdErr) {
+            progress.errors += 1;
+          } else {
+            progress.chatsMigrated += 1;
+            // Count unique payload savings per row (avoid double-counting mirrored message+content)
+            progress.bytesSaved += origMsg === origContent ? Math.round(rowBytesSaved) : rowBytesSaved;
+          }
+        }
+      } catch {
+        progress.errors += 1;
+      }
+      progress.statusMessage = `Migrated ${progress.showsMigrated}/${progress.showsFound} shows and ${progress.chatsMigrated}/${progress.chatsFound} chat attachments...`;
+      emit();
+    }
+
+    // 3. Releases (cover_image, cover_url)
+    const { data: relData } = await supabase
+      .from('releases')
+      .select('id, cover_image, cover_url')
+      .or('cover_image.ilike.data:image%,cover_url.ilike.data:image%');
     if (relData && relData.length > 0) {
       for (const rel of relData) {
         const rawImg = rel.cover_image || rel.cover_url;
         if (rawImg && rawImg.startsWith('data:image/')) {
           try {
-            const cleaned = await ensureImagesUploadedToStorage({ id: rel.id, cover_image: rawImg });
-            if (cleaned?.cover_image && !cleaned.cover_image.startsWith('data:')) {
-              await supabase.from('releases').update({ cover_image: cleaned.cover_image, cover_url: cleaned.cover_image }).eq('id', rel.id);
-              processed++;
+            const url = await uploadUniqueDataUri(rawImg, 'other', String(rel.id), 'cover_image');
+            if (url) {
+              await supabase.from('releases').update({ cover_image: url, cover_url: url }).eq('id', rel.id);
+              progress.otherMigrated += 1;
+              progress.bytesSaved += Math.max(0, getPayloadByteSize(rawImg) - url.length);
             }
-          } catch { errors++; }
+          } catch {
+            progress.errors += 1;
+          }
         }
       }
     }
 
-    // 3. Bands (avatar_url, logo_url, banner_url)
-    const { data: bandsData } = await supabase.from('bands').select('id, avatar_url, logo_url, banner_url').or('avatar_url.ilike.data:image%,logo_url.ilike.data:image%,banner_url.ilike.data:image%');
+    // 4. Bands (avatar_url, logo_url, banner_url)
+    const { data: bandsData } = await supabase
+      .from('bands')
+      .select('id, avatar_url, logo_url, banner_url')
+      .or('avatar_url.ilike.data:image%,logo_url.ilike.data:image%,banner_url.ilike.data:image%');
     if (bandsData && bandsData.length > 0) {
       for (const band of bandsData) {
-        const payload: any = { id: band.id };
-        if (band.avatar_url?.startsWith('data:image/')) payload.avatar_url = band.avatar_url;
-        if (band.logo_url?.startsWith('data:image/')) payload.logo_url = band.logo_url;
-        if (band.banner_url?.startsWith('data:image/')) payload.banner_url = band.banner_url;
-        if (Object.keys(payload).length > 1) {
+        const patch: any = {};
+        if (band.avatar_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(band.avatar_url, 'other', String(band.id), 'band-avatar');
+          if (url) { patch.avatar_url = url; progress.bytesSaved += getPayloadByteSize(band.avatar_url); }
+        }
+        if (band.logo_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(band.logo_url, 'other', String(band.id), 'band-logo');
+          if (url) { patch.logo_url = url; progress.bytesSaved += getPayloadByteSize(band.logo_url); }
+        }
+        if (band.banner_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(band.banner_url, 'other', String(band.id), 'band-banner');
+          if (url) { patch.banner_url = url; progress.bytesSaved += getPayloadByteSize(band.banner_url); }
+        }
+        if (Object.keys(patch).length > 0) {
           try {
-            const cleaned = await ensureImagesUploadedToStorage(payload);
-            await supabase.from('bands').update(cleaned).eq('id', band.id);
-            processed++;
-          } catch { errors++; }
+            await supabase.from('bands').update(patch).eq('id', band.id);
+            progress.otherMigrated += 1;
+          } catch {
+            progress.errors += 1;
+          }
         }
       }
     }
 
-    // 4. Profiles (avatar_url, banner_url)
-    const { data: profData } = await supabase.from('profiles').select('id, avatar_url, banner_url').or('avatar_url.ilike.data:image%,banner_url.ilike.data:image%');
+    // 5. Profiles (avatar_url, banner_url)
+    const { data: profData } = await supabase
+      .from('profiles')
+      .select('id, avatar_url, banner_url')
+      .or('avatar_url.ilike.data:image%,banner_url.ilike.data:image%');
     if (profData && profData.length > 0) {
       for (const prof of profData) {
-        const payload: any = { id: prof.id };
-        if (prof.avatar_url?.startsWith('data:image/')) payload.avatar_url = prof.avatar_url;
-        if (prof.banner_url?.startsWith('data:image/')) payload.banner_url = prof.banner_url;
-        if (Object.keys(payload).length > 1) {
+        const patch: any = {};
+        if (prof.avatar_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(prof.avatar_url, 'other', String(prof.id), 'profile-avatar');
+          if (url) { patch.avatar_url = url; progress.bytesSaved += getPayloadByteSize(prof.avatar_url); }
+        }
+        if (prof.banner_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(prof.banner_url, 'other', String(prof.id), 'profile-banner');
+          if (url) { patch.banner_url = url; progress.bytesSaved += getPayloadByteSize(prof.banner_url); }
+        }
+        if (Object.keys(patch).length > 0) {
           try {
-            const cleaned = await ensureImagesUploadedToStorage(payload);
-            await supabase.from('profiles').update(cleaned).eq('id', prof.id);
-            processed++;
-          } catch { errors++; }
+            await supabase.from('profiles').update(patch).eq('id', prof.id);
+            progress.otherMigrated += 1;
+          } catch {
+            progress.errors += 1;
+          }
         }
       }
     }
 
-    // 5. Posts (media_url, image_url, avatar_url)
-    const { data: postsData } = await supabase.from('nexus_posts').select('id, media_url, image_url').or('media_url.ilike.data:image%,image_url.ilike.data:image%');
+    // 6. Posts (media_url, image_url)
+    const { data: postsData } = await supabase
+      .from('nexus_posts')
+      .select('id, media_url, image_url')
+      .or('media_url.ilike.data:image%,image_url.ilike.data:image%');
     if (postsData && postsData.length > 0) {
       for (const post of postsData) {
-        const payload: any = { id: post.id };
-        if (post.media_url?.startsWith('data:image/')) payload.media_url = post.media_url;
-        if (post.image_url?.startsWith('data:image/')) payload.image_url = post.image_url;
-        if (Object.keys(payload).length > 1) {
+        const patch: any = {};
+        if (post.media_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(post.media_url, 'other', String(post.id), 'media_url');
+          if (url) { patch.media_url = url; progress.bytesSaved += getPayloadByteSize(post.media_url); }
+        }
+        if (post.image_url?.startsWith('data:image/')) {
+          const url = await uploadUniqueDataUri(post.image_url, 'other', String(post.id), 'image_url');
+          if (url) { patch.image_url = url; progress.bytesSaved += getPayloadByteSize(post.image_url); }
+        }
+        if (Object.keys(patch).length > 0) {
           try {
-            const cleaned = await ensureImagesUploadedToStorage(payload);
-            await supabase.from('nexus_posts').update(cleaned).eq('id', post.id);
-            processed++;
-          } catch { errors++; }
+            await supabase.from('nexus_posts').update(patch).eq('id', post.id);
+            progress.otherMigrated += 1;
+          } catch {
+            progress.errors += 1;
+          }
         }
       }
     }
-  } catch (err) {
+
+    invalidateSupabaseQueryCache('shows:');
+    invalidateSupabaseQueryCache('releases:');
+    invalidateSupabaseQueryCache('bands:');
+    invalidateSupabaseQueryCache('profiles:');
+
+    const savedMb = (progress.bytesSaved / (1024 * 1024)).toFixed(2);
+    progress.phase = 'complete';
+    progress.statusMessage = `Migrated ${progress.showsMigrated} shows and ${progress.chatsMigrated} chat attachments — saved ${savedMb} MB`;
+    emit();
+  } catch (err: any) {
     console.warn('[runBase64StorageMigration] Migration warning:', err);
+    progress.phase = 'error';
+    progress.statusMessage = err?.message || 'Migration failed';
+    emit();
   }
 
-  return { processed, errors };
+  return {
+    ...progress,
+    processed: progress.showsMigrated + progress.chatsMigrated + progress.otherMigrated,
+  };
 }
 

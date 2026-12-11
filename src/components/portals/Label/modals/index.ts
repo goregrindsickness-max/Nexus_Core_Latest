@@ -7,7 +7,16 @@ export {
   LabelShipRoadStockModal,
   LabelReAuditSplitModal,
   LabelWarehouseRestockModal,
-  type OnboardBandContractPayload
+  LabelBandAssetVaultModal,
+  type OnboardBandContractPayload,
+  type OnboardBandDraft
 } from './LabelBandModals';
 export { LabelMerchIntakeModal } from './LabelMerchIntakeModal';
 export { LabelOAuthModal } from './LabelOAuthModal';
+export { LabelSyncDiscographyModal } from './LabelSyncDiscographyModal';
+export {
+  LabelRoyaltyStatementModal,
+  type RoyaltyStatementTransaction,
+} from './LabelRoyaltyStatementModal';
+
+

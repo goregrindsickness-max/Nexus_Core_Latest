@@ -258,8 +258,18 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
   const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || baseTarget?.type || '').toLowerCase();
   const currentPortal = (props.portalRole || '').toLowerCase();
 
+  // Explicit Record Label check evaluated first so inherited creative_metadata/promoter fields never hijack a Label card
+  const isExplicitLabelTarget = Boolean(
+    baseTarget?.type === 'label' ||
+    baseTarget?.account_type === 'label' ||
+    baseTarget?.isLabelProfile === true ||
+    baseTarget?.workspace_type === 'label' ||
+    baseTarget?.portalRole === 'label' ||
+    (baseTarget?.isPersonal !== true && (targetRole === 'label' || targetRole.includes('record label')))
+  );
+
   // 1. Explicit Creative Profile / Workspace check
-  const isCreative = Boolean(
+  const isCreative = !isExplicitLabelTarget && Boolean(
     baseTarget?.type === 'creative' || 
     baseTarget?.account_type === 'creative' || 
     baseTarget?.isCreativeProfile === true || 
@@ -284,7 +294,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
   }
 
   // 2. Explicit Promoter Profile / Workspace check
-  const isPromoter = Boolean(
+  const isPromoter = !isExplicitLabelTarget && Boolean(
     baseTarget?.type === 'promoter' || 
     baseTarget?.account_type === 'promoter' || 
     baseTarget?.isPromoterProfile === true || 
@@ -312,14 +322,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
   }
 
   // 3. Explicit Record Label Profile / Workspace check
-  const isLabel = Boolean(
-    baseTarget?.type === 'label' || 
-    baseTarget?.account_type === 'label' || 
-    baseTarget?.isLabelProfile === true || 
-    baseTarget?.workspace_type === 'label' ||
-    baseTarget?.portalRole === 'label' ||
-    (baseTarget?.isPersonal !== true && (targetRole === 'label' || targetRole.includes('record label')))
-  );
+  const isLabel = isExplicitLabelTarget;
 
   if (isLabel) {
     return (

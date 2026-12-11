@@ -278,6 +278,35 @@ describe('Client-Side Bandwidth Guardrails', () => {
       const mod = await import('../lib/egressCircuitBreaker');
       expect(() => mod.installGlobalEgressCircuitBreaker()).not.toThrow();
     });
+
+    it('counts each /rest/v1/ request exactly once when both global patch and getEgressMonitoredFetch are used', async () => {
+      vi.resetModules();
+      const rawNativeFetch = vi.fn(async () =>
+        new Response(JSON.stringify([{ id: 1 }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Content-Length': '100' },
+        })
+      );
+      const fakeWin: Record<string, any> = { fetch: rawNativeFetch };
+      vi.stubGlobal('window', fakeWin);
+
+      const mod = await import('../lib/egressCircuitBreaker');
+      mod.resetEgressCircuitBreaker();
+      mod.installGlobalEgressCircuitBreaker();
+
+      const clientFetch = mod.getEgressMonitoredFetch();
+      expect(clientFetch).toBeDefined();
+      expect(clientFetch).toBe(fakeWin.fetch);
+
+      await clientFetch!('https://example.supabase.co/rest/v1/shows?select=id');
+      await fakeWin.fetch('https://example.supabase.co/rest/v1/bands?select=id');
+
+      const snap = mod.getEgressCircuitBreakerSnapshot();
+      expect(rawNativeFetch).toHaveBeenCalledTimes(2);
+      expect(snap.requestsInWindow).toBe(2);
+      expect(snap.sessionRequests).toBe(2);
+      expect(snap.bytesInWindow).toBe(200);
+    });
   });
 
   describe('3. Shows Query Schema Resilience & Admin-Only Banner Gating', () => {

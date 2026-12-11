@@ -3,9 +3,14 @@ import { UserProfile } from '../../../types';
 import { 
   Users, Shield, Zap, X, Trash2, Mail, CheckCircle2, Clock, 
   Globe, Upload, Disc, CreditCard, Banknote, ChevronDown, ChevronUp, ChevronRight, Lock, Settings,
-  Star, MessageSquare, HelpCircle
+  Star, MessageSquare, HelpCircle, MapPin, Sparkles
 } from 'lucide-react';
-import { LABEL_BILLING_MATRIX } from '../../../config/labelBilling';
+import {
+  LABEL_BILLING_MATRIX,
+  resolveLabelSubscriptionSummary,
+  resolveLabelTierId,
+  type LabelTierId,
+} from '../../../config/labelBilling';
 import { uploadBase64ToStorage } from '../../../supabase';
 import { motion, AnimatePresence } from 'motion/react';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
@@ -43,6 +48,8 @@ function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quali
       canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
         resolve(canvas.toDataURL('image/webp', quality));
       } else {
@@ -144,13 +151,11 @@ export default function TeamBillingTab({
     return [];
   });
 
-  // Subscription states
-  const [currentPlan, setCurrentPlan] = useState<'independent_imprint' | 'underground_syndicate' | 'sovereign_record_group'>(() => {
-    const tier = String(userProfile?.sub_tier || '');
-    if (tier === 'independent_imprint' || tier === 'underground_syndicate' || tier === 'sovereign_record_group') {
-      return tier;
-    }
-    return 'underground_syndicate';
+  // Subscription states (synced from real profile tier / legacy label_plan_tier)
+  const [currentPlan, setCurrentPlan] = useState<LabelTierId>(() => resolveLabelTierId(userProfile));
+  const labelSubscription = resolveLabelSubscriptionSummary({
+    ...userProfile,
+    sub_tier: currentPlan,
   });
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [inviteEmail, setInviteEmail] = useState('');
@@ -260,19 +265,24 @@ export default function TeamBillingTab({
     showLocalToast(`Updated member role to ${newRole}.`);
   };
 
-  // Profile Image Uploads
+  // Profile Image Uploads (Retina WebP compressed & uploaded strictly to Storage, never saving base64)
   const handleLocalImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const reader = new FileReader();
       reader.onload = async (event) => {
         if (event.target?.result && typeof event.target.result === 'string') {
           try {
-            const compressed = await compressImage(event.target.result, 256, 256, 0.75);
+            const compressed = await compressImage(event.target.result, 512, 512, 0.88);
             const publicUrl = await uploadBase64ToStorage(compressed, 'community-bands', userProfile.id, 'label-avatar');
-            setUserProfile({...userProfile, label_avatar: publicUrl});
-            showLocalToast("Corporate avatar emblem updated successfully.");
+            if (!publicUrl || publicUrl.startsWith('data:')) {
+              showLocalToast("Logo upload failed — please retry when storage is available.");
+              return;
+            }
+            setUserProfile({ ...userProfile, label_avatar: publicUrl });
+            showLocalToast("Corporate emblem updated in Retina resolution.");
           } catch (err) {
             console.error("Upload failed:", err);
+            showLocalToast("Logo upload failed — please retry.");
           }
         }
       };
@@ -286,12 +296,17 @@ export default function TeamBillingTab({
       reader.onload = async (event) => {
         if (event.target?.result && typeof event.target.result === 'string') {
           try {
-            const compressed = await compressImage(event.target.result, 800, 450, 0.75);
+            const compressed = await compressImage(event.target.result, 1600, 600, 0.86);
             const publicUrl = await uploadBase64ToStorage(compressed, 'community-bands', userProfile.id, 'label-banner');
-            setUserProfile({...userProfile, label_banner: publicUrl});
-            showLocalToast("Billboard cover banner updated successfully.");
+            if (!publicUrl || publicUrl.startsWith('data:')) {
+              showLocalToast("Banner upload failed — please retry when storage is available.");
+              return;
+            }
+            setUserProfile({ ...userProfile, label_banner: publicUrl });
+            showLocalToast("Billboard cover banner updated in Retina resolution.");
           } catch (err) {
             console.error("Upload failed:", err);
+            showLocalToast("Banner upload failed — please retry.");
           }
         }
       };
@@ -346,7 +361,87 @@ export default function TeamBillingTab({
             onToggle={() => toggleSection('profile_ab')}
           >
         <div className="p-5 space-y-8 text-left">
-                
+                {/* LIVE PUBLIC LABEL CARD PREVIEW */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono font-black text-[#f97316] uppercase tracking-widest flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" /> Live Public Label Card Preview
+                    </span>
+                    <span className="text-[9.5px] font-mono text-zinc-500 uppercase">
+                      Updates live as you edit
+                    </span>
+                  </div>
+                  <div className="relative rounded-2xl overflow-hidden border border-[#f97316]/50 bg-[#050506] shadow-[0_0_24px_rgba(249,115,22,0.12)]">
+                    {/* Banner */}
+                    <div className="relative h-28 sm:h-32 w-full bg-zinc-950 overflow-hidden">
+                      {userProfile.label_banner ? (
+                        <img
+                          src={userProfile.label_banner}
+                          alt="Label Banner Preview"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover opacity-70"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-[radial-gradient(circle_at_20%_30%,rgba(249,115,22,0.22),transparent_60%),linear-gradient(135deg,#09090b,#18181b)]" />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#050506] via-[#050506]/45 to-transparent" />
+                      <div className="absolute top-2.5 right-3 px-2 py-0.5 rounded bg-black/80 border border-[#f97316]/40 text-[9px] font-mono font-black text-[#f97316] uppercase tracking-widest">
+                        {(userProfile.label_legal_entity_type || 'LLC').replace(/_/g, ' ')} NODE
+                      </div>
+                    </div>
+
+                    {/* Emblem & Metadata */}
+                    <div className="relative px-4 pb-4 -mt-9 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                      <div className="flex items-end gap-3.5 min-w-0">
+                        <div className="w-16 h-16 sm:w-18 sm:h-18 rounded-full bg-zinc-950 border-2 border-[#f97316] shadow-[0_0_18px_rgba(249,115,22,0.4)] overflow-hidden flex items-center justify-center shrink-0">
+                          {userProfile.label_avatar ? (
+                            <img
+                              src={userProfile.label_avatar}
+                              alt="Label Logo Preview"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Globe className="w-7 h-7 text-[#f97316]" />
+                          )}
+                        </div>
+                        <div className="min-w-0 pb-0.5">
+                          <div className="text-sm sm:text-base font-mono font-black text-white uppercase tracking-tight truncate">
+                            {userProfile.label_company_name || 'YOUR RECORD LABEL'}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-2 flex-wrap mt-0.5">
+                            <span className="text-[#fb923c] font-bold">
+                              @{userProfile.label_url_slug || 'label-slug'}
+                            </span>
+                            {userProfile.label_headquarters && (
+                              <span className="inline-flex items-center gap-1 text-zinc-400">
+                                <MapPin className="w-3 h-3 text-zinc-500" />
+                                {userProfile.label_headquarters}
+                              </span>
+                            )}
+                            {userProfile.label_founded_year && (
+                              <span className="text-zinc-500 tabular-nums">
+                                EST. {userProfile.label_founded_year}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        <span className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-[9.5px] font-mono font-black text-zinc-200 uppercase tabular-nums">
+                          {activeRosterCount} Signed {activeRosterCount === 1 ? 'Band' : 'Bands'}
+                        </span>
+                        {Array.isArray(userProfile.label_sub_labels) && userProfile.label_sub_labels.length > 0 && (
+                          <span className="px-2.5 py-1 rounded-lg bg-[#f97316]/12 border border-[#f97316]/35 text-[9.5px] font-mono font-bold text-[#fb923c] uppercase tabular-nums">
+                            {userProfile.label_sub_labels.length} Sub-Imprint{userProfile.label_sub_labels.length === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* SECTION A: MEDIA ASSETS */}
                 <div className="space-y-4">
                   <h4 className="text-xs uppercase font-mono tracking-widest text-orange-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
@@ -473,7 +568,7 @@ export default function TeamBillingTab({
                         type="text"
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs uppercase"
                         value={userProfile.label_company_name || ''}
-                        onChange={(e) => setUserProfile({...userProfile, label_company_name: e.target.value.toUpperCase()})}
+                        onChange={(e) => setUserProfile({...userProfile, label_company_name: e.target.value})}
                         placeholder="e.g. SLAM CORP RECORDS"
                       />
                     </div>
@@ -523,18 +618,19 @@ export default function TeamBillingTab({
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Roster Count</label>
-                      <input
-                        type="text"
-                        className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs"
-                        value={userProfile.label_roster_count || ''}
-                        onChange={(e) => setUserProfile({...userProfile, label_roster_count: e.target.value})}
-                        placeholder="e.g. 14"
-                      />
+                      <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Active Signed Roster</label>
+                      <div className="w-full bg-[#090b0e] border border-zinc-800/90 px-3 py-2 rounded flex items-center justify-between gap-2 font-mono text-xs">
+                        <span className="text-white font-black tabular-nums">
+                          {activeRosterCount} {activeRosterCount === 1 ? 'BAND' : 'BANDS'}
+                        </span>
+                        <span className="text-[9px] font-bold text-emerald-400 bg-emerald-950/30 border border-emerald-500/30 px-2 py-0.5 rounded uppercase">
+                          Synced Live
+                        </span>
+                      </div>
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Security Pin</label>
+                      <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Security Pin</label>
                       <input
                         type="password"
                         maxLength={4}
@@ -545,23 +641,33 @@ export default function TeamBillingTab({
                       />
                     </div>
 
-                    <div className="space-y-1 text-left md:col-span-2">
-                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Default Band Roster (Comma-Separated)</label>
-                      <input
-                        type="text"
-                        className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs"
-                        value={bandRosterInput}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setBandRosterInput(val);
-                          setUserProfile({
-                            ...userProfile,
-                            label_band_roster: val.split(',').map(x => x.trim()).filter(Boolean)
-                          });
-                        }}
-                        placeholder="e.g. TOMB MOLD, SANGUISUGABOGG, GOREGRIND SICKNESS"
-                      />
-                      <p className="text-[8.5px] text-zinc-550 font-mono">Input active roster keys separated by commas for internal mapping.</p>
+                    <div className="space-y-1.5 text-left md:col-span-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-400 font-bold">
+                          Synced Roster Directory
+                        </label>
+                        <span className="text-[9px] font-mono text-zinc-500 uppercase">
+                          Managed in Roster tab
+                        </span>
+                      </div>
+                      <div className="w-full bg-[#090b0e]/70 border border-zinc-900 rounded-lg p-3 min-h-[44px] flex flex-wrap items-center gap-1.5">
+                        {Array.isArray(userProfile.label_band_roster) && userProfile.label_band_roster.length > 0 ? (
+                          userProfile.label_band_roster.map((bandName, bIdx) => (
+                            <span
+                              key={`synced-band-${bandName}-${bIdx}`}
+                              className="px-2.5 py-1 rounded-md bg-black border border-[#f97316]/30 text-[10px] font-mono font-bold text-zinc-200 uppercase"
+                            >
+                              {bandName}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[10px] font-mono text-zinc-500">
+                            {activeRosterCount > 0
+                              ? `${activeRosterCount} active signed artist${activeRosterCount === 1 ? '' : 's'} linked in Roster Matrix.`
+                              : 'No bands signed yet — onboard artists directly from the Roster tab.'}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-1 text-left md:col-span-2">
@@ -1136,38 +1242,68 @@ export default function TeamBillingTab({
                 <div className="space-y-4">
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-zinc-900 pb-4">
                     <div>
-                      <h4 className="text-xs uppercase font-mono tracking-widest text-yellow-400 font-bold">
+                      <h4 className="text-xs uppercase font-mono tracking-widest text-[#f97316] font-black">
                         ACTIVE PLAN: {LABEL_BILLING_MATRIX.tiers[currentPlan].name.toUpperCase()} ({billingCycle === 'monthly' ? `$${LABEL_BILLING_MATRIX.tiers[currentPlan].monthlyPrice}/MO` : `$${LABEL_BILLING_MATRIX.tiers[currentPlan].annualMonthlyPrice}/MO`})
                       </h4>
-                      <p className="text-[10px] text-zinc-550 font-mono tracking-wider uppercase mt-1">
-                        Billing Cycle: {billingCycle === 'monthly' ? '1st of every month' : 'Annually'} • Next invoice: {nextInvoiceLabel}
+                      <p className="text-[10px] text-zinc-400 font-mono tracking-wider uppercase mt-1">
+                        Billing Cycle: {billingCycle === 'monthly' ? 'Monthly' : 'Annually (20% Off)'} • Next invoice: {nextInvoiceLabel}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="flex items-center gap-2 bg-[#090b0e] px-3 py-1.5 rounded border border-zinc-900">
-                        <Clock className="w-3.5 h-3.5 text-[#00ffcc]" />
-                        <span className="text-[9px] font-mono font-bold text-zinc-300 uppercase tracking-widest">{LABEL_BILLING_MATRIX.trialPeriodDays}-DAY FREE TRIAL ACTIVE</span>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div
+                        className={`flex items-center gap-2 bg-[#090b0e] px-3 py-1.5 rounded-lg border ${
+                          labelSubscription.statusTone === 'emerald'
+                            ? 'border-emerald-500/40'
+                            : labelSubscription.statusTone === 'rose'
+                            ? 'border-rose-500/40'
+                            : labelSubscription.statusTone === 'amber'
+                            ? 'border-[#f97316]/45'
+                            : 'border-zinc-800'
+                        }`}
+                      >
+                        <Clock
+                          className={`w-3.5 h-3.5 ${
+                            labelSubscription.statusTone === 'emerald'
+                              ? 'text-emerald-400'
+                              : labelSubscription.statusTone === 'rose'
+                              ? 'text-rose-400'
+                              : 'text-[#f97316]'
+                          }`}
+                        />
+                        <span
+                          className={`text-[9.5px] font-mono font-black uppercase tracking-widest tabular-nums ${
+                            labelSubscription.statusTone === 'emerald'
+                              ? 'text-emerald-300'
+                              : labelSubscription.statusTone === 'rose'
+                              ? 'text-rose-300'
+                              : labelSubscription.statusTone === 'amber'
+                              ? 'text-[#fb923c]'
+                              : 'text-zinc-300'
+                          }`}
+                        >
+                          {labelSubscription.statusLabel} · {labelSubscription.statusSublabel}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2 bg-[#090b0e] px-3 py-1.5 rounded border border-zinc-900">
-                        <Shield className="w-3.5 h-3.5 text-yellow-400" />
-                        <span className="text-[9px] font-mono font-bold text-zinc-300 uppercase tracking-widest">Secure Billing Portal</span>
+                      <div className="flex items-center gap-2 bg-[#090b0e] px-3 py-1.5 rounded-lg border border-zinc-800">
+                        <Shield className="w-3.5 h-3.5 text-[#f97316]" />
+                        <span className="text-[9.5px] font-mono font-bold text-zinc-300 uppercase tracking-widest">Secure Billing Portal</span>
                       </div>
                     </div>
                   </div>
 
                   <div className="space-y-2 pb-2">
                     <div className="flex justify-between items-end">
-                      <span className="text-[10px] font-black text-zinc-400 font-mono tracking-widest uppercase">
+                      <span className="text-[10px] font-black text-zinc-400 font-mono tracking-widest uppercase tabular-nums">
                         ACTIVE ROSTER ARTISTS: {activeRosterCount} OF {LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? 'UNLIMITED' : LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit} USED
                       </span>
-                      <span className="text-[10px] font-mono text-[#00ffcc] font-bold">
+                      <span className="text-[10px] font-mono text-[#fb923c] font-bold tabular-nums">
                         {LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? 'UNLIMITED' : Math.max(0, LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit - activeRosterCount)} AVAILABLE
                       </span>
                     </div>
-                    <div className="w-full h-2.5 bg-black rounded-full overflow-hidden border border-zinc-900">
+                    <div className="w-full h-2.5 bg-black rounded-full overflow-hidden border border-zinc-800">
                       <div 
-                        className="h-full bg-gradient-to-r from-yellow-500 to-[#00ffcc] transition-all duration-500"
-                        style={{ width: LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? `${Math.min(100, activeRosterCount * 5)}%` : `${Math.min(100, (activeRosterCount / Math.max(1, LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit)) * 100)}%` }}
+                        className="h-full bg-gradient-to-r from-[#f97316] to-amber-300 transition-all duration-500"
+                        style={{ width: LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit === 99999 ? `${Math.min(100, Math.max(8, activeRosterCount * 5))}%` : `${Math.min(100, (activeRosterCount / Math.max(1, LABEL_BILLING_MATRIX.tiers[currentPlan].rosterArtistLimit)) * 100)}%` }}
                       />
                     </div>
                   </div>
@@ -1181,16 +1317,16 @@ export default function TeamBillingTab({
                     <button
                       type="button"
                       onClick={() => setBillingCycle('monthly')}
-                      className={`px-4 py-2 rounded-lg transition-all ${billingCycle === 'monthly' ? 'bg-[#1A1A1A] text-amber-400' : 'text-zinc-500 hover:text-zinc-300'}`}
+                      className={`px-4 py-2 rounded-lg transition-all cursor-pointer ${billingCycle === 'monthly' ? 'bg-[#f97316] text-black font-black' : 'text-zinc-500 hover:text-zinc-300'}`}
                     >
-                      [ MONTHLY BILLING ]
+                      Monthly Billing
                     </button>
                     <button
                       type="button"
                       onClick={() => setBillingCycle('annual')}
-                      className={`px-4 py-2 rounded-lg transition-all ${billingCycle === 'annual' ? 'bg-[#1A1A1A] text-amber-400' : 'text-zinc-500 hover:text-zinc-300'}`}
+                      className={`px-4 py-2 rounded-lg transition-all cursor-pointer ${billingCycle === 'annual' ? 'bg-[#f97316] text-black font-black' : 'text-zinc-500 hover:text-zinc-300'}`}
                     >
-                      [ ANNUAL BILLING (SAVE 20%) ]
+                      Annual Billing (Save 20%)
                     </button>
                   </div>
                 </div>
@@ -1199,22 +1335,28 @@ export default function TeamBillingTab({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
                   {plans.map((plan, idx) => {
                     const isCurrent = currentPlan === plan.id;
+                    const legacyPlanTier =
+                      plan.id === 'sovereign_record_group'
+                        ? 'APEX'
+                        : plan.id === 'underground_syndicate'
+                        ? 'SYNDICATE'
+                        : 'DISTRO_SEED';
                     return (
-                      <div key={`${plan.id}-${idx}`} className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-5 flex flex-col justify-between h-full hover:border-zinc-700 transition-all">
+                      <div key={`${plan.id}-${idx}`} className={`bg-[#000000] border rounded-xl p-5 flex flex-col justify-between h-full transition-all ${isCurrent ? 'border-[#f97316] shadow-[0_0_20px_rgba(249,115,22,0.16)]' : 'border-[#1A1A1A] hover:border-zinc-700'}`}>
                         <div className="space-y-4 mb-6 text-left">
-                          <div className="flex justify-between items-start">
+                          <div className="flex justify-between items-start gap-2">
                             <h5 className="text-xs font-black text-white font-mono uppercase tracking-widest">{plan.title}</h5>
                             {isCurrent && (
-                              <Zap className="w-4 h-4 text-[#00ffcc] animate-pulse" />
+                              <Zap className="w-4 h-4 text-[#f97316] shrink-0" />
                             )}
                           </div>
                           <div>
-                            <div className="text-amber-400 font-mono font-bold text-xs">{plan.price}</div>
+                            <div className="text-[#fb923c] font-mono font-black text-xs tabular-nums">{plan.price}</div>
                             {plan.annualSubtitle && (
-                              <div className="text-[9px] text-zinc-500 font-mono mt-1 tracking-widest uppercase">{plan.annualSubtitle}</div>
+                              <div className="text-[9.5px] text-zinc-500 font-mono mt-1 tracking-widest uppercase tabular-nums">{plan.annualSubtitle}</div>
                             )}
                           </div>
-                          <p className="text-[10px] text-zinc-400 font-mono tracking-wider leading-relaxed">
+                          <p className="text-[10.5px] text-zinc-400 font-mono tracking-wider leading-relaxed">
                             {plan.details}
                           </p>
                         </div>
@@ -1223,14 +1365,18 @@ export default function TeamBillingTab({
                           disabled={isCurrent}
                           type="button"
                           onClick={() => {
-                            setCurrentPlan(plan.id as any);
-                            setUserProfile({ ...userProfile, sub_tier: plan.id as any });
+                            setCurrentPlan(plan.id as LabelTierId);
+                            setUserProfile({
+                              ...userProfile,
+                              sub_tier: plan.id as any,
+                              label_plan_tier: legacyPlanTier as any,
+                            });
                             showLocalToast(`Switched plan to ${plan.title.toUpperCase()}`);
                           }}
-                          className={`w-full py-2.5 px-4 font-mono text-[9px] font-black tracking-widest rounded transition-all uppercase flex items-center justify-center gap-2 cursor-pointer ${
+                          className={`w-full py-2.5 px-4 font-mono text-[9.5px] font-black tracking-widest rounded-lg transition-all uppercase flex items-center justify-center gap-2 cursor-pointer ${
                             isCurrent 
-                              ? 'bg-[#00ffcc]/10 text-[#00ffcc] border border-[#00ffcc]/30 shadow-[0_0_15px_rgba(0,255,204,0.15)] cursor-default' 
-                              : 'bg-white text-black hover:bg-zinc-200 border border-transparent'
+                              ? 'bg-emerald-950/35 text-emerald-300 border border-emerald-500/40 cursor-default' 
+                              : 'bg-[#f97316] text-black hover:bg-orange-400 border border-transparent'
                           }`}
                         >
                           {isCurrent ? (
@@ -1239,7 +1385,7 @@ export default function TeamBillingTab({
                               CURRENT ACTIVE PLAN
                             </>
                           ) : (
-                            '[ ACTIVATE PLAN CHANGE ]'
+                            'Activate Plan Change'
                           )}
                         </button>
                       </div>

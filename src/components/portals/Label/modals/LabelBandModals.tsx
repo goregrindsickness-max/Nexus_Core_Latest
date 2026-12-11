@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Search, CheckCircle2, Mail, Disc, Building2, Loader2, UserPlus } from 'lucide-react';
+import { X, Search, CheckCircle2, Mail, Disc, Building2, Loader2, UserPlus, FolderKanban, DollarSign, FileAudio, Image as ImageIcon, Factory, MessageSquare, Layers } from 'lucide-react';
 import {
   searchNexusBandsForLabel,
   NexusBandSearchResult,
+  LabelRosterBand,
+  RELEASE_PIPELINE_STAGES,
   sanitizeSlug,
 } from '../../../../services/labelService';
 
@@ -26,6 +28,20 @@ export interface OnboardBandContractPayload {
   advanceAmount: number;
 }
 
+export interface OnboardBandDraft {
+  sourceDemoId?: string;
+  isMatchedNexusBand?: boolean;
+  bandId?: string;
+  ownerUserId?: string;
+  avatarUrl?: string;
+  city?: string;
+  state?: string;
+  genre?: string;
+  bandName?: string;
+  handle?: string;
+  contactEmail?: string;
+}
+
 interface OnboardBandModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -33,6 +49,7 @@ interface OnboardBandModalProps {
   parentLabelName: string;
   subImprints?: string[];
   defaultPhysicalSplit?: number;
+  initialDraft?: OnboardBandDraft | null;
 }
 
 const DEAL_SCOPES: OnboardBandContractPayload['dealScope'][] = [
@@ -56,6 +73,7 @@ export const LabelOnboardBandModal: React.FC<OnboardBandModalProps> = ({
   parentLabelName,
   subImprints = [],
   defaultPhysicalSplit = 50,
+  initialDraft = null,
 }) => {
   const safeParentName = parentLabelName?.trim() || 'Record Label';
 
@@ -83,16 +101,36 @@ export const LabelOnboardBandModal: React.FC<OnboardBandModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Reset form when opened
+  // Reset or pre-fill form when opened (supports A&R demo conversion pre-fill)
   useEffect(() => {
     if (isOpen) {
-      setIsManualMode(false);
+      const hasMatchedBand = Boolean(initialDraft?.bandId && initialDraft?.bandName);
+      const hasManualDraft = Boolean(!hasMatchedBand && initialDraft?.bandName);
+
+      setIsManualMode(hasManualDraft);
       setSearchQuery('');
       setSearchResults([]);
-      setSelectedBand(null);
-      setManualBandName('');
-      setManualEmail('');
-      setManualSlug('');
+      setSelectedBand(
+        hasMatchedBand
+          ? {
+              id: initialDraft!.bandId!,
+              band_name: initialDraft!.bandName!,
+              custom_slug: initialDraft!.handle || sanitizeSlug(initialDraft!.bandName!),
+              logo_url: initialDraft!.avatarUrl,
+              city: initialDraft!.city,
+              state_province: initialDraft!.state,
+              genre: initialDraft!.genre,
+              owner_user_id: initialDraft!.ownerUserId,
+            }
+          : null
+      );
+      setManualBandName(hasManualDraft ? initialDraft?.bandName || '' : '');
+      setManualEmail(initialDraft?.contactEmail || '');
+      setManualSlug(
+        hasManualDraft
+          ? initialDraft?.handle || sanitizeSlug(initialDraft?.bandName || '')
+          : ''
+      );
       setSlugManuallyEdited(false);
       setSelectedImprintMode(safeParentName);
       setCustomImprintName('');
@@ -104,7 +142,7 @@ export const LabelOnboardBandModal: React.FC<OnboardBandModalProps> = ({
       setFormError('');
       setIsSubmitting(false);
     }
-  }, [isOpen, safeParentName, defaultPhysicalSplit]);
+  }, [isOpen, safeParentName, defaultPhysicalSplit, initialDraft]);
 
   // Debounced Nexus Core band autocomplete search
   useEffect(() => {
@@ -245,7 +283,7 @@ export const LabelOnboardBandModal: React.FC<OnboardBandModalProps> = ({
             <form onSubmit={handleSubmit} className="p-5 space-y-4 font-mono text-xs overflow-y-auto flex-1">
               {/* STEP 1: BAND SELECTION (LIVE SEARCH OR OFF-PLATFORM MANUAL) */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                   <label className="text-[10px] text-zinc-400 uppercase font-bold tracking-wider">
                     {isManualMode ? 'Off-Platform Artist Details' : 'Search Nexus Core Band *'}
                   </label>
@@ -255,11 +293,11 @@ export const LabelOnboardBandModal: React.FC<OnboardBandModalProps> = ({
                       setIsManualMode((prev) => !prev);
                       setFormError('');
                     }}
-                    className="text-[10px] text-[#FF9900] hover:text-white underline underline-offset-2 cursor-pointer transition-colors whitespace-nowrap"
+                    className="text-[10px] text-[#FF9900] hover:text-white underline underline-offset-2 cursor-pointer transition-colors text-left"
                   >
                     {isManualMode
                       ? '← Search Nexus Core instead'
-                      : 'Band not on Nexus Core yet? Add manually + invite by email'}
+                      : 'Not on Nexus Core? Add manually + invite'}
                   </button>
                 </div>
 
@@ -1001,3 +1039,374 @@ export const LabelWarehouseRestockModal: React.FC<WarehouseRestockModalProps> = 
     </AnimatePresence>
   );
 };
+
+interface BandAssetVaultModalProps {
+  band: LabelRosterBand | null;
+  parentLabelName: string;
+  subImprints?: string[];
+  initialTab?: 'deal' | 'vault';
+  onClose: () => void;
+  onSave: (updatedBand: LabelRosterBand) => Promise<void> | void;
+  onOpenCatalog?: (band: LabelRosterBand) => void;
+  onOpenThread?: (band: LabelRosterBand) => void;
+}
+
+export const LabelBandAssetVaultModal: React.FC<BandAssetVaultModalProps> = ({
+  band,
+  parentLabelName,
+  subImprints = [],
+  initialTab = 'deal',
+  onClose,
+  onSave,
+  onOpenCatalog,
+  onOpenThread,
+}) => {
+  const safeParentName = parentLabelName?.trim() || 'Record Label';
+  const [drawerTab, setDrawerTab] = useState<'deal' | 'vault'>(initialTab);
+  const [physicalSplit, setPhysicalSplit] = useState<number>(50);
+  const [digitalSplit, setDigitalSplit] = useState<number>(70);
+  const [advanceAmount, setAdvanceAmount] = useState<string>('0');
+  const [recoupedAmount, setRecoupedAmount] = useState<string>('0');
+  const [imprint, setImprint] = useState<string>(safeParentName);
+  const [dealScope, setDealScope] = useState<string>('Album / EP Deal');
+  const [pipelineStage, setPipelineStage] = useState<number>(0);
+  const [masterFilesUrl, setMasterFilesUrl] = useState<string>('');
+  const [artworkFilesUrl, setArtworkFilesUrl] = useState<string>('');
+  const [pressingPlant, setPressingPlant] = useState<string>('');
+  const [vaultNotes, setVaultNotes] = useState<string>('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (band) {
+      setDrawerTab(initialTab);
+      setPhysicalSplit(band.revenue_split ?? 50);
+      setDigitalSplit(band.digital_split ?? 70);
+      const totalAdv = Math.max(
+        Number(band.advance_amount || 0),
+        Number(band.recouped_amount || 0) + Number(band.unrecouped_balance || 0)
+      );
+      setAdvanceAmount(String(totalAdv));
+      setRecoupedAmount(String(Number(band.recouped_amount || 0)));
+      setImprint(band.imprint || safeParentName);
+      setDealScope(band.deal_scope || 'Album / EP Deal');
+      setPipelineStage(Math.max(0, Math.min(4, Number(band.release_pipeline_stage ?? 0))));
+      setMasterFilesUrl(band.master_files_url || '');
+      setArtworkFilesUrl(band.artwork_files_url || '');
+      setPressingPlant(band.pressing_plant || '');
+      setVaultNotes(band.vault_notes || '');
+      setIsSaving(false);
+    }
+  }, [band, initialTab, safeParentName]);
+
+  const imprintOptions = Array.from(
+    new Set([safeParentName, ...subImprints.map((s) => s.trim()).filter(Boolean), ...(imprint ? [imprint] : [])])
+  );
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!band) return;
+    setIsSaving(true);
+    try {
+      const cleanAdv = Math.max(0, Number(advanceAmount) || 0);
+      const cleanRec = Math.max(0, Math.min(cleanAdv, Number(recoupedAmount) || 0));
+      const cleanUnrec = Math.max(0, Number((cleanAdv - cleanRec).toFixed(2)));
+      await onSave({
+        ...band,
+        imprint: imprint || safeParentName,
+        deal_scope: dealScope,
+        revenue_split: Math.max(0, Math.min(100, Number(physicalSplit) || 0)),
+        digital_split: Math.max(0, Math.min(100, Number(digitalSplit) || 0)),
+        advance_amount: cleanAdv,
+        recouped_amount: cleanRec,
+        unrecouped_balance: cleanUnrec,
+        release_pipeline_stage: pipelineStage,
+        master_files_url: masterFilesUrl.trim(),
+        artwork_files_url: artworkFilesUrl.trim(),
+        pressing_plant: pressingPlant.trim(),
+        vault_notes: vaultNotes.trim(),
+      });
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {band && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-sm"
+        >
+          <motion.div
+            initial={{ scale: 0.96, opacity: 0, y: 10 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.96, opacity: 0, y: 10 }}
+            className="bg-[#090b0e] border border-[#FF9900]/35 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden text-white max-h-[92vh] flex flex-col"
+          >
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-zinc-900 bg-black flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="text-[9.5px] font-mono font-bold uppercase tracking-widest text-zinc-500">
+                  // BAND DEAL &amp; ASSET VAULT
+                </div>
+                <h3 className="text-sm sm:text-base font-black tracking-wider text-[#FF9900] uppercase font-mono truncate">
+                  {band.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-white transition cursor-pointer shrink-0"
+                aria-label="Close drawer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Sub-tabs */}
+            <div className="px-5 pt-3 pb-2 border-b border-zinc-900 bg-black/60 flex items-center justify-between gap-2 shrink-0 flex-wrap">
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[10px] font-black uppercase tracking-wider">
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('deal')}
+                  className={`px-3 py-1.5 rounded-md transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    drawerTab === 'deal'
+                      ? 'bg-[#FF9900] text-black'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <DollarSign className="w-3 h-3" /> DEAL TERMS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('vault')}
+                  className={`px-3 py-1.5 rounded-md transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    drawerTab === 'vault'
+                      ? 'bg-[#FF9900] text-black'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <FolderKanban className="w-3 h-3" /> ASSET VAULT
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {onOpenCatalog && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenCatalog(band);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[9.5px] font-mono font-bold text-amber-300 uppercase cursor-pointer whitespace-nowrap flex items-center gap-1"
+                  >
+                    <Layers className="w-3 h-3" /> Catalog
+                  </button>
+                )}
+                {onOpenThread && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenThread(band);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[9.5px] font-mono font-bold text-emerald-300 uppercase cursor-pointer whitespace-nowrap flex items-center gap-1"
+                  >
+                    <MessageSquare className="w-3 h-3" /> Thread
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-5 space-y-4 font-mono text-xs overflow-y-auto flex-1">
+              {drawerTab === 'deal' ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Imprint / Division</label>
+                      <select
+                        value={imprint}
+                        onChange={(e) => setImprint(e.target.value)}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900] cursor-pointer"
+                      >
+                        {imprintOptions.map((imp) => (
+                          <option key={imp} value={imp}>
+                            {imp}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Deal Scope</label>
+                      <select
+                        value={dealScope}
+                        onChange={(e) => setDealScope(e.target.value)}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900] cursor-pointer"
+                      >
+                        {DEAL_SCOPES.map((sc) => (
+                          <option key={sc} value={sc}>
+                            {sc}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[10px] text-zinc-400 uppercase">Physical Split (%)</label>
+                        <span className="text-[9.5px] text-zinc-500 tabular-nums">Label {Math.max(0, 100 - physicalSplit)}%</span>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={physicalSplit}
+                        onChange={(e) => setPhysicalSplit(Number(e.target.value))}
+                        className="w-full bg-black border border-[#FF9900]/30 rounded-lg px-3 py-2 text-white tabular-nums focus:outline-none focus:border-[#FF9900]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[10px] text-zinc-400 uppercase">Digital Split (%)</label>
+                        <span className="text-[9.5px] text-zinc-500 tabular-nums">Label {Math.max(0, 100 - digitalSplit)}%</span>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={digitalSplit}
+                        onChange={(e) => setDigitalSplit(Number(e.target.value))}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white tabular-nums focus:outline-none focus:border-[#FF9900]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Total Advance ($)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="50"
+                        value={advanceAmount}
+                        onChange={(e) => setAdvanceAmount(e.target.value)}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white tabular-nums focus:outline-none focus:border-[#FF9900]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Recouped to Date ($)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="25"
+                        value={recoupedAmount}
+                        onChange={(e) => setRecoupedAmount(e.target.value)}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-emerald-300 tabular-nums focus:outline-none focus:border-[#FF9900]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bg-black border border-zinc-800 rounded-xl p-3 flex items-center justify-between text-[10.5px]">
+                    <span className="text-zinc-400 uppercase">Remaining Unrecouped Balance</span>
+                    <span className="text-[#FF9900] font-black tabular-nums">
+                      ${Math.max(0, (Number(advanceAmount) || 0) - (Number(recoupedAmount) || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 uppercase mb-1.5">Release Pipeline Milestone</label>
+                    <div className="grid grid-cols-5 gap-1">
+                      {RELEASE_PIPELINE_STAGES.map((stageName, sIdx) => {
+                        const isDone = sIdx <= pipelineStage;
+                        return (
+                          <button
+                            key={stageName}
+                            type="button"
+                            onClick={() => setPipelineStage(sIdx)}
+                            className={`py-2 px-1 rounded-lg border text-[8.5px] font-black uppercase tracking-tight transition-all cursor-pointer text-center ${
+                              isDone
+                                ? 'bg-[#FF9900]/20 border-[#FF9900] text-[#FF9900]'
+                                : 'bg-black border-zinc-800 text-zinc-500 hover:text-zinc-300'
+                            }`}
+                          >
+                            {stageName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[10px] text-zinc-400 uppercase mb-1">
+                      <FileAudio className="w-3.5 h-3.5 text-[#FF9900]" /> Master Audio Vault URL (24-bit WAV / DDP)
+                    </label>
+                    <input
+                      type="url"
+                      placeholder="https://drive.google.com/... or Supabase Vault URL"
+                      value={masterFilesUrl}
+                      onChange={(e) => setMasterFilesUrl(e.target.value)}
+                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[10px] text-zinc-400 uppercase mb-1">
+                      <ImageIcon className="w-3.5 h-3.5 text-amber-400" /> Print Jacket &amp; Insert Artwork URL
+                    </label>
+                    <input
+                      type="url"
+                      placeholder="https://... (CMYK 300dpi templates)"
+                      value={artworkFilesUrl}
+                      onChange={(e) => setArtworkFilesUrl(e.target.value)}
+                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1.5 text-[10px] text-zinc-400 uppercase mb-1">
+                      <Factory className="w-3.5 h-3.5 text-emerald-400" /> Pressing Plant / Job Reference
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. GZ Media · Job #GZ-88412"
+                      value={pressingPlant}
+                      onChange={(e) => setPressingPlant(e.target.value)}
+                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 uppercase mb-1">Production &amp; Vault Notes</label>
+                    <textarea
+                      rows={2}
+                      placeholder="Test press approval notes, vinyl color split, street date embargo..."
+                      value={vaultNotes}
+                      onChange={(e) => setVaultNotes(e.target.value)}
+                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#FF9900] resize-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="w-full bg-[#FF9900] hover:bg-[#ffaa22] disabled:opacity-60 text-black font-black uppercase tracking-wider py-3 px-4 rounded-xl transition cursor-pointer whitespace-nowrap"
+              >
+                {isSaving ? 'SAVING TO SUPABASE...' : 'SAVE DEAL & ASSET VAULT'}
+              </button>
+            </form>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+

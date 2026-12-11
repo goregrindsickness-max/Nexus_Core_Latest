@@ -47,6 +47,8 @@ export {
   uploadBase64ToStorage,
   uploadCommunityBandMedia,
   uploadArchiveFlyer,
+  uploadShowFlyerToStorage,
+  uploadChatAttachmentToStorage,
   uploadClipVideoFile,
   uploadStoryMediaToStorage,
   testPhotoPitStorageConnection,
@@ -73,13 +75,16 @@ export type { OfflineAction } from './services/offlineSyncService';
 export {
   sanitizeInventoryItemForDb,
   sanitizeShowForDb,
+  ensureShowFlyerUploaded,
   generateUUID,
   ensureUUID,
   resolveZipCode,
   executeWithSchemaResilience,
   testSupabaseConnection,
   subscribeToTable,
+  runBase64StorageMigration,
 } from './services/schemaResilienceService';
+export type { Base64MigrationProgress } from './services/schemaResilienceService';
 
 // 5. User Profile Service
 export {
