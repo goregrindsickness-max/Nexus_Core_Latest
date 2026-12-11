@@ -68,6 +68,7 @@ export const VALID_SHOW_COLUMNS = [
   'band_id',
   'tour_id',
   'source_offer_id',
+  'venue_id',
   'show_name',
   'festival_name',
   'show_date',
@@ -198,6 +199,7 @@ export function sanitizeShowForDb(show: any): any {
   if (show.band_id) dbShow.band_id = ensureUUID(show.band_id);
   if (show.tour_id) dbShow.tour_id = String(show.tour_id);
   if (show.source_offer_id) dbShow.source_offer_id = String(show.source_offer_id);
+  if (show.venue_id) dbShow.venue_id = String(show.venue_id).trim();
   if (show.load_in_time) dbShow.load_in_time = show.load_in_time;
   if (show.doors_time) dbShow.doors_time = show.doors_time;
   if (show.set_time) dbShow.set_time = show.set_time;

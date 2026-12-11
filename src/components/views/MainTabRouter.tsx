@@ -5,6 +5,7 @@ import { useOffersManagement } from '../../hooks/useOffersManagement';
 import PremiumGate from '../PremiumGate';
 import { UniversalSocialFeed } from '../social/UniversalSocialFeed';
 import { saveInventoryItem, deleteInventoryItem } from '../../services/inventoryService';
+import { filterOffersForBand } from '../../utils/routingOffersHelpers';
 
 const InventoryView = React.lazy(() => import('../portals/Band/InventoryView'));
 const SalesDashboardView = React.lazy(() => import('../sales/SalesDashboardView'));
@@ -427,7 +428,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
               setActiveTab('on-route-essentials');
             }}
             onClearInitialExpandedShowId={() => setAutoExpandShowId(null)}
-            offers={offers.filter(o => o.band_id === activeBandId && !blockedPromoters.includes(o.promoter_id))}
+            offers={filterOffersForBand(offers, activeBandId, blockedPromoters)}
             onAcceptOffer={handleAcceptOffer}
             onDeclineOffer={handleDeclineOffer}
             onRenegotiateOffer={handleRenegotiateOffer}
@@ -463,6 +464,9 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             onUpdateNote={(id, updates) => handleUpdateNote(id, updates)}
             onSubmitNote={(payload) => handleDataSubmit('note', payload)}
             isOffline={isOfflineSimActive || !isOnline}
+            activeBandId={activeBandId || activeBand?.id || ''}
+            activeBand={activeBand}
+            sales={filteredSales}
           />
         </div>
       );
@@ -511,7 +515,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             triggerNotification={triggerNotification}
             addLog={addLog}
             bandName={activeBand?.name || 'Artist'}
-            activeBandId={activeBand?.id}
+            activeBandId={activeBand?.id || activeBandId}
           />
         </div>
       );
@@ -527,7 +531,8 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             addLog={addLog}
             initialShowId={selectedGuestlistShowId}
             bandName={activeBand?.name || 'Artist'}
-            activeBandId={activeBand?.id}
+            activeBandId={activeBand?.id || activeBandId}
+            activeBand={activeBand}
           />
         </div>
       );
@@ -618,7 +623,9 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
           setUserProfile={setUserProfile}
           activeBandId={activeBandId}
           activeBandName={activeBand?.name || ''}
-          offers={offers}
+          activeBand={activeBand}
+          offers={filterOffersForBand(offers, activeBandId, blockedPromoters)}
+          blockedPromoters={blockedPromoters}
           onUpdateOffer={handleUpdateOffer}
           onCreateOffer={handleCreateOffer}
           userReviews={userReviews}
@@ -651,7 +658,11 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             onBack={() => setActiveTab('home-v2')}
             triggerNotification={triggerNotification}
             addLog={addLog}
+            activeBandId={activeBandId || activeBand?.id || ''}
             activeBandName={activeBand?.name || 'Artist'}
+            activeBand={activeBand}
+            shows={filteredShows || shows}
+            userProfile={userProfile}
           />
         </div>
       );
@@ -703,7 +714,9 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
           setChecklistBank={setChecklistBank}
           triggerNotification={triggerNotification}
           addLog={addLog}
+          activeBandId={activeBand?.id || activeBandId}
           activeBandName={activeBand?.name}
+          shows={filteredShows || shows}
         />
       );
 
@@ -716,6 +729,9 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
               setOnRouteVenueAddress(null);
             }}
             venueAddress={onRouteVenueAddress}
+            shows={filteredShows || shows}
+            activeBand={activeBand}
+            activeBandId={activeBand?.id || activeBandId}
           />
         </div>
       );

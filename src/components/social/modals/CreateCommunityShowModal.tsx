@@ -46,6 +46,11 @@ import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { CustomTicketTiersBuilder } from '../../shows/CustomTicketTiersBuilder';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import type { TicketTier } from '../../../types';
+import {
+  ensureBlackBookVenueStub,
+  isPlaceholderVenueNameClient,
+  type EnsureBlackBookVenueResult,
+} from '../../../services/venueStubService';
 
 export interface CreateCommunityShowModalProps {
   isOpen: boolean;
@@ -460,7 +465,12 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           if (Array.isArray(parsed)) parsed.forEach(registerVenueCandidate);
         }
         await venuesStore.iterate((val: any, key: string) => {
-          if (key !== 'nexus_master_venues' && val && typeof val === 'object') {
+          if (
+            key !== 'nexus_master_venues' &&
+            !String(key).startsWith('ven_') &&
+            val &&
+            typeof val === 'object'
+          ) {
             registerVenueCandidate(val);
           }
         });
@@ -565,6 +575,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setName(headlinerVal);
       setFestivalName(festivalVal);
       setVenueName(venueVal);
+      setVenueId(editingShow.venue_id || '');
       setCity(cityVal);
       setStateProvince(stateVal);
 
@@ -647,6 +658,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setDoorsTime('19:00');
       setSetTime('20:00');
       setVenueName('');
+      setVenueId('');
+      setVenueSource(null);
       setVenueAddress('');
       setCapacity('');
       setCity('');
@@ -684,8 +697,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
   // Venue auto-match detection for Single Show
   useEffect(() => {
-    if (!venueName.trim()) {
+    if (!venueName.trim() || isPlaceholderVenueNameClient(venueName)) {
       setVenueSource(null);
+      setVenueId('');
       return;
     }
     const matched = venueCatalog.find(
@@ -697,12 +711,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     );
     if (matched) {
       setVenueSource('matched-blackbook');
-      if (matched.id) setVenueId(matched.id);
+      setVenueId(matched.id || '');
       if (!capacity && matched.capacity) setCapacity(String(matched.capacity));
       if (!venueAddress && matched.street_address) setVenueAddress(matched.street_address);
       if (!city && matched.city) setCity(matched.city);
       if (!stateProvince && matched.state) setStateProvince(matched.state);
     } else {
+      setVenueId('');
       setVenueSource('auto-stubbed');
     }
   }, [venueName, city, venueCatalog]);
@@ -1152,6 +1167,37 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         });
       } catch (_) {}
 
+      const batchVenueCache = new Map<string, Promise<EnsureBlackBookVenueResult>>();
+      const createdStubIds = new Set<string>();
+
+      const resolveStopVenue = (stop: TourStopItem, existingShow?: any) => {
+        const vName = String(stop.venue_name || '').trim();
+        const vCity = String(stop.city || existingShow?.city || '').trim();
+        const vState = String(stop.state || existingShow?.state_province || existingShow?.state || '').trim();
+        if (!vName || !vCity || isPlaceholderVenueNameClient(vName)) {
+          return Promise.resolve<EnsureBlackBookVenueResult>({
+            venueId: existingShow?.venue_id || null,
+            venue: null,
+            matched: false,
+            created: false,
+            skipped: true,
+          });
+        }
+        const key = `${vName.toLowerCase()}|${vCity.toLowerCase()}|${vState.toLowerCase()}`;
+        const existingPromise = batchVenueCache.get(key);
+        if (existingPromise) return existingPromise;
+        const p = ensureBlackBookVenueStub({
+          name: vName,
+          city: vCity,
+          state: vState,
+          country: 'United States',
+          existingVenueId: existingShow?.venue_id,
+          source: 'auto_show_entry',
+        });
+        batchVenueCache.set(key, p);
+        return p;
+      };
+
       for (const stop of tourStops) {
         const existingShow = findMatchingExistingShowForBatchStop(
           existingShowsList,
@@ -1165,21 +1211,18 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           stop.venue_name || existingShow?.venue_name || existingShow?.venue || 'Live Venue';
         const finalName = `${headlinerVal} at ${venueVal}`;
 
-        if (stop.venue_name && stop.city) {
-          const vStubId = 'ven_' + Math.random().toString(36).substring(2, 9);
-          venuesStore
-            .setItem(vStubId, {
-              id: vStubId,
-              name: stop.venue_name,
-              city: stop.city,
-              state: stop.state,
-              country: 'United States',
-              status: 'unverified-stub',
-              source: 'tour-batch-manual',
-              updated_at: new Date().toISOString(),
-            })
-            .catch(() => {});
-        }
+        let resolvedStopVenueId: string | undefined = existingShow?.venue_id || undefined;
+        let resolvedStopVenueSource: string | undefined = existingShow?.venue_source || undefined;
+        try {
+          const stubResult = await resolveStopVenue(stop, existingShow);
+          if (stubResult.venueId) {
+            resolvedStopVenueId = stubResult.venueId;
+            resolvedStopVenueSource = stubResult.created ? 'auto-stubbed' : 'matched-blackbook';
+            if (stubResult.created) {
+              createdStubIds.add(stubResult.venueId);
+            }
+          }
+        } catch (_) {}
 
         let resolvedStopFlyer: string | undefined =
           sharedTourFlyerUrl ||
@@ -1227,6 +1270,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           set_time: '20:00',
           venue_name: venueVal,
           venue: venueVal,
+          venue_id: resolvedStopVenueId,
+          venue_source: resolvedStopVenueSource,
           city: (stop.city && String(stop.city).trim()) || existingShow?.city || 'Austin, TX',
           state_province: stop.state || existingShow?.state_province || undefined,
           state: stop.state || existingShow?.state || undefined,
@@ -1277,8 +1322,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
       invalidateSupabaseQueryCache('shows:');
       window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
+      const stubCount = createdStubIds.size;
+      const stubSummary =
+        stubCount > 0
+          ? ` Added ${stubCount} new venue stub${stubCount === 1 ? '' : 's'} to Black Book — edit details anytime via Edit Place.`
+          : '';
       triggerNotification?.(
-        `🎉 Successfully created ${createdCount} tour show events! Each stop now has its own event page you can edit anytime.`
+        `🎉 Successfully created ${createdCount} tour show events!${stubSummary}`
       );
 
       if (tourStops.length > 0) {

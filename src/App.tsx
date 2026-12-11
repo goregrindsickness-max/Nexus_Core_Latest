@@ -37,6 +37,7 @@ import {
 import { initPushClient, handleInitialDeepLinkFromUrl } from './lib/pushClient';
 import { pushManager } from './lib/pushNotifications';
 import { initializeSonicActivityListeners } from './services/sonicFootprintService';
+import { BLACK_BOOK_VENUES_UPDATED_EVENT, normalizeVenueNameClient } from './services/venueStubService';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { useSwipeBackGesture } from './hooks/useSwipeBackGesture';
@@ -45,6 +46,14 @@ import { EgressWarningBanner } from './components/common/EgressWarningBanner';
 import { registerBackHandler, triggerTopBackHandler } from './utils/swipeBackRegistry';
 import { formatTimeAgo, extractUUID } from './utils/socialFeedUtils';
 import { isShowEmbargoedOrDraft } from './utils/showDisplayUtils';
+import {
+  clearWorkspacePreference,
+  loadWorkspacePreference,
+  mapWorkspaceToDefaultTab,
+  normalizeWorkspaceKey,
+  resolveAuthoritativeWorkspace,
+  saveWorkspacePreference,
+} from './utils/workspacePreference';
 import { issueTicketPassesForOrder } from './services/ticketPassService';
 import MyTicketsModal from './components/sales/MyTicketsModal';
 import { 
@@ -348,13 +357,29 @@ export default function App() {
         return null;
       }
       if (parsed) {
+        const localPref = loadWorkspacePreference(parsed?.id);
         if (parsed.account_type === 'fan' || parsed.account_type === 'fan_only') {
           parsed.active_workspace = 'fan_only';
-        } else if (parsed.active_workspace === 'promoter' || parsed.account_type === 'promoter') {
-          parsed.active_workspace = 'promoter';
         } else {
-          parsed.active_workspace = parsed.active_workspace || 'industry_pro';
-          if (parsed.account_type === 'pro' || parsed.account_type === 'band' || parsed.account_type === 'creative' || parsed.account_type === 'label') {
+          parsed.active_workspace = resolveAuthoritativeWorkspace({
+            localPreference: localPref,
+            currentWorkspace: parsed.active_workspace,
+            remoteWorkspace:
+              parsed.account_type === 'promoter' ||
+              parsed.account_type === 'band' ||
+              parsed.account_type === 'creative' ||
+              parsed.account_type === 'label'
+                ? parsed.account_type
+                : undefined,
+            accountType: parsed.account_type,
+          });
+          if (
+            parsed.account_type === 'pro' ||
+            parsed.account_type === 'band' ||
+            parsed.account_type === 'creative' ||
+            parsed.account_type === 'label' ||
+            parsed.account_type === 'promoter'
+          ) {
             parsed.account_type = 'industry_pro';
           }
         }
@@ -569,8 +594,15 @@ export default function App() {
   const [isSyncBadgeExpanded, setIsSyncBadgeExpanded] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<any>(() => {
     try {
+      const localPref = loadWorkspacePreference(userProfile?.id);
+      if (localPref?.tab && localPref.tab !== 'landing') {
+        return localPref.tab;
+      }
       const savedTab = localStorage.getItem('nexus_core_active_tab');
       if (savedTab && savedTab !== 'landing') return savedTab;
+      if (userProfile?.active_workspace) {
+        return mapWorkspaceToDefaultTab(userProfile.active_workspace);
+      }
     } catch (_) {}
     return 'social';
   });
@@ -581,9 +613,13 @@ export default function App() {
     if (activeTab && activeTab !== 'landing') {
       try {
         localStorage.setItem('nexus_core_active_tab', activeTab);
+        const ws = normalizeWorkspaceKey(userProfile?.active_workspace);
+        if (ws) {
+          saveWorkspacePreference(ws, activeTab, userProfile?.id);
+        }
       } catch (_) {}
     }
-  }, [activeTab]);
+  }, [activeTab, userProfile?.active_workspace, userProfile?.id]);
   const [distroDeckSubTab, setDistroDeckSubTab] = useState<'feed' | 'merch' | 'fans' | 'customizer' | 'alliances' | 'music'>('music');
   const [settingsExpandedSection, setSettingsExpandedSection] = useState<string>('');
   const [promoHubSubTab, setPromoHubSubTab] = useState<'distro' | 'stories' | 'loyalty'>('distro');
@@ -1110,8 +1146,16 @@ export default function App() {
     const handleProfileUpdate = (e: any) => {
       if (e.detail) {
         setUserProfile(e.detail);
+        const ws = normalizeWorkspaceKey(e.detail.active_workspace || e.detail.account_type);
+        if (ws) {
+          const existingPref = loadWorkspacePreference(e.detail?.id);
+          const isSameWorkspace = existingPref?.workspace === ws;
+          const nextTab = isSameWorkspace
+            ? (activeTab === 'social' ? 'social' : (existingPref?.tab || mapWorkspaceToDefaultTab(ws)))
+            : mapWorkspaceToDefaultTab(ws);
+          saveWorkspacePreference(ws, nextTab, e.detail?.id);
+        }
         if (activeTab === 'social') return;
-        const ws = e.detail.active_workspace || e.detail.account_type;
         if (ws === 'band') {
           setActiveTab('home-v2');
           setDashboardV2ActiveNav('EVENTS');
@@ -1550,11 +1594,15 @@ export default function App() {
     return sorted[0];
   };
 
-  // Helper to load setlist info from localStorage
+  // Helper to load setlist info from band-scoped localStorage
   const getSetlistDetailsForShow = (showId: string | undefined) => {
     if (!showId) return { count: 0, durationStr: '0:00', allottedStr: '60:00' };
     try {
-      const saved = localStorage.getItem('nexus_core_setlists');
+      const scopedKey = activeBandId
+        ? `nexus_core_setlists_band_${activeBandId}`
+        : 'nexus_core_setlists_default';
+      const saved =
+        localStorage.getItem(scopedKey) || localStorage.getItem('nexus_core_setlists');
       if (saved) {
         const setlistsMap = JSON.parse(saved);
         const sl = setlistsMap[showId];
@@ -1729,7 +1777,9 @@ export default function App() {
     isOnline,
     triggerNotification,
     addLog,
-    queueOfflineAction
+    queueOfflineAction,
+    activeBandId,
+    userId: userProfile?.id
   });
   const {
     isNoteExpanded, setIsNoteExpanded,
@@ -1813,10 +1863,31 @@ export default function App() {
         const activeLocalProfileStr = localStorage.getItem('nexus_core_user_profile');
         const prof = await profileStore.getItem('nexus_core_user_profile');
         if (prof && activeLocalProfileStr && activeLocalProfileStr !== 'null') {
-          const parsed = typeof prof === 'string' ? JSON.parse(prof) : prof;
-          if (parsed?.id && !isLegacyAdminOrDummyProfile(parsed)) {
-            const hydrated = await hydrateProfileWithCache(parsed.id, parsed);
-            setUserProfile(hydrated);
+          const parsedIdb = typeof prof === 'string' ? JSON.parse(prof) : prof;
+          let parsedLocal: any = null;
+          try {
+            parsedLocal = JSON.parse(activeLocalProfileStr);
+          } catch (_) {}
+          if (parsedIdb?.id && !isLegacyAdminOrDummyProfile(parsedIdb)) {
+            const hydrated = await hydrateProfileWithCache(parsedIdb.id, parsedIdb);
+            const localPref = loadWorkspacePreference(parsedLocal?.id || parsedIdb.id);
+            const authoritativeWorkspace = resolveAuthoritativeWorkspace({
+              localPreference: localPref,
+              currentWorkspace: parsedLocal?.active_workspace || hydrated?.active_workspace,
+              remoteWorkspace: hydrated?.active_workspace,
+              accountType: parsedLocal?.account_type || hydrated?.account_type,
+            });
+            setUserProfile((prev: any) => ({
+              ...hydrated,
+              ...(parsedLocal && parsedLocal.id === parsedIdb.id ? parsedLocal : {}),
+              ...(prev && prev.id === parsedIdb.id ? prev : {}),
+              active_workspace: resolveAuthoritativeWorkspace({
+                localPreference: loadWorkspacePreference(prev?.id || parsedLocal?.id || parsedIdb.id),
+                currentWorkspace: prev?.active_workspace || parsedLocal?.active_workspace,
+                remoteWorkspace: authoritativeWorkspace,
+                accountType: prev?.account_type || parsedLocal?.account_type || hydrated?.account_type,
+              }),
+            }));
           } else {
             await profileStore.removeItem('nexus_core_user_profile').catch(() => {});
           }
@@ -1917,6 +1988,38 @@ export default function App() {
       window.removeEventListener('shows_updated_from_tour_manager', handleTourSync);
     };
   }, []);
+
+  useEffect(() => {
+    const handleBlackBookVenuesUpdated = (e: Event) => {
+      const incoming = (e as CustomEvent)?.detail?.venue;
+      if (!incoming || !incoming.name) return;
+      const incomingName = normalizeVenueNameClient(incoming.name);
+      const incomingCity = String(incoming.city || '').trim().toLowerCase();
+
+      setVenues((prev) => {
+        let updated = false;
+        const next = prev.map((v) => {
+          const sameId = incoming.id && v.id === incoming.id;
+          const sameIdentity =
+            incomingName &&
+            incomingCity &&
+            normalizeVenueNameClient(v.name) === incomingName &&
+            String(v.city || '').trim().toLowerCase() === incomingCity;
+          if (sameId || sameIdentity) {
+            updated = true;
+            return { ...v, ...incoming };
+          }
+          return v;
+        });
+        return updated ? next : [incoming, ...next];
+      });
+    };
+
+    window.addEventListener(BLACK_BOOK_VENUES_UPDATED_EVENT, handleBlackBookVenuesUpdated);
+    return () => {
+      window.removeEventListener(BLACK_BOOK_VENUES_UPDATED_EVENT, handleBlackBookVenuesUpdated);
+    };
+  }, []);
   
   const isLoadedFromDbRef = useRef(false);
   const { inventory, setInventory, editingItem, setEditingItem, stagedDistroItems, setStagedDistroItems, inventoryAudits, setInventoryAudits } = useInventoryState();
@@ -1967,12 +2070,45 @@ export default function App() {
     }
   }, [activeBandId, userProfile?.id]);
 
-  // Sync user profile changes back to localStorage and IndexedDB and Supabase
+  // Sync user profile changes back to localStorage, IndexedDB, and Supabase active_workspace
+  const lastSyncedWorkspaceRef = useRef<string | null>(null);
   useEffect(() => {
     if (userProfile && !isLegacyAdminOrDummyProfile(userProfile)) {
       try {
         profileStore.setItem('nexus_core_user_profile', userProfile);
         safeSetLocalStorageItem('nexus_core_user_profile', userProfile);
+        const normWs = normalizeWorkspaceKey(userProfile.active_workspace);
+        if (normWs) {
+          const existingPref = loadWorkspacePreference(userProfile.id);
+          if (!existingPref || existingPref.workspace !== normWs) {
+            saveWorkspacePreference(
+              normWs,
+              activeTab === 'social' ? 'social' : mapWorkspaceToDefaultTab(normWs),
+              userProfile.id
+            );
+          }
+          if (
+            lastSyncedWorkspaceRef.current !== null &&
+            lastSyncedWorkspaceRef.current !== normWs &&
+            isOnline &&
+            userProfile.id &&
+            userProfile.id !== 'guest'
+          ) {
+            const supabase = getSupabase();
+            if (supabase) {
+              ensureValidSupabaseAuthSession(supabase)
+                .catch(() => {})
+                .finally(() => {
+                  supabase
+                    .from('profiles')
+                    .update({ active_workspace: normWs })
+                    .eq('id', userProfile.id)
+                    .then(() => {});
+                });
+            }
+          }
+          lastSyncedWorkspaceRef.current = normWs;
+        }
       } catch (e) {
         console.warn('Failed to save userProfile to local DB:', e);
       }
@@ -2045,8 +2181,31 @@ export default function App() {
             };
           }
 
+          let workspaceToHealInSupabase: string | null = null;
           setUserProfile((prev: any) => {
             if (!prev) return normalized;
+            const localPref = loadWorkspacePreference(prev?.id || normalized?.id);
+            const effectiveWorkspace = resolveAuthoritativeWorkspace({
+              localPreference: localPref,
+              currentWorkspace: prev.active_workspace,
+              remoteWorkspace: normalized.active_workspace,
+              accountType: normalized.account_type || prev.account_type,
+            });
+            if (
+              effectiveWorkspace &&
+              normalizeWorkspaceKey(normalized.active_workspace) !== effectiveWorkspace
+            ) {
+              workspaceToHealInSupabase = effectiveWorkspace;
+            }
+            const resolvedAccountType =
+              effectiveWorkspace === 'fan_only'
+                ? 'fan'
+                : (normalized.account_type === 'label' ||
+                    normalized.account_type === 'promoter' ||
+                    normalized.account_type === 'creative' ||
+                    normalized.account_type === 'band')
+                  ? 'industry_pro'
+                  : (normalized.account_type || prev.account_type || 'industry_pro');
             const merged = {
               ...prev,
               ...normalized,
@@ -2056,8 +2215,8 @@ export default function App() {
                 typeof normalized?.show_birthday_shoutout === 'boolean'
                   ? normalized.show_birthday_shoutout
                   : (prev.show_birthday_shoutout ?? true),
-              active_workspace: normalized.active_workspace || prev.active_workspace || 'industry_pro',
-              account_type: normalized.account_type || prev.account_type || 'industry pro',
+              active_workspace: effectiveWorkspace,
+              account_type: resolvedAccountType,
               promoter_id: normalized.promoter_id ?? prev.promoter_id,
               promoter_name: normalized.promoter_name ?? prev.promoter_name,
               promoter_agency: normalized.promoter_agency ?? prev.promoter_agency,
@@ -2106,6 +2265,13 @@ export default function App() {
             } catch (_) {}
             return merged;
           });
+          if (workspaceToHealInSupabase && data?.id) {
+            supabase
+              .from('profiles')
+              .update({ active_workspace: workspaceToHealInSupabase })
+              .eq('id', data.id)
+              .then(() => {});
+          }
         }
       } catch (err) {
         console.warn('[App] Proactive Supabase profile hydration notice:', err);
@@ -5039,18 +5205,40 @@ list.push({
     );
   }
 
-  const isPromoterWorkspaceActive = Boolean(
-    !isLoggedOut &&
-    FLAGS.ENABLE_PROMOTER_PORTAL &&
-    (userProfile?.account_type === 'promoter' || userProfile?.active_workspace === 'promoter' || (activeTab as string) === 'promoter')
-  );
+  const resolvedActivePortalTab = String(activeTab || '');
+  const isExplicitBandTab =
+    resolvedActivePortalTab === 'home-v2' ||
+    resolvedActivePortalTab === 'home' ||
+    resolvedActivePortalTab === 'shows' ||
+    resolvedActivePortalTab === 'inventory' ||
+    resolvedActivePortalTab === 'new-sale' ||
+    resolvedActivePortalTab === 'reports' ||
+    resolvedActivePortalTab === 'studio';
+  const isSocialPortalTab = resolvedActivePortalTab === 'social';
   const isCreativeWorkspaceActive = Boolean(
     !isLoggedOut &&
-    (userProfile?.account_type === 'creative' || userProfile?.active_workspace === 'creative' || (activeTab as string) === 'creative')
+    !isSocialPortalTab &&
+    !isExplicitBandTab &&
+    resolvedActivePortalTab !== 'label' &&
+    resolvedActivePortalTab !== 'promoter' &&
+    (resolvedActivePortalTab === 'creative' || userProfile?.active_workspace === 'creative')
   );
   const isLabelWorkspaceActive = Boolean(
     !isLoggedOut &&
-    (userProfile?.account_type === 'label' || userProfile?.active_workspace === 'label' || (activeTab as string) === 'label')
+    !isSocialPortalTab &&
+    !isExplicitBandTab &&
+    resolvedActivePortalTab !== 'creative' &&
+    resolvedActivePortalTab !== 'promoter' &&
+    (resolvedActivePortalTab === 'label' || userProfile?.active_workspace === 'label')
+  );
+  const isPromoterWorkspaceActive = Boolean(
+    !isLoggedOut &&
+    !isSocialPortalTab &&
+    !isExplicitBandTab &&
+    resolvedActivePortalTab !== 'creative' &&
+    resolvedActivePortalTab !== 'label' &&
+    FLAGS.ENABLE_PROMOTER_PORTAL &&
+    (resolvedActivePortalTab === 'promoter' || userProfile?.active_workspace === 'promoter')
   );
 
   return (
@@ -5197,6 +5385,7 @@ list.push({
                   customProfile.account_type = 'industry_pro';
                   customProfile.active_workspace = 'industry_pro';
                 }
+                saveWorkspacePreference(customProfile.active_workspace, 'social', customProfile.id);
 
                 if (hasUnlockedBandWorkspace) {
                   if (customBand) {
@@ -5453,7 +5642,7 @@ list.push({
               showSceneRadio={showSceneRadio}
               setShowSceneRadio={setShowSceneRadio}
               onLogout={() => {
-                localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
               }}
               onBack={() => {
                 const target = userProfile?.active_workspace;
@@ -5506,7 +5695,7 @@ list.push({
               showSceneRadio={showSceneRadio}
               setShowSceneRadio={setShowSceneRadio}
               onLogout={() => {
-                localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
               }}
               onBack={() => {
                 const target = userProfile?.active_workspace;
@@ -5539,7 +5728,7 @@ list.push({
               }}
             />
           )
-        ) : (userProfile?.account_type === 'creative' || userProfile?.active_workspace === 'creative' || (activeTab as string) === 'creative') ? (
+        ) : isCreativeWorkspaceActive ? (
           <div className="flex-grow overflow-y-auto">
               <CreativeDashboardViewV2
                 onUpgradeToPro={() => setShowWorkspaceRegistration(true)}
@@ -5549,16 +5738,18 @@ list.push({
                 onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
                 setActiveTab={setActiveTab as any}
                 onLogout={() => {
-                  localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                  clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
                 }}
                 onBack={() => {
                   if (userProfile && (userProfile.band_id || hasRegisteredWorkspace(userProfile, 'band'))) {
                     const updated = { ...userProfile, account_type: 'industry_pro', active_workspace: 'band' };
+                    saveWorkspacePreference('band', 'home-v2', userProfile.id);
                     setUserProfile(updated);
                     try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch (_) {}
                     setActiveTab('home-v2');
                   } else {
                     const updated = { ...userProfile, account_type: 'industry_pro', active_workspace: 'industry_pro' };
+                    saveWorkspacePreference('industry_pro', 'social', userProfile?.id);
                     setUserProfile(updated);
                     try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch (_) {}
                     setActiveTab('social');
@@ -5568,7 +5759,7 @@ list.push({
                 addLog={addLog}
               />
           </div>
-        ) : (userProfile?.account_type === 'label' || userProfile?.active_workspace === 'label' || (activeTab as string) === 'label') ? (
+        ) : isLabelWorkspaceActive ? (
             hasRegisteredWorkspace(userProfile, 'label') ? (
               <LabelDashboardViewV2
                 userProfile={userProfile}
@@ -5578,7 +5769,7 @@ list.push({
                 triggerNotification={triggerNotification}
                 setActiveTab={setActiveTab as any}
                 onLogout={() => {
-                  localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                  clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
                 }}
               />
             ) : (
@@ -5607,6 +5798,7 @@ list.push({
                     onClick={() => {
                       if (userProfile) {
                         const updated = { ...userProfile, active_workspace: 'industry_pro' as any, account_type: 'industry_pro' as any };
+                        saveWorkspacePreference('industry_pro', 'social', userProfile.id);
                         setUserProfile(updated);
                         try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch {}
                       }
@@ -5619,17 +5811,18 @@ list.push({
                 </div>
               </div>
             )
-        ) : (FLAGS.ENABLE_PROMOTER_PORTAL && (userProfile?.account_type === 'promoter' || userProfile?.active_workspace === 'promoter' || (activeTab as string) === 'promoter')) ? (
+        ) : isPromoterWorkspaceActive ? (
             <PromoterVenuePortal
               onUpgradeToPro={() => setShowWorkspaceRegistration(true)}
               userProfile={userProfile}
               setUserProfile={setUserProfile}
               onLogout={() => {
-                localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
               }}
               onBack={() => {
                 if (userProfile) {
                   const updated = { ...userProfile, account_type: 'industry_pro', active_workspace: 'industry_pro' };
+                  saveWorkspacePreference('industry_pro', 'social', userProfile.id);
                   setUserProfile(updated);
                   try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch (_) {}
                 }

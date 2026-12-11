@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, MapPin, Users, Mail, Phone, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw, Ban, Wrench, KeyRound, Briefcase } from 'lucide-react';
-import { Offer, UserReview, Venue, VenueCrewMember } from '../../../types';
+import { Search, MapPin, Users, Mail, Phone, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw, Ban, Wrench, KeyRound, Briefcase, ArrowUpDown } from 'lucide-react';
+import { Band, Offer, UserReview, Venue, VenueCrewMember } from '../../../types';
 import { RoutingBeacon } from '../Promoter/PromoterPortalView';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { handleSendMessage as sendDbMessage } from '../../../store/useChatStore';
@@ -14,6 +14,25 @@ import { fetchCachedPromotersDirectory } from '../../../lib/supabaseQueryCache';
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
 import { createMonogramPlaceholderSvg } from '../../../utils/imageFallbacks';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import {
+  BLACK_BOOK_VENUES_UPDATED_EVENT,
+  mergeVenueIntoIndexedDbCache,
+  normalizeVenueNameClient,
+} from '../../../services/venueStubService';
+import {
+  BLACK_BOOK_PAGE_SIZE,
+  BlackBookSortMode,
+  computeVenueGenreFit,
+  paginateBlackBookItems,
+  sortBlackBookVenues,
+} from '../../../utils/blackBookHelpers';
+import RoutingBeaconsPanel from './RoutingBeaconsPanel';
+import {
+  BandRoutingBeacon,
+  filterBeaconsForBand,
+  filterOffersForBand,
+  resolveBandDirectContactEmail,
+} from '../../../utils/routingOffersHelpers';
 
 /**
  * Detect if an existing place record appears to be closed, defunct, or former
@@ -75,7 +94,9 @@ interface BlackBookViewProps {
   setUserProfile?: React.Dispatch<React.SetStateAction<any>>;
   activeBandId?: string;
   activeBandName: string;
+  activeBand?: Band | null;
   offers?: Offer[];
+  blockedPromoters?: string[];
   onUpdateOffer?: (offer: Offer) => void;
   onCreateOffer?: (offer: Offer) => void;
   userReviews?: UserReview[];
@@ -84,17 +105,41 @@ interface BlackBookViewProps {
   initialTab?: 'directory' | 'beacons';
   hideTabs?: boolean;
   disableScrollToTop?: boolean;
+  onFocusVenueInBlackBook?: (venueQuery: { venueName: string; venueId?: string; city?: string }) => void;
+  focusedVenueRequest?: { venueName: string; venueId?: string; city?: string; nonce: number } | null;
 }
 
 const mockVenues: any[] = [];
 
-export default function BlackBookView({ onBack, triggerNotification, userProfile, setUserProfile, activeBandId, activeBandName, offers = [], onUpdateOffer, onCreateOffer, userReviews = [], venues = [], setVenues, initialTab = 'directory', hideTabs = false, disableScrollToTop = false }: BlackBookViewProps) {
+export default function BlackBookView({
+  onBack,
+  triggerNotification,
+  userProfile,
+  setUserProfile,
+  activeBandId,
+  activeBandName,
+  activeBand = null,
+  offers = [],
+  blockedPromoters = [],
+  onUpdateOffer,
+  onCreateOffer,
+  userReviews = [],
+  venues = [],
+  setVenues,
+  initialTab = 'directory',
+  hideTabs = false,
+  disableScrollToTop = false,
+  onFocusVenueInBlackBook,
+  focusedVenueRequest = null,
+}: BlackBookViewProps) {
+  const resolvedBandId = activeBandId || activeBand?.id || '';
+  const bandScopedOffers = useMemo(
+    () => filterOffersForBand(offers, resolvedBandId, blockedPromoters),
+    [offers, resolvedBandId, blockedPromoters]
+  );
+
   const [activeTab, setActiveTab] = useState<'directory' | 'beacons'>(initialTab);
-  const [beacons, setBeacons] = useState<RoutingBeacon[]>([]);
-  const [offerFilter, setOfferFilter] = useState<'all' | 'pending' | 'accepted' | 'renegotiating'>('all');
-  const [localRenegotiateId, setLocalRenegotiateId] = useState<string | null>(null);
-  const [counterGuarantee, setCounterGuarantee] = useState<string>('');
-  const [counterNotes, setCounterNotes] = useState<string>('');
+  const [beacons, setBeacons] = useState<BandRoutingBeacon[]>([]);
 
   // Promoter Messaging Drawer states
   const [selectedPromoter, setSelectedPromoter] = useState<any>(null);
@@ -262,14 +307,72 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   };
 
   React.useEffect(() => {
-    // Load local beacons
-    const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
-    if (localStr) {
+    let cancelled = false;
+    const loadBandBeacons = async () => {
+      let localMatched: BandRoutingBeacon[] = [];
       try {
-        setBeacons(JSON.parse(localStr).filter((b: any) => b.band_name === activeBandName));
-      } catch (e) {}
-    }
-  }, [activeBandName]);
+        const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
+        if (localStr) {
+          const parsed = JSON.parse(localStr);
+          if (Array.isArray(parsed)) {
+            localMatched = filterBeaconsForBand(parsed, resolvedBandId, activeBandName);
+          }
+        }
+      } catch (_) {}
+
+      if (!cancelled) {
+        setBeacons(localMatched);
+      }
+
+      const supabase = getSupabase();
+      const bandUuid = resolvedBandId ? ensureUUID(resolvedBandId) : '';
+      if (supabase && bandUuid) {
+        try {
+          const { data, error } = await supabase
+            .from('routing_beacons_v1')
+            .select('*')
+            .eq('band_id', bandUuid)
+            .order('created_at', { ascending: false })
+            .limit(50);
+
+          if (!cancelled && !error && Array.isArray(data)) {
+            const normalizedRemote: BandRoutingBeacon[] = data.map((row: any) => ({
+              id: String(row.id),
+              band_id: row.band_id ? String(row.band_id) : resolvedBandId,
+              band_name: row.band_name || activeBandName || 'Artist',
+              target_region: row.target_region || '',
+              start_date: row.start_date || row.availability_start || '',
+              end_date: row.end_date || row.availability_end || '',
+              availability_start: row.availability_start || row.start_date || '',
+              availability_end: row.availability_end || row.end_date || '',
+              radius_miles: typeof row.radius_miles === 'number' ? row.radius_miles : undefined,
+              booking_email: row.booking_email || row.contact_local || '',
+              contact_local: row.contact_local || row.booking_email || '',
+              created_at: row.created_at || new Date().toISOString(),
+              genre_tags: Array.isArray(row.genre_tags) ? row.genre_tags : [],
+              is_active: row.is_active !== false,
+            }));
+
+            const byId = new Map<string, BandRoutingBeacon>();
+            normalizedRemote.forEach((b) => byId.set(b.id, b));
+            localMatched.forEach((b) => {
+              if (!byId.has(b.id)) {
+                byId.set(b.id, b);
+              }
+            });
+            setBeacons(filterBeaconsForBand(Array.from(byId.values()), resolvedBandId, activeBandName));
+          }
+        } catch (err) {
+          console.warn('[BlackBookView] Could not fetch routing_beacons_v1:', err);
+        }
+      }
+    };
+
+    void loadBandBeacons();
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedBandId, activeBandName]);
 
   // MusicBrainz Hub Seeding State
   const [isSeederModalOpen, setIsSeederModalOpen] = useState(false);
@@ -421,6 +524,11 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   const [selectedCityFilter, setSelectedCityFilter] = useState<string | null>(null);
   const [standbyFilterOnly, setStandbyFilterOnly] = useState<boolean>(false);
   const [radiusMiles, setRadiusMiles] = useState<number | null>(null);
+  const [sortBy, setSortBy] = useState<BlackBookSortMode>('genre_match');
+  const [isFiltersExpanded, setIsFiltersExpanded] = useState<boolean>(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState<boolean>(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(BLACK_BOOK_PAGE_SIZE);
 
   // Pagination, batched buyers, promoters & OSM discovery states
   const [venuesPage, setVenuesPage] = useState(0);
@@ -517,11 +625,16 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     const cls = classifyPlace(v.name, v.place_type || v.type || v.category || v.source);
     const defaultPlaceType = v.place_type || cls.place_type;
 
+    const isStubRow =
+      v.status === 'unclaimed' ||
+      v.status === 'unverified-stub' ||
+      v.source === 'auto_show_entry';
+
     let effectiveCapacity = v.capacity;
     if (effectiveCapacity === 350 && (defaultPlaceType === 'studio' || defaultPlaceType === 'rehearsal')) {
       effectiveCapacity = 0;
     } else if (effectiveCapacity === undefined || effectiveCapacity === null) {
-      effectiveCapacity = cls.estimated_capacity;
+      effectiveCapacity = isStubRow ? 0 : cls.estimated_capacity;
     }
 
     const nameSlug = (v.name || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -547,10 +660,15 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       booking_email: v.booking_email || v.email || v.contactEmail || '',
       phone: v.phone || v.contactPhone || '',
       website: v.website || '',
-      genreFit: v.genre_fit ?? v.genreFit ?? 85,
-      payoutRating: v.payout_rating ?? v.payoutRating ?? 4.5,
-      loadInRating: v.load_in_rating ?? v.loadInRating ?? 4.0,
-      buyers: v.buyers || v.talent_buyer || v.contactName || (defaultPlaceType === 'studio' ? 'Studio Manager' : 'Local Booking Coordinator'),
+      genreFit: v.genre_fit ?? v.genreFit ?? null,
+      genre_fit_verified: Boolean(v.genre_fit_verified),
+      payoutRating: v.payout_rating ?? v.payoutRating ?? (isStubRow ? 0 : 4.5),
+      loadInRating: v.load_in_rating ?? v.loadInRating ?? (isStubRow ? 0 : 4.0),
+      buyers:
+        v.buyers ||
+        v.talent_buyer ||
+        v.contactName ||
+        (isStubRow ? '' : defaultPlaceType === 'studio' ? 'Studio Manager' : 'Local Booking Coordinator'),
       talent_buyer: v.talent_buyer || v.buyers || '',
       sound_specs: v.sound_specs || '',
       load_in_notes: v.load_in_notes || '',
@@ -568,9 +686,14 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
         : Array.isArray(v.intelEntries)
           ? v.intelEntries
           : [
-              v.lat && v.lng ? `GPS: [${v.lat}, ${v.lng}] calibrated for tour routing.` : 'Verified place directory.'
+              isStubRow
+                ? 'Auto-created stub from Community Shows — open Edit Place to add buyer contact, stage specs, and ratings.'
+                : v.lat && v.lng
+                  ? `GPS: [${v.lat}, ${v.lng}] calibrated for tour routing.`
+                  : 'Verified place directory.'
             ],
       source: v.source || 'MusicBrainz',
+      status: v.status || '',
     };
 
     if (customOverrides[baseItem.id]) {
@@ -738,6 +861,40 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       return [...prev, ...newGlobals];
     });
   }, [venues, normalizeDbVenueRow, deletedVenueIds, deletedVenueKeys]);
+
+  // Listen for auto-created/matched venue stubs triggered by Community Show submissions
+  useEffect(() => {
+    const handleVenueUpdated = (e: Event) => {
+      const incoming = (e as CustomEvent)?.detail?.venue;
+      if (!incoming || !incoming.name) return;
+      const normalizedIncoming = normalizeDbVenueRow(incoming, 0);
+      const normInName = normalizeVenueNameClient(normalizedIncoming.name);
+      const normInCity = String(normalizedIncoming.city || '').toLowerCase().trim();
+
+      setLocalVenues((prev) => {
+        let replaced = false;
+        const next = prev.map((v) => {
+          const sameId = normalizedIncoming.id && v.id === normalizedIncoming.id;
+          const sameIdentity =
+            normInName &&
+            normInCity &&
+            normalizeVenueNameClient(v.name) === normInName &&
+            String(v.city || '').toLowerCase().trim() === normInCity;
+          if (sameId || sameIdentity) {
+            replaced = true;
+            return { ...v, ...normalizedIncoming };
+          }
+          return v;
+        });
+        return replaced ? next : [normalizedIncoming, ...next];
+      });
+    };
+
+    window.addEventListener(BLACK_BOOK_VENUES_UPDATED_EVENT, handleVenueUpdated);
+    return () => {
+      window.removeEventListener(BLACK_BOOK_VENUES_UPDATED_EVENT, handleVenueUpdated);
+    };
+  }, [normalizeDbVenueRow]);
 
   const syncVenuesBatchToSupabase = async (venuesList: any[]) => {
     if (!venuesList || venuesList.length === 0) return;
@@ -971,9 +1128,32 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   const [newIntelForm, setNewIntelForm] = useState({ payout: 5, loadIn: 5, notes: '' });
 
   // Beacon System
-  const [beaconForm, setBeaconForm] = useState({ targetRegion: '', radius: '50 MI', startDate: '', endDate: '', contactLocal: userProfile?.email || 'booking@band.com' });
-  const [expandedOffers, setExpandedOffers] = useState<Record<string, boolean>>({});
-  const [reRequestPanel, setReRequestPanel] = useState<Record<string, boolean>>({});
+  const [beaconForm, setBeaconForm] = useState(() => ({
+    targetRegion: '',
+    radius: '50 MI',
+    startDate: '',
+    endDate: '',
+    contactLocal: resolveBandDirectContactEmail(activeBand, userProfile),
+  }));
+
+  React.useEffect(() => {
+    const resolvedEmail = resolveBandDirectContactEmail(activeBand, userProfile);
+    setBeaconForm((prev) => ({
+      ...prev,
+      contactLocal: resolvedEmail,
+    }));
+  }, [resolvedBandId, activeBand, userProfile?.email]);
+
+  React.useEffect(() => {
+    if (!focusedVenueRequest?.nonce || !focusedVenueRequest.venueName) return;
+    setActiveTab('directory');
+    setShowBookmarksOnly(false);
+    setCategoryFilter('venue');
+    setSelectedCityFilter(null);
+    setSearchTerm(focusedVenueRequest.venueName);
+    setAreAllExpanded(true);
+    setGlobalExpandState(true);
+  }, [focusedVenueRequest]);
 
   // Swipe logic indices tracker and handlers
   const [activeIntelIndex, setActiveIntelIndex] = useState<Record<string, number>>({});
@@ -1041,32 +1221,32 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
   };
 
   const handleBroadcastBeacon = async () => {
-    if (!beaconForm.targetRegion || !beaconForm.startDate || !beaconForm.endDate) {
-      triggerNotification("Please fill required fields (Target Location, Window Start/End).");
+    if (!beaconForm.targetRegion.trim() || !beaconForm.startDate || !beaconForm.endDate) {
+      triggerNotification('Please fill required fields (Target Location, Window Start/End).');
       return;
     }
     const supabase = getSupabase();
     const parsedRadius = parseInt(String(beaconForm.radius).replace(/[^0-9]/g, ''), 10) || 50;
-    const contactLocal = (beaconForm.contactLocal || userProfile?.email || '').trim();
-    const bandIdentifier = ensureUUID(activeBandId || userProfile?.band_id || userProfile?.id || activeBandName || 'band-routing');
-    try {
-      const payload = {
-        id: ensureUUID(`beacon_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`),
-        band_id: bandIdentifier,
-        band_name: activeBandName || userProfile?.band_name || 'Touring Artist',
-        target_region: beaconForm.targetRegion.trim(),
-        availability_start: beaconForm.startDate,
-        availability_end: beaconForm.endDate,
-        start_date: beaconForm.startDate,
-        end_date: beaconForm.endDate,
-        radius_miles: parsedRadius,
-        contact_local: contactLocal,
-        booking_email: contactLocal || userProfile?.email || '',
-        genre_tags: userProfile?.genre_tags || [],
-        is_active: true,
-        created_at: new Date().toISOString(),
-      };
+    const contactLocal = (beaconForm.contactLocal || resolveBandDirectContactEmail(activeBand, userProfile)).trim();
+    const bandIdentifier = ensureUUID(resolvedBandId || activeBandName || 'band-routing');
+    const payload: BandRoutingBeacon = {
+      id: ensureUUID(`beacon_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`),
+      band_id: bandIdentifier,
+      band_name: activeBandName || activeBand?.name || userProfile?.band_name || 'Touring Artist',
+      target_region: beaconForm.targetRegion.trim(),
+      availability_start: beaconForm.startDate,
+      availability_end: beaconForm.endDate,
+      start_date: beaconForm.startDate,
+      end_date: beaconForm.endDate,
+      radius_miles: parsedRadius,
+      contact_local: contactLocal,
+      booking_email: contactLocal,
+      genre_tags: (activeBand as any)?.genre_tags || userProfile?.genre_tags || [],
+      is_active: true,
+      created_at: new Date().toISOString(),
+    };
 
+    try {
       if (supabase) {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('routing_beacons_v1').insert([clean]),
@@ -1074,21 +1254,83 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
         );
       }
 
-      setBeacons(prev => {
-        const next = [payload as any, ...prev];
+      setBeacons((prev) => {
+        const next = [payload, ...prev];
         try {
           const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
-          let allBeacons = localStr ? JSON.parse(localStr) : [];
-          allBeacons = [payload, ...allBeacons];
+          const parsed = localStr ? JSON.parse(localStr) : [];
+          const allBeacons = Array.isArray(parsed) ? [payload, ...parsed.filter((b: any) => b?.id !== payload.id)] : [payload];
           localStorage.setItem('nexus_core_routing_beacons_v1', JSON.stringify(allBeacons));
-        } catch (err) {}
+        } catch (_) {}
         return next;
       });
-      triggerNotification(`Beacon broadcasted for ${beaconForm.targetRegion} [${parsedRadius} MI Radius]`);
-      setBeaconForm(p => ({ ...p, targetRegion: '', startDate: '', endDate: '' }));
-    } catch (e) {
-      triggerNotification("Broadcast submitted to queue (local fallback).");
+      triggerNotification(`Beacon broadcasted for ${beaconForm.targetRegion.trim()} (${parsedRadius} MI radius)`);
+      setBeaconForm((p) => ({ ...p, targetRegion: '', startDate: '', endDate: '' }));
+    } catch (_) {
+      triggerNotification('Broadcast submitted to queue (local fallback).');
     }
+  };
+
+  const handleToggleBeaconStatus = async (beaconId: string) => {
+    const current = beacons.find((b) => b.id === beaconId);
+    if (!current) return;
+    const nextActive = current.is_active === false;
+
+    setBeacons((prev) =>
+      prev.map((b) => (b.id === beaconId ? { ...b, is_active: nextActive } : b))
+    );
+
+    try {
+      const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
+      if (localStr) {
+        const parsed = JSON.parse(localStr);
+        if (Array.isArray(parsed)) {
+          const updatedAll = parsed.map((b: any) => (b?.id === beaconId ? { ...b, is_active: nextActive } : b));
+          localStorage.setItem('nexus_core_routing_beacons_v1', JSON.stringify(updatedAll));
+        }
+      }
+    } catch (_) {}
+
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await executeWithSchemaResilience(
+          async (clean) => await supabase.from('routing_beacons_v1').update(clean).eq('id', beaconId),
+          { is_active: nextActive }
+        );
+      } catch (err) {
+        console.warn('[BlackBookView] Could not toggle beacon status in Supabase:', err);
+      }
+    }
+
+    triggerNotification(nextActive ? `Resumed beacon for ${current.target_region}.` : `Paused beacon for ${current.target_region}.`);
+  };
+
+  const handleDeleteBeacon = async (beaconId: string) => {
+    const current = beacons.find((b) => b.id === beaconId);
+    setBeacons((prev) => prev.filter((b) => b.id !== beaconId));
+
+    try {
+      const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
+      if (localStr) {
+        const parsed = JSON.parse(localStr);
+        if (Array.isArray(parsed)) {
+          const updatedAll = parsed.filter((b: any) => b?.id !== beaconId);
+          localStorage.setItem('nexus_core_routing_beacons_v1', JSON.stringify(updatedAll));
+        }
+      }
+    } catch (_) {}
+
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await supabase.from('routing_beacons_v1').delete().eq('id', beaconId);
+      } catch (err) {
+        console.warn('[BlackBookView] Could not delete beacon in Supabase:', err);
+      }
+    }
+
+    triggerNotification(`Deleted routing beacon${current?.target_region ? ` for ${current.target_region}` : ''}.`);
   };
 
   const isCreativeField = userProfile?.account_type === 'creative';
@@ -1286,6 +1528,37 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     return null;
   }, [radiusMiles, selectedCityFilter, searchTerm, userProfile?.city, userProfile?.state_province]);
 
+  useEffect(() => {
+    if (!isToolsMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(event.target as Node)) {
+        setIsToolsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsToolsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isToolsMenuOpen]);
+
+  useEffect(() => {
+    setVisibleCount(BLACK_BOOK_PAGE_SIZE);
+  }, [
+    searchTerm,
+    categoryFilter,
+    showBookmarksOnly,
+    selectedCityFilter,
+    standbyFilterOnly,
+    radiusMiles,
+    sortBy,
+    activeBand?.id,
+  ]);
+
   const filteredVenues = useMemo(() => {
     const base = activePlaces.filter(v => {
       if (selectedCityFilter && v.city.toLowerCase() !== selectedCityFilter.toLowerCase()) {
@@ -1304,7 +1577,12 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
         v.name.toLowerCase().includes(q) ||
         (v.state && v.state.toLowerCase().includes(q)) ||
         (v.country && v.country.toLowerCase().includes(q)) ||
-        (v.address && v.address.toLowerCase().includes(q))
+        (v.address && v.address.toLowerCase().includes(q)) ||
+        (v.buyers && v.buyers.toLowerCase().includes(q)) ||
+        (v.talent_buyer && v.talent_buyer.toLowerCase().includes(q)) ||
+        (v.email && v.email.toLowerCase().includes(q)) ||
+        (v.booking_email && v.booking_email.toLowerCase().includes(q)) ||
+        (v.phone && v.phone.toLowerCase().includes(q))
       );
     });
 
@@ -1313,6 +1591,16 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     }
     return base;
   }, [activePlaces, selectedCityFilter, categoryFilter, showBookmarksOnly, standbyFilterOnly, searchTerm, radiusMiles, radiusAnchor, savedVenueIds]);
+
+  const sortedFilteredVenues = useMemo(
+    () => sortBlackBookVenues(filteredVenues, sortBy, activeBand, radiusAnchor),
+    [filteredVenues, sortBy, activeBand, radiusAnchor]
+  );
+
+  const paginatedVenues = useMemo(
+    () => paginateBlackBookItems(sortedFilteredVenues, visibleCount),
+    [sortedFilteredVenues, visibleCount]
+  );
 
   const filteredPromoters = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -1337,6 +1625,11 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     });
   }, [promotersList, selectedCityFilter, searchTerm]);
 
+  const paginatedPromoters = useMemo(
+    () => paginateBlackBookItems(filteredPromoters, visibleCount),
+    [filteredPromoters, visibleCount]
+  );
+
   const uniqueOsmDiscoveries = useMemo(() => {
     if (!osmDiscoveryResults.length) return [];
     const existingKeys = new Set(
@@ -1354,18 +1647,18 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
 
   // Batch-resolve visible page buyer emails/names/promoter_ids once per page (zero N+1 queries)
   const buyerBatchSignature = useMemo(
-    () => filteredVenues.slice(0, 60).map((v) => `${v.id}:${v.email || ''}:${v.buyers || ''}:${v.promoter_id || ''}`).join('|'),
-    [filteredVenues]
+    () => paginatedVenues.visibleItems.map((v) => `${v.id}:${v.email || ''}:${v.buyers || ''}:${v.promoter_id || ''}`).join('|'),
+    [paginatedVenues.visibleItems]
   );
 
   useEffect(() => {
-    if (categoryFilter === 'promoter' || filteredVenues.length === 0) return;
+    if (categoryFilter === 'promoter' || paginatedVenues.visibleItems.length === 0) return;
     const supabase = getSupabase();
     if (!supabase) return;
     let active = true;
     const timer = setTimeout(async () => {
       try {
-        const resolved = await batchResolveVenueBuyers(supabase, filteredVenues.slice(0, 60));
+        const resolved = await batchResolveVenueBuyers(supabase, paginatedVenues.visibleItems);
         if (active) {
           setResolvedBuyersMap(resolved);
         }
@@ -1375,7 +1668,7 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       active = false;
       clearTimeout(timer);
     };
-  }, [buyerBatchSignature, categoryFilter]);
+  }, [buyerBatchSignature, categoryFilter, paginatedVenues.visibleItems]);
 
   const handleOpenEditVenue = (venue: any) => {
     setEditVenueForm({
@@ -1393,7 +1686,9 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       buyers: venue.talent_buyer || venue.buyers || '',
       email: venue.booking_email || venue.email || '',
       phone: venue.phone || '',
-      genreFit: Number(venue.genreFit ?? venue.genre_fit ?? 85),
+      genreFit:
+        computeVenueGenreFit(venue, activeBand).score ??
+        Number(venue.genreFit ?? venue.genre_fit ?? 85),
       payoutRating: Number(venue.payoutRating ?? venue.payout_rating ?? 4.5),
       loadInRating: Number(venue.loadInRating ?? venue.load_in_rating ?? 4.0),
       is_standby_open: Boolean(venue.is_standby_open),
@@ -1431,6 +1726,14 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
     const updatedTimestamp = new Date().toISOString();
     const fullAddress = [editVenueForm.address, editVenueForm.city, editVenueForm.state].filter(Boolean).join(', ');
 
+    const existingTargetVenue = localVenues.find((v) => v.id === editVenueForm.id);
+    const wasAutoStub = Boolean(
+      existingTargetVenue &&
+        (existingTargetVenue.status === 'unclaimed' ||
+          existingTargetVenue.status === 'unverified-stub' ||
+          existingTargetVenue.source === 'auto_show_entry')
+    );
+
     const updatedData: any = {
       name: editVenueForm.name.trim(),
       place_type: editVenueForm.place_type,
@@ -1451,12 +1754,15 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       phone: editVenueForm.phone.trim(),
       genreFit: Math.min(100, Math.max(0, Number(editVenueForm.genreFit) || 0)),
       genre_fit: Math.min(100, Math.max(0, Number(editVenueForm.genreFit) || 0)),
+      genre_fit_verified: true,
       payoutRating: Number(editVenueForm.payoutRating),
       payout_rating: Number(editVenueForm.payoutRating),
       loadInRating: Number(editVenueForm.loadInRating),
       load_in_rating: Number(editVenueForm.loadInRating),
       is_standby_open: Boolean(editVenueForm.is_standby_open),
       standby_notes: editVenueForm.standby_notes.trim(),
+      status: 'verified',
+      ...(wasAutoStub ? { source: 'community_verified' } : {}),
       updated_by: actorName,
       updated_at: updatedTimestamp,
     };
@@ -1483,6 +1789,9 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       setVenues(prev => prev.map(v => v.id === editVenueForm.id ? { ...v, ...updatedData } : v));
     }
 
+    // Keep IndexedDB nexus_master_venues synchronized
+    mergeVenueIntoIndexedDbCache({ id: editVenueForm.id, ...updatedData }).catch(() => {});
+
     // Save to LocalStorage overrides
     try {
       const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
@@ -1491,7 +1800,7 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
       localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
     } catch {}
 
-    // Persist to Supabase with schema resilience
+    // Persist to Supabase with schema resilience (promote to upsert if offline-created stub wasn't in DB yet)
     const supabase = getSupabase();
     if (supabase) {
       try {
@@ -1517,13 +1826,29 @@ export default function BlackBookView({ onBack, triggerNotification, userProfile
           load_in_rating: updatedData.load_in_rating,
           is_standby_open: updatedData.is_standby_open,
           standby_notes: updatedData.standby_notes,
+          status: updatedData.status,
+          ...(wasAutoStub ? { source: updatedData.source } : {}),
           updated_by: updatedData.updated_by,
           updated_at: updatedData.updated_at,
         };
-        await executeWithSchemaResilience(
-          async (clean) => await supabase.from('venues').update(clean).eq('id', editVenueForm.id),
+        const updateRes = await executeWithSchemaResilience(
+          async (clean) =>
+            await supabase
+              .from('venues')
+              .update(clean)
+              .eq('id', editVenueForm.id)
+              .select('id'),
           dbPayload
         );
+        if (!updateRes.error && Array.isArray(updateRes.data) && updateRes.data.length === 0) {
+          await executeWithSchemaResilience(
+            async (clean) =>
+              await supabase
+                .from('venues')
+                .upsert({ id: editVenueForm.id, ...clean }, { onConflict: 'id' }),
+            dbPayload
+          );
+        }
       } catch (err) {
         console.warn("Could not sync edit to Supabase:", err);
       }
@@ -2622,124 +2947,195 @@ Representing ${activeBandName}`;
     triggerNotification("Intel contributed and synced globally.");
   };
 
-  return (
-    <div className="flex flex-col h-full bg-[#0a0a0c] text-white">
-      {/* Header */}
-      <div className="flex-none pt-6 pb-6 px-5 border-b border-zinc-800 bg-[#0a0a0c]/95 backdrop-blur z-10 sticky top-0 relative">
-        {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-4">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col items-center"
-          >
-            <h1 
-              className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
-              style={{
-                textShadow: activeTab === 'beacons' ? 'none' : '0 0 12px rgba(245, 158, 11, 0.4), 0 0 25px rgba(217, 119, 6, 0.35), 0 0 50px rgba(245, 158, 11, 0.2)',
-                letterSpacing: '0.1em',
-                fontWeight: 950,
-                fontSize: '22px',
-                marginLeft: '0px',
-                marginTop: '0px'
-              }}
-            >
-              {activeTab === 'beacons' ? '📡 Routing Beacons & Offers' : 'The Black Book'}
-            </h1>
-          </motion.div>
-          <p 
-            className="text-xs md:text-sm text-zinc-400 font-mono tracking-wide max-w-xl leading-relaxed text-center"
-            style={{ marginTop: '-6px', fontSize: '11px' }}
-          >
-            {activeTab === 'directory' 
-              ? "A community-sourced and vetted directory providing live, crowd-verified independent venue logistics, contact pipelines, and field intel."
-              : "Broadcast your open dates to promoters in target regions, source booking offers, and review deal guarantees."}
-          </p>
-        </div>
+  const activeFiltersCount =
+    (selectedCityFilter ? 1 : 0) +
+    (radiusMiles ? 1 : 0) +
+    (standbyFilterOnly ? 1 : 0) +
+    (sortBy !== 'genre_match' ? 1 : 0);
 
-        {/* Tab Controls */}
+  const handleLoadMoreButtonClick = async () => {
+    if (paginatedVenues.hasMoreLocal) {
+      const nextCount = visibleCount + BLACK_BOOK_PAGE_SIZE;
+      setVisibleCount(nextCount);
+      if (nextCount >= sortedFilteredVenues.length && hasMoreVenues && !searchTerm.trim()) {
+        await handleLoadMoreVenues();
+      }
+      return;
+    }
+    if (hasMoreVenues && !searchTerm.trim()) {
+      setVisibleCount((prev) => prev + BLACK_BOOK_PAGE_SIZE);
+      await handleLoadMoreVenues();
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-[#06070a] text-white">
+      {/* Compact Header & Unified Controls */}
+      {(!hideTabs || activeTab === 'directory') && (
+      <div className="flex-none pt-4 pb-4 px-4 sm:px-5 border-b border-zinc-800/90 bg-[#0b0d14]/95 backdrop-blur z-20 relative">
         {!hideTabs && (
-          <div className="mt-4 flex bg-black rounded p-1 border border-zinc-800">
-            <button
-              onClick={() => setActiveTab('directory')}
-              className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors ${
-                activeTab === 'directory' 
-                  ? 'bg-[#a855f7]/20 text-[#a855f7]' 
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              Directory
-            </button>
-            <button
-              onClick={() => setActiveTab('beacons')}
-              className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors ${
-                activeTab === 'beacons' 
-                  ? 'bg-[#00ffcc]/20 text-[#00ffcc]' 
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              Beacons & Offers
-            </button>
+          <div className="flex flex-col gap-3 max-w-[760px] mx-auto mb-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-left">
+                <h1 className="text-lg sm:text-xl font-display font-bold tracking-tight text-zinc-100 uppercase">
+                  {activeTab === 'beacons' ? 'Routing Beacons & Offers' : 'The Black Book'}
+                </h1>
+                <p className="text-[11px] text-zinc-400 font-mono">
+                  {activeTab === 'directory'
+                    ? 'Verified rooms, studio contacts, and field routing intel.'
+                    : 'Broadcast open dates and manage incoming promoter offers.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex bg-[#090b11] rounded-lg p-1 border border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setActiveTab('directory')}
+                className={`flex-1 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider font-mono transition-colors cursor-pointer ${
+                  activeTab === 'directory'
+                    ? 'bg-purple-500/20 text-purple-200 border border-purple-400/40'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Directory
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('beacons')}
+                className={`flex-1 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider font-mono transition-colors cursor-pointer ${
+                  activeTab === 'beacons'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Beacons & Offers
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Action Buttons, Subcategory Tabs & Search Bar */}
+        {/* Directory Controls */}
         {activeTab === 'directory' && (
-          <div className="mt-4 flex flex-col gap-3 w-full">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <button
-                onClick={() => setIsAddVenueOpen(true)}
-                className="w-full bg-transparent border-2 border-[#00ffcc] text-[#00ffcc] hover:bg-[#00ffcc]/10 py-2.5 rounded-lg flex items-center justify-center font-bold tracking-wider uppercase transition-colors font-mono cursor-pointer shadow-[0_0_15px_rgba(0,255,204,0.15)] text-xs truncate px-2"
-              >
-                <Plus className="w-4 h-4 mr-1.5 shrink-0" />
-                <span className="truncate">Add Place</span>
-              </button>
-              <button
-                onClick={() => setIsSeederModalOpen(true)}
-                className="w-full bg-gradient-to-r from-teal-950/60 to-emerald-950/40 border-2 border-teal-400 text-teal-300 hover:from-teal-900/60 hover:to-emerald-900/40 py-2.5 rounded-lg flex items-center justify-center font-bold tracking-wider uppercase transition-all font-mono cursor-pointer shadow-[0_0_20px_rgba(45,212,191,0.25)] text-xs group truncate px-2"
-              >
-                <Sparkles className="w-4 h-4 mr-1.5 text-teal-400 group-hover:rotate-12 transition-transform shrink-0" />
-                <span className="truncate">Seed Hubs</span>
-              </button>
-              <button
-                onClick={handleOpenAuditModal}
-                className={`w-full py-2.5 rounded-lg flex items-center justify-center font-bold tracking-wider uppercase transition-all font-mono cursor-pointer border text-xs truncate px-2 relative ${
-                  detectedDefunctCount > 0
-                    ? 'bg-red-950/50 border-red-500/70 text-red-300 hover:bg-red-900/50 shadow-[0_0_15px_rgba(239,68,68,0.25)]'
-                    : 'bg-zinc-900/80 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800'
-                }`}
-                title="Audit directory and clean up closed or defunct venue listings"
-              >
-                <ShieldAlert className={`w-4 h-4 mr-1.5 shrink-0 ${detectedDefunctCount > 0 ? 'text-red-400 animate-pulse' : 'text-zinc-400'}`} />
-                <span className="truncate">Health Audit</span>
-                {detectedDefunctCount > 0 && (
-                  <span className="ml-1.5 px-1.5 py-0.2 bg-red-600 text-white rounded-full text-[9px] font-mono font-black">
-                    {detectedDefunctCount}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => setIsRestoreModalOpen(true)}
-                className={`w-full py-2.5 rounded-lg flex items-center justify-center font-bold tracking-wider uppercase transition-all font-mono cursor-pointer border text-xs truncate px-2 ${
-                  deletedVenuesArchive.length > 0
-                    ? 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-zinc-500'
-                    : 'bg-zinc-950/60 border-zinc-900 text-zinc-500 hover:border-zinc-800'
-                }`}
-                title="View and restore deleted places"
-              >
-                <RotateCcw className="w-4 h-4 mr-1.5 text-zinc-400 shrink-0" />
-                <span className="truncate">Trash ({deletedVenuesArchive.length})</span>
-              </button>
+          <div className="flex flex-col gap-3 max-w-[760px] mx-auto w-full">
+            {/* Streamlined Top Bar: + ADD PLACE alongside DIRECTORY TOOLS ▾ */}
+            <div className="flex items-center justify-between gap-2.5 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setIsAddVenueOpen(true)}
+                  className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-purple-500/20 to-emerald-500/20 hover:from-purple-500/30 hover:to-emerald-500/30 border border-purple-400/50 hover:border-emerald-400/60 text-zinc-100 font-mono font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span>+ Add Place</span>
+                </button>
+
+                <div className="relative" ref={toolsMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsToolsMenuOpen((prev) => !prev)}
+                    aria-expanded={isToolsMenuOpen}
+                    aria-haspopup="menu"
+                    className={`px-3 py-2 rounded-lg border font-mono font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      isToolsMenuOpen || detectedDefunctCount > 0
+                        ? 'bg-[#090b11] border-purple-400/50 text-zinc-100 hover:border-purple-400'
+                        : 'bg-[#090b11] border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white'
+                    }`}
+                  >
+                    <Wrench className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                    <span>Directory Tools</span>
+                    {detectedDefunctCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 text-[10px] tabular-nums">
+                        {detectedDefunctCount}
+                      </span>
+                    )}
+                    <ChevronDown className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${isToolsMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isToolsMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute left-0 mt-1.5 w-60 rounded-xl bg-[#090b11] border border-zinc-700/90 shadow-2xl p-1.5 z-40 space-y-1"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          setIsSeederModalOpen(true);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider text-emerald-300 hover:bg-emerald-500/15 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <span>Seed Hubs</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          handleOpenAuditModal();
+                        }}
+                        className={`w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          detectedDefunctCount > 0
+                            ? 'text-rose-300 hover:bg-rose-500/15'
+                            : 'text-zinc-200 hover:bg-zinc-800/80'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          <span>Health Audit</span>
+                        </span>
+                        {detectedDefunctCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[10px] tabular-nums">
+                            {detectedDefunctCount}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          setIsRestoreModalOpen(true);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider text-zinc-200 hover:bg-zinc-800/80 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <RotateCcw className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                          <span>Trash</span>
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 text-[10px] tabular-nums">
+                          {deletedVenuesArchive.length}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-[11px] font-mono text-zinc-400 px-2.5 py-1.5 bg-[#090b11] rounded-lg border border-zinc-800 tabular-nums whitespace-nowrap">
+                <span className="text-zinc-100 font-bold">
+                  {categoryFilter === 'promoter' ? filteredPromoters.length : sortedFilteredVenues.length}
+                </span>{' '}
+                {categoryFilter === 'promoter'
+                  ? filteredPromoters.length === 1 ? 'promoter' : 'promoters'
+                  : sortedFilteredVenues.length === 1 ? 'place' : 'places'}
+              </div>
             </div>
 
-            {/* Category Filter Tabs Grid (Live Stages, Studios, Rehearsal, Promoters, Bookmarks) */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 w-full pt-1">
+            {/* Category Filter Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 w-full">
               {[
-                { id: 'venue', label: 'Live Stages', count: venuesCount, icon: Music, color: 'text-[#00ffcc]', activeBg: 'bg-[#00ffcc]/15', activeBorder: 'border-[#00ffcc]/60' },
-                { id: 'studio', label: 'Studios', count: studiosCount, icon: Mic2, color: 'text-[#A855F7]', activeBg: 'bg-[#A855F7]/20', activeBorder: 'border-[#A855F7]/70' },
-                { id: 'rehearsal', label: 'Rehearsal', count: rehearsalCount, icon: Building2, color: 'text-sky-400', activeBg: 'bg-sky-950/40', activeBorder: 'border-sky-500/70' },
-                { id: 'promoter', label: 'Promoters', count: promotersCount, icon: Briefcase, color: 'text-[#A855F7]', activeBg: 'bg-[#A855F7]/20', activeBorder: 'border-[#A855F7]/70' },
-                { id: 'saved', label: 'Bookmarks', count: savedCount, icon: Star, color: 'text-amber-400', activeBg: 'bg-amber-950/40', activeBorder: 'border-amber-500/70' }
+                { id: 'venue', label: 'Stages', count: venuesCount, icon: Music, color: 'text-emerald-300', activeBg: 'bg-emerald-500/15', activeBorder: 'border-emerald-400/60' },
+                { id: 'studio', label: 'Studios', count: studiosCount, icon: Mic2, color: 'text-purple-300', activeBg: 'bg-purple-500/20', activeBorder: 'border-purple-400/60' },
+                { id: 'rehearsal', label: 'Rehearsal', count: rehearsalCount, icon: Building2, color: 'text-sky-300', activeBg: 'bg-sky-500/15', activeBorder: 'border-sky-400/60' },
+                { id: 'promoter', label: 'Promoters', count: promotersCount, icon: Briefcase, color: 'text-purple-300', activeBg: 'bg-purple-500/20', activeBorder: 'border-purple-400/60' },
+                { id: 'saved', label: 'Bookmarks', count: savedCount, icon: Star, color: 'text-amber-300', activeBg: 'bg-amber-500/15', activeBorder: 'border-amber-400/60' }
               ].map(tab => {
                 const isActive = (categoryFilter === tab.id && !showBookmarksOnly) || (tab.id === 'saved' && showBookmarksOnly);
                 const Icon = tab.icon;
@@ -2756,18 +3152,18 @@ Representing ${activeBandName}`;
                         setCategoryFilter(tab.id as any);
                       }
                     }}
-                    className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all flex items-center justify-between gap-1.5 cursor-pointer border select-none ${
+                    className={`px-2.5 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-colors flex items-center justify-between gap-1.5 cursor-pointer border select-none ${
                       isActive
-                        ? `${tab.activeBg} ${tab.activeBorder} text-zinc-100 shadow-md`
-                        : 'bg-[#121216] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 hover:bg-[#18181b]'
+                        ? `${tab.activeBg} ${tab.activeBorder} text-zinc-100`
+                        : 'bg-[#090b11] border-zinc-800/90 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? tab.color : 'text-zinc-500'}`} />
-                      <span className="truncate text-[11px]">{tab.label}</span>
+                      <span className="truncate text-[10px] sm:text-[11px]">{tab.label}</span>
                     </div>
                     <span className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 font-mono tabular-nums ${
-                      isActive ? 'bg-[#09090b] text-zinc-100 font-black border border-zinc-700' : 'bg-[#09090b] text-zinc-500'
+                      isActive ? 'bg-[#06070a] text-zinc-100 font-bold border border-zinc-700/80' : 'bg-[#06070a] text-zinc-500'
                     }`}>
                       {tab.count}
                     </span>
@@ -2776,21 +3172,21 @@ Representing ${activeBandName}`;
               })}
             </div>
 
-            {/* Search Bar, Standby Filter, Radius Filter & Expand/Collapse Toggle */}
+            {/* Search Input + Collapsible FILTERS & HUBS Trigger */}
             <div className="flex flex-col gap-2 w-full">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
-                <div className="relative flex-1">
+                <div className="relative flex-1 min-w-0">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
                   <input
                     type="text"
                     placeholder={
                       categoryFilter === 'promoter'
-                        ? 'Search promoter name, entity, city, genres, venues...'
-                        : 'Search city, state, venue/studio, or discover via OpenStreetMap...'
+                        ? 'Search promoter, city, or genre...'
+                        : 'Search venue, city, state, or contact...'
                     }
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full bg-[#121216] border border-zinc-800 text-sm rounded-lg pl-9 pr-8 py-2.5 focus:outline-none focus:border-[#A855F7]/60 focus:ring-1 focus:ring-[#A855F7]/30 transition-all font-sans placeholder:text-zinc-500 text-zinc-200"
+                    className="w-full bg-[#090b11] border border-zinc-800 text-sm rounded-lg pl-9 pr-8 py-2 focus:outline-none focus:border-purple-400/70 focus:ring-1 focus:ring-purple-500/30 transition-colors font-sans placeholder:text-zinc-500 text-zinc-100"
                   />
                   {searchTerm && (
                     <button
@@ -2804,204 +3200,286 @@ Representing ${activeBandName}`;
                   )}
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
-                  {categoryFilter !== 'promoter' && (
-                    <button
-                      type="button"
-                      onClick={() => setStandbyFilterOnly((prev) => !prev)}
-                      className={`px-3 py-2 rounded-lg text-[11px] font-mono font-bold uppercase transition-colors flex items-center gap-1.5 border cursor-pointer select-none whitespace-nowrap ${
-                        standbyFilterOnly
-                          ? 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
-                          : 'bg-[#121216] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-[#00ffcc]/40'
-                      }`}
-                      title="Filter places open for standby routing holds"
-                    >
-                      <Radio className="w-3.5 h-3.5" />
-                      <span>OPEN / STAND BY</span>
-                      <span className="px-1.5 py-0.5 rounded bg-[#09090b] text-[10px] tabular-nums">
-                        {standbyCount}
-                      </span>
-                    </button>
-                  )}
-
-                  <div className="text-[11px] font-mono text-zinc-400 px-2.5 py-2 bg-[#121216] rounded-lg border border-zinc-800 tabular-nums whitespace-nowrap">
-                    <span className="text-zinc-100 font-bold">
-                      {categoryFilter === 'promoter' ? filteredPromoters.length : filteredVenues.length}
-                    </span>{' '}
-                    {categoryFilter === 'promoter'
-                      ? filteredPromoters.length === 1 ? 'promoter' : 'promoters'
-                      : filteredVenues.length === 1 ? 'place' : 'places'}
-                  </div>
-
-                  {categoryFilter !== 'promoter' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !areAllExpanded;
-                        setAreAllExpanded(next);
-                        setGlobalExpandState(next);
-                      }}
-                      className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all flex items-center gap-1.5 border cursor-pointer select-none whitespace-nowrap ${
-                        areAllExpanded
-                          ? 'bg-[#A855F7]/20 border-[#A855F7]/60 text-purple-200'
-                          : 'bg-[#121216] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
-                      }`}
-                      title={areAllExpanded ? 'Collapse All Cards' : 'Expand All Cards'}
-                    >
-                      <ChevronsUpDown className="w-3.5 h-3.5" />
-                      <span>{areAllExpanded ? 'Collapse All' : 'Expand All'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Radius Filter Controls (All / 25 mi / 50 mi / 100 mi / 250 mi) */}
-              {categoryFilter !== 'promoter' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#121216] border border-zinc-800/80 rounded-lg px-3 py-2">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 uppercase tracking-wider">
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#A855F7]" />
-                    <span>Radius:</span>
-                    {radiusMiles && (
-                      <span className="text-[#00ffcc] font-bold normal-case">
-                        {radiusAnchor ? `within ${radiusMiles} mi of ${radiusAnchor.label || 'anchor'}` : 'Type a city or select a hub to anchor radius'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {[
-                      { label: 'All', value: null },
-                      { label: '25 mi', value: 25 },
-                      { label: '50 mi', value: 50 },
-                      { label: '100 mi', value: 100 },
-                      { label: '250 mi', value: 250 },
-                    ].map((opt) => {
-                      const active = radiusMiles === opt.value;
-                      return (
-                        <button
-                          key={`radius-opt-${opt.label}`}
-                          type="button"
-                          onClick={() => setRadiusMiles(opt.value)}
-                          className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors border cursor-pointer tabular-nums whitespace-nowrap ${
-                            active
-                              ? 'bg-[#A855F7]/25 border-[#A855F7] text-purple-200'
-                              : 'bg-[#09090b] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Smart Seeded Hubs City / Region Filter Buttons */}
-            {seededHubsWithCounts.length > 0 && categoryFilter !== 'promoter' && (
-              <div className="flex flex-col gap-1.5 pt-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold uppercase text-teal-400 tracking-wider flex items-center gap-1.5">
-                    <MapPin className="w-3 h-3 text-teal-400" />
-                    <span>
-                      Seeded Hubs ({categoryFilter === 'venue' ? 'Live Stages' : categoryFilter === 'studio' ? 'Studios' : categoryFilter === 'rehearsal' ? 'Rehearsal Spaces' : 'Bookmarks'})
-                    </span>
-                    <span className="text-zinc-500 font-normal normal-case hidden sm:inline">
-                      (press & hold to delete hub)
-                    </span>
-                    {selectedCityFilter && (
-                      <span className="text-zinc-400 font-normal">
-                        • showing <strong className="text-teal-300 underline">{selectedCityFilter}</strong>
-                      </span>
-                    )}
-                  </span>
-                  {selectedCityFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCityFilter(null)}
-                      className="text-[10px] font-mono text-teal-400 hover:text-teal-300 underline cursor-pointer"
-                    >
-                      Show All Regions
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+                {categoryFilter !== 'promoter' && (
                   <button
                     type="button"
-                    onClick={() => setSelectedCityFilter(null)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold shrink-0 transition-all cursor-pointer border flex items-center gap-1.5 ${
-                      selectedCityFilter === null
-                        ? 'bg-teal-400 text-black border-teal-300 shadow-[0_0_12px_rgba(45,212,191,0.4)] font-black'
-                        : 'bg-zinc-950/80 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                    onClick={() => setIsFiltersExpanded((prev) => !prev)}
+                    aria-expanded={isFiltersExpanded}
+                    className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-colors flex items-center justify-center gap-1.5 border cursor-pointer select-none whitespace-nowrap shrink-0 ${
+                      isFiltersExpanded || activeFiltersCount > 0
+                        ? 'bg-purple-500/15 border-purple-400/55 text-purple-200'
+                        : 'bg-[#090b11] border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700'
                     }`}
                   >
-                    <Globe className="w-3.5 h-3.5" />
-                    <span>All Hubs</span>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                      selectedCityFilter === null ? 'bg-black/20 text-black font-black' : 'bg-zinc-900 text-zinc-500'
-                    }`}>
-                      {activeCategoryPlacesCount}
-                    </span>
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                    <span>Filters & Hubs</span>
+                    {activeFiltersCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] tabular-nums">
+                        {activeFiltersCount}
+                      </span>
+                    )}
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isFiltersExpanded ? 'rotate-180' : ''}`} />
                   </button>
-
-                  {seededHubsWithCounts.map(({ city, count, totalCount }) => {
-                    const isSelected = selectedCityFilter?.toLowerCase() === city.toLowerCase();
-                    const categoryLabel = categoryFilter === 'venue' ? 'live stages' : categoryFilter === 'studio' ? 'studios' : categoryFilter === 'rehearsal' ? 'rehearsal spaces' : 'saved places';
-                    return (
-                      <button
-                        key={`hub-filter-${city}`}
-                        type="button"
-                        onClick={() => handleHubClick(city)}
-                        onTouchStart={() => startHubPress(city)}
-                        onTouchEnd={cancelHubPress}
-                        onTouchCancel={cancelHubPress}
-                        onTouchMove={cancelHubPress}
-                        onMouseDown={() => startHubPress(city)}
-                        onMouseUp={cancelHubPress}
-                        onMouseLeave={cancelHubPress}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          handleOpenDeleteHub(city);
-                        }}
-                        title={`${count} ${categoryLabel} in ${city}${totalCount !== count ? ` (${totalCount} all categories)` : ''}\n• Click to filter\n• Press & hold or right-click to delete hub`}
-                        className={`group relative px-3 py-1.5 rounded-lg text-xs font-mono font-bold shrink-0 transition-all flex items-center gap-1.5 cursor-pointer border select-none ${
-                          isSelected
-                            ? 'bg-teal-400 text-black border-teal-300 shadow-[0_0_15px_rgba(45,212,191,0.5)] font-black ring-1 ring-teal-300'
-                            : 'bg-zinc-950/80 border-zinc-850 text-zinc-300 hover:border-teal-500/50 hover:text-teal-200 hover:bg-zinc-900/60 active:scale-95'
-                        }`}
-                      >
-                        <MapPin className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-black' : 'text-teal-400'}`} />
-                        <span>{city}</span>
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                          isSelected 
-                            ? 'bg-black/25 text-black font-black' 
-                            : count > 0 
-                              ? 'bg-zinc-900 text-teal-300 border border-teal-500/20' 
-                              : 'bg-zinc-900/60 text-zinc-600'
-                        }`}>
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                )}
               </div>
-            )}
+
+              {/* Compact active filter summary when drawer is collapsed */}
+              {!isFiltersExpanded && categoryFilter !== 'promoter' && activeFiltersCount > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#090b11] border border-zinc-800/80 text-[10px] font-mono text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedCityFilter && (
+                      <span className="text-emerald-300">Hub: {selectedCityFilter}</span>
+                    )}
+                    {radiusMiles && (
+                      <span className="text-cyan-300">Radius: {radiusMiles} mi</span>
+                    )}
+                    {standbyFilterOnly && (
+                      <span className="text-emerald-300">Stand By Open</span>
+                    )}
+                    {sortBy !== 'genre_match' && (
+                      <span className="text-purple-300">
+                        Sort: {sortBy === 'nearest' ? 'Nearest' : 'A–Z'}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCityFilter(null);
+                      setRadiusMiles(null);
+                      setStandbyFilterOnly(false);
+                      setSortBy('genre_match');
+                    }}
+                    className="text-zinc-400 hover:text-white underline cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+              )}
+
+              {/* Collapsible FILTERS & HUBS Drawer */}
+              <AnimatePresence initial={false}>
+                {isFiltersExpanded && categoryFilter !== 'promoter' && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="bg-[#090b11] border border-zinc-800/90 rounded-xl p-3 space-y-3">
+                      {/* Sort + Standby + Expand All */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider inline-flex items-center gap-1 mr-1">
+                            <ArrowUpDown className="w-3 h-3 text-purple-300" />
+                            <span>Sort:</span>
+                          </span>
+                          {[
+                            { id: 'genre_match' as const, label: 'Genre Match' },
+                            { id: 'nearest' as const, label: 'Nearest' },
+                            { id: 'alpha' as const, label: 'A–Z' },
+                          ].map((opt) => (
+                            <button
+                              key={`sort-opt-${opt.id}`}
+                              type="button"
+                              onClick={() => setSortBy(opt.id)}
+                              className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors border cursor-pointer whitespace-nowrap ${
+                                sortBy === opt.id
+                                  ? 'bg-purple-500/20 border-purple-400 text-purple-200'
+                                  : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setStandbyFilterOnly((prev) => !prev)}
+                            className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
+                              standbyFilterOnly
+                                ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
+                                : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-emerald-400/40'
+                            }`}
+                            title="Filter places open for standby routing holds"
+                          >
+                            <Radio className="w-3 h-3" />
+                            <span>Open / Stand By</span>
+                            <span className="px-1 py-0.2 rounded bg-[#06070a] text-[10px] tabular-nums">
+                              {standbyCount}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !areAllExpanded;
+                              setAreAllExpanded(next);
+                              setGlobalExpandState(next);
+                            }}
+                            className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
+                              areAllExpanded
+                                ? 'bg-purple-500/20 border-purple-400/60 text-purple-200'
+                                : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                            }`}
+                            title={areAllExpanded ? 'Collapse All Cards' : 'Expand All Cards'}
+                          >
+                            <ChevronsUpDown className="w-3 h-3" />
+                            <span>{areAllExpanded ? 'Collapse All' : 'Expand All'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Radius Filter Row */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 uppercase tracking-wider">
+                          <SlidersHorizontal className="w-3 h-3 text-cyan-400" />
+                          <span>Radius:</span>
+                          {radiusMiles && (
+                            <span className="text-cyan-300 font-bold normal-case">
+                              {radiusAnchor
+                                ? `within ${radiusMiles} mi of ${radiusAnchor.label || 'anchor'}`
+                                : 'Type a city or select a hub to anchor radius'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[
+                            { label: 'All', value: null },
+                            { label: '25 mi', value: 25 },
+                            { label: '50 mi', value: 50 },
+                            { label: '100 mi', value: 100 },
+                            { label: '250 mi', value: 250 },
+                          ].map((opt) => {
+                            const active = radiusMiles === opt.value;
+                            return (
+                              <button
+                                key={`radius-opt-${opt.label}`}
+                                type="button"
+                                onClick={() => setRadiusMiles(opt.value)}
+                                className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors border cursor-pointer tabular-nums whitespace-nowrap ${
+                                  active
+                                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                                    : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Seeded Hubs City Chips */}
+                      {seededHubsWithCounts.length > 0 && (
+                        <div className="flex flex-col gap-1.5 pt-2 border-t border-zinc-800/80">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-mono font-bold uppercase text-emerald-300 tracking-wider flex items-center gap-1.5">
+                              <MapPin className="w-3 h-3 text-emerald-400" />
+                              <span>
+                                Seeded Hubs ({categoryFilter === 'venue' ? 'Stages' : categoryFilter === 'studio' ? 'Studios' : categoryFilter === 'rehearsal' ? 'Rehearsal' : 'Bookmarks'})
+                              </span>
+                              <span className="text-zinc-500 font-normal normal-case hidden sm:inline">
+                                · press & hold to remove hub
+                              </span>
+                            </span>
+                            {selectedCityFilter && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCityFilter(null)}
+                                className="text-[10px] font-mono text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+                              >
+                                Show All Hubs
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCityFilter(null)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold shrink-0 transition-colors cursor-pointer border flex items-center gap-1.5 ${
+                                selectedCityFilter === null
+                                  ? 'bg-emerald-400 text-black border-emerald-300 font-black'
+                                  : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                              }`}
+                            >
+                              <Globe className="w-3 h-3" />
+                              <span>All Hubs</span>
+                              <span className={`px-1.5 py-0.2 rounded text-[10px] tabular-nums ${
+                                selectedCityFilter === null ? 'bg-black/20 text-black' : 'bg-zinc-900 text-zinc-500'
+                              }`}>
+                                {activeCategoryPlacesCount}
+                              </span>
+                            </button>
+
+                            {seededHubsWithCounts.map(({ city, count, totalCount }) => {
+                              const isSelected = selectedCityFilter?.toLowerCase() === city.toLowerCase();
+                              const categoryLabel = categoryFilter === 'venue' ? 'stages' : categoryFilter === 'studio' ? 'studios' : categoryFilter === 'rehearsal' ? 'rehearsal spaces' : 'saved places';
+                              return (
+                                <button
+                                  key={`hub-filter-${city}`}
+                                  type="button"
+                                  onClick={() => handleHubClick(city)}
+                                  onTouchStart={() => startHubPress(city)}
+                                  onTouchEnd={cancelHubPress}
+                                  onTouchCancel={cancelHubPress}
+                                  onTouchMove={cancelHubPress}
+                                  onMouseDown={() => startHubPress(city)}
+                                  onMouseUp={cancelHubPress}
+                                  onMouseLeave={cancelHubPress}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    handleOpenDeleteHub(city);
+                                  }}
+                                  title={`${count} ${categoryLabel} in ${city}${totalCount !== count ? ` (${totalCount} all categories)` : ''}\n• Click to filter\n• Press & hold or right-click to delete hub`}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer border select-none ${
+                                    isSelected
+                                      ? 'bg-emerald-400 text-black border-emerald-300 font-black'
+                                      : 'bg-[#0b0d14] border-zinc-800 text-zinc-300 hover:border-emerald-400/50 hover:text-emerald-200'
+                                  }`}
+                                >
+                                  <MapPin className={`w-3 h-3 shrink-0 ${isSelected ? 'text-black' : 'text-emerald-400'}`} />
+                                  <span>{city}</span>
+                                  <span className={`px-1.5 py-0.2 rounded text-[10px] tabular-nums ${
+                                    isSelected
+                                      ? 'bg-black/25 text-black'
+                                      : count > 0
+                                        ? 'bg-zinc-900 text-emerald-300 border border-emerald-500/20'
+                                        : 'bg-zinc-900/60 text-zinc-600'
+                                  }`}>
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         )}
       </div>
+      )}
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <div className={`flex-1 overflow-y-auto ${activeTab === 'beacons' ? '' : 'p-4 sm:p-5 space-y-3.5'}`}>
         {activeTab === 'directory' ? (
           categoryFilter === 'promoter' ? (
-            <div className="space-y-3 max-w-[680px] mx-auto">
+            <div className="space-y-3 max-w-[760px] mx-auto">
               {loadingPromoters ? (
                 <div className="py-16 text-center font-mono text-xs text-zinc-400">
                   Loading promoter roster...
                 </div>
               ) : filteredPromoters.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-zinc-800 rounded-xl bg-[#121216] p-6 space-y-2">
+                <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-zinc-800 rounded-xl bg-[#0b0d14] p-6 space-y-2">
                   <Briefcase className="w-8 h-8 text-zinc-600" />
                   <p className="text-zinc-200 font-mono text-sm uppercase font-bold">No Promoters Found</p>
                   <p className="text-zinc-500 font-mono text-xs max-w-md">
@@ -3009,172 +3487,161 @@ Representing ${activeBandName}`;
                   </p>
                 </div>
               ) : (
-                filteredPromoters.map((promoter, idx) => {
-                  const pName = promoter.entity_name || promoter.name || 'Promoter';
-                  const initials = pName
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map((s: string) => s[0])
-                    .join('')
-                    .toUpperCase();
-                  const activeVenuesList = Array.isArray(promoter.active_venues) ? promoter.active_venues : [];
-                  const genresList = Array.isArray(promoter.genres) ? promoter.genres : [];
-                  return (
-                    <div
-                      key={`bb-promoter-${promoter.id || idx}`}
-                      className="bg-[#121216] border border-zinc-800 hover:border-[#A855F7]/60 rounded-xl p-4 text-left space-y-3 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-11 h-11 rounded-lg bg-[#18181b] border border-[#A855F7]/40 flex items-center justify-center font-display font-black text-sm text-[#A855F7] shrink-0 overflow-hidden">
-                            {promoter.promoter_logo ? (
-                              <img src={promoter.promoter_logo} alt={pName} className="w-full h-full object-cover" />
-                            ) : (
-                              initials || 'PR'
+                <>
+                  {paginatedPromoters.visibleItems.map((promoter, idx) => {
+                    const pName = promoter.entity_name || promoter.name || 'Promoter';
+                    const initials = pName
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((s: string) => s[0])
+                      .join('')
+                      .toUpperCase();
+                    const activeVenuesList = Array.isArray(promoter.active_venues) ? promoter.active_venues : [];
+                    const genresList = Array.isArray(promoter.genres) ? promoter.genres : [];
+                    return (
+                      <div
+                        key={`bb-promoter-${promoter.id || idx}`}
+                        className="bg-[#0b0d14] border border-zinc-800 hover:border-purple-500/50 rounded-xl p-4 text-left space-y-3 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-11 h-11 rounded-lg bg-[#090b11] border border-purple-500/40 flex items-center justify-center font-display font-black text-sm text-purple-300 shrink-0 overflow-hidden">
+                              {promoter.promoter_logo ? (
+                                <img src={promoter.promoter_logo} alt={pName} className="w-full h-full object-cover" />
+                              ) : (
+                                initials || 'PR'
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="text-base font-display font-bold text-zinc-100 break-words">
+                                  {pName}
+                                </h3>
+                                {promoter.name && promoter.entity_name && promoter.name !== promoter.entity_name && (
+                                  <span className="text-[11px] font-mono text-zinc-400">
+                                    ({promoter.name})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-zinc-400 mt-0.5">
+                                {promoter.location && (
+                                  <span className="flex items-center gap-1">
+                                    <MapPin className="w-3 h-3 text-zinc-500" />
+                                    {promoter.location}
+                                  </span>
+                                )}
+                                {promoter.email && (
+                                  <span className="flex items-center gap-1 select-all text-zinc-300">
+                                    <Mail className="w-3 h-3 text-zinc-500" />
+                                    {promoter.email}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {promoter.bio && (
+                          <p className="text-xs font-sans text-zinc-300 leading-relaxed line-clamp-2">
+                            {promoter.bio}
+                          </p>
+                        )}
+
+                        {(activeVenuesList.length > 0 || genresList.length > 0) && (
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/80 pt-2">
+                            {activeVenuesList.length > 0 && (
+                              <span>
+                                <span className="text-zinc-500 uppercase">Rooms:</span>{' '}
+                                <span className="text-zinc-200">{activeVenuesList.slice(0, 3).join(', ')}</span>
+                              </span>
+                            )}
+                            {genresList.length > 0 && (
+                              <span>
+                                <span className="text-zinc-500 uppercase">Genres:</span>{' '}
+                                <span className="text-cyan-300">{genresList.slice(0, 3).join(' · ')}</span>
+                              </span>
                             )}
                           </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="text-base font-display font-bold text-zinc-100 truncate">
-                                {pName}
-                              </h3>
-                              {promoter.name && promoter.entity_name && promoter.name !== promoter.entity_name && (
-                                <span className="text-[11px] font-mono text-zinc-400">
-                                  ({promoter.name})
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-zinc-400 mt-0.5">
-                              {promoter.location && (
-                                <span className="flex items-center gap-1">
-                                  <MapPin className="w-3 h-3 text-zinc-500" />
-                                  {promoter.location}
-                                </span>
-                              )}
-                              {promoter.email && (
-                                <span className="flex items-center gap-1 select-all text-zinc-300">
-                                  <Mail className="w-3 h-3 text-zinc-500" />
-                                  {promoter.email}
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPromoter({
+                                id: promoter.user_id || promoter.id,
+                                name: promoter.name || pName,
+                                email: promoter.email || '',
+                                venue: activeVenuesList[0] || promoter.location || pName,
+                                avatar: initials || 'PR',
+                              })
+                            }
+                            className="px-3 py-2 rounded-lg bg-[#090b11] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>Direct Message</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleGeneratePitch({
+                                id: promoter.id,
+                                name: activeVenuesList[0] || `${pName} Booking`,
+                                city: promoter.location?.split(',')[0]?.trim() || 'Tour Route',
+                                state: promoter.location?.split(',')[1]?.trim() || '',
+                                country: 'USA',
+                                buyers: promoter.name || pName,
+                                talent_buyer: promoter.name || pName,
+                                email: promoter.email || '',
+                                booking_email: promoter.email || '',
+                                promoter_id: promoter.id,
+                              })
+                            }
+                            className="px-3 py-2 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/60 text-purple-100 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <Send className="w-3.5 h-3.5 text-purple-300" />
+                            <span>Pitch / Send Offer</span>
+                          </button>
                         </div>
                       </div>
+                    );
+                  })}
 
-                      {promoter.bio && (
-                        <p className="text-xs font-sans text-zinc-300 leading-relaxed line-clamp-2">
-                          {promoter.bio}
-                        </p>
-                      )}
-
-                      {(activeVenuesList.length > 0 || genresList.length > 0) && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/80 pt-2">
-                          {activeVenuesList.length > 0 && (
-                            <span>
-                              <span className="text-zinc-500 uppercase">Rooms:</span>{' '}
-                              <span className="text-zinc-200">{activeVenuesList.slice(0, 3).join(', ')}</span>
-                            </span>
-                          )}
-                          {genresList.length > 0 && (
-                            <span>
-                              <span className="text-zinc-500 uppercase">Genres:</span>{' '}
-                              <span className="text-[#00ffcc]">{genresList.slice(0, 3).join(' • ')}</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedPromoter({
-                              id: promoter.user_id || promoter.id,
-                              name: promoter.name || pName,
-                              email: promoter.email || '',
-                              venue: activeVenuesList[0] || promoter.location || pName,
-                              avatar: initials || 'PR',
-                            })
-                          }
-                          className="px-3 py-2 rounded-lg bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5 text-[#00ffcc]" />
-                          <span>Direct Message</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleGeneratePitch({
-                              id: promoter.id,
-                              name: activeVenuesList[0] || `${pName} Booking`,
-                              city: promoter.location?.split(',')[0]?.trim() || 'Tour Route',
-                              state: promoter.location?.split(',')[1]?.trim() || '',
-                              country: 'USA',
-                              buyers: promoter.name || pName,
-                              talent_buyer: promoter.name || pName,
-                              email: promoter.email || '',
-                              booking_email: promoter.email || '',
-                              promoter_id: promoter.id,
-                            })
-                          }
-                          className="px-3 py-2 rounded-lg bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <Send className="w-3.5 h-3.5 text-[#A855F7]" />
-                          <span>Pitch / Send Offer</span>
-                        </button>
-                      </div>
+                  {paginatedPromoters.hasMoreLocal && (
+                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount((prev) => prev + BLACK_BOOK_PAGE_SIZE)}
+                        className="px-5 py-2.5 rounded-lg bg-[#0b0d14] hover:bg-[#111420] border border-zinc-700 hover:border-purple-400/60 text-zinc-100 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer tabular-nums"
+                      >
+                        Showing {paginatedPromoters.shownCount} of {paginatedPromoters.totalCount} · Load More
+                      </button>
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           ) : (
           <>
-            {/* Manual Venue Addition Suggestion Banner */}
-            <div className="bg-[#121216] border border-[#A855F7]/30 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 max-w-[680px] mx-auto">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-[#18181b] border border-[#A855F7]/50 flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4 text-[#A855F7]" />
-                </div>
-                <div className="text-left">
-                  <p className="text-xs font-mono font-bold text-zinc-200">
-                    Looking for a DIY space, house venue, or studio not listed in this region?
-                  </p>
-                  <p className="text-[11px] font-mono text-zinc-400">
-                    Enter known booking contacts, load-in intel, and stage specs manually to build the Black Book.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAddVenueOpen(true)}
-                className="px-3.5 py-1.5 bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Place</span>
-              </button>
-            </div>
-
-            {isLoadingVenues && filteredVenues.length === 0 ? (
+            {isLoadingVenues && sortedFilteredVenues.length === 0 ? (
               <div className="py-16 text-center font-mono text-xs text-zinc-400">
                 Loading Black Book directory...
               </div>
-            ) : filteredVenues.length === 0 ? (
-              <div className="max-w-[680px] mx-auto flex flex-col items-center justify-center py-14 text-center border border-dashed border-zinc-800 rounded-xl bg-[#121216] p-6 space-y-3">
+            ) : sortedFilteredVenues.length === 0 ? (
+              <div className="max-w-[760px] mx-auto flex flex-col items-center justify-center py-14 text-center border border-dashed border-zinc-800 rounded-xl bg-[#0b0d14] p-6 space-y-3">
                 <MapPin className="w-9 h-9 text-zinc-700 mb-1" />
                 <p className="text-zinc-200 font-mono text-sm uppercase tracking-wider font-bold">No saved Black Book matches</p>
                 <p className="text-zinc-500 font-mono text-xs max-w-md">
-                  {searchTerm 
+                  {searchTerm
                     ? `No local places matching "${searchTerm}". Check live OpenStreetMap results below or add the room manually.`
-                    : "No places found in this filter. Seed tour hubs, clear filters, or add a place manually."}
+                    : 'No places found in this filter. Seed tour hubs, clear filters, or add a place manually.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setIsAddVenueOpen(true)}
-                    className="px-4 py-2 bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/60 text-purple-100 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Enter Venue Details Manually</span>
@@ -3182,16 +3649,16 @@ Representing ${activeBandName}`;
                   <button
                     type="button"
                     onClick={() => setIsSeederModalOpen(true)}
-                    className="px-4 py-2 bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#090b11] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-[#00ffcc]" />
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
                     <span>Seed More Hubs</span>
                   </button>
                 </div>
               </div>
             ) : (
               <>
-                {filteredVenues.map((venue, idx) => (
+                {paginatedVenues.visibleItems.map((venue, idx) => (
                   <VenueReputationCard
                     key={`bb-venue-${venue.id || 'v'}-${idx}`}
                     venue={venue}
@@ -3210,6 +3677,8 @@ Representing ${activeBandName}`;
                     triggerNotification={triggerNotification}
                     onBuyerClick={setSelectedPromoter}
                     resolvedBuyer={lookupResolvedBuyerForVenue(resolvedBuyersMap, venue)}
+                    activeBand={activeBand}
+                    distanceAnchor={radiusAnchor}
                     onEditVenue={handleOpenEditVenue}
                     onDeleteVenue={handleOpenDeleteVenue}
                     onPlayShow={handleGeneratePitch}
@@ -3222,16 +3691,28 @@ Representing ${activeBandName}`;
                   />
                 ))}
 
-                {hasMoreVenues && !searchTerm.trim() && (
-                  <div className="max-w-[680px] mx-auto pt-2 flex justify-center">
+                {(paginatedVenues.hasMoreLocal || (hasMoreVenues && !searchTerm.trim())) && (
+                  <div className="max-w-[760px] mx-auto pt-2 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={handleLoadMoreVenues}
+                      onClick={handleLoadMoreButtonClick}
                       disabled={isLoadingMoreVenues}
-                      className="px-5 py-2.5 rounded-lg bg-[#121216] hover:bg-[#18181b] border border-zinc-700 hover:border-[#A855F7]/60 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                      className="px-5 py-2.5 rounded-lg bg-[#0b0d14] hover:bg-[#111420] border border-zinc-700 hover:border-purple-400/60 text-zinc-100 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 tabular-nums"
                     >
-                      {isLoadingMoreVenues ? 'Loading More Places...' : 'Load More Places'}
+                      {isLoadingMoreVenues
+                        ? 'Loading More Places...'
+                        : `Showing ${paginatedVenues.shownCount} of ${paginatedVenues.totalCount} · Load More`}
                     </button>
+
+                    {paginatedVenues.hasMoreLocal && paginatedVenues.remainingCount > BLACK_BOOK_PAGE_SIZE && (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount(paginatedVenues.totalCount)}
+                        className="px-4 py-2.5 rounded-lg bg-[#090b11] hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer tabular-nums"
+                      >
+                        Show All ({paginatedVenues.totalCount})
+                      </button>
+                    )}
                   </div>
                 )}
               </>
@@ -3298,421 +3779,34 @@ Representing ${activeBandName}`;
           </>
           )
         ) : (
-          <div className="space-y-6">
-            <div className="bg-[#121216] border border-[#00ffcc]/40 rounded-2xl p-5 relative overflow-hidden group">
-              <div className="flex items-center gap-2 border-b border-zinc-800 pb-3 mb-4 text-left">
-                <Radio className="w-5 h-5 text-[#00ffcc]" />
-                <h3 className="font-display font-bold text-sm text-white uppercase tracking-wider">
-                  Broadcast Open Dates
-                </h3>
-              </div>
-              
-              <div className="mb-4 p-2 bg-[#09090b] border border-[#00ffcc]/20 rounded font-mono text-[10px] text-zinc-400 text-left">
-                <div className="text-[#00ffcc]">ROUTING BEACON DISPATCH: Publish open touring windows directly to regional promoters.</div>
-              </div>
-              
-              <div className="space-y-4 mb-5 text-left font-mono">
-                <div>
-                  <label className="block text-[10px] uppercase text-[#00ffcc] mb-1.5 tracking-wider">Target Location</label>
-                  <input
-                    type="text"
-                    value={beaconForm.targetRegion}
-                    onChange={e => setBeaconForm(p => ({ ...p, targetRegion: e.target.value }))}
-                    placeholder="City, State/Province, or Country"
-                    className="w-full bg-black border border-zinc-800 rounded p-2 text-xs focus:outline-none focus:border-[#00ffcc]/50 text-white placeholder:text-zinc-700"
-                  />
-                </div>
-                
-                <div>
-                  <label className="block text-[10px] uppercase text-[#00ffcc] mb-1.5 tracking-wider">Search Radius</label>
-                  <div className="flex items-center gap-2">
-                    {['25 MI', '50 MI', '100 MI', '250 MI'].map((radius, idx) => (
-                      <button
-                        key={`${radius}-${idx}`}
-                        type="button"
-                        onClick={() => setBeaconForm(p => ({ ...p, radius }))}
-                        className={`flex-1 py-2 rounded text-[10px] font-bold tracking-widest uppercase transition-colors border ${
-                          beaconForm.radius === radius
-                            ? 'bg-orange-500 text-black border-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.4)]'
-                            : 'bg-zinc-900 border-zinc-800 text-zinc-500 hover:border-orange-500/50 hover:text-orange-300'
-                        }`}
-                      >
-                        {radius}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] uppercase text-[#00ffcc] mb-1.5 tracking-wider">Window Start</label>
-                    <input
-                      type="date"
-                      value={beaconForm.startDate}
-                      onChange={e => setBeaconForm(p => ({ ...p, startDate: e.target.value }))}
-                      className="w-full bg-black border border-zinc-800 rounded p-2 text-xs focus:outline-none focus:border-[#00ffcc]/50 text-zinc-300 min-h-[34px]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] uppercase text-[#00ffcc] mb-1.5 tracking-wider">Window End</label>
-                    <input
-                      type="date"
-                      value={beaconForm.endDate}
-                      onChange={e => setBeaconForm(p => ({ ...p, endDate: e.target.value }))}
-                      className="w-full bg-black border border-zinc-800 rounded p-2 text-xs focus:outline-none focus:border-[#00ffcc]/50 text-zinc-300 min-h-[34px]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase text-[#00ffcc] mb-1.5 tracking-wider">Direct Contact</label>
-                  <input
-                    type="email"
-                    value={beaconForm.contactLocal}
-                    onChange={e => setBeaconForm(p => ({ ...p, contactLocal: e.target.value }))}
-                    className="w-full bg-black border border-zinc-800 rounded p-2 text-xs focus:outline-none focus:border-[#00ffcc]/50 text-white placeholder:text-zinc-700"
-                  />
-                </div>
-              </div>
-
-              <button
-                onClick={handleBroadcastBeacon}
-                className="w-full bg-black border border-[#00ffcc] text-[#00ffcc] hover:bg-[#00ffcc]/10 hover:shadow-[0_0_15px_rgba(0,255,204,0.3)] py-3 rounded-lg font-bold tracking-widest uppercase text-xs transition-all font-mono cursor-pointer shadow-[0_0_10px_rgba(0,255,204,0.1)] mb-4"
-              >
-                Send Beacon
-              </button>
-
-              {beacons.length > 0 && (
-                <div className="border-t border-zinc-800/80 pt-3 mt-2 flex items-center gap-3 w-full overflow-hidden select-none">
-                  <div className="text-[9px] text-zinc-400 font-mono tracking-widest uppercase shrink-0 flex items-center gap-1">
-                    <span>BEACONS</span>
-                  </div>
-                  <div className="flex-1 flex overflow-x-auto space-x-2 py-2 scrollbar-none hide-scrollbar">
-                    {beacons.map((beacon, i) => (
-                      <div 
-                        key={`bb-beacon-${beacon.id || beacon.target_region || ''}-${i}`} 
-                        className="bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] px-3 py-1 rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                      >
-                        <Radio className="w-3 h-3 text-[#00ffcc] shrink-0" />
-                        <span className="font-bold text-white uppercase">{beacon.target_region}</span>
-                        <span className="text-[9px] text-zinc-400 font-mono font-medium tabular-nums">({beacon.start_date} - {beacon.end_date})</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="bg-[#0b0c10] border border-amber-500/30 rounded-2xl p-5 shadow-lg">
-               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-3 mb-4 text-left">
-                <div className="flex items-center gap-2">
-                  <Mail className="w-5 h-5 text-amber-500" />
-                  <h3 className="font-display font-bold text-sm text-white uppercase tracking-wider">
-                    Promoter Offers
-                  </h3>
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 hide-scrollbar">
-                  {['all', 'pending', 'accepted', 'renegotiating'].map((filter, idx) => (
-                    <button
-                      key={`bb-filter-${filter}-${idx}`}
-                      onClick={() => setOfferFilter(filter as any)}
-                      className={`px-2.5 py-1 rounded text-[9px] font-mono font-bold tracking-widest uppercase transition-colors whitespace-nowrap ${
-                        offerFilter === filter 
-                          ? 'bg-amber-500 text-black shadow-[0_0_8px_rgba(245,158,11,0.4)]' 
-                          : 'bg-zinc-900 text-zinc-500 border border-zinc-800 hover:border-amber-500/50 hover:text-amber-400'
-                      }`}
-                    >
-                      {filter === 'accepted' ? 'Confirmed' : filter === 'renegotiating' ? 'Countered' : filter}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              
-              {offers.filter(o => offerFilter === 'all' || o.status === offerFilter).length === 0 ? (
-                <p className="text-xs text-zinc-500 font-mono text-center py-6">
-                  {offers.length === 0 ? "No pending offers from promoters. Broadast your availability via routing beacons." : "No offers match the current filter."}
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {offers.filter(o => offerFilter === 'all' || o.status === offerFilter).map((offer, idx) => {
-                    let badgeText = '';
-                    let badgeStyle = '';
-                    let borderStyle = '';
-
-                    const needsAction = offer.last_action_by === 'promoter';
-                    const isExpanded = expandedOffers[offer.id] ?? false;
-                    const toggleExpand = () => setExpandedOffers(prev => ({ ...prev, [offer.id]: !(expandedOffers[offer.id] ?? false) }));
-                    const isConfirmed = offer.status === 'accepted';
-
-                    let cardContainerStyle = 'border border-zinc-800 bg-zinc-950/70 shadow-none';
-                    if (offer.status === 'pending') {
-                      badgeText = '[ PENDING ]';
-                      badgeStyle = 'text-[#00ffff]/80';
-                      cardContainerStyle = 'border border-[#00ffff]/20 bg-zinc-950/40 shadow-[0_0_10px_rgba(0,255,255,0.02)]';
-                    } else if (offer.status === 'accepted') {
-                      badgeText = '[ CONFIRMED ]';
-                      badgeStyle = 'text-[#00ff66] font-bold';
-                      cardContainerStyle = 'border border-emerald-500/30 bg-emerald-950/5 shadow-[0_0_15px_rgba(16,185,129,0.05)]';
-                    } else if (offer.status === 'declined') {
-                      badgeText = '[ REJECTED ]';
-                      badgeStyle = 'text-[#ff3838]';
-                      cardContainerStyle = 'border border-zinc-900 bg-zinc-950/40 opacity-50';
-                    } else {
-                      badgeText = '[ COUNTERED ]';
-                      badgeStyle = 'text-amber-500';
-                      cardContainerStyle = 'border border-amber-500/30 bg-amber-950/5';
-                    }
-
-                    return (
-                      <div 
-                        key={`bb-offer-${offer.id || 'off'}-${idx}`} 
-                        className={`font-mono rounded-lg transition-all text-xs overflow-hidden ${cardContainerStyle}`}
-                      >
-                        <div 
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 cursor-pointer select-none"
-                          onClick={toggleExpand}
-                        >
-                          {/* Date & Venue Info */}
-                          <div className="flex items-center gap-3 text-left">
-                            <div className="text-[10px] font-bold text-zinc-500 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 shrink-0 select-none">
-                              {offer.date || 'TBD'}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-sm font-bold text-zinc-200 select-all truncate uppercase">
-                                {offer.venue_name}
-                              </div>
-                              <div className="text-xs font-mono text-zinc-400 mt-1">
-                                Split: 80/20 | Tax: 8.25% | Fees: $0.00
-                              </div>
-                              <div className="text-[9px] text-zinc-500 mt-1 flex items-center gap-1.5 flex-wrap">
-                                <span className="text-zinc-600 font-bold uppercase">PROMOTER:</span>
-                                <span className="text-zinc-400 font-sans font-medium">{offer.promoter_name}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Guarantee Amount, Badge & Actions */}
-                          <div className="flex items-center justify-between sm:justify-end gap-5 border-t border-zinc-900/40 sm:border-0 pt-2 sm:pt-0 shrink-0">
-                            <div className="text-left sm:text-right shrink-0">
-                              <span className="text-[8px] text-zinc-600 block leading-none font-bold uppercase tracking-widest mb-0.5">GUARANTEE</span>
-                              <span className="text-white text-xs font-black">${(offer.guarantee_amount || 0).toLocaleString()}</span>
-                            </div>
-
-                            <div className="flex items-center gap-3 shrink-0">
-                              <span className={`text-[10px] ${badgeStyle} tracking-wider font-extrabold select-none shrink-0`}>
-                                {badgeText}
-                              </span>
-                              <div className="w-5 h-5 flex items-center justify-center rounded-full border border-zinc-700 bg-black/40 shrink-0">
-                                <ChevronDown className={`w-3 h-3 text-zinc-500 transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`} />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Accordion Expansion Panel */}
-                        {isExpanded && (
-                          <div className="border-t border-zinc-900 bg-zinc-950/90 p-4 text-left">
-                            {/* Inline Additional Details */}
-                            <div className="text-white font-semibold font-display text-xs mb-2">
-                              {offer.city}, {offer.state_province || 'USA'}
-                            </div>
-                            <div className="flex flex-wrap gap-1.5 mb-2">
-                              <span className={`text-[8.5px] px-1.5 py-0.5 rounded-md font-mono font-black tracking-wider uppercase border inline-flex items-center gap-1 leading-none ${
-                                offer.show_type === 'festival' 
-                                  ? 'bg-[#00ffcc]/10 border-[#00ffcc]/30 text-[#00ffcc]' 
-                                  : 'bg-purple-950/40 border-purple-800 text-purple-350'
-                              }`}>
-                                {offer.show_type === 'festival' ? '🎪 Festival format' : '🎸 Standard Show'}
-                              </span>
-                            </div>
-                            {offer.notes && (
-                              <p className="text-[10px] bg-black/40 p-2 rounded border border-purple-950 text-zinc-400 leading-normal italic font-mono mt-1.5 mb-3 break-words">
-                                "{offer.notes}"
-                              </p>
-                            )}
-                            {offer.status === 'renegotiating' && (
-                              <div className="bg-amber-950/20 border border-amber-900/30 p-2 rounded text-[10px] text-amber-300 mt-2 mb-3">
-                                <span className="font-extrabold uppercase text-[9px] block mb-0.5">Renegotiation Info:</span>
-                                "{offer.renegotiation_notes || 'Counter-proposal under review.'}"
-                              </div>
-                            )}
-
-                            {/* Actions Group (Pre-confirmation vs Post-confirmation) */}
-                            {!isConfirmed && offer.status !== 'declined' && (
-                              <div className="flex items-center gap-2 mb-4">
-                                {needsAction ? (
-                                  <>
-                                    <button
-                                      onClick={(e) => { e.stopPropagation(); onUpdateOffer && onUpdateOffer({ ...offer, status: 'accepted' }) }}
-                                      className="flex-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded py-2 flex items-center justify-center cursor-pointer transition-colors font-bold uppercase text-[9px] md:text-xs"
-                                    >
-                                      <CheckCircle className="w-3.5 h-3.5 mr-1.5" /> Accept & Book
-                                    </button>
-                                    <button
-                                      onClick={(e) => { 
-                                        e.stopPropagation(); 
-                                        setLocalRenegotiateId(offer.id);
-                                        setCounterGuarantee(offer.guarantee_amount.toString());
-                                        setCounterNotes('');
-                                      }}
-                                      className="flex-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded py-2 flex items-center justify-center cursor-pointer transition-colors font-bold uppercase text-[9px] md:text-xs"
-                                    >
-                                      Re-negotiate
-                                    </button>
-                                    <button
-                                      onClick={(e) => { e.stopPropagation(); onUpdateOffer && onUpdateOffer({ ...offer, status: 'declined' }) }}
-                                      className="flex-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded py-2 flex items-center justify-center cursor-pointer transition-colors font-bold uppercase text-[9px] md:text-xs"
-                                    >
-                                      <XCircle className="w-3.5 h-3.5 mr-1.5" /> Decline
-                                    </button>
-                                  </>
-                                ) : (
-                                  <span className="text-[9.5px] font-mono text-purple-400/80 italic w-full text-center py-2 block">
-                                    Counter-Proposal Dispatched • Awaiting Promoter Review.
-                                  </span>
-                                )}
-                              </div>
-                            )}
-
-                            {/* Regenerate Panel */}
-                            {localRenegotiateId === offer.id && (
-                              <div className="space-y-4 bg-black/50 p-4 rounded-xl border border-amber-500/30 shadow-inner mt-4 mb-4" onClick={e => e.stopPropagation()}>
-                                <div>
-                                  <p className="font-bold text-[10px] text-amber-400 uppercase tracking-wider block mb-2">Guarantee Counter Fee ($)</p>
-                                  <input
-                                    id={`counter-fee-${offer.id}`}
-                                    type="number"
-                                    placeholder="Counter Fee ($)"
-                                    value={counterGuarantee}
-                                    onChange={(e) => setCounterGuarantee(e.target.value)}
-                                    className="w-full bg-zinc-900 border border-amber-500/30 rounded p-2 text-xs text-white max-w-[150px] font-bold"
-                                  />
-                                </div>
-                                <div>
-                                  <p className="font-bold text-[10px] text-amber-400 uppercase tracking-wider block mb-2">Explanation / Terms Notes</p>
-                                  <input
-                                    id={`counter-desc-${offer.id}`}
-                                    type="text"
-                                    placeholder="Explanation / Terms notes..."
-                                    value={counterNotes}
-                                    onChange={(e) => setCounterNotes(e.target.value)}
-                                    className="w-full bg-zinc-900 border border-amber-500/30 rounded p-2 text-xs text-zinc-300"
-                                  />
-                                </div>
-                                <div className="flex gap-2 justify-end mt-4">
-                                  <button
-                                    onClick={() => {
-                                      if (!counterGuarantee || parseFloat(counterGuarantee) <= 0) return;
-                                      onUpdateOffer && onUpdateOffer({ 
-                                        ...offer,
-                                        status: 'renegotiating',
-                                        guarantee_amount: parseFloat(counterGuarantee),
-                                        renegotiation_notes: counterNotes,
-                                        last_action_by: 'band'
-                                      });
-                                      setLocalRenegotiateId(null);
-                                      setCounterGuarantee('');
-                                      setCounterNotes('');
-                                      triggerNotification?.(`Counter proposal dispatched back!`);
-                                    }}
-                                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded text-white font-black text-[10px] uppercase transition-colors"
-                                  >
-                                    Submit Counter
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setLocalRenegotiateId(null);
-                                      setCounterGuarantee('');
-                                      setCounterNotes('');
-                                    }}
-                                    className="px-4 py-2 bg-zinc-800 text-zinc-400 hover:text-white rounded text-[10px] uppercase transition-colors"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-
-                            {isConfirmed && (
-                              <div className="mb-4 space-y-2 border border-zinc-800 bg-black/40 rounded-lg p-3">
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); triggerNotification("Advance request ping sent to Promoter."); }}
-                                  className="w-full bg-emerald-950 border border-emerald-500/50 hover:bg-emerald-900/80 text-emerald-400 py-2.5 rounded flex items-center justify-center font-black tracking-widest uppercase text-[10px] transition-colors cursor-pointer shadow-[0_0_10px_rgba(16,185,129,0.15)]"
-                                >
-                                  [ ⚡ ASK FOR SHOW DETAILS ADVANCE ]
-                                </button>
-                                <button
-                                  onClick={(e) => { 
-                                    e.stopPropagation(); 
-                                    setReRequestPanel(p => ({ ...p, [offer.id]: !p[offer.id] }));
-                                  }}
-                                  className="w-full bg-transparent border border-zinc-800 hover:bg-zinc-900 text-zinc-400 py-2 rounded flex items-center justify-center font-bold tracking-widest uppercase text-[9px] transition-colors cursor-pointer mt-2.5"
-                                >
-                                  [ ↻ RE-REQUEST SHOW/VENUE ADVANCE ]
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (confirm("Are you sure you want to request cancellation for this booked show? The promoter will have to sign off.")) {
-                                      onUpdateOffer && onUpdateOffer({ ...offer, status: 'declined' });
-                                    }
-                                  }}
-                                  className="w-full bg-red-950 border border-red-500/40 hover:bg-red-900/60 text-red-400 py-2 rounded flex items-center justify-center font-black tracking-widest uppercase text-[10px] transition-colors cursor-pointer mt-2.5"
-                                >
-                                  [ CANCEL CONFIRMED SHOW ]
-                                </button>
-                                
-                                {reRequestPanel[offer.id] && (
-                                  <div className="mt-2.5 pt-2.5 border-t border-zinc-800/60">
-                                    <div className="text-[9px] uppercase text-zinc-600 font-bold mb-2 tracking-widest">Flag Missing Info:</div>
-                                    <div className="grid grid-cols-2 gap-2 text-[9.5px]">
-                                      {['Missing Wi-Fi details', 'Missing Parking/Power specs', 'Curfew/Load-out times', 'Green room access code'].map((flag, idx) => (
-                                        <label key={`${flag}-${idx}`} className="flex items-center gap-2 cursor-pointer group" onClick={e => e.stopPropagation()}>
-                                          <input type="checkbox" className="accent-amber-500 bg-zinc-900 border-zinc-700" />
-                                          <span className="text-zinc-400 group-hover:text-zinc-200 transition-colors uppercase select-none">{flag}</span>
-                                        </label>
-                                      ))}
-                                    </div>
-                                    <button
-                                      onClick={(e) => { e.stopPropagation(); triggerNotification("Updated requested details sent."); setReRequestPanel(p => ({ ...p, [offer.id]: false })); }}
-                                      className="w-full mt-3 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20 py-2 rounded border border-amber-500/30 uppercase text-[9px] font-bold cursor-pointer transition-colors"
-                                    >
-                                      Submit Targeted Request
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            {/* View Venue Link */}
-                            <div className="mb-3">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSearchTerm(offer.venue_name);
-                                  setActiveTab('directory');
-                                }}
-                                className="text-[#a855f7] hover:text-[#c084fc] font-bold text-[10px] tracking-widest cursor-pointer uppercase underline underline-offset-4 decoration-[#a855f7]/40 hover:decoration-[#c084fc]"
-                              >
-                                [ VIEW VENUE PROFILE ↗ ]
-                              </button>
-                            </div>
-
-                            {/* Counter History Log */}
-                            {(offer.status === 'renegotiating' || offer.status === 'accepted' || offer.status === 'declined') && (
-                              <div className="mt-3 text-[9px] text-amber-400/80 border border-amber-500/20 bg-amber-950/20 p-2.5 rounded tabular-nums">
-                                HISTORY: Original Offer: ${(offer.guarantee_amount && offer.guarantee_amount * 0.85).toFixed(0)} | Countered Target: ${offer.guarantee_amount} | {offer.status === 'renegotiating' ? 'Awaiting Response.' : 'Resolved.'}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
+          <RoutingBeaconsPanel
+            activeBand={activeBand}
+            activeBandName={activeBandName || activeBand?.name || 'Artist'}
+            beacons={beacons}
+            offers={bandScopedOffers}
+            beaconForm={beaconForm}
+            setBeaconForm={setBeaconForm}
+            onBroadcastBeacon={handleBroadcastBeacon}
+            onToggleBeaconStatus={handleToggleBeaconStatus}
+            onDeleteBeacon={handleDeleteBeacon}
+            onUpdateOffer={onUpdateOffer}
+            triggerNotification={triggerNotification}
+            onViewVenueProfile={(offer) => {
+              if (onFocusVenueInBlackBook) {
+                onFocusVenueInBlackBook({
+                  venueName: offer.venue_name,
+                  venueId: offer.venue_id,
+                  city: offer.city,
+                });
+              } else {
+                setShowBookmarksOnly(false);
+                setCategoryFilter('venue');
+                setSelectedCityFilter(null);
+                setSearchTerm(offer.venue_name);
+                setActiveTab('directory');
+              }
+            }}
+          />
         )}
       </div>
 

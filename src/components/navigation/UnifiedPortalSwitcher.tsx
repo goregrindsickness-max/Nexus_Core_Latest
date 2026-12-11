@@ -2,6 +2,10 @@ import React, { useMemo } from 'react';
 import { Lock, Sparkles, ArrowRight } from 'lucide-react';
 import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces } from '../../types';
 import { getSupabase } from '../../lib/supabaseClient';
+import { ensureValidSupabaseAuthSession } from '../../supabase';
+import { profileStore } from '../../utils/indexedDB';
+import { cacheProfileMetadata } from '../../services/profileImageCacheService';
+import { saveWorkspacePreference } from '../../utils/workspacePreference';
 import { getUserManagedEntities } from '../../services/networkEntitiesService';
 import {
   SwipableWorkspaceEntityCard,
@@ -170,10 +174,15 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     dbAccountType: string,
     navTarget: 'social' | 'home-v2' | 'promoter' | 'creative' | 'label'
   ) => {
+    saveWorkspacePreference(dbWorkspace, navTarget, updatedProfile?.id);
     if (setUserProfile) setUserProfile(updatedProfile);
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
+        profileStore.setItem('nexus_core_user_profile', updatedProfile).catch(() => {});
+        if (updatedProfile?.id) {
+          cacheProfileMetadata(updatedProfile.id, updatedProfile).catch(() => {});
+        }
         window.dispatchEvent(
           new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
         );
@@ -196,6 +205,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     const supabase = getSupabase?.();
     if (supabase && userProfile?.id) {
       try {
+        await ensureValidSupabaseAuthSession(supabase).catch(() => {});
         await supabase
           .from('profiles')
           .update({ active_workspace: dbWorkspace, account_type: dbAccountType })
@@ -215,10 +225,15 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       account_type: 'industry_pro',
       role: 'Industry Pro',
     };
+    saveWorkspacePreference('industry_pro', 'social', updatedProfile?.id);
     if (setUserProfile) setUserProfile(updatedProfile);
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
+        profileStore.setItem('nexus_core_user_profile', updatedProfile).catch(() => {});
+        if (updatedProfile?.id) {
+          cacheProfileMetadata(updatedProfile.id, updatedProfile).catch(() => {});
+        }
         window.dispatchEvent(
           new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
         );
@@ -230,6 +245,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     const supabase = getSupabase?.();
     if (supabase && userProfile?.id) {
       try {
+        await ensureValidSupabaseAuthSession(supabase).catch(() => {});
         await supabase
           .from('profiles')
           .update({ active_workspace: 'industry_pro', account_type: 'industry_pro' })

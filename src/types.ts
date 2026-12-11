@@ -24,6 +24,7 @@ export interface Venue {
   intel_entries?: string[];
   promoter_id?: string;
   source?: string;
+  status?: string;
   place_type?: 'venue' | 'studio' | 'rehearsal' | 'other' | string;
   is_standby_open?: boolean;
   standby_notes?: string;
@@ -75,13 +76,28 @@ export interface Sale {
   is_synced?: boolean;
 }
 
+export type GuestPassTier =
+  | 'COMP'
+  | 'VIP / AAA'
+  | 'PRESS / PHOTO'
+  | 'CREW'
+  | 'VIP'
+  | 'General'
+  | 'Crew'
+  | 'Media'
+  | 'Press';
+
 export interface GuestListItem {
   id: string;
+  band_id?: string;
   name: string;
   additional_count: number; // e.g., 0, 1, 2, 3, 4
   email?: string;
   phone?: string;
-  access_type?: 'VIP' | 'General' | 'Crew' | 'Media' | 'Press';
+  access_type?: GuestPassTier;
+  added_by?: string;
+  checked_in?: boolean;
+  checked_in_at?: string;
   confirmed_sent?: boolean;
   confirmed_sent_at?: string;
   confirmed_sent_via?: 'email' | 'sms';
@@ -863,11 +879,23 @@ export interface MusicTrack {
   band_id?: string;
 }
 
+export type ChecklistPhase =
+  | 'GENERAL'
+  | 'TRANSIT'
+  | 'LOAD-IN'
+  | 'SOUNDCHECK'
+  | 'MERCH / SHOW'
+  | 'LOAD-OUT';
+
 export interface ChecklistItem {
   id: string;
   text: string;
   completed: boolean;
   created_at: string;
+  priority?: 'LOW' | 'MED' | 'HIGH';
+  phase?: ChecklistPhase;
+  band_id?: string;
+  show_id?: string;
 }
 
 export interface TicketTier {
@@ -949,6 +977,9 @@ export interface BankItem {
   id: string;
   text: string;
   category?: string;
+  priority?: 'LOW' | 'MED' | 'HIGH';
+  phase?: ChecklistPhase;
+  band_id?: string;
 }
 
 export interface Flight {

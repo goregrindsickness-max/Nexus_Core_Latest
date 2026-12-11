@@ -4,6 +4,7 @@ import { useOffersManagement } from './useOffersManagement';
 import { offersStore } from '../utils/indexedDB';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, ensureUUID } from '../supabase';
 import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import { ensureBlackBookVenueStub } from '../services/venueStubService';
 
 interface UsePromoterOffersOptions {
   isHydrated: boolean;
@@ -77,6 +78,8 @@ function normalizeOfferRow(row: any): Offer {
     tables_provided: row.tables_provided,
     shore_power: row.shore_power,
     wifi_network: row.wifi_network,
+    deal_type: row.deal_type || undefined,
+    door_split_percentage: row.door_split_percentage ?? undefined,
     counter_history: Array.isArray(history) ? history : [],
   };
 }
@@ -189,6 +192,8 @@ export function usePromoterOffers({
       tables_provided: offer.tables_provided ?? null,
       shore_power: offer.shore_power ?? null,
       wifi_network: offer.wifi_network || null,
+      deal_type: offer.deal_type || null,
+      door_split_percentage: offer.door_split_percentage ?? null,
       created_at: offer.created_at || new Date().toISOString(),
     };
     try {
@@ -345,6 +350,17 @@ export function usePromoterOffers({
         return nextShows;
       });
       void persistAcceptedShowToSupabase(newShow);
+      if (offer.venue_name && offer.city) {
+        void ensureBlackBookVenueStub({
+          name: offer.venue_name,
+          city: offer.city,
+          state: offer.state_province,
+          country: offer.country || 'USA',
+          address: offer.venue_address,
+          existingVenueId: offer.venue_id,
+          source: 'accepted_offer',
+        });
+      }
       return newShow.id;
     },
     [setShows, persistAcceptedShowToSupabase]
@@ -452,15 +468,26 @@ export function usePromoterOffers({
 
   const handleUpdateOffer = useCallback(
     (updatedOffer: Offer) => {
-      let enriched = { ...updatedOffer, show_date: updatedOffer.show_date || updatedOffer.date };
+      const existing = useOffersManagement.getState().offers.find((o) => o.id === updatedOffer.id);
+      let enriched: Offer = { ...updatedOffer, show_date: updatedOffer.show_date || updatedOffer.date };
       if (enriched.status === 'accepted') {
         const showId = handoffAcceptedOfferToShow(enriched);
         enriched = { ...enriched, show_id: showId };
+        if (existing?.status !== 'accepted') {
+          triggerNotification(`Offer accepted! Added ${enriched.venue_name} (${enriched.date}) to Events & Black Book.`);
+          addLog(`Accepted booking proposal of $${Number(enriched.guarantee_amount || 0).toLocaleString()} at ${enriched.venue_name}.`);
+        }
+      } else if (enriched.status === 'declined' && existing?.status !== 'declined') {
+        triggerNotification(
+          existing?.status === 'accepted'
+            ? `Cancellation logged for ${enriched.venue_name} (${enriched.date}).`
+            : `Offer for ${enriched.venue_name} declined.`
+        );
       }
       setOffers((prev) => prev.map((o) => (o.id === enriched.id ? enriched : o)));
       void persistOfferToSupabase(enriched);
     },
-    [handoffAcceptedOfferToShow, setOffers, persistOfferToSupabase]
+    [handoffAcceptedOfferToShow, setOffers, persistOfferToSupabase, triggerNotification, addLog]
   );
 
   const handleAcceptOffer = useCallback(
@@ -476,7 +503,7 @@ export function usePromoterOffers({
       };
       setOffers((prev) => prev.map((o) => (o.id === offerId ? acceptedOffer : o)));
       void persistOfferToSupabase(acceptedOffer);
-      triggerNotification(`Offer accepted! Created Confirmed show at ${target.venue_name} (${target.date}).`);
+      triggerNotification(`Offer accepted! Added ${target.venue_name} (${target.date}) to Events & Black Book.`);
       addLog(`Accepted booking proposal of $${target.guarantee_amount} at ${target.venue_name}.`);
     },
     [offers, handoffAcceptedOfferToShow, setOffers, persistOfferToSupabase, triggerNotification, addLog]

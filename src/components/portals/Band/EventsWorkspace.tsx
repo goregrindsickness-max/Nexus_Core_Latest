@@ -17,6 +17,7 @@ import TourChecklistView from './TourChecklistView';
 import OnRouteEssentialsView from './OnRouteEssentialsView';
 import TourManagerPackageModule from './TourManagerPackageModule';
 import CreativesHubView from './CreativesHubView';
+import { filterOffersForBand } from '../../../utils/routingOffersHelpers';
 
 export default function EventsWorkspace(props: any) {
   const {
@@ -154,6 +155,18 @@ export default function EventsWorkspace(props: any) {
     }
   });
   const [isSimpleGuestlistOpen, setIsSimpleGuestlistOpen] = useState(false);
+  const [focusedVenueRequest, setFocusedVenueRequest] = useState<{
+    venueName: string;
+    venueId?: string;
+    city?: string;
+    nonce: number;
+  } | null>(null);
+
+  const resolvedActiveBandId = activeBand?.id || props.activeBandId || '';
+  const bandScopedOffers = React.useMemo(
+    () => filterOffersForBand(offers, resolvedActiveBandId, props.blockedPromoters || []),
+    [offers, resolvedActiveBandId, props.blockedPromoters]
+  );
 
   const checklistSteps = [
     {
@@ -771,67 +784,37 @@ export default function EventsWorkspace(props: any) {
                             />
                           </div>
 
-                          {totalShows === 0 ? (
-                            <div className="rounded-2xl border border-zinc-800 bg-black overflow-hidden">
-                              <button
-                                type="button"
-                                onClick={() => setIsSimpleGuestlistOpen((prev) => !prev)}
-                                className="w-full px-4 py-3 bg-[#080a0d] hover:bg-zinc-950 flex items-center justify-between gap-2 transition-colors cursor-pointer text-left"
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <User className="w-4 h-4 text-[#10b981] shrink-0" />
-                                  <div className="min-w-0">
-                                    <span className="text-[10.5px] font-mono font-black uppercase tracking-widest text-white block">
-                                      Door Guestlists
-                                    </span>
-                                    <span className="text-[9.5px] font-mono text-zinc-500 block truncate">
-                                      Unlocks automatically once your first show is scheduled
-                                    </span>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="text-[8.5px] font-mono uppercase tracking-wider px-2 py-0.5 rounded border border-zinc-800 text-zinc-400">
-                                    0 Shows
+                          <div className="rounded-2xl border border-zinc-800 bg-black overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setIsSimpleGuestlistOpen((prev) => !prev)}
+                              className="w-full px-4 py-3 bg-[#080a0d] hover:bg-zinc-950 flex items-center justify-between gap-2 transition-colors cursor-pointer text-left border-b border-zinc-900"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <User className="w-4 h-4 text-[#10b981] shrink-0" />
+                                <div className="min-w-0">
+                                  <span className="text-[10.5px] font-mono font-black uppercase tracking-widest text-white block">
+                                    Guest List Manager
                                   </span>
-                                  {isSimpleGuestlistOpen ? (
-                                    <ChevronUp className="w-4 h-4 text-zinc-400" />
-                                  ) : (
-                                    <ChevronDown className="w-4 h-4 text-zinc-400" />
-                                  )}
+                                  <span className="text-[9.5px] font-mono text-zinc-500 block truncate">
+                                    {totalShows === 0
+                                      ? 'Master VIP / Advance List ready — copy to any show once booked'
+                                      : 'Manage door comps, VIP/AAA passes & rapid check-ins'}
+                                  </span>
                                 </div>
-                              </button>
-                              {isSimpleGuestlistOpen && (
-                                <div className="p-3 border-t border-zinc-900 bg-black">
-                                  <div className="min-h-[80px] px-4 py-4 rounded-xl border border-dashed border-zinc-800 bg-[#050608] flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-                                    <div>
-                                      <p className="text-[11px] font-mono font-bold text-zinc-300 uppercase tracking-wider">
-                                        No Shows Scheduled Yet
-                                      </p>
-                                      <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
-                                        Please create a schedule above in Events to manage VIP &amp; door check-ins.
-                                      </p>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setModalType('show');
-                                        setIsModalOpen(true);
-                                      }}
-                                      className="px-3 py-1.5 rounded-lg bg-[#10b981]/15 hover:bg-[#10b981]/25 border border-[#10b981]/40 text-[#10b981] font-mono font-bold text-[9.5px] uppercase tracking-wider cursor-pointer shrink-0"
-                                    >
-                                      + Add Show
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="rounded-2xl border border-zinc-800 bg-black overflow-hidden">
-                              <div className="px-4 py-2.5 border-b border-zinc-900 bg-[#080a0d]">
-                                <span className="text-[10.5px] font-mono font-black uppercase tracking-widest text-white">
-                                  Door Guestlists
-                                </span>
                               </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[8.5px] font-mono uppercase tracking-wider px-2 py-0.5 rounded border border-zinc-800 text-zinc-400">
+                                  {totalShows === 0 ? 'Master VIP' : `${totalShows} ${totalShows === 1 ? 'Show' : 'Shows'}`}
+                                </span>
+                                {isSimpleGuestlistOpen ? (
+                                  <ChevronUp className="w-4 h-4 text-zinc-400" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 text-zinc-400" />
+                                )}
+                              </div>
+                            </button>
+                            {(totalShows > 0 || isSimpleGuestlistOpen) && (
                               <GuestlistsView
                                 shows={filteredShows || shows}
                                 setShows={setShows}
@@ -841,10 +824,11 @@ export default function EventsWorkspace(props: any) {
                                 initialShowId={selectedGuestlistShowId}
                                 bandName={activeBand?.name || 'Artist'}
                                 activeBandId={activeBand?.id || props.activeBandId}
+                                activeBand={activeBand}
                                 embedded={true}
                               />
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
 
                         {/* Switch to Full Command Banner */}
@@ -1050,7 +1034,19 @@ export default function EventsWorkspace(props: any) {
                     </V2ExpandableCard>
                     <V2ExpandableCard theme="darkgrey" title="Core Checklist" isExpanded={activeEventsSection === 'CHECKLIST'} onToggle={() => setActiveEventsSection(activeEventsSection === 'CHECKLIST' ? null : 'CHECKLIST')}>
                       <div className="w-full">
-                        <TourChecklistView onBack={() => {}} activeItems={checklistItems} setActiveItems={setChecklistItems} bankItems={checklistBank} setBankItems={setChecklistBank} triggerNotification={triggerNotification} addLog={addLog} activeBandName={activeBand?.name} disableScrollToTop={true} />
+                        <TourChecklistView
+                          onBack={() => {}}
+                          activeItems={checklistItems}
+                          setActiveItems={setChecklistItems}
+                          bankItems={checklistBank}
+                          setBankItems={setChecklistBank}
+                          triggerNotification={triggerNotification}
+                          addLog={addLog}
+                          activeBandId={activeBand?.id || props.activeBandId}
+                          activeBandName={activeBand?.name}
+                          shows={filteredShows || shows}
+                          disableScrollToTop={true}
+                        />
                       </div>
                     </V2ExpandableCard>
                     <V2ExpandableCard theme="darkgrey" title="Setlist Manager" isExpanded={activeEventsSection === 'SETLISTS'} onToggle={() => setActiveEventsSection(activeEventsSection === 'SETLISTS' ? null : 'SETLISTS')}>
@@ -1060,7 +1056,18 @@ export default function EventsWorkspace(props: any) {
                     </V2ExpandableCard>
                     <V2ExpandableCard theme="darkgrey" title="Guest List Manager" isExpanded={activeEventsSection === 'GUEST_LIST'} onToggle={() => setActiveEventsSection(activeEventsSection === 'GUEST_LIST' ? null : 'GUEST_LIST')}>
                       <div className="w-full">
-                        <GuestlistsView shows={filteredShows || shows} setShows={setShows} onBack={() => {}} triggerNotification={triggerNotification} addLog={addLog} initialShowId={selectedGuestlistShowId} bandName={activeBand?.name || 'Artist'} activeBandId={activeBand?.id || props.activeBandId} embedded={true} />
+                        <GuestlistsView
+                          shows={filteredShows || shows}
+                          setShows={setShows}
+                          onBack={() => {}}
+                          triggerNotification={triggerNotification}
+                          addLog={addLog}
+                          initialShowId={selectedGuestlistShowId}
+                          bandName={activeBand?.name || 'Artist'}
+                          activeBandId={activeBand?.id || props.activeBandId}
+                          activeBand={activeBand}
+                          embedded={true}
+                        />
                       </div>
                     </V2ExpandableCard>
 
@@ -1068,9 +1075,16 @@ export default function EventsWorkspace(props: any) {
                     <div className="px-5 py-4 bg-gradient-to-r from-amber-950/40 via-black to-black border-l-4 border-amber-500 mt-6 mb-2 rounded-r-md">
                       <h3 className="text-xs font-display font-black text-amber-400 uppercase tracking-widest">Utilities & Business Operations</h3>
                     </div>
-                    <V2ExpandableCard theme="yellow" title="Amenities Finder" isExpanded={activeEventsSection === 'AMENITIES'} onToggle={() => setActiveEventsSection(activeEventsSection === 'AMENITIES' ? null : 'AMENITIES')}>
+                    <V2ExpandableCard theme="darkgrey" title="Amenities Finder" isExpanded={activeEventsSection === 'AMENITIES'} onToggle={() => setActiveEventsSection(activeEventsSection === 'AMENITIES' ? null : 'AMENITIES')}>
                       <div className="w-full">
-                        <OnRouteEssentialsView onBack={() => {}} venueAddress={onRouteVenueAddress} />
+                        <OnRouteEssentialsView
+                          onBack={() => {}}
+                          venueAddress={onRouteVenueAddress}
+                          shows={filteredShows || shows}
+                          activeBand={activeBand}
+                          activeBandId={activeBand?.id || props.activeBandId}
+                          embedded={true}
+                        />
                       </div>
                     </V2ExpandableCard>
                     <V2ExpandableCard 
@@ -1086,7 +1100,25 @@ export default function EventsWorkspace(props: any) {
                       }}
                     >
                       <div className="w-full">
-                        <BlackBookView onBack={() => {}} triggerNotification={triggerNotification} userProfile={userProfile} setUserProfile={setUserProfile} activeBandName={activeBand?.name || ''} offers={offers} onUpdateOffer={handleUpdateOffer} userReviews={userReviews} venues={venues} setVenues={setVenues} initialTab="directory" hideTabs={true} disableScrollToTop={true} />
+                        <BlackBookView
+                          onBack={() => {}}
+                          triggerNotification={triggerNotification}
+                          userProfile={userProfile}
+                          setUserProfile={setUserProfile}
+                          activeBandId={resolvedActiveBandId}
+                          activeBandName={activeBand?.name || ''}
+                          activeBand={activeBand}
+                          offers={bandScopedOffers}
+                          blockedPromoters={props.blockedPromoters || []}
+                          onUpdateOffer={handleUpdateOffer}
+                          userReviews={userReviews}
+                          venues={venues}
+                          setVenues={setVenues}
+                          initialTab="directory"
+                          hideTabs={true}
+                          disableScrollToTop={true}
+                          focusedVenueRequest={focusedVenueRequest}
+                        />
                       </div>
                     </V2ExpandableCard>
                     <V2ExpandableCard 
@@ -1102,7 +1134,28 @@ export default function EventsWorkspace(props: any) {
                       }}
                     >
                       <div className="w-full">
-                        <BlackBookView onBack={() => {}} triggerNotification={triggerNotification} userProfile={userProfile} setUserProfile={setUserProfile} activeBandName={activeBand?.name || ''} offers={offers} onUpdateOffer={handleUpdateOffer} userReviews={userReviews} venues={venues} setVenues={setVenues} initialTab="beacons" hideTabs={true} disableScrollToTop={true} />
+                        <BlackBookView
+                          onBack={() => {}}
+                          triggerNotification={triggerNotification}
+                          userProfile={userProfile}
+                          setUserProfile={setUserProfile}
+                          activeBandId={resolvedActiveBandId}
+                          activeBandName={activeBand?.name || ''}
+                          activeBand={activeBand}
+                          offers={bandScopedOffers}
+                          blockedPromoters={props.blockedPromoters || []}
+                          onUpdateOffer={handleUpdateOffer}
+                          userReviews={userReviews}
+                          venues={venues}
+                          setVenues={setVenues}
+                          initialTab="beacons"
+                          hideTabs={true}
+                          disableScrollToTop={true}
+                          onFocusVenueInBlackBook={(venueQuery) => {
+                            setFocusedVenueRequest({ ...venueQuery, nonce: Date.now() });
+                            setActiveEventsSection('BLACK_BOOK_DIR');
+                          }}
+                        />
                       </div>
                     </V2ExpandableCard>
                     <V2ExpandableCard 
@@ -1116,16 +1169,34 @@ export default function EventsWorkspace(props: any) {
                           onBack={() => {}}
                           triggerNotification={triggerNotification}
                           addLog={addLog}
+                          activeBandId={resolvedActiveBandId}
                           activeBandName={activeBand?.name || 'Artist'}
+                          activeBand={activeBand}
+                          shows={filteredShows || shows}
+                          userProfile={userProfile}
                         />
                       </div>
                     </V2ExpandableCard>
                     <V2ExpandableCard theme="yellow" title="Tactical Road Tools" isExpanded={activeEventsSection === 'NOTES'} onToggle={() => setActiveEventsSection(activeEventsSection === 'NOTES' ? null : 'NOTES')}>
                       <div className="w-full">
-                        <TourNotesView notes={filteredNotes} shows={shows} onBack={() => {}} onAddNote={() => {
-        setModalType('note');
-        setIsModalOpen(true);
-      }} onDeleteNote={handleDeleteNote} triggerNotification={triggerNotification} addLog={addLog} onUpdateNote={handleUpdateNote} toolkitOnly={true} />
+                        <TourNotesView
+                          notes={filteredNotes}
+                          shows={shows}
+                          onBack={() => {}}
+                          onAddNote={() => {
+                            setModalType('note');
+                            setIsModalOpen(true);
+                          }}
+                          onDeleteNote={handleDeleteNote}
+                          triggerNotification={triggerNotification}
+                          addLog={addLog}
+                          onUpdateNote={handleUpdateNote}
+                          toolkitOnly={true}
+                          activeBandId={resolvedActiveBandId}
+                          activeBand={activeBand}
+                          sales={filteredSales}
+                          currentCoords={currentCoords}
+                        />
                       </div>
                     </V2ExpandableCard>
 

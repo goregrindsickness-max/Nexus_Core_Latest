@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { TourNote, ChecklistItem, BankItem } from '../types';
 import { getSupabase } from '../supabase';
 
@@ -9,6 +9,111 @@ interface UseTourNotesOptions {
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
   queueOfflineAction: (type: string, action: string, payload: any) => void;
+  activeBandId?: string;
+  userId?: string;
+}
+
+const DEFAULT_BANK_TEMPLATES: BankItem[] = [
+  { id: 'b_1', text: 'Merch inventory & gear loaded in van', priority: 'HIGH', phase: 'TRANSIT' },
+  { id: 'b_2', text: 'Merch cash counted & drawer settled', priority: 'HIGH', phase: 'LOAD-OUT' },
+  { id: 'b_3', text: 'Settlement report sent to tour manager', priority: 'MED', phase: 'LOAD-OUT' },
+  { id: 'b_4', text: 'Door guest list sign-offs verified', priority: 'MED', phase: 'LOAD-IN' },
+  { id: 'b_5', text: 'Van locks & master deadbolts check', priority: 'HIGH', phase: 'LOAD-OUT' },
+];
+
+export function resolveChecklistScopeKey(activeBandId?: string, userId?: string): string {
+  const cleanBand = String(activeBandId || '').trim();
+  if (cleanBand) return `band_${cleanBand}`;
+  const cleanUser = String(userId || '').trim();
+  if (cleanUser) return `user_${cleanUser}`;
+  return 'default';
+}
+
+export function readScopedChecklistItems(scopeKey: string, activeBandId?: string): ChecklistItem[] {
+  const scopedStorageKey = `nexus_core_${scopeKey}_checklist_items`;
+  try {
+    const saved = localStorage.getItem(scopedStorageKey);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item: ChecklistItem) =>
+            !activeBandId || !item.band_id || String(item.band_id) === String(activeBandId)
+        );
+      }
+    }
+
+    // One-time safe migration from legacy global key for the first active band only
+    const claimedBy = localStorage.getItem('nexus_core_checklist_legacy_claimed_by');
+    if (!claimedBy || claimedBy === scopeKey) {
+      const legacyRaw = localStorage.getItem('nexus_core_checklist_items');
+      if (legacyRaw) {
+        const legacyItems = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyItems) && legacyItems.length > 0) {
+          let legacyPriorities: Record<string, 'LOW' | 'MED' | 'HIGH'> = {};
+          try {
+            const pRaw = localStorage.getItem('nexus_core_checklist_priorities');
+            if (pRaw) legacyPriorities = JSON.parse(pRaw);
+          } catch (_) {}
+
+          const migrated = legacyItems
+            .filter(
+              (item: any) =>
+                !activeBandId || !item?.band_id || String(item.band_id) === String(activeBandId)
+            )
+            .map((item: any) => ({
+              ...item,
+              priority: item.priority || legacyPriorities[item.id] || 'MED',
+              phase: item.phase || 'GENERAL',
+              ...(activeBandId ? { band_id: activeBandId } : {}),
+            }));
+
+          localStorage.setItem('nexus_core_checklist_legacy_claimed_by', scopeKey);
+          localStorage.setItem(scopedStorageKey, JSON.stringify(migrated));
+          return migrated;
+        }
+      }
+    }
+  } catch (_) {}
+  return [];
+}
+
+export function readScopedChecklistBank(scopeKey: string, activeBandId?: string): BankItem[] {
+  const scopedBankKey = `nexus_core_${scopeKey}_checklist_bank`;
+  try {
+    const saved = localStorage.getItem(scopedBankKey);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item: BankItem) =>
+            !activeBandId || !item.band_id || String(item.band_id) === String(activeBandId)
+        );
+      }
+    }
+
+    const claimedBy = localStorage.getItem('nexus_core_checklist_bank_claimed_by');
+    if (!claimedBy || claimedBy === scopeKey) {
+      const legacyRaw = localStorage.getItem('nexus_core_checklist_bank');
+      if (legacyRaw) {
+        const parsedLegacy = JSON.parse(legacyRaw);
+        if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+          localStorage.setItem('nexus_core_checklist_bank_claimed_by', scopeKey);
+          const migrated = parsedLegacy.map((item: BankItem) => ({
+            ...item,
+            ...(activeBandId ? { band_id: activeBandId } : {}),
+          }));
+          localStorage.setItem(scopedBankKey, JSON.stringify(migrated));
+          return migrated;
+        }
+      }
+    }
+  } catch (_) {}
+
+  return DEFAULT_BANK_TEMPLATES.map((item) => ({
+    ...item,
+    ...(activeBandId ? { band_id: activeBandId } : {}),
+  }));
 }
 
 export function useTourNotes({
@@ -17,7 +122,9 @@ export function useTourNotes({
   isOnline,
   triggerNotification,
   addLog,
-  queueOfflineAction
+  queueOfflineAction,
+  activeBandId,
+  userId,
 }: UseTourNotesOptions) {
   const [isNoteExpanded, setIsNoteExpanded] = useState(false);
   const [inlineNoteEditingId, setInlineNoteEditingId] = useState<string | null>(null);
@@ -30,9 +137,9 @@ export function useTourNotes({
   const NOTE_CATEGORIES = ['NOTE', 'TASK', 'MEETING', 'IMPORTANT'];
   const NOTE_STATUSES = ['ACTIVE', 'COMPLETED', 'ARCHIVED'];
 
-  const handleNoteTouchStart = (e: any) => {};
-  const handleNoteTouchMove = (e: any) => {};
-  const handleNoteTouchEnd = (e: any) => {};
+  const handleNoteTouchStart = (_e: any) => {};
+  const handleNoteTouchMove = (_e: any) => {};
+  const handleNoteTouchEnd = (_e: any) => {};
 
   // Delete Note helper
   const handleDeleteNote = async (id: string) => {
@@ -45,7 +152,7 @@ export function useTourNotes({
           addLog(`Supabase delete error: ${error.message}`);
           queueOfflineAction('note', 'delete', { id });
         }
-      } catch (e: any) {
+      } catch (_e: any) {
         addLog(`Network failed during delete note. Added to sync queue.`);
         queueOfflineAction('note', 'delete', { id });
       }
@@ -74,7 +181,7 @@ export function useTourNotes({
           addLog(`Supabase error: ${error.message}`);
           queueOfflineAction('note', 'update', { id, ...dbUpdates });
         }
-      } catch (e: any) {
+      } catch (_e: any) {
         addLog(`Note update failed networking. Queued globally.`);
         queueOfflineAction('note', 'update', { id, ...updates });
       }
@@ -83,44 +190,49 @@ export function useTourNotes({
     }
   };
 
-  // Core Crew Checklist states
+  // Core Crew Checklist states (strictly scoped by activeBandId)
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
   const [isFlightModalOpen, setIsFlightModalOpen] = useState(false);
 
-  const [checklistItems, setChecklistItems] = useState<ChecklistItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_checklist_items');
-      if (saved) return JSON.parse(saved);
-    } catch (_) {}
-    return [].map((item: any) => ({
-      id: item.id,
-      text: item.text,
-      completed: item.completed,
-      created_at: item.created_at
-    }));
-  });
+  const scopeKey = resolveChecklistScopeKey(activeBandId, userId);
+  const loadedScopeRef = useRef<string>(scopeKey);
 
-  const [checklistBank, setChecklistBank] = useState<BankItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_checklist_bank');
-      if (saved) return JSON.parse(saved);
-    } catch (_) {}
-    return [
-      { id: 'b_1', text: 'Merch inventory & gear loaded in van' },
-      { id: 'b_2', text: 'Merch cash counted & drawer settled' },
-      { id: 'b_3', text: 'Settlement report sent to tour manager' },
-      { id: 'b_4', text: 'Door guest list sign-offs verified' },
-      { id: 'b_5', text: 'Van locks & master deadbolts check' }
-    ];
-  });
+  const [checklistItems, setChecklistItems] = useState<ChecklistItem[]>(() =>
+    readScopedChecklistItems(scopeKey, activeBandId)
+  );
+
+  const [checklistBank, setChecklistBank] = useState<BankItem[]>(() =>
+    readScopedChecklistBank(scopeKey, activeBandId)
+  );
+
+  // Swap checklist collections immediately whenever activeBandId / userId changes
+  useEffect(() => {
+    if (loadedScopeRef.current !== scopeKey) {
+      loadedScopeRef.current = scopeKey;
+      setChecklistItems(readScopedChecklistItems(scopeKey, activeBandId));
+      setChecklistBank(readScopedChecklistBank(scopeKey, activeBandId));
+    }
+  }, [scopeKey, activeBandId]);
 
   useEffect(() => {
-    localStorage.setItem('nexus_core_checklist_items', JSON.stringify(checklistItems));
-  }, [checklistItems]);
+    if (loadedScopeRef.current !== scopeKey) return;
+    try {
+      const scoped = activeBandId
+        ? checklistItems.map((item) => ({ ...item, band_id: item.band_id || activeBandId }))
+        : checklistItems;
+      localStorage.setItem(`nexus_core_${scopeKey}_checklist_items`, JSON.stringify(scoped));
+    } catch (_) {}
+  }, [checklistItems, scopeKey, activeBandId]);
 
   useEffect(() => {
-    localStorage.setItem('nexus_core_checklist_bank', JSON.stringify(checklistBank));
-  }, [checklistBank]);
+    if (loadedScopeRef.current !== scopeKey) return;
+    try {
+      const scoped = activeBandId
+        ? checklistBank.map((item) => ({ ...item, band_id: item.band_id || activeBandId }))
+        : checklistBank;
+      localStorage.setItem(`nexus_core_${scopeKey}_checklist_bank`, JSON.stringify(scoped));
+    } catch (_) {}
+  }, [checklistBank, scopeKey, activeBandId]);
 
   const toggleChecklistItem = (id: string) => {
     setChecklistItems(prev => {

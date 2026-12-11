@@ -54,7 +54,19 @@ export const showsRouter = express.Router();
 // ============================================================
 showsRouter.post('/api/venues/check-or-stub', requireAuth, apiMutationLimiter, async (req, res) => {
   try {
-    const { name, city, state, address, lat, lng, capacity } = req.body || {};
+    const {
+      name,
+      city,
+      state,
+      country,
+      address,
+      lat,
+      lng,
+      capacity,
+      existingVenueId,
+      venueId,
+      source,
+    } = req.body || {};
     if (!name || !city) {
       return res.status(400).json({ error: 'Venue name and city are required' });
     }
@@ -64,17 +76,37 @@ showsRouter.post('/api/venues/check-or-stub', requireAuth, apiMutationLimiter, a
       return res.status(503).json({ error: 'Supabase service unavailable' });
     }
 
+    const parsedCap =
+      typeof capacity === 'number'
+        ? capacity
+        : typeof capacity === 'string' && capacity.trim()
+          ? Number(capacity)
+          : undefined;
+
     const resolution = await resolveOrCreateBlackBookVenue(sb, {
+      existingVenueId: existingVenueId || venueId || null,
       venueName: name,
       city,
       state,
+      country,
       address,
       lat,
       lng,
-      capacity: typeof capacity === 'number' ? capacity : undefined,
+      capacity: typeof parsedCap === 'number' && Number.isFinite(parsedCap) ? parsedCap : undefined,
       createdByUserId: req.authUser!.id,
-      source: 'auto_show_entry',
+      source: typeof source === 'string' && source.trim() ? source.trim() : 'auto_show_entry',
     });
+
+    if (resolution.matchReason === 'insufficient_data') {
+      return res.json({
+        status: 'skipped',
+        venue: null,
+        venueId: null,
+        matched: false,
+        created: false,
+        matchReason: resolution.matchReason,
+      });
+    }
 
     if (!resolution.venueId) {
       return res.status(500).json({ error: 'Unable to resolve or create venue listing' });
@@ -4120,5 +4152,383 @@ showsRouter.get('/api/flights/search', requireAuth, async (req, res) => {
     return res.status(500).json({ error: err.message || 'Flight lookup failed.' });
   }
 });
+
+// ============================================================
+// AMENITIES RADAR PROXY (Overpass Mirrors + Bounded OSM Fallback)
+// ============================================================
+const SERVER_AMENITY_OVERPASS_CLAUSES: Record<string, string[]> = {
+  food: ['["amenity"~"restaurant|fast_food|cafe|bar|pub"]'],
+  hotels: ['["tourism"~"hotel|motel|hostel"]'],
+  pharmacy: ['["amenity"~"pharmacy|clinic|hospital"]'],
+  grocery: ['["shop"~"supermarket|convenience|department_store"]'],
+  hardware_auto: ['["shop"~"hardware|car_parts|tyres"]', '["amenity"~"fuel"]'],
+  music_gear: ['["shop"~"musical_instrument|electronics"]'],
+};
+
+const SERVER_AMENITY_OSM_TAGS: Record<string, { osmTags: string[]; fallbackTerms: string[] }> = {
+  food: {
+    osmTags: ['amenity:restaurant', 'amenity:fast_food', 'amenity:cafe'],
+    fallbackTerms: ['restaurant', 'cafe', 'diner'],
+  },
+  hotels: {
+    osmTags: ['tourism:hotel', 'tourism:motel', 'tourism:hostel'],
+    fallbackTerms: ['hotel', 'motel', 'inn'],
+  },
+  pharmacy: {
+    osmTags: ['amenity:pharmacy', 'amenity:hospital', 'amenity:clinic'],
+    fallbackTerms: ['pharmacy', 'hospital', 'urgent care'],
+  },
+  grocery: {
+    osmTags: ['shop:supermarket', 'shop:convenience'],
+    fallbackTerms: ['supermarket', 'grocery', 'convenience store'],
+  },
+  hardware_auto: {
+    osmTags: ['shop:hardware', 'shop:car_parts', 'amenity:fuel'],
+    fallbackTerms: ['hardware', 'auto parts', 'gas station'],
+  },
+  music_gear: {
+    osmTags: ['shop:musical_instrument', 'shop:electronics'],
+    fallbackTerms: ['music store', 'guitar', 'musical instruments'],
+  },
+};
+
+const SERVER_OVERPASS_MIRRORS = [
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+];
+
+const AMENITY_PROXY_USER_AGENT = 'NexusCoreTourLogistics/1.0 (+https://nexus-core.app)';
+
+function computeAmenityDistanceMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 3959;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(1));
+}
+
+function escapeOverpassString(input: string): string {
+  return input.trim().replace(/[\\.*+?^${}()|[\]"]/g, (ch) => `\\${ch}`);
+}
+
+function formatServerOsmAddress(tags: Record<string, any> | undefined, lat: number, lon: number): string {
+  if (!tags) return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  const full = String(tags['addr:full'] || '').trim();
+  if (full) return full;
+  const streetLine = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ').trim();
+  const city = tags['addr:city'] || tags['addr:town'] || tags['addr:village'] || '';
+  const state = tags['addr:state'] || '';
+  const postcode = tags['addr:postcode'] || '';
+  const composed = [streetLine, city, state, postcode].filter(Boolean).join(', ');
+  return composed || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+}
+
+function sanitizeServerPhone(raw?: any): string | undefined {
+  const clean = String(raw || '').trim();
+  if (!clean) return undefined;
+  return clean.replace(/\D/g, '').length >= 7 ? clean : undefined;
+}
+
+showsRouter.get('/api/amenities/geocode', scrapeLimiter, async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 200);
+  if (!q) {
+    return res.status(400).json({ error: 'Location query is required.' });
+  }
+
+  try {
+    const nomRes = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=1`,
+      {
+        headers: { 'User-Agent': AMENITY_PROXY_USER_AGENT, Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (nomRes.ok) {
+      const nomData: any = await nomRes.json();
+      if (Array.isArray(nomData) && nomData.length > 0) {
+        const lat = parseFloat(nomData[0].lat);
+        const lon = parseFloat(nomData[0].lon);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          return res.json({ lat, lon, label: nomData[0].display_name || q, provider: 'nominatim' });
+        }
+      }
+    }
+  } catch {
+    // Fall through to Photon
+  }
+
+  try {
+    const pRes = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1`,
+      {
+        headers: { 'User-Agent': AMENITY_PROXY_USER_AGENT, Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (pRes.ok) {
+      const pData: any = await pRes.json();
+      const feat = pData?.features?.[0];
+      if (feat?.geometry?.coordinates?.length >= 2) {
+        const [lon, lat] = feat.geometry.coordinates;
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          const props = feat.properties || {};
+          const label = [props.name, props.city, props.state].filter(Boolean).join(', ') || q;
+          return res.json({ lat, lon, label, provider: 'photon' });
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  return res.status(404).json({ error: `Could not resolve coordinates for "${q}".` });
+});
+
+showsRouter.post('/api/amenities/search', scrapeLimiter, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const lat = Number(body.lat);
+    const lon = Number(body.lon);
+    const radiusMiles = Math.max(0.5, Math.min(60, Number(body.radiusMiles) || 10));
+    const categoryId = typeof body.categoryId === 'string' && SERVER_AMENITY_OVERPASS_CLAUSES[body.categoryId]
+      ? body.categoryId
+      : null;
+    const customQuery = typeof body.customQuery === 'string' ? body.customQuery.trim().slice(0, 120) : '';
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      return res.status(400).json({ error: 'Valid origin coordinates are required.' });
+    }
+
+    const radiusMeters = Math.round(radiusMiles * 1609.34);
+    const statements: string[] = [];
+    if (customQuery && !categoryId) {
+      const escaped = escapeOverpassString(customQuery);
+      statements.push(`nwr(around:${radiusMeters},${lat},${lon})["name"~"${escaped}",i];`);
+      statements.push(`nwr(around:${radiusMeters},${lat},${lon})["brand"~"${escaped}",i];`);
+    } else {
+      const clauses = SERVER_AMENITY_OVERPASS_CLAUSES[categoryId || 'food'];
+      if (customQuery) {
+        const escaped = escapeOverpassString(customQuery);
+        clauses.forEach((clause) => {
+          statements.push(`nwr(around:${radiusMeters},${lat},${lon})${clause}["name"~"${escaped}",i];`);
+          statements.push(`nwr(around:${radiusMeters},${lat},${lon})${clause}["brand"~"${escaped}",i];`);
+        });
+      } else {
+        clauses.forEach((clause) => {
+          statements.push(`nwr(around:${radiusMeters},${lat},${lon})${clause};`);
+        });
+      }
+    }
+
+    const overpassQuery = `[out:json][timeout:18];(\n  ${statements.join('\n  ')}\n);\nout center 80;`;
+
+    // 1. Try Overpass mirrors sequentially with proper User-Agent
+    for (const endpoint of SERVER_OVERPASS_MIRRORS) {
+      try {
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': AMENITY_PROXY_USER_AGENT,
+            Accept: 'application/json',
+          },
+          body: `data=${encodeURIComponent(overpassQuery)}`,
+          signal: AbortSignal.timeout(10000),
+        });
+
+        if (!upstream.ok) continue;
+        const ct = upstream.headers.get('content-type') || '';
+        if (ct && !ct.includes('json') && !ct.includes('text/plain')) continue;
+
+        const payload: any = await upstream.json();
+        if (!payload || payload.error || !Array.isArray(payload.elements)) continue;
+
+        const seen = new Set<string>();
+        const results: any[] = [];
+        for (const el of payload.elements) {
+          if (!el || typeof el !== 'object') continue;
+          const pLat = Number(el.lat ?? el.center?.lat);
+          const pLon = Number(el.lon ?? el.center?.lon);
+          if (!Number.isFinite(pLat) || !Number.isFinite(pLon)) continue;
+
+          const tags = el.tags || {};
+          const rawName = String(tags.name || tags.brand || tags.operator || '').trim();
+          if (!rawName) continue;
+
+          const dist = computeAmenityDistanceMiles(lat, lon, pLat, pLon);
+          if (dist > radiusMiles + 0.15) continue;
+
+          const key = `${rawName.toLowerCase()}_${pLat.toFixed(3)}_${pLon.toFixed(3)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          results.push({
+            id: `${el.type || 'node'}_${el.id ?? `${pLat}_${pLon}`}`,
+            name: rawName,
+            lat: pLat,
+            lon: pLon,
+            distanceMiles: dist,
+            distance: `${dist.toFixed(1)} MI`,
+            address: formatServerOsmAddress(tags, pLat, pLon),
+            phone: sanitizeServerPhone(tags.phone || tags['contact:phone'] || tags['contact:mobile']),
+            openingHours: String(tags.opening_hours || '').trim() || undefined,
+            categoryTag:
+              String(tags.cuisine || tags.amenity || tags.shop || tags.tourism || '')
+                .replace(/_/g, ' ')
+                .trim() || undefined,
+          });
+        }
+
+        results.sort((a, b) => a.distanceMiles - b.distanceMiles);
+        return res.json({ results: results.slice(0, 40), endpointUsed: endpoint });
+      } catch {
+        // Try next mirror
+      }
+    }
+
+    // 2. Fallback: Bounded Photon (bbox + osm_tag) & Nominatim (viewbox + bounded=1 + extratags=1)
+    const latDelta = radiusMiles / 69.0;
+    const lonDelta = radiusMiles / (69.0 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+    const minLon = (lon - lonDelta).toFixed(5);
+    const maxLon = (lon + lonDelta).toFixed(5);
+    const minLat = (lat - latDelta).toFixed(5);
+    const maxLat = (lat + latDelta).toFixed(5);
+
+    const seen = new Set<string>();
+    const fallbackResults: any[] = [];
+    const pushPlace = (place: any) => {
+      const dist = computeAmenityDistanceMiles(lat, lon, place.lat, place.lon);
+      if (dist > radiusMiles + 0.25) return;
+      const key = `${place.name.toLowerCase()}_${place.lat.toFixed(3)}_${place.lon.toFixed(3)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      fallbackResults.push({
+        ...place,
+        distanceMiles: dist,
+        distance: `${dist.toFixed(1)} MI`,
+      });
+    };
+
+    const meta = SERVER_AMENITY_OSM_TAGS[categoryId || 'food'];
+    const searchTerms = customQuery ? [customQuery] : meta.fallbackTerms;
+    const photonRequests: Promise<void>[] = [];
+
+    if (customQuery) {
+      photonRequests.push(
+        fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(customQuery)}&lat=${lat}&lon=${lon}&bbox=${minLon},${minLat},${maxLon},${maxLat}&limit=25`,
+          { headers: { 'User-Agent': AMENITY_PROXY_USER_AGENT }, signal: AbortSignal.timeout(7000) }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: any) => {
+            (data?.features || []).forEach((f: any) => {
+              const p = f?.properties || {};
+              const coords = f?.geometry?.coordinates;
+              if (!coords || coords.length < 2 || !p.name) return;
+              const street = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+              const addr = [street, p.city || p.district, p.state, p.postcode].filter(Boolean).join(', ');
+              pushPlace({
+                id: `photon_${p.osm_id || `${coords[1]}_${coords[0]}`}`,
+                name: String(p.name).trim(),
+                lat: Number(coords[1]),
+                lon: Number(coords[0]),
+                address: addr || `${Number(coords[1]).toFixed(4)}, ${Number(coords[0]).toFixed(4)}`,
+                categoryTag: String(p.osm_value || p.osm_key || '').replace(/_/g, ' ').trim() || undefined,
+              });
+            });
+          })
+          .catch(() => {})
+      );
+    } else {
+      for (const osmTag of meta.osmTags.slice(0, 2)) {
+        const tagKeyword = osmTag.split(':')[1]?.replace(/_/g, ' ') || searchTerms[0];
+        photonRequests.push(
+          fetch(
+            `https://photon.komoot.io/api/?q=${encodeURIComponent(tagKeyword)}&lat=${lat}&lon=${lon}&bbox=${minLon},${minLat},${maxLon},${maxLat}&osm_tag=${encodeURIComponent(osmTag)}&limit=20`,
+            { headers: { 'User-Agent': AMENITY_PROXY_USER_AGENT }, signal: AbortSignal.timeout(7000) }
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: any) => {
+              (data?.features || []).forEach((f: any) => {
+                const p = f?.properties || {};
+                const coords = f?.geometry?.coordinates;
+                if (!coords || coords.length < 2 || !p.name) return;
+                const street = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+                const addr = [street, p.city || p.district, p.state, p.postcode].filter(Boolean).join(', ');
+                pushPlace({
+                  id: `photon_${p.osm_id || `${coords[1]}_${coords[0]}`}`,
+                  name: String(p.name).trim(),
+                  lat: Number(coords[1]),
+                  lon: Number(coords[0]),
+                  address: addr || `${Number(coords[1]).toFixed(4)}, ${Number(coords[0]).toFixed(4)}`,
+                  categoryTag: String(p.osm_value || '').replace(/_/g, ' ').trim() || undefined,
+                });
+              });
+            })
+            .catch(() => {})
+        );
+      }
+    }
+
+    // Also run bounded Nominatim viewbox query for extra phone/hours & POI coverage
+    const nomTerm = customQuery || searchTerms[0];
+    photonRequests.push(
+      fetch(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(nomTerm)}&viewbox=${minLon},${maxLat},${maxLon},${minLat}&bounded=1&extratags=1&addressdetails=1&limit=25`,
+        {
+          headers: { 'User-Agent': AMENITY_PROXY_USER_AGENT, Accept: 'application/json' },
+          signal: AbortSignal.timeout(7000),
+        }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((items: any) => {
+          if (!Array.isArray(items)) return;
+          items.forEach((item: any) => {
+            const pLat = parseFloat(item.lat);
+            const pLon = parseFloat(item.lon);
+            const rawName = String(item.name || '').trim();
+            if (!Number.isFinite(pLat) || !Number.isFinite(pLon) || !rawName) return;
+            const addrObj = item.address || {};
+            const street = [addrObj.house_number, addrObj.road].filter(Boolean).join(' ').trim();
+            const city = addrObj.city || addrObj.town || addrObj.village || '';
+            const state = addrObj.state || '';
+            const composed = [street, city, state, addrObj.postcode].filter(Boolean).join(', ');
+            const extra = item.extratags || {};
+            pushPlace({
+              id: `nom_${item.place_id || `${pLat}_${pLon}`}`,
+              name: rawName,
+              lat: pLat,
+              lon: pLon,
+              address: composed || item.display_name || `${pLat.toFixed(4)}, ${pLon.toFixed(4)}`,
+              phone: sanitizeServerPhone(extra.phone || extra['contact:phone']),
+              openingHours: String(extra.opening_hours || '').trim() || undefined,
+              categoryTag: String(extra.cuisine || item.type || '').replace(/_/g, ' ').trim() || undefined,
+            });
+          });
+        })
+        .catch(() => {})
+    );
+
+    await Promise.all(photonRequests);
+    fallbackResults.sort((a, b) => a.distanceMiles - b.distanceMiles);
+
+    return res.json({
+      results: fallbackResults.slice(0, 40),
+      endpointUsed: 'osm-bounded-fallback',
+    });
+  } catch (err: any) {
+    console.error('[AMENITIES SEARCH PROXY ERROR]', err);
+    return res.status(500).json({ error: err?.message || 'Amenities radar search failed.' });
+  }
+});
+
 
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import TourChecklistView from '../portals/Band/TourChecklistView';
-import { ChecklistItem, BankItem } from '../../types';
+import { ChecklistItem, BankItem, Show } from '../../types';
 
 export interface ChecklistViewProps {
   onBack: () => void;
@@ -10,7 +10,9 @@ export interface ChecklistViewProps {
   setChecklistBank: React.Dispatch<React.SetStateAction<BankItem[]>>;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
+  activeBandId?: string;
   activeBandName?: string;
+  shows?: Show[];
 }
 
 export const ChecklistView: React.FC<ChecklistViewProps> = ({
@@ -21,7 +23,9 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   setChecklistBank,
   triggerNotification,
   addLog,
+  activeBandId,
   activeBandName,
+  shows,
 }) => {
   return (
     <div className="flex-grow overflow-y-auto">
@@ -33,7 +37,9 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
         setBankItems={setChecklistBank}
         triggerNotification={triggerNotification}
         addLog={addLog}
+        activeBandId={activeBandId}
         activeBandName={activeBandName}
+        shows={shows}
       />
     </div>
   );

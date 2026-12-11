@@ -118,6 +118,7 @@ import { communityBandManager, pickBestBandImage, isGorgasmBand, GORGASM_OFFICIA
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME, getScopedFollowsMap, isEntityTargetObject } from '../../utils/followSyncService';
 import { hasRegisteredWorkspace } from '../../types';
 import { tourPackageManager } from '../../lib/tourPackageManager';
+import { ensureBlackBookVenueStub, isPlaceholderVenueNameClient } from '../../services/venueStubService';
 import { MASTER_GENRES } from '../../constants/genres';
 import MarqueeText from '../MarqueeText';
 import { getProfileGlowInfo } from '../../utils/profileGlow';
@@ -382,6 +383,36 @@ export function UniversalSocialFeed({
     const finalShowName = inputTitle || `${headlinerVal} Live`;
 
     const resolvedEndDate = getEffectiveShowEndDate(payload);
+    const rawVenueName = String(payload.venue_name || payload.venue || '').trim();
+    const rawVenueCity = String(payload.city || '').trim();
+
+    let resolvedVenueId: string | undefined = payload.venue_id || undefined;
+    let resolvedVenueSource: string | undefined = payload.venue_source || undefined;
+    let stubCreatedForShow = false;
+
+    if (rawVenueName && rawVenueCity && !isPlaceholderVenueNameClient(rawVenueName)) {
+      try {
+        const stubRes = await ensureBlackBookVenueStub({
+          name: rawVenueName,
+          city: rawVenueCity,
+          state: payload.state_province || payload.state,
+          country: payload.country,
+          address: payload.venue_address,
+          capacity: payload.capacity,
+          userId: currentUserId,
+          existingVenueId: payload.venue_id,
+          source: 'auto_show_entry',
+        });
+        if (stubRes.venueId) {
+          resolvedVenueId = stubRes.venueId;
+          resolvedVenueSource = stubRes.created ? 'auto-stubbed' : 'matched-blackbook';
+          stubCreatedForShow = stubRes.created;
+        }
+      } catch (stubErr) {
+        console.warn('[UniversalSocialFeed] Venue check-or-stub warning:', stubErr);
+      }
+    }
+
     const newShow: any = {
       id: showId,
       created_at: timestamp,
@@ -399,6 +430,8 @@ export function UniversalSocialFeed({
       venue_name: payload.venue_name || payload.venue || 'Live Venue',
       venue_address: payload.venue_address || undefined,
       venue: payload.venue || payload.venue_name || 'Live Venue',
+      venue_id: resolvedVenueId,
+      venue_source: resolvedVenueSource,
       capacity: payload.capacity,
       venue_capacity: payload.capacity,
       expected_attendance: payload.capacity || payload.expected_attendance,
@@ -493,19 +526,23 @@ export function UniversalSocialFeed({
       userProfileId: currentUserId,
     });
 
+    const stubNote = stubCreatedForShow
+      ? ` Added "${rawVenueName}" stub to Black Book — edit details anytime via Edit Place.`
+      : '';
+
     if (syncResult.synced) {
       console.log('Supabase community show synced successfully:', showId);
       triggerNotification?.(
         editingCommunityShow
-          ? `✏️ Community show "${newShow.name}" updated & synced to Supabase!`
-          : `🌍 Community show "${newShow.name}" posted & synced to Supabase!`
+          ? `✏️ Community show "${newShow.name}" updated & synced to Supabase!${stubNote}`
+          : `🌍 Community show "${newShow.name}" posted & synced to Supabase!${stubNote}`
       );
     } else {
       console.warn('Supabase community show queued for retry:', syncResult.error);
       const reason = syncResult.error?.code === 'AUTH_REQUIRED'
         ? 'Sign in to publish globally'
         : (syncResult.error?.message || 'Saved locally & queued for cloud sync');
-      triggerNotification?.(`⚠️ "${newShow.name}" saved locally & queued for cloud sync (${reason}).`);
+      triggerNotification?.(`⚠️ "${newShow.name}" saved locally & queued for cloud sync (${reason}).${stubNote}`);
     }
 
     setIsCommunityShowModalOpen(false);

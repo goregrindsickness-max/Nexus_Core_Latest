@@ -404,7 +404,7 @@ export async function fetchCachedShowsList(
       ) {
         const fallback = await client
           .from('shows')
-          .select('id, creator_id, band_id, show_name, festival_name, date, status, venue, city, state_province, flyer_url, ticket_url, created_at')
+          .select('*')
           .order('date', { ascending })
           .limit(limit);
         data = fallback.data;

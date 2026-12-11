@@ -1,0 +1,17 @@
+[
+  {
+    "id": "sub_1797010279308_vz64fb",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/e_aSV5dx_ZQ:APA91bEQf69UxTFwC5OmFDHDK0U8d49xwGrFYEnNHwRnKxAV5DIsqFUUucTc4N0dFNr8DQdmSajqvT_c3xFHH8PbnzMobEHn8BuKE7WiHw0qr-5etVE1KQePDM9675taE_YZ534xpHQj",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BJUHOxVnfV9Oc4ghQhQ-dGbbXDfyhN2CIh_DWdLB5P11cuQEW61iW5ZStLcwbg6PXz4s5NVANTufc9VBSkXM63s",
+        "auth": "aokj6n09yHREFDcXb64eKw"
+      }
+    },
+    "created_at": "2026-12-11T17:31:18.806Z",
+    "last_used_at": "2026-12-11T19:18:54.260Z"
+  }
+]

@@ -1135,6 +1135,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   newWaypointName={newWaypointName}
   newWaypointType={newWaypointType}
   offers={offers}
+  blockedPromoters={blockedPromoters}
   onRouteVenueAddress={onRouteVenueAddress}
   renderTime={renderTime}
   renderTourNotesCard={renderTourNotesCard}

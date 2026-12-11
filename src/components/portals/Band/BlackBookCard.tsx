@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { filterBeaconsForBand, isBeaconExpired } from '../../../utils/routingOffersHelpers';
 
 interface Band {
   id: string;
@@ -95,17 +96,26 @@ export default function BlackBookCard({
                   </div>
                   <div className="max-h-48 overflow-y-auto custom-scrollbar">
                     {(() => {
-                      const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
-                      const beacons = localStr ? JSON.parse(localStr).filter((b: any) => b.band_name === activeBand?.name) : [];
+                      let beacons: any[] = [];
+                      try {
+                        const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
+                        const parsed = localStr ? JSON.parse(localStr) : [];
+                        beacons = filterBeaconsForBand(parsed, activeBand?.id, activeBand?.name);
+                      } catch (_) {
+                        beacons = [];
+                      }
                       return beacons.length > 0 ? (
                         <div className="divide-y divide-zinc-900">
                           {beacons.map((beacon: any, i: number) => {
-                            const isExpired = new Date(beacon.end_date) < new Date();
+                            const isExpired = isBeaconExpired(beacon.end_date);
+                            const isPaused = beacon.is_active === false;
                             return (
-                              <div key={`bb-card-entry-${i}`} className={`p-3 transition-colors ${isExpired ? 'opacity-50' : 'hover:bg-[#0c0e12]'}`}>
+                              <div key={`bb-card-entry-${beacon.id || i}`} className={`p-3 transition-colors ${isExpired || isPaused ? 'opacity-60' : 'hover:bg-[#0c0e12]'}`}>
                                 <div className="flex justify-between items-start mb-1.5">
                                   <span className="text-xs font-bold text-[#00ffcc] uppercase">{beacon.target_region}</span>
-                                  {isExpired ? (
+                                  {isPaused ? (
+                                    <span className="text-[8px] bg-amber-900/30 text-amber-300 px-1.5 py-0.5 rounded font-black tracking-widest uppercase">Paused</span>
+                                  ) : isExpired ? (
                                     <span className="text-[8px] bg-red-900/30 text-red-500 px-1.5 py-0.5 rounded font-black tracking-widest uppercase">Expired</span>
                                   ) : (
                                     <span className="text-[8px] bg-[#00ffcc]/10 text-[#00ffcc] px-1.5 py-0.5 rounded font-black tracking-widest uppercase animate-pulse">Broadcasting</span>

@@ -1,34 +1,49 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  ArrowLeft, 
-  Search, 
-  Plus, 
-  Trash2, 
-  Calendar, 
-  Users, 
-  Mail, 
-  Phone, 
-  Check, 
-  UserPlus, 
-  Send, 
-  Ticket, 
-  X, 
-  Sparkles, 
-  QrCode, 
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle,
+  ClipboardCheck,
   Copy,
-  Share2,
-  ChevronRight,
-  ChevronLeft,
-  ShieldCheck,
-  Smartphone,
-  Info
+  Info,
+  Mail,
+  Maximize2,
+  Phone,
+  Plus,
+  QrCode,
+  Search,
+  Sparkles,
+  Ticket,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
-import { Show, GuestListItem } from '../../../types';
+import type { Band, GuestListItem, Show } from '../../../types';
 import { getSupabase } from '../../../supabase';
-import { motion } from 'motion/react';
-import InfoTip from '../../InfoTip';
 import { authFetch } from '../../../utils/apiConfig';
+import {
+  CanonicalGuestPassTier,
+  DEFAULT_COMP_ALLOTMENT_CAP,
+  GUEST_TIER_META,
+  GUEST_TIER_ORDER,
+  MASTER_VIP_LIST_ID,
+  computeGuestAllocationStats,
+  extractBandRosterNames,
+  filterGuestsForBand,
+  formatGuestListForDoorClipboard,
+  isShowEligibleForBand,
+  mergeGuestsIntoTargetList,
+  normalizeGuestPassTier,
+  readScopedCompCap,
+  readScopedMasterVipList,
+  readScopedShowGuestlist,
+  sortGuestsAlphabetically,
+  writeScopedCompCap,
+  writeScopedMasterVipList,
+  writeScopedShowGuestlist,
+} from '../../../utils/guestListHelpers';
 
 interface GuestlistsViewProps {
   shows: Show[];
@@ -39,8 +54,11 @@ interface GuestlistsViewProps {
   initialShowId?: string;
   bandName?: string;
   activeBandId?: string;
+  activeBand?: Band | null;
   embedded?: boolean;
 }
+
+const PLUS_COUNT_OPTIONS = [0, 1, 2, 3] as const;
 
 export default function GuestlistsView({
   shows,
@@ -51,130 +69,106 @@ export default function GuestlistsView({
   initialShowId = '',
   bandName = 'Artist',
   activeBandId = '',
-  embedded = false
+  activeBand = null,
+  embedded = false,
 }: GuestlistsViewProps) {
-  // Filter out community shows unless the band created them or is added to them
+  const resolvedBandId = String(activeBand?.id || activeBandId || '').trim();
+  const resolvedBandName = (activeBand?.name || bandName || 'Artist').trim();
+
+  // Filter eligible shows strictly for this band
   const eligibleShows = useMemo(() => {
-    const currentBandName = (bandName || '').trim().toLowerCase();
-    const currentBandId = (activeBandId || '').trim();
+    return (shows || []).filter((show) =>
+      isShowEligibleForBand(show, resolvedBandName, resolvedBandId)
+    );
+  }, [shows, resolvedBandName, resolvedBandId]);
 
-    return shows.filter(show => {
-      // 1. Explicit match on band_id for the active band
-      if (currentBandId && show.band_id === currentBandId) {
-        return true;
-      }
-
-      // 2. Check if the band is added to this show (lineup, support, headliner, acts, collaborators, or title)
-      const isBandAddedToShow = (() => {
-        // Check collaborator IDs
-        if (currentBandId && Array.isArray(show.collaborator_ids) && show.collaborator_ids.includes(currentBandId)) {
-          return true;
-        }
-
-        if (!currentBandName) return false;
-
-        // Check title / name / festival
-        const title = (show.name || '').toLowerCase();
-        const festival = (show.festival_name || '').toLowerCase();
-        if (title.includes(currentBandName) || festival.includes(currentBandName)) {
-          return true;
-        }
-
-        // Check support_bands string
-        if (typeof show.support_bands === 'string' && show.support_bands.toLowerCase().includes(currentBandName)) {
-          return true;
-        }
-
-        // Check support_lineup array
-        if (Array.isArray(show.support_lineup)) {
-          const matchInSupport = show.support_lineup.some((item: any) => {
-            if (typeof item === 'string') return item.toLowerCase().includes(currentBandName);
-            if (item && typeof item === 'object') {
-              const nameStr = (item.name || item.band_name || item.act || '').toLowerCase();
-              return nameStr.includes(currentBandName);
-            }
-            return false;
-          });
-          if (matchInSupport) return true;
-        }
-
-        // Check acts / lineup if present
-        const anyShow = show as any;
-        if (Array.isArray(anyShow.acts)) {
-          const matchActs = anyShow.acts.some((act: any) => {
-            if (typeof act === 'string') return act.toLowerCase().includes(currentBandName);
-            if (act && typeof act === 'object') {
-              const nameStr = (act.name || act.band_name || act.title || '').toLowerCase();
-              return nameStr.includes(currentBandName);
-            }
-            return false;
-          });
-          if (matchActs) return true;
-        }
-
-        if (typeof anyShow.lineup === 'string' && anyShow.lineup.toLowerCase().includes(currentBandName)) {
-          return true;
-        }
-
-        if (typeof anyShow.headliner === 'string' && anyShow.headliner.toLowerCase().includes(currentBandName)) {
-          return true;
-        }
-
-        return false;
-      })();
-
-      if (isBandAddedToShow) {
-        return true;
-      }
-
-      // 3. Identify if this is a community show
-      const isCommunityOnly = show.is_community_submitted === true || 
-        (typeof show.id === 'string' && show.id.startsWith('sh_comm_')) || 
-        (show.band_id && (show.band_id === 'community_hub' || show.band_id.startsWith('community')));
-
-      // If it is a community show and band is NOT added to it, strictly exclude
-      if (isCommunityOnly) {
-        return false;
-      }
-
-      // 4. Regular band shows: belong to this band or legacy show without band_id
-      return !show.band_id || show.band_id === currentBandId;
-    });
-  }, [shows, bandName, activeBandId]);
-
-  // Select active show from eligible shows only
-  const [activeShowId, setActiveShowId] = useState<string>(() => {
-    if (initialShowId && eligibleShows.some(s => s.id === initialShowId)) {
+  // Active target list: real show ID or MASTER_VIP_LIST_ID
+  const [activeListId, setActiveListId] = useState<string>(() => {
+    if (initialShowId && eligibleShows.some((s) => s.id === initialShowId)) {
       return initialShowId;
     }
-    return eligibleShows.length > 0 ? eligibleShows[0].id : '';
+    return eligibleShows.length > 0 ? eligibleShows[0].id : MASTER_VIP_LIST_ID;
   });
 
-  // Keep activeShowId synced with eligible shows
+  // Master VIP / Advance list state scoped strictly to resolvedBandId
+  const [masterVipList, setMasterVipList] = useState<GuestListItem[]>(() =>
+    readScopedMasterVipList(resolvedBandId)
+  );
+
+  // Comp allotment cap per band + target list
+  const [compCap, setCompCap] = useState<number>(() =>
+    readScopedCompCap(activeListId, resolvedBandId)
+  );
+  const [isEditingCap, setIsEditingCap] = useState(false);
+  const [capDraft, setCapDraft] = useState<string>(String(compCap));
+
+  // Sync Master VIP & reset transient state when switching bands
   useEffect(() => {
-    if (initialShowId && eligibleShows.some(s => s.id === initialShowId)) {
-      setActiveShowId(initialShowId);
-    } else if (activeShowId && !eligibleShows.some(s => s.id === activeShowId)) {
-      setActiveShowId(eligibleShows.length > 0 ? eligibleShows[0].id : '');
-    } else if (!activeShowId && eligibleShows.length > 0) {
-      setActiveShowId(eligibleShows[0].id);
+    setMasterVipList(readScopedMasterVipList(resolvedBandId));
+    setSearchQuery('');
+    setDoorSearchQuery('');
+    setConfirmDeleteId(null);
+    setSelectedGuest(null);
+    setIsDoorViewOpen(false);
+    setIsEditingCap(false);
+  }, [resolvedBandId]);
+
+  // Keep activeListId synced with eligibleShows & initialShowId
+  useEffect(() => {
+    if (initialShowId && eligibleShows.some((s) => s.id === initialShowId)) {
+      setActiveListId(initialShowId);
+      return;
     }
-  }, [eligibleShows, initialShowId, activeShowId]);
+    if (activeListId === MASTER_VIP_LIST_ID) {
+      return;
+    }
+    if (!eligibleShows.some((s) => s.id === activeListId)) {
+      setActiveListId(eligibleShows.length > 0 ? eligibleShows[0].id : MASTER_VIP_LIST_ID);
+    }
+  }, [eligibleShows, initialShowId, activeListId]);
 
-  // Search filter
+  // Load comp cap whenever band or list target changes
+  useEffect(() => {
+    const loadedCap = readScopedCompCap(activeListId, resolvedBandId);
+    setCompCap(loadedCap);
+    setCapDraft(String(loadedCap));
+    setIsEditingCap(false);
+  }, [activeListId, resolvedBandId]);
+
+  // Roster members hydrated strictly from activeBand (zero hardcoded names)
+  const bandRosterNames = useMemo(
+    () => extractBandRosterNames(activeBand, resolvedBandId),
+    [activeBand, resolvedBandId]
+  );
+
+  // Search & list filter states
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'checked_in'>('all');
 
-  // Form input states
+  // Two-row composer states
   const [name, setName] = useState('');
   const [additionalCount, setAdditionalCount] = useState<number>(0);
-  const [accessType, setAccessType] = useState<'VIP' | 'General' | 'Crew' | 'Media'>('General');
+  const [accessType, setAccessType] = useState<CanonicalGuestPassTier>('COMP');
+  const [addedBy, setAddedBy] = useState<string>('');
+  const [showContactFields, setShowContactFields] = useState(false);
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
 
-  // Editing guest states
-  const [editingGuestId, setEditingGuestId] = useState<string | null>(null);
+  // Inline 2-tap delete confirmation state
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Modal transmit active states
+  // Copy-to-Show state when viewing Master VIP
+  const [copyTargetShowId, setCopyTargetShowId] = useState<string>('');
+
+  // Clipboard copied state
+  const [copiedDoorList, setCopiedDoorList] = useState(false);
+
+  // Fullscreen Door View modal state
+  const [isDoorViewOpen, setIsDoorViewOpen] = useState(false);
+  const [doorSearchQuery, setDoorSearchQuery] = useState('');
+  const [doorStatusFilter, setDoorStatusFilter] = useState<'all' | 'pending' | 'checked_in'>('all');
+
+  // Access Pass QR Transmit modal states
   const [selectedGuest, setSelectedGuest] = useState<GuestListItem | null>(null);
   const [transmitMedium, setTransmitMedium] = useState<'email' | 'sms'>('email');
   const [testEmail, setTestEmail] = useState('');
@@ -182,73 +176,138 @@ export default function GuestlistsView({
   const [isTransmitting, setIsTransmitting] = useState(false);
   const [transmitSuccess, setTransmitSuccess] = useState(false);
 
-  // Active show object
-  const activeShow = useMemo(() => {
-    return eligibleShows.find(s => s.id === activeShowId);
-  }, [eligibleShows, activeShowId]);
-
-  // Guest list selector
-  const guestList = useMemo(() => {
-    return activeShow?.guest_list || [];
-  }, [activeShow]);
-
-  // Filtered guest list
-  const filteredGuests = useMemo(() => {
-    if (!searchQuery.substring(0).trim()) return guestList;
-    const q = searchQuery.toLowerCase();
-    return guestList.filter(g => g.name.toLowerCase().includes(q) || (g.email && g.email.toLowerCase().includes(q)));
-  }, [guestList, searchQuery]);
-
-  // Calculate statistics
-  const stats = useMemo(() => {
-    let totalPlusCount = 0;
-    let confirmedCount = 0;
-    guestList.forEach(g => {
-      totalPlusCount += 1 + g.additional_count;
-      if (g.confirmed_sent) confirmedCount++;
-    });
-    return {
-      records: guestList.length,
-      totalCapacity: totalPlusCount,
-      confirmed: confirmedCount,
-      pending: guestList.length - confirmedCount
-    };
-  }, [guestList]);
-
-  // Synchronize guest list from Supabase on mount/change
   useEffect(() => {
+    if (eligibleShows.length > 0 && !eligibleShows.some((s) => s.id === copyTargetShowId)) {
+      setCopyTargetShowId(eligibleShows[0].id);
+    } else if (eligibleShows.length === 0) {
+      setCopyTargetShowId('');
+    }
+  }, [eligibleShows, copyTargetShowId]);
+
+  const isMasterVipMode = activeListId === MASTER_VIP_LIST_ID;
+
+  const activeShow = useMemo(() => {
+    if (isMasterVipMode) return undefined;
+    return eligibleShows.find((s) => s.id === activeListId);
+  }, [eligibleShows, activeListId, isMasterVipMode]);
+
+  // Scoped guest list for the selected target
+  const guestList = useMemo(() => {
+    if (isMasterVipMode) {
+      return filterGuestsForBand(masterVipList, resolvedBandId);
+    }
+    const fromShow = filterGuestsForBand(activeShow?.guest_list, resolvedBandId);
+    if (fromShow.length > 0) return fromShow;
+    return readScopedShowGuestlist(activeListId, resolvedBandId);
+  }, [isMasterVipMode, masterVipList, activeShow, activeListId, resolvedBandId]);
+
+  // Sorted & filtered guest list
+  const filteredGuests = useMemo(() => {
+    const sorted = sortGuestsAlphabetically(guestList);
+    const q = searchQuery.trim().toLowerCase();
+    return sorted.filter((g) => {
+      if (statusFilter === 'pending' && g.checked_in) return false;
+      if (statusFilter === 'checked_in' && !g.checked_in) return false;
+      if (!q) return true;
+      return (
+        g.name.toLowerCase().includes(q) ||
+        (g.email && g.email.toLowerCase().includes(q)) ||
+        (g.added_by && g.added_by.toLowerCase().includes(q)) ||
+        normalizeGuestPassTier(g.access_type).toLowerCase().includes(q)
+      );
+    });
+  }, [guestList, searchQuery, statusFilter]);
+
+  const doorFilteredGuests = useMemo(() => {
+    const sorted = sortGuestsAlphabetically(guestList);
+    const q = doorSearchQuery.trim().toLowerCase();
+    return sorted.filter((g) => {
+      if (doorStatusFilter === 'pending' && g.checked_in) return false;
+      if (doorStatusFilter === 'checked_in' && !g.checked_in) return false;
+      if (!q) return true;
+      return (
+        g.name.toLowerCase().includes(q) ||
+        (g.added_by && g.added_by.toLowerCase().includes(q)) ||
+        normalizeGuestPassTier(g.access_type).toLowerCase().includes(q)
+      );
+    });
+  }, [guestList, doorSearchQuery, doorStatusFilter]);
+
+  const stats = useMemo(
+    () => computeGuestAllocationStats(guestList, compCap),
+    [guestList, compCap]
+  );
+
+  // Sync show guest list from Supabase on show change (real shows only)
+  useEffect(() => {
+    let cancelled = false;
     const syncSingleShowGuests = async () => {
-      if (!activeShowId) return;
+      if (!activeListId || activeListId === MASTER_VIP_LIST_ID) return;
       const supabase = getSupabase();
       if (!supabase || !navigator.onLine) return;
 
       try {
-        const { data, error } = await supabase
+        let query = supabase
           .from('guestlists')
-          .select('id, show_id, name, additional_count, access_type, email, phone, confirmed_sent, confirmed_sent_at, confirmed_sent_via')
-          .eq('show_id', activeShowId)
+          .select(
+            'id, show_id, band_id, name, additional_count, access_type, added_by, email, phone, checked_in, checked_in_at, confirmed_sent, confirmed_sent_at, confirmed_sent_via'
+          )
+          .eq('show_id', activeListId)
           .limit(150);
 
-        if (!error && data) {
-          const mappedGuests: GuestListItem[] = data.map((d: any) => ({
-            id: d.id,
-            name: d.name,
-            additional_count: d.additional_count,
-            access_type: d.access_type,
-            email: d.email || undefined,
-            phone: d.phone || undefined,
-            confirmed_sent: d.confirmed_sent,
-            confirmed_sent_at: d.confirmed_sent_at || undefined,
-            confirmed_sent_via: d.confirmed_sent_via || undefined
-          }));
+        if (resolvedBandId) {
+          query = query.eq('band_id', resolvedBandId);
+        }
 
-          setShows(prev => prev.map(s => {
-            if (s.id === activeShowId) {
-              return { ...s, guest_list: mappedGuests };
-            }
-            return s;
-          }));
-          addLog(`Synchronized ${mappedGuests.length} guests for show ${activeShowId} from Supabase.`);
+        let { data, error } = await query;
+
+        // Graceful fallback if remote table lacks extended columns (band_id / checked_in / added_by)
+        if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
+          const fallback = await supabase
+            .from('guestlists')
+            .select(
+              'id, show_id, name, additional_count, access_type, email, phone, confirmed_sent, confirmed_sent_at, confirmed_sent_via'
+            )
+            .eq('show_id', activeListId)
+            .limit(150);
+          data = fallback.data as any;
+          error = fallback.error;
+        }
+
+        if (!cancelled && !error && Array.isArray(data)) {
+          // Merge local check-in/added_by metadata if remote didn't store them
+          const localById = new Map(
+            readScopedShowGuestlist(activeListId, resolvedBandId).map((g) => [g.id, g])
+          );
+
+          const mappedGuests: GuestListItem[] = data.map((d: any) => {
+            const localItem = localById.get(d.id);
+            return {
+              id: d.id,
+              band_id: d.band_id || resolvedBandId || undefined,
+              name: d.name,
+              additional_count: Number(d.additional_count) || 0,
+              access_type: normalizeGuestPassTier(d.access_type),
+              added_by: d.added_by || localItem?.added_by || undefined,
+              email: d.email || undefined,
+              phone: d.phone || undefined,
+              checked_in:
+                typeof d.checked_in === 'boolean' ? d.checked_in : Boolean(localItem?.checked_in),
+              checked_in_at: d.checked_in_at || localItem?.checked_in_at || undefined,
+              confirmed_sent: Boolean(d.confirmed_sent),
+              confirmed_sent_at: d.confirmed_sent_at || undefined,
+              confirmed_sent_via: d.confirmed_sent_via || undefined,
+              is_synced: true,
+            };
+          });
+
+          if (mappedGuests.length > 0) {
+            writeScopedShowGuestlist(activeListId, mappedGuests, resolvedBandId);
+            setShows((prev) =>
+              prev.map((s) => (s.id === activeListId ? { ...s, guest_list: mappedGuests } : s))
+            );
+            addLog(`Synchronized ${mappedGuests.length} guests for show ${activeListId}.`);
+          }
         }
       } catch (err) {
         console.error('Failed to sync guests from Supabase:', err);
@@ -256,158 +315,317 @@ export default function GuestlistsView({
     };
 
     syncSingleShowGuests();
-  }, [activeShowId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeListId, resolvedBandId]);
 
-  // Handle local storage storage & React state updates
-  const saveGuestListUpdate = (updatedList: GuestListItem[]) => {
-    if (!activeShowId) return;
-    
-    // Update react parent state
-    setShows(prev => prev.map(s => {
-      if (s.id === activeShowId) {
-        return { ...s, guest_list: updatedList };
-      }
-      return s;
+  const saveGuestListForTarget = (targetListId: string, updatedList: GuestListItem[]) => {
+    const scopedList = updatedList.map((g) => ({
+      ...g,
+      ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
     }));
 
-    // Update localStorage
-    try {
-      const existing = localStorage.getItem('nexus_core_shows_extended');
-      let extendedMap: any = {};
-      if (existing) {
-        extendedMap = JSON.parse(existing);
-      }
-      
-      const prevExtra = extendedMap[activeShowId] || {};
-      extendedMap[activeShowId] = {
-        ...prevExtra,
-        guest_list: updatedList
-      };
-      
-      localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extendedMap));
-    } catch (err) {
-      console.error('Failed to save guestlist update in storage:', err);
+    if (targetListId === MASTER_VIP_LIST_ID) {
+      setMasterVipList(scopedList);
+      writeScopedMasterVipList(scopedList, resolvedBandId);
+      return;
     }
+
+    setShows((prev) =>
+      prev.map((s) => (s.id === targetListId ? { ...s, guest_list: scopedList } : s))
+    );
+    writeScopedShowGuestlist(targetListId, scopedList, resolvedBandId);
   };
 
-  // Add guest item controller
+  const handleSaveCap = (nextCapValue?: number) => {
+    const parsed = nextCapValue !== undefined ? nextCapValue : Number(capDraft);
+    const saved = writeScopedCompCap(
+      activeListId,
+      Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_COMP_ALLOTMENT_CAP,
+      resolvedBandId
+    );
+    setCompCap(saved);
+    setCapDraft(String(saved));
+    setIsEditingCap(false);
+  };
+
   const handleAddGuest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.substring(0).trim()) {
+    if (!name.trim()) {
       triggerNotification('Please enter a guest name');
       return;
     }
 
     const newGuest: GuestListItem = {
-      id: 'g_' + Date.now(),
+      id: `g_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
       name: name.trim(),
-      additional_count: Number(additionalCount),
+      additional_count: Math.max(0, Number(additionalCount) || 0),
       access_type: accessType,
+      added_by: addedBy.trim() || undefined,
       email: email.trim() || undefined,
       phone: phone.trim() || undefined,
-      confirmed_sent: false
+      checked_in: false,
+      confirmed_sent: false,
+      is_synced: isMasterVipMode ? true : Boolean(navigator.onLine),
     };
 
-    // Sync validation to Supabase when online
-    const supabase = getSupabase();
-    if (supabase && navigator.onLine) {
-      try {
-        const { error } = await supabase.from('guestlists').insert({
-          id: newGuest.id,
-          show_id: activeShowId,
-          name: newGuest.name,
-          additional_count: newGuest.additional_count,
-          access_type: newGuest.access_type,
-          email: newGuest.email,
-          phone: newGuest.phone,
-          confirmed_sent: newGuest.confirmed_sent
-        });
-        if (error) throw error;
-        addLog(`Guest synced to Supabase: ${newGuest.name}`);
-      } catch (err: any) {
-        console.error('Supabase write guest failed:', err);
+    const updated = [...guestList, newGuest];
+    saveGuestListForTarget(activeListId, updated);
+
+    // Sync to Supabase only for real show targets
+    if (!isMasterVipMode) {
+      const supabase = getSupabase();
+      if (supabase && navigator.onLine) {
+        try {
+          const basePayload: Record<string, any> = {
+            id: newGuest.id,
+            show_id: activeListId,
+            name: newGuest.name,
+            additional_count: newGuest.additional_count,
+            access_type: newGuest.access_type,
+            email: newGuest.email || null,
+            phone: newGuest.phone || null,
+            confirmed_sent: false,
+          };
+
+          const extendedPayload = {
+            ...basePayload,
+            ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+            ...(newGuest.added_by ? { added_by: newGuest.added_by } : {}),
+            checked_in: false,
+          };
+
+          let { error } = await supabase.from('guestlists').insert(extendedPayload);
+          if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
+            const retry = await supabase.from('guestlists').insert(basePayload);
+            error = retry.error;
+          }
+          if (error) throw error;
+          addLog(`Guest synced to Supabase: ${newGuest.name}`);
+        } catch (err) {
+          console.error('Supabase write guest failed:', err);
+        }
       }
     }
 
-    const updated = [...guestList, newGuest];
-    saveGuestListUpdate(updated);
-
-    // Reset inputs
     setName('');
     setAdditionalCount(0);
-    setAccessType('General');
     setEmail('');
     setPhone('');
 
-    addLog(`Added guest "${newGuest.name}" to show guestlist`);
-    triggerNotification(`Guest added to door list!`);
+    addLog(
+      `Added "${newGuest.name}" (${newGuest.access_type}) to ${
+        isMasterVipMode ? 'Master VIP / Advance List' : activeShow?.name || 'guest list'
+      }`
+    );
+    triggerNotification(
+      isMasterVipMode ? 'Added to Master VIP / Advance List' : 'Guest added to door list!'
+    );
   };
 
-  // Delete guest item controller
-  const handleDeleteGuest = async (id: string, guestName: string) => {
-    const updated = guestList.filter(g => g.id !== id);
+  const handleToggleCheckIn = async (guest: GuestListItem) => {
+    const nextCheckedIn = !guest.checked_in;
+    const checkedInAt = nextCheckedIn ? new Date().toISOString() : undefined;
 
-    // Sync deletion to Supabase when online
-    const supabase = getSupabase();
-    if (supabase && navigator.onLine) {
-      try {
-        const { error } = await supabase.from('guestlists').delete().eq('id', id);
-        if (error) throw error;
-        addLog(`Guest deleted from Supabase: ${guestName}`);
-      } catch (err: any) {
-        console.error('Supabase guest deletion failed:', err);
+    const updated = guestList.map((item) =>
+      item.id === guest.id
+        ? {
+            ...item,
+            checked_in: nextCheckedIn,
+            checked_in_at: checkedInAt,
+          }
+        : item
+    );
+
+    saveGuestListForTarget(activeListId, updated);
+
+    if (!isMasterVipMode) {
+      const supabase = getSupabase();
+      if (supabase && navigator.onLine) {
+        try {
+          await supabase
+            .from('guestlists')
+            .update({
+              checked_in: nextCheckedIn,
+              checked_in_at: checkedInAt || null,
+            })
+            .eq('id', guest.id);
+        } catch {
+          // Safe local persistence if remote column isn't present
+        }
       }
     }
 
-    saveGuestListUpdate(updated);
-    addLog(`Removed guest "${guestName}" from show list`);
-    triggerNotification(`Removed guest list record`);
+    triggerNotification(
+      nextCheckedIn ? `✓ ${guest.name} checked in` : `Reset check-in for ${guest.name}`
+    );
   };
 
-  // Trigger modal transmit config
+  const handleDeleteGuest = async (id: string, guestName: string) => {
+    const updated = guestList.filter((g) => g.id !== id);
+    saveGuestListForTarget(activeListId, updated);
+    setConfirmDeleteId(null);
+
+    if (!isMasterVipMode) {
+      const supabase = getSupabase();
+      if (supabase && navigator.onLine) {
+        try {
+          let query = supabase.from('guestlists').delete().eq('id', id);
+          if (resolvedBandId) {
+            query = query.eq('band_id', resolvedBandId);
+          }
+          const { error } = await query;
+          if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
+            await supabase.from('guestlists').delete().eq('id', id);
+          }
+        } catch (err) {
+          console.error('Supabase guest deletion failed:', err);
+        }
+      }
+    }
+
+    addLog(`Removed guest "${guestName}" from guest list`);
+    triggerNotification(`Removed ${guestName}`);
+  };
+
+  const handleCopyMasterToShow = async () => {
+    if (!copyTargetShowId || masterVipList.length === 0) return;
+    const targetShow = eligibleShows.find((s) => s.id === copyTargetShowId);
+    if (!targetShow) return;
+
+    const existingForShow =
+      filterGuestsForBand(targetShow.guest_list, resolvedBandId).length > 0
+        ? filterGuestsForBand(targetShow.guest_list, resolvedBandId)
+        : readScopedShowGuestlist(copyTargetShowId, resolvedBandId);
+
+    const { merged, addedCount } = mergeGuestsIntoTargetList(
+      existingForShow,
+      masterVipList,
+      resolvedBandId
+    );
+
+    saveGuestListForTarget(copyTargetShowId, merged);
+
+    if (addedCount > 0) {
+      const newlyAdded = merged.slice(existingForShow.length);
+      const supabase = getSupabase();
+      if (supabase && navigator.onLine) {
+        try {
+          const rows = newlyAdded.map((g) => ({
+            id: g.id,
+            show_id: copyTargetShowId,
+            ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+            name: g.name,
+            additional_count: g.additional_count,
+            access_type: g.access_type,
+            ...(g.added_by ? { added_by: g.added_by } : {}),
+            email: g.email || null,
+            phone: g.phone || null,
+            checked_in: false,
+            confirmed_sent: Boolean(g.confirmed_sent),
+          }));
+          const { error } = await supabase.from('guestlists').insert(rows);
+          if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
+            const baseRows = newlyAdded.map((g) => ({
+              id: g.id,
+              show_id: copyTargetShowId,
+              name: g.name,
+              additional_count: g.additional_count,
+              access_type: g.access_type,
+              email: g.email || null,
+              phone: g.phone || null,
+              confirmed_sent: Boolean(g.confirmed_sent),
+            }));
+            await supabase.from('guestlists').insert(baseRows);
+          }
+        } catch (err) {
+          console.error('Supabase copy master VIP failed:', err);
+        }
+      }
+    }
+
+    setActiveListId(copyTargetShowId);
+    const label = targetShow.festival_name || targetShow.name;
+    triggerNotification(
+      addedCount > 0
+        ? `Copied ${addedCount} Master VIP ${addedCount === 1 ? 'entry' : 'entries'} to ${label}`
+        : `All Master VIP guests are already on ${label}`
+    );
+    addLog(`Copied ${addedCount} guests from Master VIP to ${label}`);
+  };
+
+  const handleCopyForDoor = async () => {
+    const listTitle = isMasterVipMode
+      ? 'MASTER VIP / ADVANCE LIST'
+      : activeShow?.festival_name || activeShow?.name || 'SHOW GUEST LIST';
+    const text = formatGuestListForDoorClipboard({
+      bandName: resolvedBandName,
+      listTitle,
+      dateLabel: activeShow?.date,
+      guests: guestList,
+      compCap,
+    });
+
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedDoorList(true);
+      setTimeout(() => setCopiedDoorList(false), 2000);
+      triggerNotification('Formatted alphabetical door list copied to clipboard!');
+    } catch {
+      triggerNotification('Unable to access clipboard — copy manually from Door View');
+    }
+  };
+
   const handleOpenTransmit = (guest: GuestListItem, medium: 'email' | 'sms') => {
     setSelectedGuest(guest);
     setTransmitMedium(medium);
-    setTestEmail(guest.email || `${guest.name.toLowerCase().replace(/\s+/g, '')}@example.com`);
+    setTestEmail(
+      guest.email || `${guest.name.toLowerCase().replace(/\s+/g, '')}@example.com`
+    );
     setTestPhone(guest.phone || '+1 (555) 019-9231');
     setIsTransmitting(false);
     setTransmitSuccess(false);
   };
 
-  // Link ticket transmitting process to the node mailer api
   const triggerTransmit = async () => {
     setIsTransmitting(true);
-
-    const activeShow = shows.find(s => s.id === activeShowId);
 
     let sendSuccess = true;
     if (transmitMedium === 'email' && selectedGuest) {
       try {
-        const showDateRaw = activeShow ? activeShow.date : '';
+        const showDateRaw = activeShow?.date || 'ADVANCE LIST';
         const response = await authFetch('/api/emails/guestlist', {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
           },
           body: JSON.stringify({
             email: testEmail,
             guestName: selectedGuest.name,
-            bandName: bandName,
+            bandName: resolvedBandName,
             showDate: showDateRaw,
-            venueName: activeShow ? activeShow.name : '',
-            passType: selectedGuest.access_type || 'General',
-            additionalCount: selectedGuest.additional_count || 0
-          })
+            venueName: activeShow?.festival_name || activeShow?.name || 'Master VIP Advance',
+            passType: normalizeGuestPassTier(selectedGuest.access_type),
+            additionalCount: selectedGuest.additional_count || 0,
+          }),
         });
 
         const result = await response.json();
-        
         if (!response.ok) {
           throw new Error(result.error?.message || result.error || 'Failed to send guestlist email');
-        }
-
-        if (result.simulated) {
-          console.log("Email simulated locally (Resend not fully configured).");
         }
       } catch (e: any) {
         console.error(e);
@@ -415,509 +633,905 @@ export default function GuestlistsView({
         sendSuccess = false;
       }
     } else if (transmitMedium === 'sms') {
-      // SMS simulation (for now)
-      await new Promise(resolve => setTimeout(resolve, 1800));
+      await new Promise((resolve) => setTimeout(resolve, 1200));
     }
 
     setIsTransmitting(false);
 
-    if (sendSuccess) {
+    if (sendSuccess && selectedGuest) {
       setTransmitSuccess(true);
-      
-      // Update state to mark as sent
-      if (selectedGuest && activeShowId) {
-        const updatedList = guestList.map(g => {
-          if (g.id === selectedGuest.id) {
-            const updatedG = {
-              ...g,
-              confirmed_sent: true,
-              confirmed_sent_at: new Date().toISOString(),
-              confirmed_sent_via: transmitMedium,
-              email: transmitMedium === 'email' ? testEmail : g.email,
-              phone: transmitMedium === 'sms' ? testPhone : g.phone
-            };
+      const updatedList = guestList.map((g) => {
+        if (g.id !== selectedGuest.id) return g;
+        const updatedG: GuestListItem = {
+          ...g,
+          confirmed_sent: true,
+          confirmed_sent_at: new Date().toISOString(),
+          confirmed_sent_via: transmitMedium,
+          email: transmitMedium === 'email' ? testEmail : g.email,
+          phone: transmitMedium === 'sms' ? testPhone : g.phone,
+        };
 
-            // Sync ticket transmission to Supabase when online
-            const supabase = getSupabase();
-            if (supabase && navigator.onLine) {
-              supabase.from('guestlists').update({
+        if (!isMasterVipMode) {
+          const supabase = getSupabase();
+          if (supabase && navigator.onLine) {
+            supabase
+              .from('guestlists')
+              .update({
                 confirmed_sent: updatedG.confirmed_sent,
                 confirmed_sent_at: updatedG.confirmed_sent_at,
                 confirmed_sent_via: updatedG.confirmed_sent_via,
                 email: updatedG.email,
-                phone: updatedG.phone
-              }).eq('id', g.id).then(({ error }) => {
+                phone: updatedG.phone,
+              })
+              .eq('id', g.id)
+              .then(({ error }) => {
                 if (error) console.error('Supabase guest transmission update failed:', error);
               });
-            }
-
-            return updatedG;
           }
-          return g;
-        });
-        saveGuestListUpdate(updatedList);
-        
-        addLog(`Sent ticket confirmation via ${transmitMedium.toUpperCase()} to "${selectedGuest.name}"`);
-        triggerNotification(`Entry Pass transmitted successfully!`);
-      }
+        }
+        return updatedG;
+      });
+      saveGuestListForTarget(activeListId, updatedList);
+      addLog(`Sent pass via ${transmitMedium.toUpperCase()} to "${selectedGuest.name}"`);
+      triggerNotification('Entry Pass transmitted successfully!');
     }
   };
 
+  // Segmented bar styling by comp allotment status
+  const activeSegments = Math.max(
+    stats.totalHeadcount > 0 ? 1 : 0,
+    Math.round((stats.percentUsed / 100) * 20)
+  );
+  const hudAccentBorder =
+    stats.status === 'over'
+      ? 'border-rose-500/50'
+      : stats.status === 'warning'
+      ? 'border-amber-500/45'
+      : 'border-emerald-500/35';
+  const segmentActiveClass =
+    stats.status === 'over'
+      ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.65)]'
+      : stats.status === 'warning'
+      ? 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.55)]'
+      : 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.55)]';
+  const statusPillClass =
+    stats.status === 'over'
+      ? 'bg-rose-500/15 text-rose-300 border-rose-500/45'
+      : stats.status === 'warning'
+      ? 'bg-amber-500/15 text-amber-300 border-amber-500/45'
+      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45';
+
+  const currentListLabel = isMasterVipMode
+    ? 'MASTER VIP / ADVANCE LIST'
+    : `${activeShow?.date || ''} · ${activeShow?.festival_name || activeShow?.name || 'Show'}`;
+
   return (
-    <div className={`${embedded ? 'bg-black' : 'bg-[#0c0e12]'} ${embedded || !activeShow ? '' : 'min-h-screen mb-28'} text-zinc-100 flex flex-col font-sans relative`}>
-      
-      {/* HEADER SECTION */}
-      <div className="relative w-full border-b border-zinc-900 pb-6 pt-6 flex flex-col items-center justify-center text-center bg-[#0f1116] sticky top-0 z-40 gap-4" style={{ height: '170.565px' }}>
-        
-        {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-4">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex items-center gap-2"
-          >
-            <h1 
-              className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
-              style={{
-                textShadow: '0 0 12px rgba(244, 63, 94, 0.4), 0 0 25px rgba(225, 29, 72, 0.35), 0 0 50px rgba(251, 113, 133, 0.2)',
-                letterSpacing: '0.1em',
-                fontWeight: 950,
-                fontSize: '26px',
-                marginLeft: '0px',
-                marginTop: '0px'
-              }}
+    <div
+      className={`${
+        embedded ? 'bg-[#06070a]' : 'bg-[#06070a] min-h-screen pb-24'
+      } text-zinc-100 flex flex-col font-sans relative`}
+    >
+      {/* Compact standalone bar only when NOT embedded inside the accordion */}
+      {!embedded && (
+        <div className="sticky top-0 z-30 flex items-center justify-between gap-3 px-4 py-3 bg-[#090b11]/95 backdrop-blur border-b border-zinc-800/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="p-2 rounded-xl bg-[#111521] border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors cursor-pointer shrink-0"
+              aria-label="Go back"
             >
-              Door Guestlists
-            </h1>
-            <InfoTip 
-              title="GUESTLIST PROTOCOL"
-              bullets={[
-                "ADD VIP, INDUSTRY, PRESS, AND PLUS-ONE CLIENT REQUESTS SECURELY.",
-                "EACH LIST CORRESPONDS TO A SPECIFIC CALENDAR DATE OR BOOKED SHOW.",
-                "REAL-TIME CHECK-IN SWIPING AT THE DOOR TRACES ARRIVALS.",
-                "CSV/RAW TEXT AGENT LIST SHARING ALLOWS QUICK PRINT EXPORTS."
-              ]}
-              accentColor="#f43f5e"
-              position="bottom-right"
-            />
-          </motion.div>
-          <p 
-            className="text-xs md:text-sm text-zinc-400 font-mono tracking-wide max-w-xl leading-relaxed text-center px-4"
-            style={{ marginTop: '1px', fontSize: '10px' }}
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-display font-black uppercase tracking-widest text-white truncate">
+                Guest List Manager
+              </h1>
+              <p className="text-[10px] font-mono text-zinc-400 truncate">
+                {resolvedBandName} · Door &amp; VIP Allocations
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsDoorViewOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-purple-500/15 border border-purple-500/40 text-purple-300 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 hover:bg-purple-500/25 transition-colors cursor-pointer shrink-0"
           >
-            Coordinate door entries, edit VIP lists, print exportable agent sheets, and trace real-time check-ins on mobile devices.
-          </p>
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Door View</span>
+          </button>
         </div>
-      </div>
+      )}
 
-      <div className="p-4 space-y-4">
-        
-        {/* SHOW SELECTOR SECTOR */}
-        <div className="bg-[#111319] border border-zinc-850 p-3.5 rounded-2xl space-y-2" style={{ backgroundColor: '#000000' }}>
-          <label className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-wider block">
-            SELECT SHOW TO MANAGE
-          </label>
-          {eligibleShows.length === 0 ? (
-            <div className="text-xs text-zinc-400 italic py-1">No scheduled band shows available. Please create a schedule above in Events.</div>
-          ) : (
-            <select
-              value={activeShowId}
-              onChange={(e) => {
-                setActiveShowId(e.target.value);
-                setSearchQuery('');
-              }}
-              className="w-full bg-[#161a23] border border-zinc-800 text-xs text-white rounded-xl p-3 font-medium focus:outline-none focus:border-[#00ffcc] tracking-wide"
+      <div className="p-3.5 sm:p-4 space-y-3.5">
+        {/* UNIFIED SELECTOR + MASTER VIP FALLBACK CARD */}
+        <div className="bg-[#0b0d14] border border-zinc-800/90 rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="guestlist-target-select"
+              className="text-[10px] font-mono font-bold uppercase tracking-widest text-zinc-400 flex items-center gap-1.5"
             >
-              {eligibleShows.map((s, sIdx) => (
-                <option key={`${s.id}-${sIdx}`} value={s.id}>
-                  {s.date} - {s.festival_name || s.name} ({s.guest_list?.length || 0} guests)
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        {activeShow ? (
-          <>
-            {/* INLINE CUMULATIVE STATS BAR */}
-            <div className="grid grid-cols-4 gap-2 text-center">
-              <div className="bg-[#111319] border border-zinc-850 p-2 rounded-xl flex flex-col justify-center" style={{ backgroundColor: '#212121' }}>
-                <span className="text-[9px] font-mono text-zinc-500 uppercase" style={{ color: '#ffffff' }}>Records</span>
-                <span className="text-lg font-display font-bold text-white mt-0.5">{stats.records}</span>
-              </div>
-              <div className="bg-[#111319] border border-zinc-850 p-2 rounded-xl flex flex-col justify-center">
-                <span className="text-[9px] font-mono text-zinc-500 uppercase" style={{ color: '#ffffff' }}>Total Head</span>
-                <span className="text-lg font-display font-bold text-[#00ffcc] mt-0.5">{stats.totalCapacity}</span>
-              </div>
-              <div className="bg-[#111319] border border-zinc-850 p-2 rounded-xl flex flex-col justify-center" style={{ backgroundColor: '#20ff00' }}>
-                <span className="text-[9px] font-mono text-zinc-500 uppercase" style={{ color: '#000000' }}>Confirmed</span>
-                <span className="text-lg font-display font-bold text-emerald-400 mt-0.5" style={{ color: '#000000' }}>{stats.confirmed}</span>
-              </div>
-              <div className="bg-[#111319] border border-zinc-850 p-2 rounded-xl flex flex-col justify-center" style={{ backgroundColor: '#bcff00' }}>
-                <span className="text-[9px] font-mono text-zinc-500 uppercase" style={{ color: '#000000' }}>Pending</span>
-                <span className="text-lg font-display font-bold text-amber-500 mt-0.5" style={{ color: '#000000' }}>{stats.pending}</span>
-              </div>
-            </div>
-
-            {/* ADD NEW GUEST COLLAPSIBLE BOX */}
-            <div className="bg-[#111319] border border-zinc-850 rounded-2xl p-4 space-y-3.5 shadow-sm">
-              <h3 className="text-xs font-bold uppercase font-display tracking-widest text-zinc-350 flex items-center gap-2 border-b border-zinc-900 pb-2">
-                <UserPlus className="w-4 h-4 text-[#00ffcc]" />
-                Register New Guest
-              </h3>
-              
-              <form onSubmit={handleAddGuest} className="grid grid-cols-1 gap-3 text-left">
-                {/* Guest name */}
-                <div>
-                  <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider font-bold">
-                    GUEST NAME *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter full guest name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-sans"
-                  />
-                </div>
-
-                {/* Additional head count & Access type */}
-                <div className="grid grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider font-bold">
-                      ADDITIONAL (+GUESTS)
-                    </label>
-                    <select
-                      value={additionalCount}
-                      onChange={(e) => setAdditionalCount(Number(e.target.value))}
-                      className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-mono font-bold"
-                    >
-                      <option value={0}>No extra (+0)</option>
-                      <option value={1}>Plus One (+1)</option>
-                      <option value={2}>Plus Two (+2)</option>
-                      <option value={3}>Plus Three (+3)</option>
-                      <option value={4}>Plus Four (+4)</option>
-                      <option value={5}>Plus Five (+5)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider font-bold">
-                      ACCESS PERMISSION
-                    </label>
-                    <select
-                      value={accessType}
-                      onChange={(e) => setAccessType(e.target.value as any)}
-                      className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-mono font-bold"
-                    >
-                      <option value="General">General (+1/2)</option>
-                      <option value="VIP">VIP Access</option>
-                      <option value="Crew">Crew Pass</option>
-                      <option value="Media">Media/Press</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Contact Coordinates */}
-                <div className="grid grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider font-bold">
-                      EMAIL ADDRESS (OPTIONAL)
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="name@email.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-mono text-[11px]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[9px] font-mono text-zinc-400 mb-1 uppercase tracking-wider font-bold">
-                      MOBILE PHONE (OPTIONAL)
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="+1 (555) 000-0000"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-mono text-[11px]"
-                    />
-                  </div>
-                </div>
-
-                {/* Submit trigger button */}
-                <button
-                  type="submit"
-                  className="w-full py-3 mt-1 text-center font-mono font-bold tracking-widest bg-[#00ffcc] text-black text-xs hover:bg-[#46ffda] rounded-xl transition-all cursor-pointer uppercase shadow-[0_0_15px_rgba(0,255,204,0.15)] active:scale-95"
-                >
-                  + Commit To Gig Door-List
-                </button>
-              </form>
-            </div>
-
-            {/* SECTOR SEARCH & LIST GUESTS */}
-            <div className="bg-[#111319] border border-zinc-850 rounded-2xl p-4 space-y-3.5">
-              <div className="flex justify-between items-center bg-transparent border-b border-zinc-900 pb-2.5">
-                <span className="text-[10px] font-mono uppercase text-teal-400 font-bold tracking-wider">
-                  DOOR VISITATION LIST ({filteredGuests.length})
-                </span>
-                
-                {/* Visual indicator of total door lists */}
-                <span className="text-[9px] font-mono text-zinc-500 uppercase">
-                  capacity: {stats.totalCapacity} max
-                </span>
-              </div>
-
-              {/* Search filter inline */}
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Search guests by name..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#151922] border border-zinc-800 rounded-xl py-2.5 pl-10 pr-4 text-xs text-white focus:outline-none focus:border-[#00ffcc] font-sans"
-                />
-                <Search className="absolute left-3.5 top-3 w-4 h-4 text-zinc-550" />
-              </div>
-
-              {/* Guest representation */}
-              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                {guestList.length === 0 ? (
-                  <div className="p-5 text-left border-2 border-dashed border-zinc-800 bg-black/45 rounded-xl font-mono text-zinc-400 space-y-3">
-                    <p className="text-[10px] uppercase font-bold text-[#8b5cf6]">● DOOR PROCEDURES: GUESTLIST OPERATIONS</p>
-                    <ul className="space-y-2 text-[9.5px] leading-relaxed tracking-wide uppercase">
-                      <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
-                        <span className="text-[#8b5cf6] font-bold">1.</span>
-                        <span>Register guests with specific access types (VIP, Crew, Media) to manage venue door capacities.</span>
-                      </li>
-                      <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
-                        <span className="text-[#8b5cf6] font-bold">2.</span>
-                        <span>Issue digital entrance credentials directly to email or SMS via the built-in transmission controllers.</span>
-                      </li>
-                      <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
-                        <span className="text-[#8b5cf6] font-bold">3.</span>
-                        <span>Verify door signature sign-offs and entry tallies instantly via real-time guestlist synchronization.</span>
-                      </li>
-                    </ul>
-                  </div>
-                ) : filteredGuests.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-zinc-550 font-mono italic">
-                    No guests match filter criteria.
-                  </div>
-                ) : (
-                  filteredGuests.map((g, gIdx) => (
-                    <div 
-                      key={`${g.id}-${gIdx}`}
-                      className="bg-[#181d26] border border-[#2b3140] rounded-xl p-3 text-left relative flex justify-between items-center group"
-                    >
-                      <div className="space-y-1 pr-2 overflow-hidden flex-grow">
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-bold text-white font-sans tracking-wide truncate">
-                            {g.name}
-                          </h4>
-                          {g.additional_count > 0 && (
-                            <span className="text-[8.5px] font-mono font-bold bg-[#14232a] text-[#00ffcc] border border-[#0d594b]/40 rounded-full px-2 py-0.5">
-                              +{g.additional_count} GUEST{g.additional_count > 1 ? 'S' : ''}
-                            </span>
-                          )}
-                          <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded-md font-extrabold uppercase shrink-0 ${
-                            g.access_type === 'VIP' ? 'bg-purple-950/40 text-purple-400 border border-purple-900/40' :
-                            g.access_type === 'Crew' ? 'bg-red-950/40 text-red-400 border border-red-900/40' :
-                            g.access_type === 'Media' ? 'bg-blue-950/40 text-blue-400 border border-blue-900/40' :
-                            'bg-zinc-800/50 text-zinc-400 border border-zinc-700/30'
-                          }`}>
-                            {g.access_type || 'General'}
-                          </span>
-                        </div>
-                        
-                        {/* Optional Coordinates Details */}
-                        {(g.email || g.phone || g.is_synced !== undefined) && (
-                          <div className="flex flex-wrap gap-x-2 text-[9px] font-mono text-zinc-400 items-center mt-1">
-                            {g.email && <span className="truncate max-w-[140px]">✉ {g.email}</span>}
-                            {g.phone && <span>📱 {g.phone}</span>}
-                            {g.is_synced === false ? (
-                              <span className="text-[8px] font-mono font-bold text-amber-500 tracking-tight animate-pulse">[ ▰ OFFLINE CACHED ]</span>
-                            ) : g.is_synced === true ? (
-                              <span className="text-[8px] font-mono font-bold text-emerald-500/80 tracking-tight transition-all">[ ✓ SYNCED ]</span>
-                            ) : null}
-                          </div>
-                        )}
-
-                        {/* Confirmed Indicator */}
-                        {g.confirmed_sent ? (
-                          <div className="flex items-center gap-1 text-[8px] font-mono text-emerald-400 font-bold bg-emerald-950/15 py-0.5 px-1.5 rounded w-fit border border-emerald-900/30">
-                            <Check className="w-2.5 h-2.5" />
-                            <span>Entry pass sent successfully ({g.confirmed_sent_via?.toUpperCase()})</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1 text-[8px] font-mono text-amber-500 bg-amber-950/10 py-0.5 px-1.5 rounded w-fit border border-amber-900/20">
-                            <span>Pending transmission receipt</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* CTA Actions Buttons */}
-                      <div className="flex items-center gap-1.5 shrink-0 pl-1">
-                        {/* Transmission trigger Actions */}
-                        <div className="flex flex-col gap-1">
-                          <button
-                            onClick={() => handleOpenTransmit(g, 'email')}
-                            className={`p-1 px-1.5 rounded border text-[9px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                              g.confirmed_sent && g.confirmed_sent_via === 'email'
-                                ? 'bg-emerald-900/30 border-emerald-700/50 text-emerald-400'
-                                : 'bg-[#151922] border-zinc-800 text-zinc-400 hover:border-[#00ffcc] hover:text-[#00ffcc]'
-                            }`}
-                            title="Send email confirmation pass"
-                          >
-                            <Mail className="w-3 h-3" />
-                            Pass
-                          </button>
-                          <button
-                            onClick={() => handleOpenTransmit(g, 'sms')}
-                            className={`p-1 px-1.5 rounded border text-[9px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                              g.confirmed_sent && g.confirmed_sent_via === 'sms'
-                                ? 'bg-emerald-900/30 border-emerald-700/50 text-emerald-400'
-                                : 'bg-[#151922] border-zinc-800 text-zinc-400 hover:border-[#00ffcc] hover:text-[#00ffcc]'
-                            }`}
-                            title="Send text message confirmation pass"
-                          >
-                            <Phone className="w-3 h-3" />
-                            SMS
-                          </button>
-                        </div>
-
-                        {/* Delete action */}
-                        <button
-                          onClick={() => handleDeleteGuest(g.id, g.name)}
-                          className="p-2 justify-center items-center rounded-lg hover:bg-red-950/40 text-zinc-550 hover:text-red-400 transition-colors cursor-pointer"
-                          title="Delete guest list record"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="min-h-[80px] px-4 py-4 rounded-xl border border-dashed border-zinc-800 bg-black/70 flex flex-col items-center justify-center text-center gap-1">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300">
-              No Active Show Selected
-            </span>
-            <span className="text-[10px] font-mono text-zinc-500">
-              Please create a schedule above in Events to manage door guestlists.
+              <Ticket className="w-3.5 h-3.5 text-purple-400" />
+              <span>GUEST LIST TARGET</span>
+            </label>
+            <span className="text-[9.5px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#111521] border border-zinc-800 text-zinc-400 truncate max-w-[170px]">
+              {resolvedBandName}
             </span>
           </div>
-        )}
+
+          <select
+            id="guestlist-target-select"
+            value={activeListId}
+            onChange={(e) => {
+              setActiveListId(e.target.value);
+              setSearchQuery('');
+              setConfirmDeleteId(null);
+            }}
+            className="w-full bg-[#111521] border border-zinc-800 focus:border-purple-500/70 rounded-xl px-3 py-2.5 pr-6 text-xs text-white font-medium focus:outline-none truncate cursor-pointer"
+          >
+            <option value={MASTER_VIP_LIST_ID}>
+              ★ MASTER VIP / ADVANCE LIST ({masterVipList.length}{' '}
+              {masterVipList.length === 1 ? 'entry' : 'entries'})
+            </option>
+            {eligibleShows.map((s, sIdx) => {
+              const count = filterGuestsForBand(s.guest_list, resolvedBandId).length;
+              return (
+                <option key={`${s.id}-${sIdx}`} value={s.id}>
+                  {s.date} · {s.festival_name || s.name} ({count}{' '}
+                  {count === 1 ? 'entry' : 'entries'})
+                </option>
+              );
+            })}
+          </select>
+
+          {eligibleShows.length === 0 ? (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-purple-950/20 border border-purple-500/30 text-[10.5px] font-mono text-purple-200">
+              <Sparkles className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+              <span>
+                No shows scheduled yet — pre-stage VIPs &amp; comps here and copy into any show in 1 tap once booked.
+              </span>
+            </div>
+          ) : isMasterVipMode && masterVipList.length > 0 ? (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-zinc-800/80">
+              <div className="flex-1 min-w-0">
+                <select
+                  aria-label="Target show for Master VIP copy"
+                  value={copyTargetShowId}
+                  onChange={(e) => setCopyTargetShowId(e.target.value)}
+                  className="w-full bg-[#090b11] border border-zinc-800 rounded-lg px-2.5 py-1.5 pr-6 text-[11px] text-zinc-200 font-mono truncate focus:outline-none focus:border-emerald-500/60"
+                >
+                  {eligibleShows.map((s, idx) => (
+                    <option key={`copy-${s.id}-${idx}`} value={s.id}>
+                      Target: {s.date} · {s.festival_name || s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyMasterToShow}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/45 text-emerald-300 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                <span>Copy {masterVipList.length} to Show</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* DOOR ALLOCATION TELEMETRY HUD */}
+        <div
+          className={`bg-[#0b0d14] border ${hudAccentBorder} rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-[0_0_24px_rgba(0,0,0,0.45)] transition-colors`}
+        >
+          <div className="grid grid-cols-3 gap-2">
+            {/* TOTAL HEADCOUNT */}
+            <div className="bg-[#07090e] border border-zinc-800/80 rounded-xl px-2.5 py-2.5 flex flex-col justify-between">
+              <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-400">
+                TOTAL HEADCOUNT
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-1">
+                <span className="text-xl font-display font-black text-white leading-none">
+                  {stats.totalHeadcount}
+                </span>
+                <span className="text-[9.5px] font-mono text-zinc-500">
+                  ({stats.records})
+                </span>
+              </div>
+            </div>
+
+            {/* CHECKED IN */}
+            <div className="bg-[#07090e] border border-zinc-800/80 rounded-xl px-2.5 py-2.5 flex flex-col justify-between">
+              <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-400">
+                CHECKED IN
+              </span>
+              <div className="flex items-baseline gap-1 mt-1">
+                <span className="text-xl font-display font-black text-emerald-400 leading-none">
+                  {stats.checkedInHeadcount}
+                </span>
+                <span className="text-[9.5px] font-mono text-zinc-500">
+                  / {stats.totalHeadcount}
+                </span>
+              </div>
+            </div>
+
+            {/* COMP ALLOTMENT CAP */}
+            <div className="bg-[#07090e] border border-zinc-800/80 rounded-xl px-2.5 py-2.5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-400 truncate">
+                  COMP CAP
+                </span>
+                {!isEditingCap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCapDraft(String(compCap));
+                      setIsEditingCap(true);
+                    }}
+                    className="text-[9px] font-mono text-purple-400 hover:text-purple-300 uppercase cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
+              {isEditingCap ? (
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    aria-label="Comp allotment cap"
+                    value={capDraft}
+                    onChange={(e) => setCapDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveCap();
+                      }
+                    }}
+                    className="w-12 bg-[#111521] border border-purple-500/60 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSaveCap()}
+                    className="px-1.5 py-0.5 rounded bg-emerald-500 text-black font-mono font-bold text-[9px] uppercase cursor-pointer"
+                  >
+                    Set
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-baseline gap-1 mt-1">
+                  <span className="text-xl font-display font-black text-purple-300 leading-none">
+                    {stats.compCap}
+                  </span>
+                  <span className="text-[9.5px] font-mono text-zinc-500">max</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Segmented Comp Allotment Progress Bar */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono">
+              <span className="text-zinc-400 uppercase tracking-wider truncate">
+                DOOR ALLOCATION · {stats.totalHeadcount} / {stats.compCap} HEAD
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-md border font-bold uppercase tracking-wider shrink-0 ${statusPillClass}`}
+              >
+                {stats.status === 'over'
+                  ? `+${stats.overCapBy} OVER CAP`
+                  : stats.status === 'warning'
+                  ? `${stats.remainingCap} LEFT · NEAR CAP`
+                  : `${stats.remainingCap} SLOTS LEFT`}
+              </span>
+            </div>
+
+            <div
+              className="grid grid-cols-20 gap-1 p-1 rounded-lg bg-[#06070b] border border-zinc-800/90"
+              role="progressbar"
+              aria-valuenow={stats.totalHeadcount}
+              aria-valuemin={0}
+              aria-valuemax={stats.compCap}
+            >
+              {Array.from({ length: 20 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className={`h-2 rounded-[2px] transition-all duration-300 ${
+                    idx < activeSegments ? segmentActiveClass : 'bg-zinc-900'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* HUD Utility Bar: COPY FOR DOOR & DOOR VIEW */}
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={handleCopyForDoor}
+              className={`py-2 px-3 rounded-xl border font-mono font-bold text-[10.5px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                copiedDoorList
+                  ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-300'
+                  : 'bg-[#111521] border-zinc-800 hover:border-cyan-500/50 text-zinc-200 hover:text-cyan-300'
+              }`}
+            >
+              {copiedDoorList ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>COPIED FOR DOOR</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>COPY FOR DOOR</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsDoorViewOpen(true)}
+              className="py-2 px-3 rounded-xl border border-purple-500/40 bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 font-mono font-bold text-[10.5px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-[0_0_16px_rgba(168,85,247,0.16)]"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-purple-300" />
+              <span>DOOR VIEW</span>
+            </button>
+          </div>
+        </div>
+
+        {/* TWO-ROW MOBILE GUEST COMPOSER */}
+        <form
+          onSubmit={handleAddGuest}
+          className="bg-[#090b11] border border-zinc-800/90 rounded-2xl p-3.5 sm:p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-zinc-300 flex items-center gap-1.5">
+              <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
+              <span>ADD TO {isMasterVipMode ? 'MASTER VIP LIST' : 'DOOR LIST'}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowContactFields((prev) => !prev)}
+              className="text-[9.5px] font-mono uppercase tracking-wider text-zinc-400 hover:text-cyan-300 cursor-pointer"
+            >
+              {showContactFields ? '− Hide Contact' : '+ Email / SMS'}
+            </button>
+          </div>
+
+          {/* Row 1: Guest full name + (+0/+1/+2/+3 stepper) + glowing emerald + ADD */}
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              placeholder="Guest full name..."
+              aria-label="Guest full name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="flex-1 min-w-0 bg-[#111521] border border-zinc-800 focus:border-emerald-400/70 rounded-xl px-3 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none"
+            />
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div
+                role="group"
+                aria-label="Additional guests count"
+                className="inline-flex items-center bg-[#111521] border border-zinc-800 rounded-xl p-0.5"
+              >
+                {PLUS_COUNT_OPTIONS.map((countVal) => {
+                  const active = additionalCount === countVal;
+                  return (
+                    <button
+                      key={countVal}
+                      type="button"
+                      onClick={() => setAdditionalCount(countVal)}
+                      className={`px-2.5 py-2 rounded-lg text-[10.5px] font-mono font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/60 shadow-[0_0_10px_rgba(6,182,212,0.2)]'
+                          : 'text-zinc-400 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      +{countVal}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="submit"
+                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer shadow-[0_0_18px_rgba(16,185,129,0.35)] active:scale-95 transition-all shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                <span>ADD</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Tappable Pass Tier Pills + Optional Added-By Member Selector */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {GUEST_TIER_ORDER.map((tierKey) => {
+                const meta = GUEST_TIER_META[tierKey];
+                const isSelected = accessType === tierKey;
+                return (
+                  <button
+                    key={tierKey}
+                    type="button"
+                    onClick={() => setAccessType(tierKey)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-mono font-extrabold uppercase tracking-wider transition-all cursor-pointer ${
+                      isSelected ? meta.activeButtonClass : meta.inactiveButtonClass
+                    }`}
+                  >
+                    {meta.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {bandRosterNames.length > 0 ? (
+              <select
+                aria-label="Added by band member"
+                value={addedBy}
+                onChange={(e) => setAddedBy(e.target.value)}
+                className="bg-[#111521] border border-zinc-800 focus:border-purple-500/60 rounded-lg px-2.5 py-1.5 pr-6 text-[10.5px] font-mono text-zinc-200 focus:outline-none truncate sm:max-w-[180px]"
+              >
+                <option value="">Added by (Optional)</option>
+                {bandRosterNames.map((memberName) => (
+                  <option key={memberName} value={memberName}>
+                    Added by: {memberName}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                aria-label="Added by member"
+                placeholder="Added by (optional)..."
+                value={addedBy}
+                onChange={(e) => setAddedBy(e.target.value)}
+                className="bg-[#111521] border border-zinc-800 focus:border-purple-500/60 rounded-lg px-2.5 py-1.5 text-[10.5px] font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none sm:max-w-[180px]"
+              />
+            )}
+          </div>
+
+          {/* Collapsible Email / SMS Contact Drawer */}
+          {showContactFields && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-zinc-800/80">
+              <input
+                type="email"
+                placeholder="Guest email (optional, for QR pass)"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full bg-[#111521] border border-zinc-800 rounded-xl px-3 py-2 text-[11px] font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+              />
+              <input
+                type="tel"
+                placeholder="Guest phone (optional, for SMS pass)"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full bg-[#111521] border border-zinc-800 rounded-xl px-3 py-2 text-[11px] font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+              />
+            </div>
+          )}
+        </form>
+
+        {/* GUEST ROSTER & CHECK-IN LIST */}
+        <div className="bg-[#0b0d14] border border-zinc-800/90 rounded-2xl p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-[10.5px] font-mono font-black uppercase tracking-widest text-zinc-200">
+                DOOR ROSTER ({filteredGuests.length})
+              </span>
+            </div>
+
+            <div className="inline-flex items-center bg-[#06070b] border border-zinc-800 rounded-lg p-0.5 text-[9.5px] font-mono uppercase">
+              {(['all', 'pending', 'checked_in'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusFilter(tab)}
+                  className={`px-2 py-1 rounded-md font-bold cursor-pointer transition-colors ${
+                    statusFilter === tab
+                      ? 'bg-purple-500/20 text-purple-200 border border-purple-500/40'
+                      : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                  }`}
+                >
+                  {tab === 'all' ? 'All' : tab === 'pending' ? 'Waiting' : 'Checked In'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {guestList.length > 0 && (
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search by guest, pass tier, or band member..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-[#111521] border border-zinc-800 focus:border-purple-500/60 rounded-xl py-2 pl-9 pr-3 text-xs text-white placeholder-zinc-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
+            {guestList.length === 0 ? (
+              <div className="p-5 rounded-xl border border-dashed border-zinc-800 bg-[#07090e] text-center space-y-1.5">
+                <p className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-300">
+                  {isMasterVipMode
+                    ? 'Master VIP / Advance List Ready'
+                    : 'No Guests Registered For This Show Yet'}
+                </p>
+                <p className="text-[10.5px] font-mono text-zinc-500 max-w-md mx-auto">
+                  {isMasterVipMode
+                    ? 'Add recurring industry, family, press, or crew contacts above to pre-stage them across upcoming dates.'
+                    : 'Use the two-row composer above to register comps, VIP/AAA passes, press, and crew.'}
+                </p>
+              </div>
+            ) : filteredGuests.length === 0 ? (
+              <div className="py-6 text-center text-xs font-mono text-zinc-500">
+                No guests match the active filter.
+              </div>
+            ) : (
+              filteredGuests.map((g, idx) => {
+                const tier = normalizeGuestPassTier(g.access_type);
+                const tierMeta = GUEST_TIER_META[tier];
+                const isDeleteArmed = confirmDeleteId === g.id;
+
+                return (
+                  <div
+                    key={`${g.id}-${idx}`}
+                    className={`relative rounded-xl border overflow-hidden transition-all ${
+                      g.checked_in
+                        ? 'bg-emerald-950/15 border-emerald-500/35'
+                        : 'bg-[#10141f] border-zinc-800/90 hover:border-zinc-700'
+                    }`}
+                  >
+                    {/* 3px tier-colored left accent rail */}
+                    <div className={`absolute left-0 top-0 bottom-0 w-[3px] ${tierMeta.railClass}`} />
+
+                    <div className="pl-3.5 pr-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold text-white tracking-tight truncate max-w-[200px] sm:max-w-none">
+                            {g.name}
+                          </span>
+                          {g.additional_count > 0 && (
+                            <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/35">
+                              +{g.additional_count}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[9.5px] font-mono font-extrabold px-2 py-0.5 rounded-md border uppercase tracking-wider ${tierMeta.pillClass}`}
+                          >
+                            {tierMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] font-mono text-zinc-400">
+                          {g.added_by && (
+                            <span className="text-zinc-300">
+                              Added by <span className="text-purple-300 font-semibold">{g.added_by}</span>
+                            </span>
+                          )}
+                          {g.email && <span className="truncate max-w-[165px]">✉ {g.email}</span>}
+                          {g.phone && <span>📱 {g.phone}</span>}
+                          {g.confirmed_sent && (
+                            <span className="text-emerald-400 font-semibold inline-flex items-center gap-1">
+                              <Check className="w-3 h-3" />
+                              Pass sent ({g.confirmed_sent_via?.toUpperCase()})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenTransmit(g, 'email')}
+                          title="Send QR Access Pass via Email"
+                          className={`p-1.5 rounded-lg border text-[10px] font-mono font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                            g.confirmed_sent && g.confirmed_sent_via === 'email'
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                              : 'bg-[#090b11] border-zinc-800 text-zinc-400 hover:border-cyan-500/50 hover:text-cyan-300'
+                          }`}
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenTransmit(g, 'sms')}
+                          title="Send QR Access Pass via SMS"
+                          className={`p-1.5 rounded-lg border text-[10px] font-mono font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                            g.confirmed_sent && g.confirmed_sent_via === 'sms'
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                              : 'bg-[#090b11] border-zinc-800 text-zinc-400 hover:border-cyan-500/50 hover:text-cyan-300'
+                          }`}
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                        </button>
+
+                        {/* 1-tap Check-In toggle */}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCheckIn(g)}
+                          className={`px-2.5 py-1.5 rounded-lg border font-mono font-black text-[10px] uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all ${
+                            g.checked_in
+                              ? 'bg-emerald-500 text-black border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                              : 'bg-[#090b11] border-zinc-700 text-zinc-200 hover:border-emerald-400/70 hover:text-emerald-300'
+                          }`}
+                        >
+                          <ClipboardCheck className="w-3 h-3" />
+                          <span>{g.checked_in ? 'CHECKED IN' : 'CHECK IN'}</span>
+                        </button>
+
+                        {/* Inline 2-tap delete confirmation */}
+                        {isDeleteArmed ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGuest(g.id, g.name)}
+                              className="px-2 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-mono font-black text-[9.5px] uppercase cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              aria-label="Cancel delete"
+                              className="p-1.5 rounded-lg bg-[#090b11] border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(g.id)}
+                            aria-label={`Remove ${g.name}`}
+                            title="Remove guest"
+                            className="p-1.5 rounded-lg bg-[#090b11] border border-zinc-800 text-zinc-500 hover:text-rose-400 hover:border-rose-500/40 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
+
+      {/* HIGH-CONTRAST MOBILE DOOR VIEW MODAL */}
+      {isDoorViewOpen && (
+        <div className="fixed inset-0 z-50 bg-[#050608] text-zinc-100 flex flex-col">
+          <div className="px-4 py-3.5 bg-[#0b0d14] border-b border-zinc-800 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono font-black uppercase tracking-widest px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                  DOOR CHECK-IN MODE
+                </span>
+                <span className="text-xs font-mono font-bold text-emerald-400">
+                  {stats.checkedInHeadcount} / {stats.totalHeadcount} IN
+                </span>
+              </div>
+              <h2 className="text-sm font-display font-black uppercase tracking-wide text-white truncate mt-1">
+                {resolvedBandName} · {currentListLabel}
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsDoorViewOpen(false)}
+              className="px-3 py-2 rounded-xl bg-[#161b28] border border-zinc-700 text-xs font-mono font-bold uppercase text-white hover:bg-zinc-800 cursor-pointer shrink-0 flex items-center gap-1"
+            >
+              <X className="w-4 h-4" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          {/* Search & filter controls */}
+          <div className="p-3.5 bg-[#090b11] border-b border-zinc-800/80 space-y-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search guest at door..."
+                value={doorSearchQuery}
+                onChange={(e) => setDoorSearchQuery(e.target.value)}
+                className="w-full bg-[#111521] border border-zinc-700 focus:border-emerald-400 rounded-xl py-3 pl-10 pr-4 text-sm text-white placeholder-zinc-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5">
+                {(['all', 'pending', 'checked_in'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setDoorStatusFilter(tab)}
+                    className={`px-3 py-1.5 rounded-lg border text-[11px] font-mono font-bold uppercase cursor-pointer ${
+                      doorStatusFilter === tab
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-[#111521] border-zinc-800 text-zinc-400'
+                    }`}
+                  >
+                    {tab === 'all'
+                      ? `All (${guestList.length})`
+                      : tab === 'pending'
+                      ? `Waiting (${stats.pendingRecords})`
+                      : `In (${stats.checkedInRecords})`}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[10.5px] font-mono text-zinc-400">
+                {stats.checkedInPercent}% arrived
+              </span>
+            </div>
+          </div>
+
+          {/* Oversized Door Check-In Rows */}
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+            {doorFilteredGuests.length === 0 ? (
+              <div className="py-12 text-center text-sm font-mono text-zinc-500">
+                No matching guests in door list.
+              </div>
+            ) : (
+              doorFilteredGuests.map((g, idx) => {
+                const tier = normalizeGuestPassTier(g.access_type);
+                const tierMeta = GUEST_TIER_META[tier];
+                return (
+                  <div
+                    key={`door-${g.id}-${idx}`}
+                    className={`relative rounded-2xl border overflow-hidden p-3.5 pl-4 flex items-center justify-between gap-3 ${
+                      g.checked_in
+                        ? 'bg-emerald-950/25 border-emerald-500/50'
+                        : 'bg-[#10141f] border-zinc-700'
+                    }`}
+                  >
+                    <div className={`absolute left-0 top-0 bottom-0 w-1 ${tierMeta.railClass}`} />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-black text-white truncate">{g.name}</span>
+                        {g.additional_count > 0 && (
+                          <span className="text-xs font-mono font-black px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-200 border border-cyan-400/50">
+                            +{g.additional_count}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                        <span
+                          className={`px-2 py-0.5 rounded border font-bold uppercase ${tierMeta.pillClass}`}
+                        >
+                          {tierMeta.label}
+                        </span>
+                        {g.added_by && (
+                          <span className="text-zinc-400">via {g.added_by}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleCheckIn(g)}
+                      className={`min-w-[122px] py-3 px-4 rounded-xl border font-mono font-black text-xs uppercase tracking-wider cursor-pointer transition-all shrink-0 ${
+                        g.checked_in
+                          ? 'bg-emerald-500 text-black border-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.45)]'
+                          : 'bg-[#182032] text-white border-zinc-600 hover:border-emerald-400'
+                      }`}
+                    >
+                      {g.checked_in ? '✓ CHECKED IN' : 'CHECK IN'}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
 
       {/* DISPATCH / TRANSMIT ENTRY PASS MODAL */}
       {selectedGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
           <div className="bg-[#11131a] border-2 border-zinc-800 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col relative text-left p-5 space-y-4">
-            
-            {/* Modal header dismiss */}
             <div className="flex justify-between items-center bg-transparent border-b border-zinc-900 pb-2.5">
               <span className="text-[10.5px] font-mono text-[#00ffcc] font-black tracking-widest uppercase flex items-center gap-1.5">
                 <Ticket className="w-4 h-4" />
                 TRANSMIT ACCESS PASS
               </span>
-              <button 
+              <button
+                type="button"
                 onClick={() => setSelectedGuest(null)}
-                className="p-1 rounded bg-[#1e2330] text-zinc-400 hover:text-white transition-colors"
+                className="p-1 rounded bg-[#1e2330] text-zinc-400 hover:text-white transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* NEON ENTRY PASS GRAPHIC CARD */}
-            <div className="bg-[#0c0e12] border border-[#2e3545] rounded-2xl p-4.5 space-y-4 relative overflow-hidden flex flex-col items-center text-center shadow-inner select-none">
-              {/* Pass background glow elements */}
-              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-teal-500 via-[#00ffcc] to-purple-600" />
-              
+            <div className="bg-[#0c0e12] border border-[#2e3545] rounded-2xl p-4 space-y-4 relative overflow-hidden flex flex-col items-center text-center shadow-inner select-none">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-cyan-400 to-purple-600" />
+
               <div className="w-full flex justify-between items-center text-[8px] font-mono text-zinc-500 uppercase tracking-widest font-black">
                 <span>OFFICIAL ACCESS PASS</span>
-                <span>{bandName.toUpperCase()} 2026</span>
+                <span>{resolvedBandName.toUpperCase()}</span>
               </div>
 
-              {/* QR-CODE SCAN BOX */}
               <div className="bg-[#151923] p-4 rounded-xl border border-teal-500/20 shadow-md flex flex-col items-center justify-center relative space-y-2 mt-1">
                 <div className="relative w-24 h-24 bg-white/95 rounded-lg border border-zinc-800 p-1 flex items-center justify-center">
                   <QrCode className="w-full h-full text-black stroke-[1.5]" />
-                  {/* Glowing active scanning bar simulation */}
-                  <div className="absolute left-0 right-0 h-0.5 bg-rose-500/80 shadow-[0_0_8px_rgba(239,68,68,0.8)] animate-bounce" style={{ top: '20%' }} />
                 </div>
-                <span className="text-[8px] font-mono text-zinc-450 uppercase tracking-widest block font-bold animate-pulse">
+                <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-widest block font-bold">
                   NEON SCAN AUTHORIZED
                 </span>
               </div>
 
-              {/* TICKET GUEST METADATA DETAILS */}
               <div className="w-full space-y-3 pt-1">
                 <div>
-                  <h4 className="text-sm font-black uppercase text-white tracking-wide">{selectedGuest.name}</h4>
+                  <h4 className="text-sm font-black uppercase text-white tracking-wide">
+                    {selectedGuest.name}
+                  </h4>
                   <span className="text-[9px] font-mono text-[#00ffcc] uppercase tracking-widest bg-[#152327] border border-[#006e57]/40 py-0.5 px-2.5 rounded-full inline-block mt-0.5 font-bold">
-                    {selectedGuest.access_type || 'General'} ACCESS {selectedGuest.additional_count > 0 ? `+ ${selectedGuest.additional_count} GUEST${selectedGuest.additional_count > 1 ? 'S' : ''}` : ''}
+                    {normalizeGuestPassTier(selectedGuest.access_type)}{' '}
+                    {selectedGuest.additional_count > 0
+                      ? `+ ${selectedGuest.additional_count} GUEST${
+                          selectedGuest.additional_count > 1 ? 'S' : ''
+                        }`
+                      : ''}
                   </span>
                 </div>
 
                 <div className="border-t border-dashed border-zinc-800 pt-3 flex justify-between text-left">
                   <div>
-                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">VENUE</span>
-                    <span className="text-[10px] font-sans font-bold text-zinc-250 truncate block max-w-[150px]">
-                      {activeShow.festival_name || activeShow.name}
+                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">
+                      VENUE / LIST
+                    </span>
+                    <span className="text-[10px] font-sans font-bold text-zinc-200 truncate block max-w-[150px]">
+                      {activeShow?.festival_name || activeShow?.name || 'Master VIP Advance'}
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">GIG DATE</span>
+                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">
+                      GIG DATE
+                    </span>
                     <span className="text-[10px] font-mono font-bold text-[#00ffcc]">
-                      {activeShow.date}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex justify-between text-left">
-                  <div>
-                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">DOORS</span>
-                    <span className="text-[10px] font-mono font-bold text-zinc-300">
-                      {activeShow.doors_time || '19:00'}
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">SET-TIME</span>
-                    <span className="text-[10px] font-mono font-bold text-zinc-300">
-                      {activeShow.set_time || '21:30'}
+                      {activeShow?.date || 'ADVANCE'}
                     </span>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* NOTIFICATION FEEDBACK ZONE IN MODAL */}
             {isTransmitting ? (
-              <div className="bg-[#141b25] border border-[#232f3f] rounded-2xl p-4.5 flex flex-col items-center justify-center text-center space-y-2.5">
-                <div className="w-7 h-7 rounded-full border-2 border-t-[#00ffcc] border-zinc-850 animate-spin" />
-                <div className="text-center">
-                  <p className="text-xs font-mono font-bold text-white uppercase tracking-widest">TRANSMITTING TICKETS PASS</p>
-                  <p className="text-[9px] font-mono text-zinc-500 mt-1">Encrypting keycode, synthesizing QR-pass...</p>
+              <div className="bg-[#141b25] border border-[#232f3f] rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5">
+                <div className="w-7 h-7 rounded-full border-2 border-t-[#00ffcc] border-zinc-800 animate-spin" />
+                <div>
+                  <p className="text-xs font-mono font-bold text-white uppercase tracking-widest">
+                    TRANSMITTING ACCESS PASS
+                  </p>
+                  <p className="text-[9px] font-mono text-zinc-500 mt-1">
+                    Generating QR pass credentials...
+                  </p>
                 </div>
               </div>
             ) : transmitSuccess ? (
-              <div className="bg-[#122521] border border-emerald-900/40 rounded-2xl p-4.5 flex flex-col items-center justify-center text-center space-y-2 animate-fadeIn">
+              <div className="bg-[#122521] border border-emerald-900/40 rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2">
                 <CheckCircle className="w-8 h-8 text-emerald-400" />
                 <div>
-                  <h4 className="text-xs font-mono font-bold text-white uppercase tracking-widest">TRANSMISSION SUCCESSFUL!</h4>
+                  <h4 className="text-xs font-mono font-bold text-white uppercase tracking-widest">
+                    TRANSMISSION SUCCESSFUL
+                  </h4>
                   <p className="text-[9.5px] text-zinc-400 mt-1">
-                    Pass forwarded to <span className="font-mono text-[#00ffcc] font-bold">{transmitMedium === 'email' ? testEmail : testPhone}</span>.
-                  </p>
-                  <p className="text-[9px] text-[#00ffcc] mt-1 font-mono italic">
-                    They can safely show this pass at the gate.
+                    Pass sent to{' '}
+                    <span className="font-mono text-[#00ffcc] font-bold">
+                      {transmitMedium === 'email' ? testEmail : testPhone}
+                    </span>
+                    .
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedGuest(null)}
                   className="w-full mt-2 py-2 font-mono text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-black hover:bg-emerald-400 rounded-lg transition-colors cursor-pointer"
                 >
@@ -929,11 +1543,10 @@ export default function GuestlistsView({
                 <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-900 flex items-start gap-2.5">
                   <Info className="w-4 h-4 text-zinc-400 flex-shrink-0 mt-0.5" />
                   <p className="text-[10px] text-zinc-400 font-sans leading-relaxed">
-                    This triggers a simulated secure notification pass (with QR auth passcodes) designed for seamless and instant door credentials entry.
+                    Send an entry pass notification with QR credentials for fast door verification.
                   </p>
                 </div>
 
-                {/* Transmit dispatch parameters form */}
                 {transmitMedium === 'email' ? (
                   <div className="space-y-1.5">
                     <label className="text-[9.5px] font-mono text-zinc-400 font-bold uppercase tracking-wider block">
@@ -965,17 +1578,15 @@ export default function GuestlistsView({
                 <button
                   type="button"
                   onClick={triggerTransmit}
-                  className="w-full py-3 mt-1.5 text-center font-mono font-bold tracking-widest bg-gradient-to-r from-teal-500 to-[#00ffcc] text-black text-xs hover:to-[#5cffd9] rounded-xl transition-all cursor-pointer uppercase shadow-md active:scale-95"
+                  className="w-full py-3 mt-1.5 text-center font-mono font-bold tracking-widest bg-gradient-to-r from-emerald-500 to-cyan-400 text-black text-xs hover:brightness-110 rounded-xl transition-all cursor-pointer uppercase shadow-md active:scale-95"
                 >
-                  Confirm & Dispatch Entry Pass
+                  Confirm &amp; Dispatch Entry Pass
                 </button>
               </div>
             )}
-            
           </div>
         </div>
       )}
-
     </div>
   );
 }

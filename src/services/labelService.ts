@@ -520,7 +520,6 @@ export async function saveLabelProfileSettingsToSupabase(
     const { label_profile: _staleLabelProfile, ...cleanCreativeMeta } = existingCreativeMeta;
 
     const profilePayload: Record<string, any> = {
-      active_workspace: 'label',
       ...(labelId ? { label_id: labelId } : {}),
       label_company_name: userProfile.label_company_name || '',
       label_url_slug: userProfile.label_url_slug || '',
@@ -578,7 +577,6 @@ export async function saveLabelViewModeToSupabase(
       },
       {
         label_view_mode: mode,
-        active_workspace: 'label',
       }
     );
   } catch (err) {

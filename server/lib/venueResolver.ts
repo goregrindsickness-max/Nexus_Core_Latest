@@ -12,18 +12,42 @@ const VENUE_SUFFIX_WORDS = new Set([
   'room',
 ]);
 
-const PLACEHOLDER_VENUE_NAMES = new Set(['tba', 'tbd', 'unknown', 'venue', 'none', 'n/a']);
+const PLACEHOLDER_VENUE_NAMES = new Set([
+  'tba',
+  'tbd',
+  'unknown',
+  'venue',
+  'none',
+  'n/a',
+  'live venue',
+  'live stage',
+  'underground venue',
+  'local stage',
+  'tour stop',
+]);
+
+export function isPlaceholderVenueName(rawName?: string | null): boolean {
+  const lower = String(rawName || '').trim().toLowerCase();
+  if (!lower) return true;
+  if (PLACEHOLDER_VENUE_NAMES.has(lower)) return true;
+  if (lower.endsWith(' local stage')) return true;
+  return false;
+}
 
 const FULL_VENUE_SELECT_COLUMNS = [
   'id',
   'name',
   'city',
   'state_province',
+  'country',
   'address',
+  'capacity',
+  'place_type',
   'lat',
   'lng',
   'status',
   'source',
+  'intel_entries',
   'created_by',
   'promoter_id',
   'calendar_source_url',
@@ -47,10 +71,12 @@ export interface ResolveVenueInput {
   venueName?: string | null;
   city?: string | null;
   state?: string | null;
+  country?: string | null;
   address?: string | null;
   lat?: number | string | null;
   lng?: number | string | null;
   capacity?: number | null;
+  intelEntries?: string[] | null;
   createdByUserId?: string | null;
   existingVenueId?: string | null;
   source?: string;
@@ -288,6 +314,7 @@ export async function resolveOrCreateBlackBookVenue(
   const cleanName = String(input.venueName || '').trim();
   const cleanCity = String(input.city || '').trim();
   const cleanState = String(input.state || '').trim();
+  const cleanCountry = String(input.country || '').trim();
   const cleanAddress = String(input.address || '').trim();
 
   const targetNormName = normalizeVenueName(cleanName);
@@ -298,7 +325,7 @@ export async function resolveOrCreateBlackBookVenue(
   const inputLat = hasCoords ? parseCoordinate(input.lat)! : null;
   const inputLng = hasCoords ? parseCoordinate(input.lng)! : null;
 
-  if (!targetNormName && !hasCoords) {
+  if ((!targetNormName || isPlaceholderVenueName(cleanName)) && !hasCoords) {
     return {
       venueId: null,
       venue: null,
@@ -326,7 +353,7 @@ export async function resolveOrCreateBlackBookVenue(
   const candidates = Array.from(candidateMap.values());
 
   // 1) Exact normalized identity match: normalized_name + lower(city) + lower(state)
-  if (targetNormName && targetCity) {
+  if (targetNormName && targetCity && !isPlaceholderVenueName(cleanName)) {
     const nameMatch = candidates.find((row) => {
       if (normalizeVenueName(row.name) !== targetNormName) return false;
       if (normalizeGeoToken(row.city) !== targetCity) return false;
@@ -377,7 +404,7 @@ export async function resolveOrCreateBlackBookVenue(
   if (
     !cleanName ||
     !cleanCity ||
-    PLACEHOLDER_VENUE_NAMES.has(cleanName.toLowerCase())
+    isPlaceholderVenueName(cleanName)
   ) {
     return {
       venueId: null,
@@ -390,14 +417,23 @@ export async function resolveOrCreateBlackBookVenue(
 
   const newVenueId = `v-auto-${crypto.randomUUID()}`;
   const nowIso = new Date().toISOString();
+  const defaultIntel = [
+    'Auto-created stub from Community Shows — open Edit Place to add buyer contact, stage specs, and ratings.',
+  ];
   const insertPayload: Record<string, any> = {
     id: newVenueId,
     name: cleanName,
     city: cleanCity,
     state_province: cleanState || null,
+    country: cleanCountry || 'USA',
     address: cleanAddress || null,
+    place_type: 'venue',
     status: 'unclaimed',
     source: input.source || 'auto_show_entry',
+    intel_entries:
+      Array.isArray(input.intelEntries) && input.intelEntries.length > 0
+        ? input.intelEntries
+        : defaultIntel,
     created_by: input.createdByUserId || null,
     created_at: nowIso,
   };

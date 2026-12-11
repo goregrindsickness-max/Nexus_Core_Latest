@@ -304,7 +304,7 @@ export default function PromoterDashboardViewV2({
                   .from('profiles')
                   .update(clean)
                   .eq('id', userProfile.id),
-              { promoter_view_mode: nextMode, active_workspace: 'promoter' }
+              { promoter_view_mode: nextMode }
             );
           }
         } catch (_) {}

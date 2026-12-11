@@ -1,6 +1,6 @@
 import React from 'react';
 import BaseBlackBookView from '../portals/Band/BlackBookView';
-import { UserProfile, Offer, UserReview } from '../../types';
+import { Band, UserProfile, Offer, UserReview } from '../../types';
 
 export interface BlackBookViewProps {
   onBack: () => void;
@@ -9,7 +9,9 @@ export interface BlackBookViewProps {
   setUserProfile: React.Dispatch<React.SetStateAction<UserProfile | null>>;
   activeBandId?: string;
   activeBandName: string;
+  activeBand?: Band | null;
   offers: Offer[];
+  blockedPromoters?: string[];
   onUpdateOffer: (offer: Offer) => void;
   onCreateOffer?: (offer: Offer) => void;
   userReviews: UserReview[];
@@ -24,7 +26,9 @@ export const BlackBookView: React.FC<BlackBookViewProps> = ({
   setUserProfile,
   activeBandId,
   activeBandName,
+  activeBand = null,
   offers,
+  blockedPromoters = [],
   onUpdateOffer,
   onCreateOffer,
   userReviews,
@@ -40,7 +44,9 @@ export const BlackBookView: React.FC<BlackBookViewProps> = ({
         setUserProfile={setUserProfile}
         activeBandId={activeBandId}
         activeBandName={activeBandName}
+        activeBand={activeBand}
         offers={offers}
+        blockedPromoters={blockedPromoters}
         onUpdateOffer={onUpdateOffer}
         onCreateOffer={onCreateOffer}
         userReviews={userReviews}

@@ -6,6 +6,11 @@ import { cacheProfileMetadata, cacheProfileImage } from '../services/profileImag
 import { isMiguelNameOrProfile, isLegacyAdminOrDummyProfile } from '../components/social/utils/profileUtils';
 import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces } from '../types';
 import {
+  loadWorkspacePreference,
+  resolveAuthoritativeWorkspace,
+  saveWorkspacePreference,
+} from '../utils/workspacePreference';
+import {
   resolveCreativeName,
   resolveCreativeHandle,
   resolveCreativeLogo,
@@ -285,6 +290,13 @@ export function useAuthSession(options: UseAuthSessionOptions) {
 
           setUserProfile((prev: any) => {
             if (!prev) return normalized;
+            const localPref = loadWorkspacePreference(prev?.id || normalized?.id);
+            const effectiveWorkspace = resolveAuthoritativeWorkspace({
+              localPreference: localPref,
+              currentWorkspace: prev.active_workspace,
+              remoteWorkspace: normalized.active_workspace,
+              accountType: normalized.account_type || prev.account_type,
+            });
             const merged = {
               ...prev,
               ...normalized,
@@ -294,8 +306,16 @@ export function useAuthSession(options: UseAuthSessionOptions) {
                 typeof normalized?.show_birthday_shoutout === 'boolean'
                   ? normalized.show_birthday_shoutout
                   : (prev.show_birthday_shoutout ?? true),
-              active_workspace: normalized.active_workspace || prev.active_workspace || 'industry_pro',
-              account_type: normalized.account_type || prev.account_type || 'industry pro',
+              active_workspace: effectiveWorkspace,
+              account_type:
+                effectiveWorkspace === 'fan_only'
+                  ? 'fan'
+                  : (normalized.account_type === 'label' ||
+                      normalized.account_type === 'promoter' ||
+                      normalized.account_type === 'creative' ||
+                      normalized.account_type === 'band')
+                    ? 'industry_pro'
+                    : (normalized.account_type || prev.account_type || 'industry_pro'),
               promoter_id: normalized.promoter_id ?? prev.promoter_id,
               promoter_name: normalized.promoter_name ?? prev.promoter_name,
               promoter_agency: normalized.promoter_agency ?? prev.promoter_agency,
@@ -389,6 +409,7 @@ export function useAuthSession(options: UseAuthSessionOptions) {
           customProfile.account_type = 'industry_pro';
           customProfile.active_workspace = 'industry_pro';
         }
+        saveWorkspacePreference(customProfile.active_workspace, 'social', customProfile.id);
 
         if (hasUnlockedBandWorkspace) {
           if (customBand) {

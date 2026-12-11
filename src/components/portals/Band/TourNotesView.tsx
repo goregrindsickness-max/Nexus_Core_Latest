@@ -1,34 +1,22 @@
 import React, { useState, useMemo } from 'react';
 import { 
-  ArrowLeft, 
-  ChevronLeft,
   Search, 
   Plus, 
   Trash2, 
-  Calendar, 
   StickyNote, 
   Tag, 
   MapPin, 
   Edit3,
   AlertTriangle,
-  CheckCircle,
   X,
   ChevronDown,
   Save,
   Clock,
-  Filter,
-  Music,
-  DollarSign,
-  Activity,
-  Award,
-  Flame,
-  Truck,
-  AlertOctagon,
-  PhoneCall,
-  Sliders
+  Filter
 } from 'lucide-react';
-import { TourNote, Show } from '../../../types';
+import { Band, Sale, Show, TourNote } from '../../../types';
 import { motion, AnimatePresence } from 'motion/react';
+import TacticalRoadToolsPanel from './TacticalRoadToolsPanel';
 
 interface TourNotesViewProps {
   notes: TourNote[];
@@ -42,12 +30,16 @@ interface TourNotesViewProps {
   onSubmitNote?: (payload: any) => Promise<any> | void;
   isOffline?: boolean;
   toolkitOnly?: boolean;
+  activeBandId?: string;
+  activeBand?: Band | null;
+  sales?: Sale[];
+  currentCoords?: { lat: number; lng: number } | null;
 }
 
 export default function TourNotesView({
   notes,
   shows,
-  onBack,
+  onBack: _onBack,
   onAddNote,
   onDeleteNote,
   triggerNotification,
@@ -55,7 +47,11 @@ export default function TourNotesView({
   onUpdateNote,
   onSubmitNote,
   isOffline = false,
-  toolkitOnly = false
+  toolkitOnly = false,
+  activeBandId,
+  activeBand = null,
+  sales = [],
+  currentCoords = null
 }: TourNotesViewProps) {
   const NOTE_CATEGORIES = ["LOGISTICS", "SETTLEMENT", "STAFF", "COMP", "LOAD IN/OUT", "TECHNICAL", "PARKING", "VENUE", "CONTACT", "PAYMENT", "RESTOCK", "SECURITY", "CATERING", "GUEST LIST", "NOTE"];
   const NOTE_TAGS = ["URGENT", "IMPORTANT", "COMPLETE", "LOOK INTO", "NOTE"];
@@ -83,203 +79,7 @@ export default function TourNotesView({
     show_id: string;
   }>({ text: '', category: 'LOGISTICS', tag_name: 'NOTE', show_id: '' });
 
-  // ==========================================
-  // MUSICIAN'S TACTICAL SURVIVAL TOOLKIT STATES
-  // ==========================================
-  const [isToolkitOpen, setIsToolkitOpen] = useState(toolkitOnly);
-  const [activeToolkitTab, setActiveToolkitTab] = useState<'merch' | 'emergency'>('merch');
-
-  // 1. SETLIST & TEMPO CURATOR STATES
-  const [bpmTaps, setBpmTaps] = useState<number[]>([]);
-  const [tappedBpm, setTappedBpm] = useState<number | null>(null);
-  const [liveCurfewMinutes, setLiveCurfewMinutes] = useState(45);
-  const [playlist, setPlaylist] = useState([
-    { id: '1', title: 'Intro Jam / Soundcheck Burst', duration: '3:15', bpm: 120, checked: true },
-    { id: '2', title: 'Roadhouse Gravity', duration: '4:45', bpm: 138, checked: true },
-    { id: '3', title: 'Frontline Blitz (Main Single)', duration: '5:20', bpm: 142, checked: true },
-    { id: '4', title: 'Midnight Van Chronicles', duration: '6:12', bpm: 104, checked: true },
-    { id: '5', title: 'Terminal Ascent', duration: '5:50', bpm: 150, checked: true },
-    { id: '6', title: 'Encore: Heavy Gear Anthem', duration: '7:30', bpm: 130, checked: false }
-  ]);
-  const [newTrackTitle, setNewTrackTitle] = useState('');
-  const [newTrackMin, setNewTrackMin] = useState('4');
-  const [newTrackSec, setNewTrackSec] = useState('30');
-  const [newTrackBpm, setNewTrackBpm] = useState('120');
-
-  // 2. MERCH SETTLEMENT STATES
-  const [merchGross, setMerchGross] = useState(1250);
-  const [venueSplitPct, setVenueSplitPct] = useState(20);
-  const [localTaxRate, setLocalTaxRate] = useState(8.25);
-  const [cardProcessingPct, setCardProcessingPct] = useState(3.0);
-
-  // 3. FUEL & ROUTE EXPENSE STATES
-  const [routeMiles, setRouteMiles] = useState(180);
-  const [rigMpg, setRigMpg] = useState(12);
-  const [fuelPricePerGallon, setFuelPricePerGallon] = useState(3.69);
-  const [gigGuarantee, setGigGuarantee] = useState(1000);
-
-  // 4. EMERGENCY PROTOCOL STATES
-  const [activeEmergencyIndex, setActiveEmergencyIndex] = useState<number>(0);
-  const [emergencyPhoneLogs, setEmergencyPhoneLogs] = useState<Array<{ name: string; phone: string; type: string }>>([
-    { name: 'National Van Tow Dispatch', phone: '1-800-555-7623', type: 'RIG TOWING' },
-    { name: 'Global Touring Legal Council', phone: '1-888-LAW-BAND', type: 'CONTRACT ESCALATION' },
-    { name: 'Gig Insurance Hotline', phone: '1-800-444-2263', type: 'CLAIMS' }
-  ]);
-  const [newEmergencyName, setNewEmergencyName] = useState('');
-  const [newEmergencyPhone, setNewEmergencyPhone] = useState('');
-  const [newEmergencyType, setNewEmergencyType] = useState('ROAD REPAIR');
-
-  // Setlist calculators
-  const totalSetSeconds = useMemo(() => {
-    return playlist
-      .filter(t => t.checked)
-      .reduce((total, song) => {
-        const parts = song.duration.split(':');
-        const min = parseInt(parts[0], 10) || 0;
-        const sec = parseInt(parts[1], 10) || 0;
-        return total + (min * 60) + sec;
-      }, 0);
-  }, [playlist]);
-
-  const totalSetFormatted = useMemo(() => {
-    const mins = Math.floor(totalSetSeconds / 60);
-    const secs = totalSetSeconds % 60;
-    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  }, [totalSetSeconds]);
-
-  const isExceedingCurfew = useMemo(() => {
-    return totalSetSeconds > (liveCurfewMinutes * 60);
-  }, [totalSetSeconds, liveCurfewMinutes]);
-
-  const handleBpmTap = () => {
-    const now = Date.now();
-    const newTaps = [...bpmTaps, now].filter(t => now - t < 3000);
-    setBpmTaps(newTaps);
-
-    if (newTaps.length > 1) {
-      let totalDiff = 0;
-      for (let i = 1; i < newTaps.length; i++) {
-        totalDiff += (newTaps[i] - newTaps[i - 1]);
-      }
-      const avgInterval = totalDiff / (newTaps.length - 1);
-      const computedBpm = Math.round(60000 / avgInterval);
-      setTappedBpm(computedBpm);
-      setNewTrackBpm(String(computedBpm));
-    }
-  };
-
-  const clearBpmTap = () => {
-    setBpmTaps([]);
-    setTappedBpm(null);
-  };
-
-  const handleAddTrack = () => {
-    if (!newTrackTitle.trim()) {
-      triggerNotification("Please supply track title");
-      return;
-    }
-    const mins = parseInt(newTrackMin) || 0;
-    const secs = parseInt(newTrackSec) || 0;
-    const durationStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-    const bpmNum = parseInt(newTrackBpm) || 120;
-
-    const newSong = {
-      id: Date.now().toString(),
-      title: newTrackTitle.trim(),
-      duration: durationStr,
-      bpm: bpmNum,
-      checked: true
-    };
-
-    setPlaylist([...playlist, newSong]);
-    setNewTrackTitle('');
-    triggerNotification(`Added track: ${newSong.title}`);
-    addLog(`[Survival Toolkit] Appended playlist track "${newSong.title}" (${durationStr} at ${bpmNum} BPM)`);
-  };
-
-  const toggleTrackChecked = (id: string) => {
-    setPlaylist(playlist.map(p => p.id === id ? { ...p, checked: !p.checked } : p));
-  };
-
-  const handleDeleteTrack = (id: string) => {
-    setPlaylist(playlist.filter(p => p.id !== id));
-  };
-
-  // Merch Settlement calculators
-  const merchCalculations = useMemo(() => {
-    // Standard retail formula for tax inclusive pools
-    const taxFactor = 1 + (localTaxRate / 100);
-    const taxAmount = merchGross - (merchGross / taxFactor);
-    const grossLessTax = merchGross - taxAmount;
-    
-    // Credit card fee applies either to gross or ticket amount
-    const creditCardDeduction = merchGross * (cardProcessingPct / 100);
-    
-    // Adjusted net venue pool matches standard split sheet models
-    const adjustedPool = Math.max(0, merchGross - taxAmount - creditCardDeduction);
-    const venueShare = adjustedPool * (venueSplitPct / 100);
-    const artistPayoutShare = adjustedPool - venueShare;
-
-    return {
-      taxAmount,
-      creditCardDeduction,
-      adjustedPool,
-      venueShare,
-      artistPayoutShare
-    };
-  }, [merchGross, venueSplitPct, localTaxRate, cardProcessingPct]);
-
-  // Fuel calculators
-  const fuelCalculations = useMemo(() => {
-    const gallonsNeeded = routeMiles / rigMpg;
-    const fuelCost = gallonsNeeded * fuelPricePerGallon;
-    const netTake = gigGuarantee - fuelCost;
-    
-    let marginStatus = '';
-    let marginColor = '';
-    if (netTake > 750) {
-      marginStatus = "🚀 VERY LUCRATIVE RUN";
-      marginColor = "text-[#00ffcc] bg-[#00ffcc]/10 border-[#00ffcc]/30";
-    } else if (netTake > 300) {
-      marginStatus = "🛣️ ROAD VIABLE COURSE";
-      marginColor = "text-emerald-400 bg-emerald-950/20 border-emerald-900/30";
-    } else if (netTake >= 0) {
-      marginStatus = "⚠️ STRICT BREAK-EVEN ZONE";
-      marginColor = "text-amber-400 bg-amber-950/20 border-amber-900/30";
-    } else {
-      marginStatus = "💸 CHARITY EXPOSURE GIG (NET COLD OVERHEAD)";
-      marginColor = "text-rose-400 bg-rose-950/20 border-rose-900/30";
-    }
-
-    return {
-      gallonsNeeded,
-      fuelCost,
-      netTake,
-      marginStatus,
-      marginColor
-    };
-  }, [routeMiles, rigMpg, fuelPricePerGallon, gigGuarantee]);
-
-  const handleAddEmergencyContact = () => {
-    if (!newEmergencyName.trim() || !newEmergencyPhone.trim()) {
-      triggerNotification("Provide a name and phone number");
-      return;
-    }
-    const newContact = {
-      name: newEmergencyName.trim(),
-      phone: newEmergencyPhone.trim(),
-      type: newEmergencyType
-    };
-    setEmergencyPhoneLogs([...emergencyPhoneLogs, newContact]);
-    setNewEmergencyName('');
-    setNewEmergencyPhone('');
-    triggerNotification(`Emergency backup contact "${newContact.name}" registered`);
-    addLog(`[Survival Toolkit] Logged backup emergency link: "${newContact.name}" - ${newContact.phone}`);
-  };
-
-  const handleDeleteEmergencyContact = (idx: number) => {
-    setEmergencyPhoneLogs(emergencyPhoneLogs.filter((_, i) => i !== idx));
-  };
+  // Notes state and helpers continue below
 
   // Get urgent notes for the warning rail at the top
   const urgentNotes = useMemo(() => {
@@ -960,339 +760,15 @@ export default function TourNotesView({
         </div>
           </>
         )}
-{/* ============================== */}
-        {/* MUSICIAN'S TACTICAL ROAD KITS */}
-        {/* ============================== */}
-        <div id="musician-tactical-kits" className="border-2 border-purple-500/20 bg-[#0f121a] rounded-2xl overflow-hidden shadow-xl shadow-purple-950/10 mb-[15px]">
-          <div 
-            onClick={() => setIsToolkitOpen(!isToolkitOpen)}
-            className={`p-3.5 px-4 flex items-center justify-between bg-gradient-to-r from-purple-950/20 to-zinc-950 cursor-pointer select-none ${isToolkitOpen ? 'border-b border-zinc-900' : ''}`}
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="p-1 px-2 rounded bg-purple-500/10 border border-purple-500/30 text-purple-400 font-mono text-[9px] font-black uppercase tracking-widest animate-pulse">
-                SURVIVAL GADGETS
-              </div>
-              <h3 className="text-xs md:text-sm font-mono font-bold text-white tracking-wider uppercase flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-[#00ffcc]" />
-                Musician's Tactical Road Toolkit
-              </h3>
-            </div>
-            <div className="flex items-center gap-2 text-zinc-400 hover:text-white transition-colors">
-              <span className="text-[10px] font-mono uppercase tracking-widest hidden sm:inline text-zinc-550">
-                {isToolkitOpen ? 'COLLAPSE CONSOLE' : 'EXPAND CONSOLE'}
-              </span>
-              <ChevronDown className={`w-4 h-4 transition-transform duration-300 ${isToolkitOpen ? 'rotate-180 text-[#00ffcc]' : ''}`} />
-            </div>
-          </div>
-
-          <AnimatePresence>
-            {isToolkitOpen && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.3 }}
-                className="overflow-hidden"
-              >
-                {/* TOOLKIT NAVIGATION SECTIONS */}
-                <div className="grid grid-cols-2 border-b border-zinc-900 text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-center">
-                  <button
-                    onClick={() => setActiveToolkitTab('merch')}
-                    className={`p-3 border-r border-zinc-900 flex flex-col sm:flex-row items-center justify-center gap-1.5 focus:outline-none transition-colors cursor-pointer ${
-                      activeToolkitTab === 'merch' 
-                        ? 'text-emerald-400 bg-zinc-900/40 font-bold border-b border-b-emerald-400' 
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/20'
-                    }`}
-                  >
-                    <DollarSign className="w-3.5 h-3.5" />
-                    <span>Merch Split</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveToolkitTab('emergency')}
-                    className={`p-3 flex flex-col sm:flex-row items-center justify-center gap-1.5 focus:outline-none transition-colors cursor-pointer ${
-                      activeToolkitTab === 'emergency' 
-                        ? 'text-rose-400 bg-zinc-900/40 font-bold border-b border-b-rose-400' 
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/20'
-                    }`}
-                  >
-                    <AlertOctagon className="w-3.5 h-3.5" />
-                    <span>Emergency</span>
-                  </button>
-                </div>
-
-                <div className="p-4 bg-zinc-950/25">
-                  <AnimatePresence mode="wait">
-
-                    {/* tab 2: MERCH SPLIT CALCULATOR */}
-                    {activeToolkitTab === 'merch' && (
-                      <motion.div
-                        key="tab-merch"
-                        initial={{ opacity: 0, x: -5 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: 5 }}
-                        className="space-y-4 text-left"
-                      >
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {/* Left inputs */}
-                          <div className="bg-zinc-900/40 p-3.5 rounded-xl border border-zinc-900 space-y-3 font-sans text-xs">
-                            <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider block font-bold">Sales Details</span>
-                            
-                            <div className="space-y-1">
-                              <div className="flex justify-between items-center text-[10px] text-zinc-400">
-                                <span className="font-mono">GROSS MERCH SALES:</span>
-                                <span className="text-white font-bold">${merchGross.toLocaleString()}</span>
-                              </div>
-                              <input
-                                type="range"
-                                min="0"
-                                max="10000"
-                                step="50"
-                                value={merchGross}
-                                onChange={(e) => setMerchGross(parseInt(e.target.value) || 0)}
-                                className="w-full accent-emerald-400 cursor-pointer"
-                              />
-                              <div className="flex gap-2">
-                                <span className="text-zinc-650 text-[10px] font-mono shrink-0 font-bold self-center">$</span>
-                                <input
-                                  type="number"
-                                  value={merchGross}
-                                  onChange={(e) => setMerchGross(Math.max(0, parseInt(e.target.value) || 0))}
-                                  className="w-full bg-zinc-950 border border-zinc-800 text-white rounded p-1 text-xs font-mono font-bold focus:outline-none focus:border-emerald-400"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 pt-1">
-                              <div className="space-y-1">
-                                <label className="text-[8.5px] font-mono text-zinc-550 uppercase font-black block">Venue Cut %</label>
-                                <input
-                                  type="number"
-                                  value={venueSplitPct}
-                                  onChange={(e) => setVenueSplitPct(Math.max(0, parseFloat(e.target.value) || 0))}
-                                  className="w-full bg-zinc-950 border border-zinc-800 text-white rounded p-1 text-xs font-mono"
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <label className="text-[8.5px] font-mono text-zinc-550 uppercase font-black block">Sales Tax %</label>
-                                <input
-                                  type="number"
-                                  value={localTaxRate}
-                                  onChange={(e) => setLocalTaxRate(Math.max(0, parseFloat(e.target.value) || 0))}
-                                  className="w-full bg-zinc-950 border border-zinc-800 text-white rounded p-1 text-xs font-mono"
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <label className="text-[8.5px] font-mono text-zinc-550 uppercase font-black block">CC Processing %</label>
-                                <input
-                                  type="number"
-                                  value={cardProcessingPct}
-                                  onChange={(e) => setCardProcessingPct(Math.max(0, parseFloat(e.target.value) || 0))}
-                                  className="w-full bg-zinc-950 border border-zinc-800 text-white rounded p-1 text-xs font-mono"
-                                />
-                              </div>
-                            </div>
-                            
-                            <p className="text-[8.5px] text-zinc-500 leading-normal font-mono uppercase italic">
-                              * Computed using Standard Venue Settlement logic (gross is tax-inclusive). CC processing rate is deducted prior to sharing pool.
-                            </p>
-                          </div>
-
-                          {/* Right results display mock terminal style */}
-                          <div className="bg-zinc-950/70 border border-zinc-900 rounded-xl p-4 flex flex-col justify-between font-sans text-xs text-zinc-200">
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between border-b border-zinc-900 pb-2 text-[10px] text-zinc-400 font-bold font-mono">
-                                <span>Payout Calculation</span>
-                              </div>
-
-                              <div className="space-y-1 pt-1">
-                                <div className="flex justify-between py-0.5 text-xs text-zinc-400">
-                                  <span>Gross Sales:</span>
-                                  <span className="font-mono text-zinc-300">${merchGross.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between py-0.5 text-xs text-zinc-400">
-                                  <span>Sales Tax ({localTaxRate}%):</span>
-                                  <span className="font-mono text-rose-400">-${merchCalculations.taxAmount.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between py-0.5 text-xs text-zinc-400">
-                                  <span>CC Fees ({cardProcessingPct}%):</span>
-                                  <span className="font-mono text-rose-400">-${merchCalculations.creditCardDeduction.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between py-0.5 text-xs text-zinc-400 border-t border-zinc-900/60 pt-1.5">
-                                  <span>Adjusted Net Pool:</span>
-                                  <span className="font-mono text-zinc-300">${merchCalculations.adjustedPool.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between py-0.5 text-xs text-zinc-400">
-                                  <span>Venue Cuts ({venueSplitPct}%):</span>
-                                  <span className="font-mono text-rose-400">-${merchCalculations.venueShare.toFixed(2)}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="border-t border-dashed border-zinc-800 mt-4 pt-3 flex flex-col gap-1">
-                              <div className="flex justify-between items-baseline">
-                                <span className="text-emerald-400 font-bold font-sans text-xs">Take-Home Pay:</span>
-                                <span className="text-lg font-bold text-emerald-400 font-mono select-all">
-                                  ${merchCalculations.artistPayoutShare.toFixed(2)}
-                                </span>
-                              </div>
-                              <span className="text-[10px] text-zinc-550 text-right font-mono">Net retention: {merchGross > 0 ? Math.round((merchCalculations.artistPayoutShare / merchGross) * 100) : 0}% of retail gross</span>
-                            </div>
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-
-                    {/* tab 4: EMERGENCY RESPONSE */}
-                    {activeToolkitTab === 'emergency' && (
-                      <motion.div
-                        key="tab-emergency"
-                        initial={{ opacity: 0, x: -5 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: 5 }}
-                        className="space-y-4 text-xs font-sans text-left"
-                      >
-                        {/* Emergency protocol lists */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="bg-zinc-900/40 p-3.5 rounded-xl border border-zinc-900 space-y-3">
-                            <span className="text-[10px] font-mono text-rose-500 uppercase tracking-wider block font-bold flex items-center gap-1.5">
-                              <AlertOctagon className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                              <span>Emergency Guides</span>
-                            </span>
-
-                            {/* Horizontal selectable tag-strip container */}
-                            <div className="flex overflow-x-auto space-x-2 py-1 scrollbar-none mb-2">
-                              {[
-                                { label: "Breakdown", title: "⚡ Van Highway Mechanical Failure", desc: "Guide: Steer to right shoulder. Turn on hazard flasher arrays. Check towing policy. Log active location coords immediately. Dial Van Tow dispatch." },
-                                { label: "Canceled Show", title: "❌ Promoter Reneges / Shows Cancel", desc: "Guide: Retain contracts. Document local proof. Check if flight covers apply. Attempt to shift to nearest open community venue or secondary gig." },
-                                { label: "Payment Dispute", title: "🤝 Split Settlement Disputes", desc: "Guide: Do not count-out merchandise without fully securing artist guarantee. Present the live Settlement matrix. Contact agent or band council." }
-                              ].map((item, idx) => {
-                                const isSelected = activeEmergencyIndex === idx;
-                                return (
-                                  <button
-                                    key={`tour-note-row-${idx}`}
-                                    type="button"
-                                    onClick={() => setActiveEmergencyIndex(idx)}
-                                    className={`text-[10px] px-3 py-1.5 rounded-full whitespace-nowrap font-medium transition-colors border cursor-pointer focus:outline-none ${
-                                      isSelected
-                                        ? 'bg-rose-950/20 border-rose-500 text-rose-200'
-                                        : 'bg-zinc-950 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
-                                    }`}
-                                  >
-                                    {item.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {/* Selected Guide Details */}
-                            {(() => {
-                              const guides = [
-                                { title: "⚡ Van Highway Mechanical Failure", desc: "Guide: Steer to right shoulder. Turn on hazard flasher arrays. Check towing policy. Log active location coords immediately. Dial Van Tow dispatch." },
-                                { title: "❌ Promoter Reneges / Shows Cancel", desc: "Guide: Retain contracts. Document local proof. Check if flight covers apply. Attempt to shift to nearest open community venue or secondary gig." },
-                                { title: "🤝 Split Settlement Disputes", desc: "Guide: Do not count-out merchandise without fully securing artist guarantee. Present the live Settlement matrix. Contact agent or band council." }
-                              ];
-                              const currentGuide = guides[activeEmergencyIndex] || guides[0];
-                              return (
-                                <div className="bg-zinc-950/40 p-3 border border-zinc-900 rounded-xl space-y-1.5">
-                                  <div className="font-bold text-[10.5px] uppercase font-mono text-zinc-200">{currentGuide.title}</div>
-                                  <p className="text-[10.5px] text-zinc-300 leading-relaxed font-sans">{currentGuide.desc}</p>
-                                </div>
-                              );
-                            })()}
-                          </div>
-
-                          {/* Quick emergency dials */}
-                          <div className="bg-[#1a1114]/40 border border-rose-955 p-3.5 rounded-xl space-y-3 flex flex-col justify-between">
-                            <div className="space-y-2.5">
-                              <span className="text-[10px] font-mono text-rose-400 uppercase tracking-wider font-bold block">
-                                Emergency Contacts
-                              </span>
-
-                              <div className="max-h-40 overflow-y-auto space-y-1.5 scrollbar-thin">
-                                {emergencyPhoneLogs.map((contact, idx) => (
-                                  <div key={`tour-note-sub-${idx}`} className="bg-zinc-950/50 border border-zinc-900 rounded p-1.5 flex justify-between items-center mb-1.5 text-xs">
-                                    <div className="min-w-0 text-left">
-                                      <div className="flex items-center gap-1.5 leading-none mb-1">
-                                        <span className="text-[8.5px] text-rose-400 font-mono font-bold uppercase tracking-wider">{contact.type}</span>
-                                        <span className="text-zinc-500 text-[9px] font-mono">| {contact.phone}</span>
-                                      </div>
-                                      <div className="text-zinc-200 font-sans font-semibold text-[10.5px] truncate">{contact.name}</div>
-                                    </div>
-                                    <div className="flex items-center gap-1 shrink-0 ml-1">
-                                      <a 
-                                        href={`tel:${contact.phone}`}
-                                        className="text-[10.5px] font-mono text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
-                                        onClick={(e) => {
-                                          e.preventDefault();
-                                          triggerNotification(`Dispatching simulated call to ${contact.name} (${contact.phone})...`);
-                                        }}
-                                      >
-                                        [ 📞 Dial ]
-                                      </a>
-                                      <button 
-                                        onClick={() => handleDeleteEmergencyContact(idx)}
-                                        className="p-1 text-zinc-600 hover:text-red-400 rounded transition-colors cursor-pointer"
-                                        title="Delete contact"
-                                      >
-                                        <X className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-
-                            {/* Add emergency entry */}
-                            <div className="space-y-2 pt-2 border-t border-rose-950/40">
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <input
-                                  type="text"
-                                  placeholder="Contact Name (e.g. Mechanic)"
-                                  value={newEmergencyName}
-                                  onChange={(e) => setNewEmergencyName(e.target.value)}
-                                  className="bg-zinc-950 border border-zinc-850 text-white rounded p-1 px-2 text-[10.5px] focus:outline-none w-full"
-                                />
-                                <input
-                                  type="text"
-                                  placeholder="Phone (e.g. 555-0199)"
-                                  value={newEmergencyPhone}
-                                  onChange={(e) => setNewEmergencyPhone(e.target.value)}
-                                  className="bg-zinc-950 border border-zinc-850 text-white rounded p-1 px-2 text-[10.5px] focus:outline-none w-full"
-                                />
-                              </div>
-                              <div className="flex gap-1.5">
-                                <select 
-                                  value={newEmergencyType}
-                                  onChange={(e) => setNewEmergencyType(e.target.value)}
-                                  className="bg-[#241113] border border-zinc-850 text-zinc-300 text-[10px] rounded p-1 cursor-pointer uppercase font-mono grow"
-                                >
-                                  <option value="ROAD REPAIR">ROAD REPAIR</option>
-                                  <option value="RIG TOWING">RIG TOWING</option>
-                                  <option value="LEGAL COUNCIL">LEGAL AID</option>
-                                  <option value="AGENT CONTACT">AGENT ESCALATION</option>
-                                  <option value="TOUR CLAIMS">INSURANCE</option>
-                                </select>
-                                <button
-                                  type="button"
-                                  onClick={handleAddEmergencyContact}
-                                  className="bg-rose-600 hover:bg-rose-500 border border-rose-700 shrink-0 text-white font-mono text-[9px] font-black uppercase px-3 py-1 rounded-md cursor-pointer"
-                                >
-                                  + SAVE LINK
-                                </button>
-                              </div>
-                            </div>
-
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
+        <TacticalRoadToolsPanel
+          activeBandId={activeBandId}
+          activeBand={activeBand}
+          shows={shows}
+          sales={sales}
+          currentCoords={currentCoords}
+          triggerNotification={triggerNotification}
+          addLog={addLog}
+        />
       </div>
 
       {!toolkitOnly && (
