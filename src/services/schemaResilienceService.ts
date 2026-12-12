@@ -9,6 +9,7 @@ import {
 } from './storageService';
 import { getPayloadByteSize } from '../lib/uploadGuard';
 import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import { getCurrencySymbol, normalizeCurrencyCode } from '../utils/localePreferences';
 type SanitizerRegistry = {
   sanitizeProfilePayload?: (payload: any) => any;
   sanitizeBandPayload?: (payload: any) => any;
@@ -37,10 +38,13 @@ export function sanitizeInventoryItemForDb(item: any): any {
     'status',
     'item_type',
     'price',
+    'currency',
     'image_url',
     'image_path',
     'border_color',
     'is_exclusive',
+    'is_storefront_active',
+    'tags',
     'band_id',
     'cost',
     'sku',
@@ -55,6 +59,9 @@ export function sanitizeInventoryItemForDb(item: any): any {
       dbItem[key] = item[key];
     }
   }
+  if (dbItem.is_storefront_active === undefined && item.isStorefrontActive !== undefined) {
+    dbItem.is_storefront_active = Boolean(item.isStorefrontActive);
+  }
   return dbItem;
 }
 
@@ -65,6 +72,7 @@ export function sanitizeInventoryItemForDb(item: any): any {
 export const VALID_SHOW_COLUMNS = [
   'id',
   'creator_id',
+  'created_by',
   'band_id',
   'tour_id',
   'source_offer_id',
@@ -74,6 +82,8 @@ export const VALID_SHOW_COLUMNS = [
   'show_date',
   'date',
   'status',
+  'is_published',
+  'publication_status',
   'show_type',
   'event_scope',
   'headliner',
@@ -88,6 +98,8 @@ export const VALID_SHOW_COLUMNS = [
   'doors_time',
   'set_time',
   'curfew_time',
+  'merch_call_time',
+  'soundcheck_time',
   'price',
   'presale_price',
   'day_of_show_price',
@@ -98,23 +110,38 @@ export const VALID_SHOW_COLUMNS = [
   'venue_capacity',
   'expected_attendance',
   'guarantee_amount',
+  'revenue',
   'venue_cut_percentage',
   'merch_space_fee',
   'seller_cost',
+  'currency',
   'settlement_currency',
   'tax_rate',
+  'tax_inclusive',
+  'timezone',
   'tables_provided',
   'hanging_grids_provided',
   'shore_power',
   'parking_arrangements',
   'wifi_network',
   'wifi_password',
+  'dinner_arrangements',
+  'local_food_notes',
   'emergency_medical_info',
   'local_pharmacy_info',
+  'stage_name',
+  'time_slot',
+  'audio_production_requirements',
+  'stage_backline_requirements',
+  'guest_list',
   'flyer_url',
   'ticket_url',
   'external_ticket_url',
   'support_lineup',
+  'genre',
+  'tour_group_slug',
+  'share_earn_enabled',
+  'share_earn_commission_pct',
   'is_time_24h',
   'is_community_submitted',
   'is_managed_client_booking',
@@ -166,22 +193,33 @@ export function sanitizeShowForDb(show: any): any {
   dbShow.date = show.date || show.show_date || dbShow.show_date;
 
   if (show.guarantee_amount !== undefined || show.revenue !== undefined) {
-    dbShow.guarantee_amount = show.guarantee_amount !== undefined ? show.guarantee_amount : show.revenue;
+    const resolvedAmount = show.guarantee_amount !== undefined ? show.guarantee_amount : show.revenue;
+    dbShow.guarantee_amount = resolvedAmount;
+    dbShow.revenue = show.revenue !== undefined ? show.revenue : resolvedAmount;
   }
   if (show.settlement_currency || show.currency) {
-    dbShow.settlement_currency = show.settlement_currency || show.currency;
+    const resolvedCurrency = normalizeCurrencyCode(show.settlement_currency || show.currency, 'USD');
+    dbShow.settlement_currency = resolvedCurrency;
+    dbShow.currency = normalizeCurrencyCode(show.currency || resolvedCurrency, resolvedCurrency);
   }
 
-  // Price formatting
+  // Price formatting (currency-aware rather than hardcoding '$')
+  const priceSymbol = getCurrencySymbol(dbShow.currency || show.currency || show.settlement_currency || 'USD');
+  const formatPriceToken = (val: string | number) => {
+    const str = String(val).trim();
+    if (!str) return '';
+    if (/^[^\d\s]/.test(str)) return str; // Already has a currency symbol prefix
+    return `${priceSymbol}${str}`;
+  };
   if (show.price) {
     dbShow.price = show.price;
   } else if (show.presale_price || show.day_of_show_price || show.ticket_price) {
     dbShow.price = show.presale_price
-      ? (show.day_of_show_price ? `$${show.presale_price} / $${show.day_of_show_price}` : `$${show.presale_price}`)
-      : (show.day_of_show_price ? `$${show.day_of_show_price}` : `$${show.ticket_price}`);
+      ? (show.day_of_show_price ? `${formatPriceToken(show.presale_price)} / ${formatPriceToken(show.day_of_show_price)}` : formatPriceToken(show.presale_price))
+      : (show.day_of_show_price ? formatPriceToken(show.day_of_show_price) : formatPriceToken(show.ticket_price));
   }
-  if (show.presale_price) dbShow.presale_price = show.presale_price;
-  if (show.day_of_show_price) dbShow.day_of_show_price = show.day_of_show_price;
+  if (show.presale_price !== undefined && show.presale_price !== '') dbShow.presale_price = String(show.presale_price);
+  if (show.day_of_show_price !== undefined && show.day_of_show_price !== '') dbShow.day_of_show_price = String(show.day_of_show_price);
 
   // Support Lineup
   if (show.support_lineup) {
@@ -197,13 +235,15 @@ export function sanitizeShowForDb(show: any): any {
 
   // Additional scalar / boolean properties
   if (show.band_id) dbShow.band_id = ensureUUID(show.band_id);
-  if (show.tour_id) dbShow.tour_id = String(show.tour_id);
+  if (show.tour_id !== undefined && show.tour_id !== '') dbShow.tour_id = String(show.tour_id);
   if (show.source_offer_id) dbShow.source_offer_id = String(show.source_offer_id);
   if (show.venue_id) dbShow.venue_id = String(show.venue_id).trim();
   if (show.load_in_time) dbShow.load_in_time = show.load_in_time;
   if (show.doors_time) dbShow.doors_time = show.doors_time;
   if (show.set_time) dbShow.set_time = show.set_time;
   if (show.curfew_time) dbShow.curfew_time = show.curfew_time;
+  if (show.merch_call_time) dbShow.merch_call_time = show.merch_call_time;
+  if (show.soundcheck_time) dbShow.soundcheck_time = show.soundcheck_time;
   if (show.age_restriction) dbShow.age_restriction = show.age_restriction;
   if (show.age) dbShow.age = show.age;
   if (show.safety_code) dbShow.safety_code = show.safety_code;
@@ -226,14 +266,27 @@ export function sanitizeShowForDb(show: any): any {
   if (show.merch_space_fee !== undefined) dbShow.merch_space_fee = show.merch_space_fee;
   if (show.seller_cost !== undefined) dbShow.seller_cost = show.seller_cost;
   if (show.tax_rate !== undefined) dbShow.tax_rate = show.tax_rate;
+  if (show.tax_inclusive !== undefined) dbShow.tax_inclusive = Boolean(show.tax_inclusive);
+  if (show.timezone) dbShow.timezone = String(show.timezone).trim();
   if (show.tables_provided !== undefined) dbShow.tables_provided = show.tables_provided;
   if (show.hanging_grids_provided !== undefined) dbShow.hanging_grids_provided = show.hanging_grids_provided;
   if (show.shore_power !== undefined) dbShow.shore_power = show.shore_power;
   if (show.parking_arrangements) dbShow.parking_arrangements = show.parking_arrangements;
   if (show.wifi_network) dbShow.wifi_network = show.wifi_network;
   if (show.wifi_password) dbShow.wifi_password = show.wifi_password;
+  if (show.dinner_arrangements) dbShow.dinner_arrangements = show.dinner_arrangements;
+  if (show.local_food_notes) dbShow.local_food_notes = show.local_food_notes;
   if (show.emergency_medical_info) dbShow.emergency_medical_info = show.emergency_medical_info;
   if (show.local_pharmacy_info) dbShow.local_pharmacy_info = show.local_pharmacy_info;
+  if (show.stage_name) dbShow.stage_name = show.stage_name;
+  if (show.time_slot) dbShow.time_slot = show.time_slot;
+  if (show.audio_production_requirements) dbShow.audio_production_requirements = show.audio_production_requirements;
+  if (show.stage_backline_requirements) dbShow.stage_backline_requirements = show.stage_backline_requirements;
+  if (Array.isArray(show.guest_list)) dbShow.guest_list = show.guest_list;
+  if (show.genre) dbShow.genre = show.genre;
+  if (show.tour_group_slug) dbShow.tour_group_slug = show.tour_group_slug;
+  if (show.share_earn_enabled !== undefined) dbShow.share_earn_enabled = Boolean(show.share_earn_enabled);
+  if (show.share_earn_commission_pct !== undefined) dbShow.share_earn_commission_pct = Number(show.share_earn_commission_pct) || 5;
   if (show.is_time_24h !== undefined) dbShow.is_time_24h = show.is_time_24h;
   if (show.is_community_submitted !== undefined) dbShow.is_community_submitted = show.is_community_submitted;
   if (show.is_managed_client_booking !== undefined) dbShow.is_managed_client_booking = show.is_managed_client_booking;
@@ -244,7 +297,7 @@ export function sanitizeShowForDb(show: any): any {
   if (show.settled_at) dbShow.settled_at = show.settled_at;
   if (show.promoter_id) dbShow.promoter_id = show.promoter_id;
   if (show.promoter_email) dbShow.promoter_email = show.promoter_email;
-  if (show.created_by) dbShow.created_by = show.created_by;
+  if (show.created_by) dbShow.created_by = ensureUUID(show.created_by);
   if (show.hold_tier !== undefined) dbShow.hold_tier = show.hold_tier;
   if (show.hold_expires_at !== undefined) dbShow.hold_expires_at = show.hold_expires_at;
   if (show.hold_agent_band !== undefined) dbShow.hold_agent_band = show.hold_agent_band;
@@ -258,7 +311,7 @@ export function sanitizeShowForDb(show: any): any {
   if (show.settlement_data !== undefined) dbShow.settlement_data = show.settlement_data;
   if (show.created_at) dbShow.created_at = show.created_at;
 
-  // Additional notes & custom ticket_tiers serialization (strict schema safe)
+  // Additional notes & structured metadata serialization (strict schema safe)
   let parsedExtraNotes: Record<string, any> = {};
   if (show.additional_notes) {
     if (typeof show.additional_notes === 'object' && !Array.isArray(show.additional_notes)) {
@@ -300,6 +353,21 @@ export function sanitizeShowForDb(show: any): any {
       delete parsedExtraNotes.ticket_tiers;
       delete parsedExtraNotes.ticketTiers;
     }
+  }
+
+  // Persist non-core advancing fields inside additional_notes JSON so round-tripping
+  // succeeds even when remote Postgres deployments strip unmigrated columns via executeWithSchemaResilience.
+  if (typeof show.time_slot === 'string' && show.time_slot.trim()) {
+    parsedExtraNotes.time_slot = show.time_slot.trim();
+  }
+  if (typeof show.audio_production_requirements === 'string' && show.audio_production_requirements.trim()) {
+    parsedExtraNotes.audio_production_requirements = show.audio_production_requirements.trim();
+  }
+  if (typeof show.stage_backline_requirements === 'string' && show.stage_backline_requirements.trim()) {
+    parsedExtraNotes.stage_backline_requirements = show.stage_backline_requirements.trim();
+  }
+  if (Array.isArray(show.guest_list) && show.guest_list.length > 0) {
+    parsedExtraNotes.guest_list = show.guest_list;
   }
 
   const rawEndDate = show.end_date || show.endDate || parsedExtraNotes.end_date || parsedExtraNotes.endDate;
@@ -481,9 +549,27 @@ export function ensureUUID(id: string): string {
 
 /**
  * Maps common US postal zip codes to City, State.
+ * Guarded by country: ONLY runs when country is 'US' or 'USA' (never rewrites 5-digit European, Mexican, or Japanese postal codes).
  */
-export function resolveZipCode(zip: string): string {
-  const cleanZip = zip.trim();
+export function resolveZipCode(zip: string, country?: string | null): string {
+  const cleanZip = String(zip || '').trim();
+  if (!cleanZip) return '';
+
+  const normalizedCountry = String(country || '').trim().toUpperCase();
+  const isUS =
+    normalizedCountry === 'US' ||
+    normalizedCountry === 'USA' ||
+    normalizedCountry === 'UNITED STATES' ||
+    normalizedCountry === 'UNITED STATES OF AMERICA';
+  if (!isUS) {
+    return cleanZip;
+  }
+
+  // Only match strictly numeric 5-digit US ZIP codes
+  if (!/^\d{5}$/.test(cleanZip)) {
+    return cleanZip;
+  }
+
   const zipMap: Record<string, string> = {
     '90210': 'Los Angeles, CA',
     '10001': 'New York, NY',
@@ -524,22 +610,20 @@ export function resolveZipCode(zip: string): string {
   };
   if (zipMap[cleanZip]) return zipMap[cleanZip];
 
-  // Range fallback
-  if (cleanZip.length === 5) {
-    const num = parseInt(cleanZip, 10);
-    if (num >= 90000 && num <= 96162) return 'Los Angeles, CA';
-    if (num >= 10001 && num <= 14925) return 'New York, NY';
-    if (num >= 60001 && num <= 62999) return 'Chicago, IL';
-    if (num >= 75000 && num <= 79999) return 'Dallas, TX';
-    if (num >= 48000 && num <= 49999) return 'Detroit, MI';
-    if (num >= 30000 && num <= 31999) return 'Atlanta, GA';
-    if (num >= 98000 && num <= 99499) return 'Seattle, WA';
-    if (num >= 33000 && num <= 34999) return 'Miami, FL';
-    if (num >= 20001 && num <= 20599) return 'Washington, DC';
-    if (num >= 85000 && num <= 86599) return 'Phoenix, AZ';
-    if (num >= 80000 && num <= 81658) return 'Denver, CO';
-  }
-  return zip;
+  // Range fallback for US 5-digit ZIP codes
+  const num = parseInt(cleanZip, 10);
+  if (num >= 90000 && num <= 96162) return 'Los Angeles, CA';
+  if (num >= 10001 && num <= 14925) return 'New York, NY';
+  if (num >= 60001 && num <= 62999) return 'Chicago, IL';
+  if (num >= 75000 && num <= 79999) return 'Dallas, TX';
+  if (num >= 48000 && num <= 49999) return 'Detroit, MI';
+  if (num >= 30000 && num <= 31999) return 'Atlanta, GA';
+  if (num >= 98000 && num <= 99499) return 'Seattle, WA';
+  if (num >= 33000 && num <= 34999) return 'Miami, FL';
+  if (num >= 20001 && num <= 20599) return 'Washington, DC';
+  if (num >= 85000 && num <= 86599) return 'Phoenix, AZ';
+  if (num >= 80000 && num <= 81658) return 'Denver, CO';
+  return cleanZip;
 }
 
 /**

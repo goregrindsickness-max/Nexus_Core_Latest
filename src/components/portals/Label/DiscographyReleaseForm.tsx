@@ -23,6 +23,7 @@ export interface TrackItem {
   num: string;
   title: string;
   duration: string;
+  isrc?: string;
   lyrics: string;
   // Audio file attachment & vault storage fields
   audioUrl?: string;
@@ -109,6 +110,14 @@ interface DiscographyReleaseFormProps {
   setNewReleaseCassetteQty: (qty: number) => void;
   newReleaseColor: string;
   setNewReleaseColor: (color: string) => void;
+  newReleaseUpc?: string;
+  setNewReleaseUpc?: (upc: string) => void;
+  newReleaseSpotifyUrl?: string;
+  setNewReleaseSpotifyUrl?: (url: string) => void;
+  newReleaseAppleMusicUrl?: string;
+  setNewReleaseAppleMusicUrl?: (url: string) => void;
+  newReleaseBandcampUrl?: string;
+  setNewReleaseBandcampUrl?: (url: string) => void;
   isSavingRelease: boolean;
   handleAddFullReleaseSubmit: (e: React.FormEvent, bandId: string) => Promise<void>;
   selectedCatalogBandId: string;
@@ -144,6 +153,14 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
   setNewReleaseCassetteQty,
   newReleaseColor,
   setNewReleaseColor,
+  newReleaseUpc = '',
+  setNewReleaseUpc,
+  newReleaseSpotifyUrl = '',
+  setNewReleaseSpotifyUrl,
+  newReleaseAppleMusicUrl = '',
+  setNewReleaseAppleMusicUrl,
+  newReleaseBandcampUrl = '',
+  setNewReleaseBandcampUrl,
   isSavingRelease,
   handleAddFullReleaseSubmit,
   selectedCatalogBandId
@@ -612,11 +629,11 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
   return (
     <div 
       id="discography-release-form-section" 
-      className={`bg-zinc-950 rounded-2xl p-5 transition-all duration-300 border ${
+      className={`bg-zinc-950 rounded-2xl p-4 sm:p-5 transition-all duration-300 border ${
         editingFullReleaseId
           ? 'border-amber-500/80 bg-amber-950/10 shadow-[0_0_25px_rgba(245,158,11,0.2)]'
           : !isReleaseFormExpanded 
-            ? 'border-red-500/50 shadow-[0_0_20px_rgba(239,68,68,0.3)] animate-[pulse_2.5s_infinite] hover:border-red-500' 
+            ? 'border-zinc-800 hover:border-[#FF9900]/50' 
             : 'border-zinc-900 shadow-xl'
       }`}
     >
@@ -625,7 +642,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
         className="flex items-center justify-between cursor-pointer flex-wrap gap-2"
       >
         <div className="flex items-center gap-2.5">
-          <Plus className={`w-4 h-4 ${editingFullReleaseId ? 'text-amber-400 rotate-45' : 'text-red-500'} transition-transform duration-300 ${isReleaseFormExpanded && !editingFullReleaseId ? 'rotate-45' : ''}`} />
+          <Plus className={`w-4 h-4 ${editingFullReleaseId ? 'text-amber-400 rotate-45' : 'text-[#FF9900]'} transition-transform duration-300 ${isReleaseFormExpanded && !editingFullReleaseId ? 'rotate-45' : ''}`} />
           <h3 className="text-xs font-mono font-black text-zinc-100 uppercase tracking-widest flex items-center gap-2 flex-wrap">
             {editingFullReleaseId ? (
               <>
@@ -633,7 +650,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
                 <span className="text-white underline decoration-amber-400/50">"{newReleaseTitle || 'Untitled Release'}"</span>
               </>
             ) : (
-              'Add New Discography Release'
+              'Add New Release'
             )}
           </h3>
         </div>
@@ -752,7 +769,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
                   className="text-[8.5px] font-mono text-zinc-200 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1 rounded-lg border border-zinc-800 hover:border-zinc-700 transition-colors flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Plus className="w-3 h-3 text-[#FF9900]" />
-                  + Add Track
+                  <span>Add Track</span>
                 </button>
               </div>
             </div>
@@ -925,7 +942,20 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
                           n[idx].duration = e.target.value; 
                           setNewReleaseTracks(n); 
                         }} 
-                        className="w-20 bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2 focus:outline-none focus:border-[#FF9900] text-center shrink-0" 
+                        className="w-16 sm:w-20 bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2 focus:outline-none focus:border-[#FF9900] text-center shrink-0" 
+                      />
+
+                      {/* Track ISRC (Optional) */}
+                      <input 
+                        type="text" 
+                        placeholder="ISRC (opt.)" 
+                        value={track.isrc || ''} 
+                        onChange={e => { 
+                          const n = [...newReleaseTracks]; 
+                          n[idx].isrc = e.target.value.toUpperCase(); 
+                          setNewReleaseTracks(n); 
+                        }} 
+                        className="w-24 sm:w-28 bg-black border border-zinc-850 text-zinc-200 text-[10px] font-mono rounded-lg p-2 focus:outline-none focus:border-[#FF9900] uppercase shrink-0" 
                       />
 
                       {/* Remove Track */}
@@ -1172,7 +1202,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
           </div>
 
           {/* FIELD 4: RELEASE DATE & FORMAT TYPE */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-zinc-900 pt-3">
+          <div className="grid grid-cols-2 gap-3 border-t border-zinc-900 pt-3">
             <div className="space-y-1">
               <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">4. RELEASE DATE</label>
               <input 
@@ -1202,7 +1232,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
           </div>
 
           {/* FIELD 6: GENRE, CATALOG ID, & RECORD LABEL */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-zinc-900 pt-3">
+          <div className="grid grid-cols-2 gap-3 border-t border-zinc-900 pt-3">
             <div className="space-y-1">
               <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">6. GENRE</label>
               <input 
@@ -1224,7 +1254,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
                 className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2.5 focus:outline-none focus:border-[#FF9900]" 
               />
             </div>
-            <div className="space-y-1">
+            <div className="col-span-2 space-y-1">
               <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">RECORD LABEL (OPTIONAL)</label>
               <input 
                 type="text" 
@@ -1236,21 +1266,100 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
             </div>
           </div>
 
+          {/* OPTIONAL IDENTIFIERS & STREAMING DSP LINKS */}
+          {(setNewReleaseUpc || setNewReleaseSpotifyUrl || setNewReleaseAppleMusicUrl || setNewReleaseBandcampUrl) && (
+            <div className="space-y-3 border-t border-zinc-900 pt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {setNewReleaseUpc && (
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">UPC / EAN BARCODE (OPTIONAL)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 196922123456"
+                      value={newReleaseUpc}
+                      onChange={e => setNewReleaseUpc(e.target.value)}
+                      className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2.5 focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+                )}
+                {setNewReleaseBandcampUrl && (
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">BANDCAMP URL (OPTIONAL)</label>
+                    <input
+                      type="url"
+                      placeholder="https://band.bandcamp.com/album/..."
+                      value={newReleaseBandcampUrl}
+                      onChange={e => setNewReleaseBandcampUrl(e.target.value)}
+                      className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2.5 focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {setNewReleaseSpotifyUrl && (
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">SPOTIFY URL (OPTIONAL)</label>
+                    <input
+                      type="url"
+                      placeholder="https://open.spotify.com/album/..."
+                      value={newReleaseSpotifyUrl}
+                      onChange={e => setNewReleaseSpotifyUrl(e.target.value)}
+                      className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2.5 focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+                )}
+                {setNewReleaseAppleMusicUrl && (
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">APPLE MUSIC URL (OPTIONAL)</label>
+                    <input
+                      type="url"
+                      placeholder="https://music.apple.com/album/..."
+                      value={newReleaseAppleMusicUrl}
+                      onChange={e => setNewReleaseAppleMusicUrl(e.target.value)}
+                      className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2.5 focus:outline-none focus:border-[#FF9900]"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* FIELD 8: PHYSICAL COPIES & ART ACCENT COLOR */}
           <div className="space-y-2 border-t border-zinc-900 pt-3">
             <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">8. PHYSICAL COPIES (WAREHOUSE STOCK)</label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-3 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black">VINYL WAREHOUSE PCS</label>
-                <input type="number" min={0} value={newReleaseVinylQty} onChange={e => setNewReleaseVinylQty(Number(e.target.value))} className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2 text-center" />
+                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">VINYL PCS</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={newReleaseVinylQty > 0 ? newReleaseVinylQty : ''}
+                  onChange={e => setNewReleaseVinylQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
+                />
               </div>
               <div className="space-y-1">
-                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black">CD WAREHOUSE PCS</label>
-                <input type="number" min={0} value={newReleaseCdQty} onChange={e => setNewReleaseCdQty(Number(e.target.value))} className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2 text-center" />
+                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">CD PCS</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={newReleaseCdQty > 0 ? newReleaseCdQty : ''}
+                  onChange={e => setNewReleaseCdQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
+                />
               </div>
               <div className="space-y-1">
-                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black">CASSETTE WAREHOUSE PCS</label>
-                <input type="number" min={0} value={newReleaseCassetteQty} onChange={e => setNewReleaseCassetteQty(Number(e.target.value))} className="w-full bg-black border border-zinc-850 text-white text-[11px] font-mono rounded-lg p-2 text-center" />
+                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">CASSETTE PCS</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={newReleaseCassetteQty > 0 ? newReleaseCassetteQty : ''}
+                  onChange={e => setNewReleaseCassetteQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
+                />
               </div>
             </div>
 

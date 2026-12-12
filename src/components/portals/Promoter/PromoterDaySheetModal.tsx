@@ -3,6 +3,12 @@ import { X, Copy, Printer, Send, CheckCircle2, FileText, MapPin, Clock, Wifi, Ca
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { Offer, UserProfile } from '../../../types';
+import {
+  useLocalePreferences,
+  formatClockTime,
+  formatTimezoneShort,
+  TimeFormat,
+} from '../../../utils/localePreferences';
 
 export interface CompiledDaySheet {
   event_id: string;
@@ -49,23 +55,17 @@ interface PromoterDaySheetModalProps {
   triggerNotification?: (msg: string) => void;
 }
 
-function format12h(timeStr?: string): string {
+function formatScheduleTime(timeStr: string | undefined, timeFormat: TimeFormat): string {
   if (!timeStr) return 'TBA';
   const clean = String(timeStr).trim();
   if (!clean) return 'TBA';
   if (clean.includes('-')) {
     return clean
       .split('-')
-      .map((part) => format12h(part.trim()))
+      .map((part) => formatScheduleTime(part.trim(), timeFormat))
       .join(' - ');
   }
-  const m = clean.match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return clean;
-  let hr = parseInt(m[1], 10);
-  const min = m[2];
-  const suffix = hr >= 12 ? 'PM' : 'AM';
-  hr = hr % 12 || 12;
-  return `${hr}:${min} ${suffix}`;
+  return formatClockTime(clean, timeFormat);
 }
 
 export default function PromoterDaySheetModal({
@@ -79,9 +79,13 @@ export default function PromoterDaySheetModal({
   onDaySheetPushed,
   triggerNotification,
 }: PromoterDaySheetModalProps) {
+  const { prefs: localePrefs } = useLocalePreferences();
   const [copied, setCopied] = useState(false);
   const [pushing, setPushing] = useState(false);
   const [pushedCount, setPushedCount] = useState<number | null>(null);
+  const showTimezone = eventData?.original?.timezone || eventData?.timezone || activeVenue?.timezone || localePrefs.timezone;
+  const tzBadge = formatTimezoneShort(showTimezone);
+  const fmtClock = (t?: string) => formatScheduleTime(t, localePrefs.timeFormat);
 
   const daySheet = useMemo<CompiledDaySheet | null>(() => {
     if (!eventData) return null;
@@ -230,18 +234,18 @@ export default function PromoterDaySheetModal({
       `Address: ${daySheet.venue_address} (${daySheet.city_state})`,
       `Capacity: ${daySheet.capacity}`,
       ``,
-      `SCHEDULE`,
-      `Load-In: ${format12h(daySheet.load_in_time)}`,
-      `Soundcheck: ${format12h(daySheet.soundcheck_time)}`,
-      `Doors: ${format12h(daySheet.doors_time)}`,
-      `Show Start: ${format12h(daySheet.show_start_time)}`,
-      `Curfew: ${format12h(daySheet.curfew_time)}`,
+      `SCHEDULE${tzBadge ? ` (${tzBadge})` : ''}`,
+      `Load-In: ${fmtClock(daySheet.load_in_time)}`,
+      `Soundcheck: ${fmtClock(daySheet.soundcheck_time)}`,
+      `Doors: ${fmtClock(daySheet.doors_time)}`,
+      `Show Start: ${fmtClock(daySheet.show_start_time)}`,
+      `Curfew: ${fmtClock(daySheet.curfew_time)}`,
       ``,
       `RUNNING ORDER`,
       ...(daySheet.running_order.length > 0
         ? daySheet.running_order.map(
             (act, idx) =>
-              `${idx + 1}. ${act.band_name} | Set: ${format12h(act.set_time)} | Load-In: ${format12h(act.load_in)} | Stage: ${act.stage} [${act.status.toUpperCase()}]`
+              `${idx + 1}. ${act.band_name} | Set: ${fmtClock(act.set_time)} | Load-In: ${fmtClock(act.load_in)} | Stage: ${act.stage} [${act.status.toUpperCase()}]`
           )
         : ['No acts scheduled yet.']),
       ``,
@@ -383,7 +387,7 @@ export default function PromoterDaySheetModal({
                   category: 'DAY SHEET',
                   type: 'day_sheet',
                   title: `Day Sheet Ready: ${daySheet.event_name}`,
-                  message: `${daySheet.promoter_name} pushed the finalized Day Sheet & Tech Pack for ${daySheet.event_name} (${daySheet.date}). Load-In: ${format12h(act.load_in || daySheet.load_in_time)} • Set: ${format12h(act.set_time)}.`,
+                  message: `${daySheet.promoter_name} pushed the finalized Day Sheet & Tech Pack for ${daySheet.event_name} (${daySheet.date}). Load-In: ${fmtClock(act.load_in || daySheet.load_in_time)} • Set: ${fmtClock(act.set_time)}.`,
                   reference_id: eventUuid,
                   data: daySheet,
                   is_read: false,
@@ -474,16 +478,16 @@ export default function PromoterDaySheetModal({
           {/* Master Production Timeline */}
           <div className="bg-zinc-950 border border-yellow-500/20 rounded-xl p-4">
             <div className="text-[10px] text-yellow-400 uppercase tracking-widest font-black mb-3 flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> MASTER SCHEDULE</span>
+              <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> MASTER SCHEDULE {tzBadge ? <span className="text-[9px] text-zinc-400 font-normal">({tzBadge})</span> : null}</span>
               <span className="text-zinc-400">{daySheet.date}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
               {[
-                { label: 'LOAD-IN', value: format12h(daySheet.load_in_time) },
-                { label: 'SOUNDCHECK', value: format12h(daySheet.soundcheck_time) },
-                { label: 'DOORS', value: format12h(daySheet.doors_time) },
-                { label: 'SHOW START', value: format12h(daySheet.show_start_time) },
-                { label: 'CURFEW', value: format12h(daySheet.curfew_time) },
+                { label: 'LOAD-IN', value: fmtClock(daySheet.load_in_time) },
+                { label: 'SOUNDCHECK', value: fmtClock(daySheet.soundcheck_time) },
+                { label: 'DOORS', value: fmtClock(daySheet.doors_time) },
+                { label: 'SHOW START', value: fmtClock(daySheet.show_start_time) },
+                { label: 'CURFEW', value: fmtClock(daySheet.curfew_time) },
               ].map((slot) => (
                 <div key={slot.label} className="bg-black border border-zinc-800 rounded-lg p-2">
                   <div className="text-[8px] text-zinc-500 uppercase font-bold tracking-widest">{slot.label}</div>
@@ -518,8 +522,8 @@ export default function PromoterDaySheetModal({
                       </span>
                     </div>
                     <div className="flex items-center gap-3 text-[10px]">
-                      <span className="text-zinc-400">Load-In: <strong className="text-zinc-200">{format12h(act.load_in)}</strong></span>
-                      <span className="text-yellow-400 font-bold">Set: {format12h(act.set_time)}</span>
+                      <span className="text-zinc-400">Load-In: <strong className="text-zinc-200">{fmtClock(act.load_in)}</strong></span>
+                      <span className="text-yellow-400 font-bold">Set: {fmtClock(act.set_time)}</span>
                       <span className={`text-[8.5px] uppercase px-1.5 py-0.5 rounded font-bold ${
                         act.status === 'accepted' ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-500/30' : 'bg-amber-950/40 text-amber-400 border border-amber-500/30'
                       }`}>

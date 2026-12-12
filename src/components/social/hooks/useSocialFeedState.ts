@@ -901,7 +901,7 @@ export function useSocialFeedState({
         ? {
             title: tapeTitle.trim() || (tapeAudioFileName ? tapeAudioFileName.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ") : 'LIVE DEMO / SOUNDBOARD REEL'),
             band: (tapeBand.trim() || authorName || 'UNDERGROUND DEMO').toUpperCase(),
-            date: tapeDate.trim() || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            date: tapeDate.trim() || new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
             duration: tapeDuration.trim() || '03:45',
             audioUrl: resolvedTapeAudio || tapeAudioUrl || mediaUrl || (finalImage && isAudioUrl(finalImage) ? finalImage : undefined),
           }
@@ -984,7 +984,7 @@ export function useSocialFeedState({
           const registered = registerCommunityEvent({
             title: eventTitle.trim(),
             category: eventType || 'DIY Show',
-            date: eventDate.trim() || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            date: eventDate.trim() || new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
             time: eventTime.trim() || '8:00 PM',
             venue: eventLocationName.trim() || 'DIY Venue Spot',
             address: eventAddress.trim() || undefined,

@@ -19,9 +19,16 @@ import {
   Clock,
   Send,
   Link2,
+  Globe,
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { authFetch } from '../utils/apiConfig';
+import {
+  STRIPE_CONNECT_COUNTRIES,
+  STRIPE_CONNECT_COUNTRY_CODES,
+  normalizeCountryCode,
+} from '../constants/location';
+import { formatCurrency, useLocalePreferences } from '../utils/localePreferences';
 import {
   getStoredWallets,
   addCardToWallet,
@@ -154,11 +161,32 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
     [onNotify, showLocalToast, triggerNotification]
   );
 
+  const { preferences: localePrefs } = useLocalePreferences(null, userProfile);
   const [status, setStatus] = useState<ConnectAccountStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [linkingPrimary, setLinkingPrimary] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [payoutCountry, setPayoutCountry] = useState<string>(() => {
+    const normalized = normalizeCountryCode(userProfile?.country || 'US', 'US');
+    return STRIPE_CONNECT_COUNTRY_CODES.has(normalized) ? normalized : 'US';
+  });
+
+  useEffect(() => {
+    if (status?.country) {
+      const normalized = normalizeCountryCode(status.country);
+      if (normalized && STRIPE_CONNECT_COUNTRY_CODES.has(normalized)) {
+        setPayoutCountry(normalized);
+      }
+    }
+  }, [status?.country]);
+
+  const activeCurrency = (status?.defaultCurrency || localePrefs.currency || 'USD').toUpperCase();
+  const formatPayoutCents = useCallback(
+    (cents: number, currencyOverride?: string | null) =>
+      formatCurrency((Number(cents) || 0) / 100, currencyOverride || activeCurrency),
+    [activeCurrency]
+  );
 
   const [serverEntities, setServerEntities] = useState<OwnedConnectEntity[]>([]);
   const [selectedEntityIndex, setSelectedEntityIndex] = useState<number>(0);
@@ -475,6 +503,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
         body: JSON.stringify({
           entityType: activeEntity.entityType,
           entityId: activeEntity.entityId,
+          country: payoutCountry,
           email: userProfile?.email || undefined,
           name: activeEntity.entityName || userProfile?.name || userProfile?.username || 'Nexus Creator',
           existingAccountId: existingAccountId || undefined,
@@ -607,11 +636,11 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
         return;
       }
       const count = res.disbursedCount || 0;
-      const totalUsd = ((res.totalDisbursedCents || 0) / 100).toFixed(2);
+      const formattedTotal = formatPayoutCents(res.totalDisbursedCents || 0);
       if (count > 0) {
         notifyUser(
           'Payouts Disbursed',
-          `Transferred $${totalUsd} across ${count} settled entry${count === 1 ? '' : 'ies'}.`,
+          `Transferred ${formattedTotal} across ${count} settled entry${count === 1 ? '' : 'ies'}.`,
           'success'
         );
       } else if (res.skipped && res.skipped.length > 0) {
@@ -697,7 +726,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
         notifyUser('Account Last 4 Required', 'Enter the last 4 digits of your bank account or debit card.', 'error');
         return;
       }
-      const kindLabel = bankFundingType === 'debit' ? 'Instant Debit Card' : 'ACH Bank Account';
+      const kindLabel = bankFundingType === 'debit' ? 'Instant Debit Card' : 'Bank Account / IBAN';
       destinationLabel = `${cleanBank} •••• ${cleanLast4} (${kindLabel})`;
     }
 
@@ -877,7 +906,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
     { id: 'paypal', label: 'PayPal', sub: 'Balance / Bank / Card' },
     { id: 'google_wallet', label: 'Google Wallet', sub: 'Connected Card / Bank' },
     { id: 'apple_wallet', label: 'Apple Wallet', sub: 'Apple Cash / Bank' },
-    { id: 'bank_card', label: 'Direct Bank / Debit', sub: 'ACH / RTP Instant' },
+    { id: 'bank_card', label: 'Direct Bank / Debit', sub: 'IBAN / Local Bank / Debit' },
   ];
 
   const activeWalletCards = getCardsForWalletMethod(selectedMethod);
@@ -946,7 +975,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                 <Clock className="w-3.5 h-3.5" />
               </div>
               <div className="text-2xl font-black text-white font-mono tabular-nums mt-1">
-                ${(ledgerSummary.pendingConfirmationCents / 100).toFixed(2)}
+                {formatPayoutCents(ledgerSummary.pendingConfirmationCents)}
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5">
                 {pendingConfirmationEntries.length} entry awaiting show or delivery confirmation
@@ -974,7 +1003,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                 <ShieldCheck className="w-3.5 h-3.5" />
               </div>
               <div className="text-2xl font-black text-white font-mono tabular-nums mt-1">
-                ${(ledgerSummary.clearingCents / 100).toFixed(2)}
+                {formatPayoutCents(ledgerSummary.clearingCents)}
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5 font-mono">
                 {clearingEntries.length > 0
@@ -991,15 +1020,15 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
           <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex flex-col justify-between gap-3">
             <div>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[#00ffcc]">
-                <span>Ready for Payout</span>
+                <span>Ready for Payout ({activeCurrency})</span>
                 <DollarSign className="w-3.5 h-3.5" />
               </div>
               <div className="flex items-baseline justify-between gap-2 mt-1">
                 <div className="text-2xl font-black text-[#00ffcc] font-mono tabular-nums">
-                  ${(ledgerSummary.readyForPayoutCents / 100).toFixed(2)}
+                  {formatPayoutCents(ledgerSummary.readyForPayoutCents)}
                 </div>
                 <div className="text-xs font-mono text-zinc-400 tabular-nums">
-                  Paid: ${(ledgerSummary.paidToDateCents / 100).toFixed(2)}
+                  Paid: {formatPayoutCents(ledgerSummary.paidToDateCents)}
                 </div>
               </div>
             </div>
@@ -1103,10 +1132,26 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                   )}
                 </div>
                 <p className="text-[11px] text-zinc-400 mt-0.5">
-                  Splits checkout payments directly into {activeEntity.entityName}&apos;s verified bank or debit card via Stripe Connect.
+                  Splits checkout payments directly into {activeEntity.entityName}&apos;s verified bank account (IBAN, Sort Code, BSB, Routing) or debit card via Stripe Connect.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 bg-[#121216] border border-zinc-700 rounded-lg px-2.5 py-1.5">
+                  <Globe className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
+                  <select
+                    aria-label="Payout Country"
+                    value={payoutCountry}
+                    onChange={(e) => setPayoutCountry(e.target.value)}
+                    disabled={Boolean(status?.accountId && isFullyActive)}
+                    className="bg-transparent text-xs font-mono font-bold text-white focus:outline-none cursor-pointer disabled:opacity-60"
+                  >
+                    {STRIPE_CONNECT_COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code} className="bg-[#121216] text-white">
+                        {c.code} — {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 {canLinkPrimary && (
                   <button
                     type="button"
@@ -1403,10 +1448,10 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-[#00ffcc]" /> Direct ACH Bank Account or Instant Debit Card
+                  <Building2 className="w-4 h-4 text-[#00ffcc]" /> Direct Bank Account (IBAN / Sort Code / Routing) or Debit Card
                 </div>
                 <p className="text-[11px] text-zinc-400">
-                  Route {activeEntity.entityName}&apos;s payouts directly to a checking account or Visa/Mastercard debit card.
+                  Route {activeEntity.entityName}&apos;s payouts directly to a local/international bank account or Visa/Mastercard debit card.
                 </p>
               </div>
               <div className="flex gap-1 bg-[#18181b] p-1 rounded-lg border border-zinc-800">
@@ -1419,7 +1464,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  ACH Bank
+                  Bank Account
                 </button>
                 <button
                   type="button"
@@ -1456,26 +1501,26 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                   type="text"
                   value={bankNameInput}
                   onChange={(e) => setBankNameInput(e.target.value)}
-                  placeholder="Chase Business / Visa Debit"
+                  placeholder="Barclays / Deutsche Bank / Chase"
                   className="w-full bg-[#121216] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono"
                 />
               </div>
               <div>
                 <label className="text-[9px] font-mono uppercase text-zinc-400 block mb-1">
-                  {bankFundingType === 'bank' ? 'Routing (Last 4)' : 'Card Bin (First 4)'}
+                  {bankFundingType === 'bank' ? 'Routing / Sort / IBAN Prefix' : 'Card Bin (First 4)'}
                 </label>
                 <input
                   type="text"
-                  maxLength={4}
+                  maxLength={8}
                   value={routingLast4Input}
                   onChange={(e) => setRoutingLast4Input(e.target.value)}
-                  placeholder="0210"
+                  placeholder="e.g. DE89 / 0210"
                   className="w-full bg-[#121216] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono tabular-nums"
                 />
               </div>
               <div>
                 <label className="text-[9px] font-mono uppercase text-zinc-400 block mb-1">
-                  {bankFundingType === 'bank' ? 'Account Last 4' : 'Debit Card Last 4'}
+                  {bankFundingType === 'bank' ? 'Account / IBAN Last 4' : 'Debit Card Last 4'}
                 </label>
                 <input
                   type="text"
@@ -1565,8 +1610,9 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
               {ledgerEntries.map((entry) => {
                 const badge =
                   STATUS_BADGE_STYLES[entry.payout_status] || STATUS_BADGE_STYLES.clearing;
-                const netUsd = ((Number(entry.net_cents) || 0) / 100).toFixed(2);
-                const grossUsd = ((Number(entry.gross_cents) || 0) / 100).toFixed(2);
+                const entryCurrency = (entry as any).currency || activeCurrency;
+                const formattedNet = formatPayoutCents(Number(entry.net_cents) || 0, entryCurrency);
+                const formattedGross = formatPayoutCents(Number(entry.gross_cents) || 0, entryCurrency);
                 const sourceLabel =
                   SOURCE_MODULE_LABELS[entry.source_module] || entry.source_module;
 
@@ -1578,8 +1624,8 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                     <div className="min-w-0 space-y-0.5">
                       <div className="font-bold text-white flex flex-wrap items-center gap-2">
                         <span className="truncate">{entry.recipient_name}</span>
-                        <span className="text-[#00ffcc]">${netUsd} Net</span>
-                        <span className="text-[10px] text-zinc-500">(${grossUsd} Gross)</span>
+                        <span className="text-[#00ffcc]">{formattedNet} Net</span>
+                        <span className="text-[10px] text-zinc-500">({formattedGross} Gross)</span>
                       </div>
                       <div className="text-[10px] text-zinc-400 truncate">
                         {sourceLabel} · Order {entry.order_id || entry.id.slice(0, 10)}

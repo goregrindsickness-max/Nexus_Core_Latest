@@ -20,6 +20,14 @@ import {
 } from 'lucide-react';
 import { getSupabase } from '../../../services/clientService';
 import { generateUUID } from '../../../services/schemaResilienceService';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  formatMinorCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  fromStripeMinorUnits,
+} from '../../../utils/localePreferences';
 
 // ============================================================================
 // SHARED TYPES & HELPERS
@@ -127,6 +135,7 @@ export interface CreativeQuotePayload {
   scopeTitle: string;
   deliverables: string;
   flatRate: number;
+  currency?: string;
   depositPercent: number;
   depositAmount: number;
   dueDate: string;
@@ -745,6 +754,7 @@ export interface SavedCreativePackageOption {
   category?: string;
   description?: string;
   price_cents: number;
+  currency?: string;
   turnaround_days?: number;
 }
 
@@ -769,6 +779,7 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
   onClose,
   onSubmitQuote,
 }) => {
+  const localePrefs = useLocalePreferences();
   const [selectedPackageId, setSelectedPackageId] = useState<string>('');
   const [scopeTitle, setScopeTitle] = useState(initialScope);
   const [deliverables, setDeliverables] = useState(initialDeliverables);
@@ -781,6 +792,8 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
 
   if (!isOpen) return null;
 
+  const selectedPkg = packages.find((p) => p.id === selectedPackageId);
+  const quoteCurrency = normalizeCurrencyCode(selectedPkg?.currency || localePrefs.currency);
   const flatRate = Math.max(0, Number(flatRateStr) || 0);
   const depositAmount = Math.round((flatRate * depositPercent) / 100);
 
@@ -790,7 +803,8 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
     if (!pkg) return;
     setScopeTitle(pkg.title);
     setDeliverables(pkg.description || `${pkg.title} deliverables package`);
-    setFlatRateStr(String(Math.round((pkg.price_cents || 0) / 100)));
+    const pkgCurrency = normalizeCurrencyCode(pkg.currency || localePrefs.currency);
+    setFlatRateStr(String(Math.round(fromStripeMinorUnits(pkg.price_cents || 0, pkgCurrency))));
     if (pkg.turnaround_days && pkg.turnaround_days > 0) {
       const target = new Date(Date.now() + pkg.turnaround_days * 86400_000);
       setDueDate(target.toISOString().slice(0, 10));
@@ -805,6 +819,7 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
       scopeTitle: scopeTitle.trim(),
       deliverables: deliverables.trim() || 'Custom creative scope & verified final master delivery.',
       flatRate,
+      currency: quoteCurrency,
       depositPercent,
       depositAmount,
       dueDate,
@@ -855,7 +870,7 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
                 <option value="">-- Custom Scope (Manual Entry) --</option>
                 {packages.map((pkg) => (
                   <option key={pkg.id} value={pkg.id}>
-                    {pkg.title} — ${Math.round((pkg.price_cents || 0) / 100)}
+                    {pkg.title} — {formatMinorCurrency(pkg.price_cents || 0, pkg.currency || localePrefs.currency)}
                     {pkg.turnaround_days ? ` (${pkg.turnaround_days}d)` : ''}
                   </option>
                 ))}
@@ -893,7 +908,7 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
-                Flat Rate ($ USD)
+                Flat Rate ({getCurrencySymbol(quoteCurrency)} {quoteCurrency})
               </label>
               <input
                 type="number"
@@ -939,12 +954,14 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
           <div className="bg-fuchsia-950/20 border border-fuchsia-500/30 rounded-xl p-3 flex items-center justify-between text-[10px]">
             <div>
               <span className="text-zinc-400 uppercase block">Due on Acceptance ({depositPercent}%)</span>
-              <span className="text-emerald-400 font-black text-sm">${depositAmount.toLocaleString()} USD</span>
+              <span className="text-emerald-400 font-black text-sm">
+                {formatCurrency(depositAmount, quoteCurrency)} {quoteCurrency}
+              </span>
             </div>
             <div className="text-right">
               <span className="text-zinc-400 uppercase block">Balance on Final Master</span>
               <span className="text-white font-black text-sm">
-                ${Math.max(0, flatRate - depositAmount).toLocaleString()} USD
+                {formatCurrency(Math.max(0, flatRate - depositAmount), quoteCurrency)} {quoteCurrency}
               </span>
             </div>
           </div>
@@ -983,6 +1000,8 @@ export const QuoteMessageCard: React.FC<QuoteMessageCardProps> = ({
   isAccepted,
   onAcceptAndFund,
 }) => {
+  const localePrefs = useLocalePreferences();
+  const quoteCurrency = normalizeCurrencyCode(quote.currency || localePrefs.currency);
   const accepted = isAccepted || quote.status === 'accepted_funded';
   return (
     <div className="w-full max-w-sm bg-[#0b0d12] border border-fuchsia-500/45 rounded-xl p-3.5 space-y-2.5 font-mono shadow-lg text-left">
@@ -1012,11 +1031,11 @@ export const QuoteMessageCard: React.FC<QuoteMessageCardProps> = ({
       <div className="grid grid-cols-3 gap-2 bg-black/70 border border-zinc-900 rounded-lg p-2 text-[9.5px]">
         <div>
           <span className="text-zinc-500 uppercase block text-[8px]">Flat Rate</span>
-          <span className="text-white font-black">${quote.flatRate.toLocaleString()}</span>
+          <span className="text-white font-black">{formatCurrency(quote.flatRate, quoteCurrency)}</span>
         </div>
         <div>
           <span className="text-zinc-500 uppercase block text-[8px]">Deposit ({quote.depositPercent}%)</span>
-          <span className="text-emerald-400 font-black">${quote.depositAmount.toLocaleString()}</span>
+          <span className="text-emerald-400 font-black">{formatCurrency(quote.depositAmount, quoteCurrency)}</span>
         </div>
         <div>
           <span className="text-zinc-500 uppercase block text-[8px]">Due Date</span>
@@ -1031,7 +1050,7 @@ export const QuoteMessageCard: React.FC<QuoteMessageCardProps> = ({
           className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5 transition-all"
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          Accept &amp; Fund Deposit (${quote.depositAmount.toLocaleString()})
+          Accept &amp; Fund Deposit ({formatCurrency(quote.depositAmount, quoteCurrency)})
         </button>
       )}
     </div>

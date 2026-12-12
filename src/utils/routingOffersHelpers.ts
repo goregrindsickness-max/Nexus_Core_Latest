@@ -1,5 +1,6 @@
 import { ensureUUID } from '../supabase';
 import { Band, Offer } from '../types';
+import { formatCurrency } from './localePreferences';
 
 export interface BandRoutingBeacon {
   id: string;
@@ -116,7 +117,11 @@ export function isBeaconExpired(endDate?: string, referenceDate: Date = new Date
   return parsed.getTime() < referenceDate.getTime();
 }
 
-export function calculateOfferNetBreakdown(offer: Partial<Offer> & Record<string, any>): OfferNetBreakdown {
+export function calculateOfferNetBreakdown(
+  offer: Partial<Offer> & Record<string, any>,
+  currency?: string
+): OfferNetBreakdown {
+  const activeCurrency = currency || offer?.currency || 'USD';
   const guarantee = Math.max(0, Number(offer?.guarantee_amount ?? 0) || 0);
 
   const rawVenueCut =
@@ -160,8 +165,13 @@ export function calculateOfferNetBreakdown(offer: Partial<Offer> & Record<string
 
   const taxFeesParts: string[] = [];
   if (taxRatePct > 0) taxFeesParts.push(`${taxRatePct}% Tax`);
-  if (feesAmount > 0) taxFeesParts.push(`$${feesAmount.toLocaleString()} Fees`);
-  const taxFeesLabel = taxFeesParts.length > 0 ? taxFeesParts.join(' · ') : '$0 Fees';
+  if (feesAmount > 0) {
+    taxFeesParts.push(`${formatCurrency(feesAmount, activeCurrency, { maximumFractionDigits: 0 })} Fees`);
+  }
+  const taxFeesLabel =
+    taxFeesParts.length > 0
+      ? taxFeesParts.join(' · ')
+      : `${formatCurrency(0, activeCurrency, { maximumFractionDigits: 0 })} Fees`;
 
   const depositAmount =
     typeof offer?.deposit_amount === 'number' && !Number.isNaN(offer.deposit_amount)
@@ -239,9 +249,12 @@ export function buildCounterOfferUpdate(
     guaranteeAmount: number;
     doorSplitBandPct?: number | null;
     notes: string;
+    currency?: string;
   }
 ): Offer {
+  const activeCurrency = input.currency || (offer as any)?.currency || 'USD';
   const cleanGuarantee = Math.max(0, Number(input.guaranteeAmount) || 0);
+  const formattedGuarantee = formatCurrency(cleanGuarantee, activeCurrency, { maximumFractionDigits: 0 });
   const cleanNotes = (input.notes || '').trim();
   const hasSplitOverride =
     typeof input.doorSplitBandPct === 'number' &&
@@ -274,7 +287,7 @@ export function buildCounterOfferUpdate(
     guarantee_amount: cleanGuarantee,
     notes: cleanNotes
       ? `${cleanNotes}${splitSummary}`
-      : `Counter proposal at $${cleanGuarantee.toLocaleString()}${splitSummary}`,
+      : `Counter proposal at ${formattedGuarantee}${splitSummary}`,
     created_at: new Date().toISOString(),
   });
 
@@ -284,7 +297,7 @@ export function buildCounterOfferUpdate(
     guarantee_amount: cleanGuarantee,
     door_split_percentage: bandSplitPct,
     venue_cut_percentage: venueCutPct,
-    renegotiation_notes: cleanNotes || `Counter proposal at $${cleanGuarantee.toLocaleString()}${splitSummary}`,
+    renegotiation_notes: cleanNotes || `Counter proposal at ${formattedGuarantee}${splitSummary}`,
     last_action_by: 'band',
     counter_history: existingHistory,
   };

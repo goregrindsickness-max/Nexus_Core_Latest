@@ -16,6 +16,12 @@ import {
   validateAndRedeemTicketCode,
   toggleTicketCheckInStatus,
 } from '../../../services/ticketPassService';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  normalizeCurrencyCode,
+  formatTimeWithPreference,
+} from '../../../utils/localePreferences';
 
 interface DoorCrewWorkspaceProps {
   onClose: () => void;
@@ -24,6 +30,7 @@ interface DoorCrewWorkspaceProps {
   initialTickets?: Ticket[];
   venueCapacity?: number;
   doorTicketPrice?: number;
+  currency?: string;
   eventId?: string;
   showName?: string;
 }
@@ -52,9 +59,12 @@ export default function DoorCrewWorkspace({
   initialTickets = [],
   venueCapacity = 0,
   doorTicketPrice = 25.0,
+  currency,
   eventId = '',
   showName = '',
 }: DoorCrewWorkspaceProps) {
+  const { prefs: localePrefs } = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(currency || localePrefs.currency);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [decoderEngine, setDecoderEngine] = useState<'BarcodeDetector' | 'jsQR' | null>(null);
@@ -92,7 +102,7 @@ export default function DoorCrewWorkspace({
   const formatTimeShort = (iso?: string | null) => {
     if (!iso) return 'EARLIER';
     try {
-      return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+      return formatTimeWithPreference(iso, localePrefs.timeFormat, localePrefs.timezone);
     } catch {
       return 'EARLIER';
     }
@@ -650,7 +660,7 @@ export default function DoorCrewWorkspace({
                 DOOR CASH BOX AUDIT
               </span>
               <span className="text-sm font-mono font-bold text-emerald-400 text-right">
-                {doorSales} SOLD (${doorCashFloat.toFixed(2)})
+                {doorSales} SOLD ({formatCurrency(doorCashFloat, activeCurrency)})
               </span>
             </div>
           </div>
@@ -762,7 +772,7 @@ export default function DoorCrewWorkspace({
           }}
           className="w-full bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black text-xs py-2.5 rounded-lg font-mono uppercase cursor-pointer transition-colors"
         >
-          ➕ QUICK DOOR CASH TICKET SALE (${doorCashPrice.toFixed(2)})
+          ➕ QUICK DOOR CASH TICKET SALE ({formatCurrency(doorCashPrice, activeCurrency)})
         </button>
 
         <input

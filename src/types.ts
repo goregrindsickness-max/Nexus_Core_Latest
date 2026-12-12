@@ -59,6 +59,7 @@ export interface Sale {
   quantity: number;
   item_type: string; // e.g., 'One Size', 'CD', 'Multiple'
   amount: number;
+  currency?: string;
   payment_method: 'CASH' | 'QR' | 'CARD' | 'PAYPAL';
   image_url?: string;
   band_id?: string;
@@ -74,6 +75,10 @@ export interface Sale {
   }[];
   client_id?: string;
   is_synced?: boolean;
+  refunded?: boolean;
+  refunded_at?: string;
+  loyalty_member_id?: string;
+  loyalty_discount_type?: 'none' | 'lifetime' | 'signup' | 'quiz' | string;
 }
 
 export type GuestPassTier =
@@ -113,7 +118,7 @@ export interface Show {
   date: string;
   status: string; // e.g., 'Active', 'Closed'
   revenue?: number;
-  show_type?: 'headliner' | 'support' | 'festival' | 'tour date' | 'one-off';
+  show_type?: 'headliner' | 'support' | 'opener' | 'festival' | 'tour date' | 'one-off';
   band_id?: string;
   show_date?: string;
   source_offer_id?: string;
@@ -141,7 +146,10 @@ export interface Show {
   venue_cut_percentage?: number;
   guarantee_amount?: number;
   currency?: string;
+  settlement_currency?: string;
   tax_rate?: number;
+  tax_inclusive?: boolean;
+  timezone?: string;
   capacity?: number | string;
   venue_capacity?: number | string;
   expected_attendance?: '+100' | '100-300' | '300-700' | '700+' | string | number;
@@ -168,6 +176,7 @@ export interface Show {
   support_bands?: string;
   stage_name?: string;
   time_slot?: 'early' | 'late' | 'afternoon' | 'all-day' | string;
+  is_time_24h?: boolean;
   actual_attendance?: number;
   ticket_price?: number;
   day_of_show_price?: string | number;
@@ -192,7 +201,12 @@ export interface Show {
   show_name?: string;
   is_managed_client_booking?: boolean;
   external_ticket_url?: string;
+  ticket_url?: string;
   ticket_tiers?: TicketTier[];
+  genre?: string;
+  tour_group_slug?: string;
+  share_earn_enabled?: boolean;
+  share_earn_commission_pct?: number;
   collaborator_ids?: string[];
 
   // Tour Manager / Client Agency Booking Extension Fields
@@ -238,6 +252,7 @@ export interface InventoryItem {
   status: 'Critical' | 'Warning' | 'Healthy';
   item_type: string; // e.g. 'CD', 'Multiple', 'One Size', 'Sticker', 'Wall Flag'
   price: number;
+  currency?: string;
   image_url?: string;
   image_path?: string; // Object key/path inside Supabase 'inventory-items' storage bucket
   border_color?: string; // e.g. '#a855f7'
@@ -253,9 +268,68 @@ export interface InventoryItem {
   is_synced?: boolean;
 }
 
+export interface Expense {
+  id: string;
+  title: string;
+  category: string;
+  amount: number;
+  currency?: string;
+  date: string;
+  band_id?: string;
+  show_id?: string;
+  notes?: string;
+}
+
+export interface BandExpense {
+  id: string;
+  band_id?: string;
+  description: string;
+  category?: string;
+  amount: number;
+  currency?: string;
+  date: string;
+  show_id?: string;
+  created_at?: string;
+  client_id?: string;
+  is_synced?: boolean;
+}
+
+export interface ShowSettlementRecord {
+  id?: string;
+  show_id: string;
+  band_id?: string;
+  created_at: string;
+  gross_merch_sales: number;
+  venue_cut_apparel_pct?: number;
+  venue_cut_media_pct?: number;
+  show_guarantee: number;
+  variance_penalty_total?: number;
+  net_venue_cut: number;
+  band_net_payout: number;
+  currency?: string;
+  status: string;
+  show_name?: string;
+  city?: string;
+  date?: string;
+}
+
+export interface CashDrawerTransaction {
+  id: string;
+  created_at?: string;
+  band_id?: string;
+  show_id?: string;
+  amount: number;
+  currency?: string;
+  type: 'START_FLOAT' | 'SALE_IN' | 'PAYOUT' | 'DROP' | 'ADJUSTMENT' | string;
+  notes?: string;
+  created_by?: string;
+}
+
 export interface StagedDistroItem {
   id: string;
   inventory_id: string;
+  band_id?: string;
+  currency?: string;
   name: string;
   original_item_type: string;
   storefront_price: number;
@@ -290,10 +364,13 @@ export interface TourNote {
 
 export interface CashTransaction {
   id: string;
+  band_id?: string;
   type: 'starting_bank' | 'bank_drop' | 'payout' | 'expense' | 'cash_sale';
   amount: number;
   description: string;
   created_at: string;
+  currency?: string;
+  sale_id?: string;
 }
 
 export interface RegisteredWorkspaceRef {
@@ -644,6 +721,13 @@ export interface UserProfile {
   shipping_city?: string;
   shipping_state?: string;
   shipping_zip?: string;
+  shipping_country?: string;
+
+  // Global locale preferences
+  preferred_currency?: string;
+  distance_unit?: 'mi' | 'km' | string;
+  time_format?: '12h' | '24h' | string;
+  timezone?: string;
 }
 
 // Sub-Scene Matrix Database Table Schemas
@@ -790,6 +874,16 @@ export interface Band {
   executive_contact_email?: string;
   executive_contact_phone?: string;
   client_roster_notes?: string;
+
+  // Band locale preferences
+  default_currency?: string;
+  distance_unit?: 'mi' | 'km' | string;
+  time_format?: '12h' | '24h' | string;
+  timezone?: string;
+
+  // Per-band VIP Club offer configuration
+  vip_welcome_discount_pct?: number;
+  vip_lifetime_discount_pct?: number;
 }
 
 export interface TechRiderInputChannel {
@@ -1017,6 +1111,7 @@ export interface UserReview {
 
 export interface LoyaltyMember {
   id: string;
+  band_id?: string;
   created_at: string;
   name: string;
   city: string;
@@ -1030,6 +1125,8 @@ export interface LoyaltyMember {
   scans_count?: number;
   points?: number;
   scanned_shows?: string[];
+  welcome_discount_pct?: number;
+  lifetime_discount_pct?: number;
 }
 
 export interface BandJoinRequest {

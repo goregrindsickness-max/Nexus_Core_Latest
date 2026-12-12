@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Rocket } from 'lucide-react';
 import { FeedPost } from '../types';
+import { formatCurrency, useLocalePreferences } from '../../../../utils/localePreferences';
 
 interface BoostPostModalProps {
   post: FeedPost;
@@ -17,6 +18,10 @@ export const BoostPostModal: React.FC<BoostPostModalProps> = ({
 }) => {
   const [selectedBoostPlan, setSelectedBoostPlan] = useState<'free' | 'paid_24h' | 'paid_3d'>('free');
   const [selectedAuraColor, setSelectedAuraColor] = useState<'blue' | 'purple'>('purple');
+  const { preferences: localePrefs } = useLocalePreferences();
+  const freeLabel = formatCurrency(0, localePrefs.currency);
+  const tier24hLabel = formatCurrency(1, localePrefs.currency);
+  const tier3dLabel = formatCurrency(2.5, localePrefs.currency);
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in" onClick={onClose}>
@@ -102,12 +107,12 @@ export const BoostPostModal: React.FC<BoostPostModalProps> = ({
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-xs font-black text-emerald-400 font-mono">$0.00</div>
+              <div className="text-xs font-black text-emerald-400 font-mono">{freeLabel}</div>
               <div className="text-[9px] text-zinc-500 font-mono">1 Perk Credit</div>
             </div>
           </button>
 
-          {/* $1 24hr option */}
+          {/* 24hr option */}
           <button
             type="button"
             onClick={() => setSelectedBoostPlan('paid_24h')}
@@ -124,17 +129,17 @@ export const BoostPostModal: React.FC<BoostPostModalProps> = ({
                 {selectedBoostPlan === 'paid_24h' && <div className="w-1.5 h-1.5 bg-white rounded-full" />}
               </div>
               <div>
-                <div className="text-xs font-bold text-white">$1.00 - 24hr Pit Boost</div>
+                <div className="text-xs font-bold text-white">{tier24hLabel} - 24hr Pit Boost</div>
                 <div className="text-[10px] font-mono text-purple-300 mt-0.5">Top feed placement + neon border</div>
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-xs font-black text-purple-400 font-mono">$1.00</div>
+              <div className="text-xs font-black text-purple-400 font-mono">{tier24hLabel}</div>
               <div className="text-[9px] text-zinc-500 font-mono">Micro-Boost</div>
             </div>
           </button>
 
-          {/* $2.50 3-day option */}
+          {/* 3-day option */}
           <button
             type="button"
             onClick={() => setSelectedBoostPlan('paid_3d')}
@@ -151,12 +156,12 @@ export const BoostPostModal: React.FC<BoostPostModalProps> = ({
                 {selectedBoostPlan === 'paid_3d' && <div className="w-1.5 h-1.5 bg-black rounded-full" />}
               </div>
               <div>
-                <div className="text-xs font-bold text-white">$2.50 - 3-Day Pro Blast</div>
+                <div className="text-xs font-bold text-white">{tier3dLabel} - 3-Day Pro Blast</div>
                 <div className="text-[10px] font-mono text-sky-300 mt-0.5">Extended 72-hour top feed priority</div>
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-xs font-black text-sky-400 font-mono">$2.50</div>
+              <div className="text-xs font-black text-sky-400 font-mono">{tier3dLabel}</div>
               <div className="text-[9px] text-zinc-500 font-mono">Extended</div>
             </div>
           </button>
@@ -245,7 +250,7 @@ export const BoostPostModal: React.FC<BoostPostModalProps> = ({
           >
             <Rocket className="w-4 h-4" />
             <span>
-              {selectedBoostPlan === 'free' ? 'Claim Free Boost' : `Confirm ($${selectedBoostPlan === 'paid_24h' ? '1.00' : '2.50'})`}
+              {selectedBoostPlan === 'free' ? 'Claim Free Boost' : `Confirm (${selectedBoostPlan === 'paid_24h' ? tier24hLabel : tier3dLabel})`}
             </span>
           </button>
         </div>

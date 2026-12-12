@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../../utils/localePreferences';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Search, CheckCircle2, Mail, Disc, Building2, Loader2, UserPlus, FolderKanban, DollarSign, FileAudio, Image as ImageIcon, Factory, MessageSquare, Layers } from 'lucide-react';
 import {
@@ -1061,6 +1062,8 @@ export const LabelBandAssetVaultModal: React.FC<BandAssetVaultModalProps> = ({
   onOpenCatalog,
   onOpenThread,
 }) => {
+  const localePrefs = useLocalePreferences();
+  const currencySymbol = getCurrencySymbol(localePrefs.currency);
   const safeParentName = parentLabelName?.trim() || 'Record Label';
   const [drawerTab, setDrawerTab] = useState<'deal' | 'vault'>(initialTab);
   const [physicalSplit, setPhysicalSplit] = useState<number>(50);
@@ -1288,7 +1291,7 @@ export const LabelBandAssetVaultModal: React.FC<BandAssetVaultModalProps> = ({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Total Advance ($)</label>
+                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Total Advance ({currencySymbol})</label>
                       <input
                         type="number"
                         min="0"
@@ -1299,7 +1302,7 @@ export const LabelBandAssetVaultModal: React.FC<BandAssetVaultModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Recouped to Date ($)</label>
+                      <label className="block text-[10px] text-zinc-400 uppercase mb-1">Recouped to Date ({currencySymbol})</label>
                       <input
                         type="number"
                         min="0"
@@ -1314,7 +1317,7 @@ export const LabelBandAssetVaultModal: React.FC<BandAssetVaultModalProps> = ({
                   <div className="bg-black border border-zinc-800 rounded-xl p-3 flex items-center justify-between text-[10.5px]">
                     <span className="text-zinc-400 uppercase">Remaining Unrecouped Balance</span>
                     <span className="text-[#FF9900] font-black tabular-nums">
-                      ${Math.max(0, (Number(advanceAmount) || 0) - (Number(recoupedAmount) || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      {formatCurrency(Math.max(0, (Number(advanceAmount) || 0) - (Number(recoupedAmount) || 0)), localePrefs.currency)}
                     </span>
                   </div>
                 </div>

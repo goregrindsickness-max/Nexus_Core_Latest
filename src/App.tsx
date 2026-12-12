@@ -45,6 +45,21 @@ import { SwipeBackEdgeIndicator } from './components/common/SwipeBackEdgeIndicat
 import { EgressWarningBanner } from './components/common/EgressWarningBanner';
 import { registerBackHandler, triggerTopBackHandler } from './utils/swipeBackRegistry';
 import { formatTimeAgo, extractUUID } from './utils/socialFeedUtils';
+import { formatCurrency, resolveLocalePreferences } from './utils/localePreferences';
+import { BandExpense } from './types';
+import {
+  computeConvertedTotal,
+  filterExpensesForBand,
+  getExpensesStorageKey,
+  getSalesGoalStorageKey,
+} from './utils/financeHelpers';
+import {
+  deleteBandExpense,
+  fetchBandExpenses,
+  upsertBandExpense,
+  writeCachedBandExpenses,
+} from './services/financeService';
+import { readBandStorefrontConfig } from './services/shopCommerceService';
 import { isShowEmbargoedOrDraft } from './utils/showDisplayUtils';
 import {
   clearWorkspacePreference,
@@ -171,32 +186,34 @@ import { GENRE_REACTION_MATRICES } from './data/socialFeedMockData';
 import { FloatingChatHead } from './components/messaging/FloatingChatHead';
 import { AvatarPopupOverlay } from './components/messaging/AvatarPopupOverlay';
 import { FLAGS } from './types';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const ArtistBandPortal = React.lazy(() =>
+const ArtistBandPortal = lazyWithRetry(() =>
   import('./components/portals/ArtistBandPortal').then((m) => ({ default: m.ArtistBandPortal }))
 );
-const PromoterVenuePortal = React.lazy(() =>
+const PromoterVenuePortal = lazyWithRetry(() =>
   import('./components/portals/PromoterVenuePortal').then((m) => ({ default: m.PromoterVenuePortal }))
 );
-const CreativeDashboardViewV2 = React.lazy(() => import('./components/portals/Creative/CreativeDashboardViewV2'));
-const LabelDashboardViewV2 = React.lazy(() => import('./components/portals/Label/LabelDashboardViewV2'));
-const LoginView = React.lazy(() => import('./components/LoginView'));
-const NotificationCenterView = React.lazy(() => import('./components/NotificationCenterView'));
-const CustomerPayView = React.lazy(() => import('./components/sales/CustomerPayView'));
-const PublicVIPKioskView = React.lazy(() => import('./components/portals/Band/PublicVIPKioskView'));
-const LandingView = React.lazy(() => import('./components/LandingView'));
-const GuestPassConfirmView = React.lazy(() => import('./components/GuestPassConfirmView'));
-const DoorScannerView = React.lazy(() => import('./components/boxoffice/DoorScannerView'));
-const AppNavigationBar = React.lazy(() =>
+const CreativeDashboardViewV2 = lazyWithRetry(() => import('./components/portals/Creative/CreativeDashboardViewV2'));
+const LabelDashboardViewV2 = lazyWithRetry(() => import('./components/portals/Label/LabelDashboardViewV2'));
+const LoginView = lazyWithRetry(() => import('./components/LoginView'));
+const NotificationCenterView = lazyWithRetry(() => import('./components/NotificationCenterView'));
+const CustomerPayView = lazyWithRetry(() => import('./components/sales/CustomerPayView'));
+const PublicVIPKioskView = lazyWithRetry(() => import('./components/portals/Band/PublicVIPKioskView'));
+const PublicStorefrontView = lazyWithRetry(() => import('./components/sales/PublicStorefrontView'));
+const LandingView = lazyWithRetry(() => import('./components/LandingView'));
+const GuestPassConfirmView = lazyWithRetry(() => import('./components/GuestPassConfirmView'));
+const DoorScannerView = lazyWithRetry(() => import('./components/boxoffice/DoorScannerView'));
+const AppNavigationBar = lazyWithRetry(() =>
   import('./components/navigation/AppNavigationBar').then((m) => ({ default: m.AppNavigationBar }))
 );
-const GlobalModalsContainer = React.lazy(() =>
+const GlobalModalsContainer = lazyWithRetry(() =>
   import('./components/modals/GlobalModalsContainer').then((m) => ({ default: m.GlobalModalsContainer }))
 );
-const BugMonitorDrawer = React.lazy(() =>
+const BugMonitorDrawer = lazyWithRetry(() =>
   import('./components/common/BugMonitorDrawer').then((m) => ({ default: m.BugMonitorDrawer }))
 );
-const SceneRadioPlayer = React.lazy(() =>
+const SceneRadioPlayer = lazyWithRetry(() =>
   import('./components/social/player/SceneRadioPlayer').then((m) => ({ default: m.SceneRadioPlayer }))
 );
 
@@ -1533,25 +1550,48 @@ export default function App() {
   // Live Trial Timer & Active Subscription custom hook
   const { activePlan, setActivePlan, currentTime, getTrialCountdownStr, isTrialExpired } = useSubscriptionTimer();
 
-  // Long-press behavior for "New Sale" button
+  // Long-press behavior for "New Sale" button (cancels on scroll/drag > 8px or pointercancel)
   const newSalePressTimer = useRef<NodeJS.Timeout | null>(null);
+  const newSalePressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const [isLongPressTriggered, setIsLongPressTriggered] = useState(false);
 
-  const handleNewSalePointerDown = () => {
-    setIsLongPressTriggered(false);
-    if (newSalePressTimer.current) clearTimeout(newSalePressTimer.current);
-    newSalePressTimer.current = setTimeout(() => {
-      setIsLongPressTriggered(true);
-      setIsCashDrawerOpen(true);
-      // Removed triggerNotification here to avoid "not defined" errors if declared later
-    }, 600);
-  };
-
-  const handleNewSalePointerUp = () => {
+  const cancelNewSaleLongPress = () => {
     if (newSalePressTimer.current) {
       clearTimeout(newSalePressTimer.current);
       newSalePressTimer.current = null;
     }
+    newSalePressOriginRef.current = null;
+  };
+
+  const handleNewSalePointerDown = (e?: React.PointerEvent) => {
+    setIsLongPressTriggered(false);
+    cancelNewSaleLongPress();
+    if (e) {
+      newSalePressOriginRef.current = { x: e.clientX, y: e.clientY };
+    }
+    newSalePressTimer.current = setTimeout(() => {
+      setIsLongPressTriggered(true);
+      setIsCashDrawerOpen(true);
+      newSalePressOriginRef.current = null;
+    }, 600);
+  };
+
+  const handleNewSalePointerMove = (e: React.PointerEvent) => {
+    if (!newSalePressOriginRef.current || !newSalePressTimer.current) return;
+    const dx = e.clientX - newSalePressOriginRef.current.x;
+    const dy = e.clientY - newSalePressOriginRef.current.y;
+    if (Math.hypot(dx, dy) > 8) {
+      cancelNewSaleLongPress();
+    }
+  };
+
+  const handleNewSalePointerUp = () => {
+    cancelNewSaleLongPress();
+  };
+
+  const handleNewSalePointerCancel = () => {
+    cancelNewSaleLongPress();
+    setIsLongPressTriggered(false);
   };
 
   const handleNewSaleClick = () => {
@@ -1845,18 +1885,16 @@ export default function App() {
         }
 
         const exps = await expensesStore.getItem('nexus_master_expenses');
-        if (exps) setExpenses(JSON.parse(exps as string));
-        else {
-          const oldE = localStorage.getItem('nexus_core_expenses');
-          if (oldE) setExpenses(JSON.parse(oldE));
+        if (exps) {
+          try {
+            const parsedExps = JSON.parse(exps as string);
+            if (Array.isArray(parsedExps)) {
+              setExpenses(parsedExps.filter((e: any) => Boolean(e?.band_id)));
+            }
+          } catch (_) {}
         }
 
-        const lm = localStorage.getItem('nexus_core_loyalty_members');
-        if (lm) setLoyaltyMembers(JSON.parse(lm));
-        
-        const ct = localStorage.getItem('nexus_core_cash_transactions');
-        if (ct) setCashTransactions(JSON.parse(ct));
-        
+        // Loyalty members and cash drawer transactions are hydrated strictly per activeBandId below
         const bp = localStorage.getItem('nexus_core_blocked_promoters');
         if (bp) setBlockedPromoters(JSON.parse(bp));
 
@@ -2022,22 +2060,16 @@ export default function App() {
   }, []);
   
   const isLoadedFromDbRef = useRef(false);
-  const { inventory, setInventory, editingItem, setEditingItem, stagedDistroItems, setStagedDistroItems, inventoryAudits, setInventoryAudits } = useInventoryState();
+  const { inventory, setInventory, editingItem, setEditingItem, stagedDistroItems, setStagedDistroItems, inventoryAudits, setInventoryAudits, setActiveBandScope } = useInventoryState();
 
 
 
 
-  const [dailySalesGoal, setDailySalesGoal] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_sales_goal');
-      if (saved) return Number(saved);
-    } catch (_) {}
-    return 250;
-  });
+  const [dailySalesGoal, setDailySalesGoal] = useState<number>(250);
 
   const [cashTransactions, setCashTransactions] = useState<import('./types').CashTransaction[]>([]);
 
-  const [expenses, setExpenses] = useState<{ id: string; description: string; amount: number; date: string }[]>([]);
+  const [expenses, setExpenses] = useState<BandExpense[]>([]);
   const [venues, setVenues] = useState<import('./types').Venue[]>([]);
 
   useEffect(() => {
@@ -2596,42 +2628,59 @@ export default function App() {
 
       // 2. Load context collections namespaced by current active context suffix
       const suffix = currentActiveBandId || userProfile?.id || 'offline';
+      setActiveBandScope(suffix);
       
       const cachedSalesStr = localStorage.getItem(`nexus_core_${suffix}_sales_offline`);
       const cachedShowsStr = localStorage.getItem(`nexus_core_${suffix}_shows_offline`);
       const cachedNotesStr = localStorage.getItem(`nexus_core_${suffix}_notes_offline`);
       const cachedAuditsStr = localStorage.getItem(`nexus_core_${suffix}_audits_offline`);
       const cachedInventoryStr = localStorage.getItem(`nexus_core_${suffix}_inventory_offline`);
-      const cachedExpensesStr = localStorage.getItem(`nexus_core_${suffix}_expenses`);
+      const cachedExpensesStr = localStorage.getItem(getExpensesStorageKey(suffix));
       const cachedCashTransactionsStr = localStorage.getItem(`nexus_core_${suffix}_cash_transactions`);
-      const cachedSalesGoalStr = localStorage.getItem(`nexus_core_${suffix}_sales_goal`);
-      
-      if (userProfile?.id === 'profile_admin') {
-        const defaultExpenses = [
-          { id: 'exp_1', description: 'Gas refill (van)', amount: 65.00, date: new Date().toISOString().split('T')[0] },
-          { id: 'exp_2', description: 'Hotel room booking', amount: 150.00, date: new Date().toISOString().split('T')[0] },
-          { id: 'exp_3', description: 'Highway tolls', amount: 35.00, date: new Date().toISOString().split('T')[0] }
-        ];
-        setSales(cachedSalesStr ? JSON.parse(cachedSalesStr) : []);
-        setShows(cachedShowsStr ? JSON.parse(cachedShowsStr) : []);
-        setNotes(cachedNotesStr ? JSON.parse(cachedNotesStr) : []);
-        setInventoryAudits(cachedAuditsStr ? JSON.parse(cachedAuditsStr) : []);
-        setInventory(cachedInventoryStr ? JSON.parse(cachedInventoryStr) : []);
-        setExpenses(cachedExpensesStr ? JSON.parse(cachedExpensesStr) : defaultExpenses);
-        setCashTransactions(cachedCashTransactionsStr ? JSON.parse(cachedCashTransactionsStr) : []);
-        setDailySalesGoal(cachedSalesGoalStr ? Number(cachedSalesGoalStr) : 250);
-      } else {
-        // Pristine, completely clean slate for newly registered test accounts!
-        setSales(cachedSalesStr ? JSON.parse(cachedSalesStr) : []);
-        setShows(cachedShowsStr ? JSON.parse(cachedShowsStr) : []);
-        setNotes(cachedNotesStr ? JSON.parse(cachedNotesStr) : []);
-        setInventoryAudits(cachedAuditsStr ? JSON.parse(cachedAuditsStr) : []);
-        setInventory(cachedInventoryStr ? JSON.parse(cachedInventoryStr) : []);
-        setExpenses(cachedExpensesStr ? JSON.parse(cachedExpensesStr) : []);
-        setCashTransactions(cachedCashTransactionsStr ? JSON.parse(cachedCashTransactionsStr) : []);
-        setDailySalesGoal(cachedSalesGoalStr ? Number(cachedSalesGoalStr) : 250);
-      }
+      const cachedLoyaltyMembersStr = localStorage.getItem(`nexus_core_${suffix}_loyalty_members`);
+      const cachedSalesGoalStr = localStorage.getItem(getSalesGoalStorageKey(suffix));
+
+      const parsedCashTransactions = cachedCashTransactionsStr
+        ? (JSON.parse(cachedCashTransactionsStr) || []).filter(
+            (t: any) => !t?.band_id || !currentActiveBandId || t.band_id === currentActiveBandId
+          )
+        : [];
+      const parsedLoyaltyMembers = cachedLoyaltyMembersStr
+        ? (JSON.parse(cachedLoyaltyMembersStr) || []).filter(
+            (m: any) => !m?.band_id || !currentActiveBandId || m.band_id === currentActiveBandId
+          )
+        : [];
+      const parsedExpenses: BandExpense[] = cachedExpensesStr
+        ? (JSON.parse(cachedExpensesStr) || [])
+            .filter((e: any) => !e?.band_id || !currentActiveBandId || e.band_id === currentActiveBandId)
+            .map((e: any) => ({
+              ...e,
+              band_id: e.band_id || currentActiveBandId || undefined,
+              category: e.category || 'Gas/Travel',
+              currency: e.currency || 'USD',
+            }))
+        : [];
+
+      setSales(cachedSalesStr ? JSON.parse(cachedSalesStr) : []);
+      setShows(cachedShowsStr ? JSON.parse(cachedShowsStr) : []);
+      setNotes(cachedNotesStr ? JSON.parse(cachedNotesStr) : []);
+      setInventoryAudits(cachedAuditsStr ? JSON.parse(cachedAuditsStr) : []);
+      setInventory(cachedInventoryStr ? JSON.parse(cachedInventoryStr) : []);
+      setExpenses(parsedExpenses);
+      setCashTransactions(parsedCashTransactions);
+      setLoyaltyMembers(parsedLoyaltyMembers);
+      setDailySalesGoal(cachedSalesGoalStr ? Number(cachedSalesGoalStr) || 250 : 250);
       setIsInitialHydrated(true);
+
+      if (currentActiveBandId) {
+        fetchBandExpenses(currentActiveBandId)
+          .then((remoteExpenses) => {
+            if (Array.isArray(remoteExpenses) && remoteExpenses.length > 0) {
+              setExpenses(remoteExpenses);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (e) {
       console.error('Failed to swap context collections:', e);
     }
@@ -2728,7 +2777,7 @@ export default function App() {
       const suffix = activeBandId || userProfile?.id || 'offline';
       localStorage.setItem(`nexus_core_${suffix}_sales_offline`, JSON.stringify(sales));
     } catch (_) {}
-  }, [sales, isInitialHydrated]);
+  }, [sales, isInitialHydrated, activeBandId, userProfile?.id]);
 
   useEffect(() => {
     if (!isInitialHydrated) return;
@@ -2736,7 +2785,7 @@ export default function App() {
       const suffix = activeBandId || userProfile?.id || 'offline';
       localStorage.setItem(`nexus_core_${suffix}_shows_offline`, JSON.stringify(shows));
     } catch (_) {}
-  }, [shows, isInitialHydrated]);
+  }, [shows, isInitialHydrated, activeBandId, userProfile?.id]);
 
   useEffect(() => {
     if (!isInitialHydrated) return;
@@ -2744,7 +2793,7 @@ export default function App() {
       const suffix = activeBandId || userProfile?.id || 'offline';
       localStorage.setItem(`nexus_core_${suffix}_notes_offline`, JSON.stringify(notes));
     } catch (_) {}
-  }, [notes, isInitialHydrated]);
+  }, [notes, isInitialHydrated, activeBandId, userProfile?.id]);
 
   useEffect(() => {
     if (!isInitialHydrated) return;
@@ -2752,7 +2801,7 @@ export default function App() {
       const suffix = activeBandId || userProfile?.id || 'offline';
       localStorage.setItem(`nexus_core_${suffix}_audits_offline`, JSON.stringify(inventoryAudits));
     } catch (_) {}
-  }, [inventoryAudits, isInitialHydrated]);
+  }, [inventoryAudits, isInitialHydrated, activeBandId, userProfile?.id]);
 
   useEffect(() => {
     if (!isInitialHydrated) return;
@@ -2765,7 +2814,7 @@ export default function App() {
       }, {} as Record<string, any>);
       localStorage.setItem(`nexus_core_${suffix}_variants_cache`, JSON.stringify(variantsCache));
     } catch (_) {}
-  }, [inventory, isInitialHydrated]);
+  }, [inventory, isInitialHydrated, activeBandId, userProfile?.id]);
 
   useEffect(() => {
     if (!isInitialHydrated) return;
@@ -2773,15 +2822,15 @@ export default function App() {
       const suffix = activeBandId || userProfile?.id || 'offline';
       localStorage.setItem(`nexus_core_${suffix}_cash_transactions`, JSON.stringify(cashTransactions));
     } catch (_) {}
-  }, [cashTransactions, isInitialHydrated]);
+  }, [cashTransactions, isInitialHydrated, activeBandId, userProfile?.id]);
 
   useEffect(() => {
     if (!isInitialHydrated) return;
     try {
       const suffix = activeBandId || userProfile?.id || 'offline';
-      localStorage.setItem(`nexus_core_${suffix}_expenses`, JSON.stringify(expenses));
+      writeCachedBandExpenses(suffix, filterExpensesForBand(expenses, activeBandId));
     } catch (_) {}
-  }, [expenses, isInitialHydrated]);
+  }, [expenses, isInitialHydrated, activeBandId, userProfile?.id]);
 
   const isBandRegistered = useMemo(() => {
     if (!userProfile) return false;
@@ -3028,7 +3077,8 @@ export default function App() {
   }, [sales, activeBandId]);
 
   const filteredInventory = useMemo(() => {
-    return inventory.filter(item => !item.band_id || item.band_id === activeBandId);
+    if (!activeBandId) return [];
+    return inventory.filter(item => item?.band_id === activeBandId);
   }, [inventory, activeBandId]);
 
   const filteredNotes = useMemo(() => {
@@ -3038,6 +3088,15 @@ export default function App() {
       return !note.band_id || note.band_id === activeBandId;
     });
   }, [notes, activeBandId]);
+
+  const activeBandCurrency = useMemo(
+    () => resolveLocalePreferences(activeBand, userProfile).currency,
+    [activeBand, userProfile]
+  );
+
+  const filteredExpenses = useMemo(() => {
+    return filterExpensesForBand(expenses, activeBandId);
+  }, [expenses, activeBandId]);
 
 
   const handleDeleteBand = (bandId: string, name: string) => {
@@ -3523,62 +3582,16 @@ export default function App() {
     } catch (_) {}
   }, [userReviews]);
 
-  const [loyaltyMembers, setLoyaltyMembers] = useState<LoyaltyMember[]>(() => {
-    try {
-      const raw = localStorage.getItem('nexus_core_loyalty_members');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) {}
-    return [
-      {
-        id: 'loyalty_1',
-        created_at: new Date(Date.now() - 3600000 * 24 * 3).toISOString(),
-        name: 'Sarah Connor',
-        city: 'Los Angeles',
-        state: 'CA',
-        country: 'United States',
-        email: 'sarah.c@cyberdyne.com',
-        phone: '2135551984',
-        pin: '1984',
-        opt_in_promotions: true,
-        lifetime_discount_uses: 2
-      },
-      {
-        id: 'loyalty_2',
-        created_at: new Date(Date.now() - 3600000 * 24 * 1.5).toISOString(),
-        name: 'James Hetfield',
-        city: 'San Francisco',
-        state: 'CA',
-        country: 'United States',
-        email: 'papa.het@metallica.com',
-        phone: '4155551981',
-        pin: '1081',
-        opt_in_promotions: true,
-        lifetime_discount_uses: 1
-      },
-      {
-        id: 'loyalty_3',
-        created_at: new Date(Date.now() - 3600000 * 5).toISOString(),
-        name: 'Alex Mercer',
-        city: 'Toronto',
-        state: 'ON',
-        country: 'Canada',
-        email: 'alex_mercer@gentek.org',
-        phone: '4165552009',
-        pin: '2009',
-        opt_in_promotions: false,
-        lifetime_discount_uses: 0
-      }
-    ];
-  });
+  const [loyaltyMembers, setLoyaltyMembers] = useState<LoyaltyMember[]>([]);
 
   useEffect(() => {
+    if (!isInitialHydrated) return;
     try {
-      localStorage.setItem('nexus_core_loyalty_members', JSON.stringify(loyaltyMembers));
+      const suffix = activeBandId || userProfile?.id || 'offline';
+      const scoped = loyaltyMembers.filter((m) => !m.band_id || !activeBandId || m.band_id === activeBandId);
+      localStorage.setItem(`nexus_core_${suffix}_loyalty_members`, JSON.stringify(scoped));
     } catch (_) {}
-  }, [loyaltyMembers]);
+  }, [loyaltyMembers, isInitialHydrated, activeBandId, userProfile?.id]);
 
 
   useEffect(() => {
@@ -3708,22 +3721,62 @@ export default function App() {
     const timestamp = new Date().toISOString();
 
     if (type === 'sale') {
-      const newSale: Sale = {
-        id,
-        created_at: timestamp,
+      const saleId = payload.id && String(payload.id).length === 36 ? String(payload.id) : generateUUID();
+      const saleAmount = Number(payload.amount ?? 0);
+      const saleCurrency = String(payload.currency || 'USD').toUpperCase();
+      const newSale: Sale & { _skipRemoteDbWrite?: boolean } = {
+        id: saleId,
+        created_at: payload.created_at || timestamp,
         item_name: payload.item_name,
-        quantity: payload.quantity,
+        quantity: payload.quantity ?? 1,
         item_type: payload.item_type,
-        amount: payload.amount,
+        amount: saleAmount,
+        currency: saleCurrency,
         payment_method: payload.payment_method,
         image_url: payload.image_url,
         cart_items: payload.cart_items,
         band_id: activeBandId,
+        show_id: payload.show_id,
         team_member_id: payload.team_member_id,
+        loyalty_member_id: payload.loyalty_member_id,
+        loyalty_discount_type: payload.loyalty_discount_type,
+        _skipRemoteDbWrite: Boolean(payload._skipRemoteDbWrite),
       };
 
       commitSaleMutation(newSale);
-      triggerNotification(`Recorded sale: +$${((payload.amount ?? 0) * (payload.quantity ?? 1)).toFixed(2)}`);
+
+      // Automatically log POS cash sales into the active band's Cash Drawer ledger
+      if (String(payload.payment_method || '').toUpperCase() === 'CASH' && saleAmount > 0) {
+        const cashEntry = {
+          id: `cash_${saleId}`,
+          band_id: activeBandId,
+          sale_id: saleId,
+          type: 'cash_sale' as const,
+          amount: saleAmount,
+          currency: saleCurrency,
+          description: `POS Cash Sale: ${payload.item_name || 'Merch'}`,
+          timestamp,
+          created_at: timestamp,
+        };
+        setCashTransactions((prev) => [cashEntry, ...prev]);
+        if (supabase && navigator.onLine) {
+          executeWithSchemaResilience(
+            async (p) => await supabase.from('cash_transactions').insert([p]),
+            {
+              id: generateUUID(),
+              band_id: activeBandId || null,
+              sale_id: saleId,
+              type: 'cash_sale',
+              amount: saleAmount,
+              currency: saleCurrency,
+              description: cashEntry.description,
+              created_at: timestamp,
+            }
+          ).catch(() => {});
+        }
+      }
+
+      triggerNotification(`Recorded sale: +${formatCurrency(saleAmount, saleCurrency)}`);
     }
 
     if (type === 'show') {
@@ -3772,7 +3825,18 @@ export default function App() {
         local_food_notes: payload.local_food_notes,
         emergency_medical_info: payload.emergency_medical_info,
         local_pharmacy_info: payload.local_pharmacy_info,
+        audio_production_requirements: payload.audio_production_requirements,
+        stage_backline_requirements: payload.stage_backline_requirements,
+        stage_name: payload.stage_name,
+        time_slot: payload.time_slot,
         support_lineup: payload.support_lineup,
+        is_published: payload.is_published,
+        publication_status: payload.publication_status,
+        price: payload.price,
+        presale_price: payload.presale_price,
+        ticket_url: payload.ticket_url,
+        external_ticket_url: payload.external_ticket_url,
+        is_community_submitted: Boolean(payload.is_community_submitted),
       };
 
       commitShowMutation(newShow);
@@ -4037,7 +4101,8 @@ export default function App() {
           const fetchedItems = await fetchInventoryItems(activeBandIdRef.current || undefined);
           let cachedVariants: Record<string, any> = {};
           try {
-            const cvStr = localStorage.getItem('nexus_core_variants_cache');
+            const variantSuffix = activeBandIdRef.current || userProfileRef.current?.id || 'offline';
+            const cvStr = localStorage.getItem(`nexus_core_${variantSuffix}_variants_cache`);
             if (cvStr) cachedVariants = JSON.parse(cvStr);
           } catch (_) {}
 
@@ -4481,19 +4546,7 @@ export default function App() {
           else unsubscribers.push(unsubscribeReviews);
         }
 
-        const unsubscribeAudits = subscribeToTable('inventory_audits', (payload) => {
-          addLog(`[REALTIME AUDITS] received: ${payload.eventType}`);
-          if (payload.eventType === 'INSERT') {
-            setInventoryAudits(prev => {
-              if ((prev || []).some(a => a.id === payload.new.id)) return prev;
-              return [payload.new as InventoryAudit, ...prev];
-            });
-          }
-        });
-        if (unsubscribeAudits) {
-          if (!active) unsubscribeAudits();
-          else unsubscribers.push(unsubscribeAudits);
-        }
+        // Band-scoped inventory & audit Realtime subscriptions are handled in the activeBandId effect below.
 
         const unsubscribeLoyalty = subscribeToTable('loyalty_members', (payload) => {
           addLog(`[REALTIME LOYALTY] received: ${payload.eventType}`);
@@ -4533,6 +4586,131 @@ export default function App() {
       });
     };
   }, [supabaseUrl, supabaseKey, isOnline]);
+
+  // Band-scoped inventory sync + Realtime subscriptions (inventory & inventory_audits)
+  useEffect(() => {
+    if (!supabaseUrl || !supabaseKey || !isOnline || !activeBandId) return;
+    let active = true;
+    const bandUnsubs: (() => void)[] = [];
+
+    const syncBandInventoryAndSubscribe = async () => {
+      try {
+        if (isLoadedFromDbRef.current) {
+          const fetchedItems = await fetchInventoryItems(activeBandId);
+          if (!active) return;
+          let cachedVariants: Record<string, any> = {};
+          try {
+            const cvStr = localStorage.getItem(`nexus_core_${activeBandId}_variants_cache`);
+            if (cvStr) cachedVariants = JSON.parse(cvStr);
+          } catch (_) {}
+          const formatted = (fetchedItems || []).map((item: any) => ({
+            ...item,
+            image_url: resolveInventoryImageUrl(item),
+            image_path: item.image_path || undefined,
+            variants: item.variants || cachedVariants[item.id],
+            band_id: item.band_id || activeBandId,
+          }));
+          let existingLocal: InventoryItem[] = [];
+          try {
+            const cachedStr = localStorage.getItem(`nexus_core_${activeBandId}_inventory_offline`);
+            if (cachedStr) existingLocal = JSON.parse(cachedStr);
+          } catch (_) {}
+          const dbIdSet = new Set(formatted.map((it) => it.id));
+          const localOnlyItems = existingLocal.filter(
+            (it) => it && it.id && it.band_id === activeBandId && !dbIdSet.has(it.id)
+          );
+          const merged = [...formatted, ...localOnlyItems];
+          setInventory(merged as InventoryItem[]);
+          inventoryStore.setItem('nexus_master_inventory', JSON.stringify(merged)).catch(console.warn);
+        }
+
+        const unsubInventory = subscribeToTable(
+          'inventory',
+          (payload) => {
+            const currentBandId = activeBandIdRef.current;
+            const rowRecord = payload.new || payload.old || {};
+            if (currentBandId && rowRecord.band_id && rowRecord.band_id !== currentBandId) return;
+            addLog(`[REALTIME INVENTORY] received: ${payload.eventType}`);
+            if (payload.eventType === 'INSERT') {
+              const nextItem: InventoryItem = {
+                ...(payload.new as any),
+                image_url: resolveInventoryImageUrl(payload.new),
+                band_id: payload.new.band_id || currentBandId,
+              };
+              setInventory((prev) => {
+                if ((prev || []).some((it) => it.id === nextItem.id)) return prev;
+                const updated = [nextItem, ...(prev || [])];
+                inventoryStore.setItem('nexus_master_inventory', JSON.stringify(updated)).catch(console.warn);
+                return updated;
+              });
+            } else if (payload.eventType === 'UPDATE') {
+              setInventory((prev) => {
+                const updated = (prev || []).map((it) =>
+                  it.id === payload.new.id
+                    ? {
+                        ...it,
+                        ...(payload.new as any),
+                        image_url: resolveInventoryImageUrl(payload.new),
+                        band_id: payload.new.band_id || it.band_id || currentBandId,
+                      }
+                    : it
+                );
+                inventoryStore.setItem('nexus_master_inventory', JSON.stringify(updated)).catch(console.warn);
+                return updated;
+              });
+            } else if (payload.eventType === 'DELETE') {
+              setInventory((prev) => {
+                const updated = (prev || []).filter((it) => it.id !== payload.old.id);
+                inventoryStore.setItem('nexus_master_inventory', JSON.stringify(updated)).catch(console.warn);
+                return updated;
+              });
+            }
+          },
+          { filter: `band_id=eq.${activeBandId}` }
+        );
+        if (unsubInventory) {
+          if (!active) unsubInventory();
+          else bandUnsubs.push(unsubInventory);
+        }
+
+        const unsubAudits = subscribeToTable(
+          'inventory_audits',
+          (payload) => {
+            const currentBandId = activeBandIdRef.current;
+            const rowRecord = payload.new || payload.old || {};
+            if (currentBandId && rowRecord.band_id && rowRecord.band_id !== currentBandId) return;
+            addLog(`[REALTIME AUDITS] received: ${payload.eventType}`);
+            if (payload.eventType === 'INSERT') {
+              setInventoryAudits((prev) => {
+                if ((prev || []).some((a) => a.id === payload.new.id)) return prev;
+                return [payload.new as InventoryAudit, ...(prev || [])];
+              });
+            } else if (payload.eventType === 'DELETE') {
+              setInventoryAudits((prev) => (prev || []).filter((a) => a.id !== payload.old.id));
+            }
+          },
+          { filter: `band_id=eq.${activeBandId}` }
+        );
+        if (unsubAudits) {
+          if (!active) unsubAudits();
+          else bandUnsubs.push(unsubAudits);
+        }
+      } catch (err) {
+        console.warn('[App] Band inventory subscription setup warning:', err);
+      }
+    };
+
+    syncBandInventoryAndSubscribe();
+
+    return () => {
+      active = false;
+      bandUnsubs.forEach((unsub) => {
+        try {
+          unsub();
+        } catch (_) {}
+      });
+    };
+  }, [supabaseUrl, supabaseKey, isOnline, activeBandId]);
 
   // 4-card auto carousel states for left dashboard metrics
   const [leftCarouselIndex, setLeftCarouselIndex] = useState(0);
@@ -4602,28 +4780,44 @@ export default function App() {
     }, 12000);
   };
 
-  // Derived dashboard metrics
+  // Derived dashboard metrics (currency-aware & strictly band-scoped)
   const todayStrValForSales = new Date().toISOString().split('T')[0];
   const todaySalesOnly = filteredSales.filter(sale => {
-    if (!sale.created_at) return false;
+    if (!sale.created_at || sale.refunded) return false;
     return sale.created_at.split('T')[0] === todayStrValForSales;
   });
-  const todayRevenue = todaySalesOnly.reduce((sum, item) => sum + (item.amount * (item.quantity || 1)), 0);
+  const todayRevenue = useMemo(
+    () =>
+      computeConvertedTotal(
+        todaySalesOnly.map((item) => ({
+          amount: (Number(item.amount) || 0) * (Number(item.quantity) || 1),
+          currency: item.currency || activeBandCurrency,
+        })),
+        activeBandCurrency
+      ).convertedTotal,
+    [todaySalesOnly, activeBandCurrency]
+  );
   const isCritical = (filteredInventory || []).some(i => (i.table_stock || 0) <= 25);
   const totalTableStock = filteredInventory.reduce((sum, item) => sum + (item.table_stock || 0), 0);
   const totalVanStock = filteredInventory.reduce((sum, item) => sum + (item.van_stock || 0), 0);
 
-  // Derived expense metrics
+  // Derived expense metrics (strictly band-scoped & currency-aware)
   const dailyExpensesTotal = useMemo(() => {
     const todayStrVal = new Date().toISOString().split('T')[0];
-    return expenses
-      .filter(e => e.date === todayStrVal)
-      .reduce((sum, e) => sum + e.amount, 0);
-  }, [expenses]);
+    return computeConvertedTotal(
+      filteredExpenses
+        .filter(e => e.date === todayStrVal)
+        .map(e => ({ amount: e.amount, currency: e.currency || activeBandCurrency })),
+      activeBandCurrency
+    ).convertedTotal;
+  }, [filteredExpenses, activeBandCurrency]);
   
   const runningExpensesTotal = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + e.amount, 0);
-  }, [expenses]);
+    return computeConvertedTotal(
+      filteredExpenses.map(e => ({ amount: e.amount, currency: e.currency || activeBandCurrency })),
+      activeBandCurrency
+    ).convertedTotal;
+  }, [filteredExpenses, activeBandCurrency]);
 
   const expensePerShow = useMemo(() => {
     const showsCount = filteredShows.length || 1;
@@ -4770,7 +4964,19 @@ export default function App() {
   const totalSalesCount = filteredSales.length;
   const todaySalesCount = todaySalesOnly.length;
   const todayItemsSold = todaySalesOnly.reduce((sum, item) => sum + (item.quantity || 1), 0);
-  const tourTotalRevenue = filteredSales.reduce((sum, item) => sum + (item.amount * (item.quantity || 1)), 0);
+  const tourTotalRevenue = useMemo(
+    () =>
+      computeConvertedTotal(
+        filteredSales
+          .filter((s) => !s.refunded)
+          .map((item) => ({
+            amount: (Number(item.amount) || 0) * (Number(item.quantity) || 1),
+            currency: item.currency || activeBandCurrency,
+          })),
+        activeBandCurrency
+      ).convertedTotal,
+    [filteredSales, activeBandCurrency]
+  );
   const averageSaleValue = totalSalesCount > 0 ? tourTotalRevenue / totalSalesCount : 0;
 
   // Find top seller item name
@@ -4824,27 +5030,56 @@ export default function App() {
     return () => clearInterval(timer);
   }, [isLeftCardPaused, isGlobalHoverPaused]);
 
-  const handleAddExpense = (description: string, amount: number) => {
-    const newExp = {
-      id: 'exp_' + Date.now(),
-      description: description.trim(),
-      amount,
-      date: new Date().toISOString().split('T')[0]
+  const handleAddExpense = (description: string, amount: number, category: string = 'Gas/Travel', showId?: string) => {
+    const cleanDesc = description.trim();
+    const numericAmt = Number(amount);
+    if (!cleanDesc || !Number.isFinite(numericAmt) || numericAmt <= 0) return;
+
+    const newExp: BandExpense = {
+      id: generateUUID(),
+      band_id: activeBandId || undefined,
+      description: cleanDesc,
+      category,
+      amount: numericAmt,
+      currency: activeBandCurrency,
+      date: new Date().toISOString().split('T')[0],
+      ...(showId ? { show_id: showId } : {}),
+      created_at: new Date().toISOString(),
     };
-    setExpenses(prev => {
-      const updated = [newExp, ...prev];
-      localStorage.setItem('nexus_core_expenses', JSON.stringify(updated));
-      return updated;
-    });
-    addLog(`Recorded tour expense: "${description}" for $${amount}`);
-    triggerNotification(`Added expense: $${amount}`);
+    setExpenses(prev => [newExp, ...prev]);
+    upsertBandExpense(newExp, isOnline)
+      .then((synced) => {
+        if (synced?.is_synced) {
+          setExpenses(prev => prev.map(item => (item.id === newExp.id ? { ...item, ...synced } : item)));
+        }
+      })
+      .catch(() => {});
+    const formattedAmt = formatCurrency(numericAmt, activeBandCurrency);
+    addLog(`Recorded tour expense: "${cleanDesc}" for ${formattedAmt}`);
+    triggerNotification(`Added expense: ${formattedAmt}`);
+  };
+
+  const handleDeleteExpense = (expenseId: string, description?: string) => {
+    setExpenses(prev => prev.filter(item => item.id !== expenseId));
+    deleteBandExpense(expenseId, activeBandId, isOnline).catch(() => {});
+    if (description) {
+      addLog(`Removed road expense: ${description}`);
+      triggerNotification(`Removed expense: ${description}`);
+    } else {
+      triggerNotification('Expense removed.');
+    }
   };
 
   const handleSaveSalesGoal = (amount: number) => {
-    setDailySalesGoal(amount);
-    localStorage.setItem('nexus_core_sales_goal', String(amount));
-    addLog(`Daily sales goal updated to $${amount}`);
-    triggerNotification(`Sales goal set to $${amount}`);
+    const cleanGoal = Math.max(0, Number(amount) || 0);
+    setDailySalesGoal(cleanGoal);
+    try {
+      const suffix = activeBandId || userProfile?.id || 'offline';
+      localStorage.setItem(getSalesGoalStorageKey(suffix), String(cleanGoal));
+    } catch (_) {}
+    const formattedGoal = formatCurrency(cleanGoal, activeBandCurrency);
+    addLog(`Daily sales goal updated to ${formattedGoal}`);
+    triggerNotification(`Sales goal set to ${formattedGoal}`);
   };
 
 
@@ -4938,7 +5173,7 @@ list.push({
   id: `sale-activity-${sale.id || index}`,
   user: member?.name,
   avatar: member.avatar,
-  text: `sold ${sale.quantity || 1}x ${sale.item_name} via ${sale.payment_method} ($${((sale.amount ?? 0) * (sale.quantity || 1)).toFixed(2)})`,
+  text: `sold ${sale.quantity || 1}x ${sale.item_name} via ${sale.payment_method} (${formatCurrency((sale.amount ?? 0) * (sale.quantity || 1), sale.currency || activeBandCurrency)})`,
   time: timeAgo,
   type: 'sale',
   timestamp: timeMs
@@ -5016,7 +5251,7 @@ list.push({
     {
       id: "revenue",
       title: "Today's Revenue",
-      value: `$${todayRevenue.toFixed(2)}`,
+      value: formatCurrency(todayRevenue, activeBandCurrency),
       color: "#00d195",
       textColor: "text-[#00ffcc]",
       bgClass: "from-emerald-950/15 via-zinc-900/10 to-emerald-900/15",
@@ -5151,32 +5386,108 @@ list.push({
     );
   }
 
-  if (window.location.search.includes('signup=vip')) {
+  if (window.location.search.includes('signup=vip') || window.location.search.includes('vip_kiosk=true')) {
+    const vipParams = new URLSearchParams(window.location.search);
+    const kioskBandId = vipParams.get('band_id') || activeBandId || '';
+    const kioskBandName = vipParams.get('band_name') || activeBand?.name || 'Artist';
+    const rawWelcomeParam = Number(vipParams.get('vip_welcome'));
+    const rawLifetimeParam = Number(vipParams.get('vip_lifetime'));
+    const kioskWelcomePct = Number.isFinite(rawWelcomeParam) && rawWelcomeParam > 0
+      ? rawWelcomeParam
+      : Number(activeBand?.vip_welcome_discount_pct) || 20;
+    const kioskLifetimePct = Number.isFinite(rawLifetimeParam) && rawLifetimeParam > 0
+      ? rawLifetimeParam
+      : Number(activeBand?.vip_lifetime_discount_pct) || 10;
+    const kioskMembers = loyaltyMembers.filter(
+      (m) => !kioskBandId || !m.band_id || m.band_id === kioskBandId
+    );
     return (
       <Suspense fallback={null}>
-        <PublicVIPKioskView 
-          activeBandName={activeBand?.name || "Artist"} 
-          shows={shows}
-          loyaltyMembers={loyaltyMembers}
+        <PublicVIPKioskView
+          activeBandId={kioskBandId}
+          activeBandName={kioskBandName}
+          welcomeDiscountPct={kioskWelcomePct}
+          lifetimeDiscountPct={kioskLifetimePct}
+          shows={filteredShows.length > 0 ? filteredShows : shows}
+          loyaltyMembers={kioskMembers}
           onBackToApp={() => {
             const url = new URL(window.location.href);
             url.searchParams.delete('signup');
+            url.searchParams.delete('vip_kiosk');
+            url.searchParams.delete('band_id');
+            url.searchParams.delete('band_name');
+            url.searchParams.delete('vip_welcome');
+            url.searchParams.delete('vip_lifetime');
             window.history.pushState(null, '', url.pathname + url.search);
             setActiveTab('home-v2');
           }}
           onSignUp={(member) => {
+            const scopedMember = { ...member, band_id: member.band_id || kioskBandId || activeBandId };
             setLoyaltyMembers(prev => {
-              const index = prev.findIndex(m => m.id === member.id || m.phone === member.phone);
+              const index = prev.findIndex(
+                m =>
+                  m.id === scopedMember.id ||
+                  (m.phone === scopedMember.phone && (!m.band_id || m.band_id === scopedMember.band_id))
+              );
               if (index !== -1) {
                 const updated = [...prev];
-                updated[index] = member;
+                updated[index] = scopedMember;
                 return updated;
               }
-              return [member, ...prev];
+              return [scopedMember, ...prev];
             });
           }}
           onUpdateMember={(member) => {
-            setLoyaltyMembers(prev => prev.map(m => m.id === member.id ? member : m));
+            const scopedMember = { ...member, band_id: member.band_id || kioskBandId || activeBandId };
+            setLoyaltyMembers(prev => prev.map(m => m.id === scopedMember.id ? scopedMember : m));
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  if (new URLSearchParams(window.location.search).get('store') === '1') {
+    const storeParams = new URLSearchParams(window.location.search);
+    const paramBandId = storeParams.get('band_id') || '';
+    const paramSlug = storeParams.get('band') || '';
+    const matchedStoreBand =
+      bands.find(
+        (b: any) =>
+          (paramBandId && String(b?.id) === paramBandId) ||
+          (paramSlug &&
+            (String(b?.custom_slug || '').toLowerCase() === paramSlug.toLowerCase() ||
+              String(b?.name || b?.band_name || '').toLowerCase() === paramSlug.toLowerCase()))
+      ) || activeBand;
+    const resolvedStoreBandId = matchedStoreBand?.id || paramBandId || activeBandId || '';
+    const storeConfig = readBandStorefrontConfig(resolvedStoreBandId, matchedStoreBand);
+    const storeInventory = inventory.filter(
+      (item: any) => !resolvedStoreBandId || !item?.band_id || item.band_id === resolvedStoreBandId
+    );
+    const storeShows = shows.filter(
+      (show: any) => !resolvedStoreBandId || !show?.band_id || show.band_id === resolvedStoreBandId
+    );
+    return (
+      <Suspense fallback={null}>
+        <PublicStorefrontView
+          labelName={(matchedStoreBand as any)?.band_name || matchedStoreBand?.name || 'Official Store'}
+          activeBandId={resolvedStoreBandId}
+          activeBand={matchedStoreBand}
+          userProfile={userProfile}
+          filteredInventory={storeInventory}
+          liveEvents={storeShows}
+          taxRate={storeConfig.taxRate}
+          flatShippingRate={storeConfig.flatShippingRate}
+          freeShippingThreshold={storeConfig.freeShippingThreshold}
+          storefrontThemeColor={(matchedStoreBand as any)?.accent_color}
+          storefrontBannerUrl={(matchedStoreBand as any)?.banner_url || (matchedStoreBand as any)?.cover_url}
+          triggerNotification={triggerNotification}
+          onClose={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('store');
+            url.searchParams.delete('band');
+            url.searchParams.delete('band_id');
+            window.history.pushState(null, '', url.pathname + url.search);
+            setActiveTab('home-v2');
           }}
         />
       </Suspense>
@@ -5963,6 +6274,11 @@ list.push({
             handleNewSaleClick={handleNewSaleClick}
             handleNewSalePointerDown={handleNewSalePointerDown}
             handleNewSalePointerUp={handleNewSalePointerUp}
+            handleNewSalePointerMove={handleNewSalePointerMove}
+            handleNewSalePointerCancel={handleNewSalePointerCancel}
+            cashTransactions={cashTransactions}
+            setCashTransactions={setCashTransactions}
+            setSelectedSaleReceipt={setSelectedSaleReceipt}
             setIsGlobalHoverPaused={setIsGlobalHoverPaused}
             setDashboardCarouselIndex={setDashboardCarouselIndex}
             dashboardCarouselIndex={dashboardCarouselIndex}
@@ -6059,8 +6375,20 @@ list.push({
             setTransferPreselectedId={setTransferPreselectedId}
             setIsTransferModalOpen={setIsTransferModalOpen}
             setEditingItem={setEditingItem}
-            expenses={expenses}
+            expenses={filteredExpenses}
+            filteredExpenses={filteredExpenses}
             setExpenses={setExpenses}
+            todayRevenue={todayRevenue}
+            tourTotalRevenue={tourTotalRevenue}
+            dailySalesGoal={dailySalesGoal}
+            totalSalesCount={totalSalesCount}
+            expensePerShow={expensePerShow}
+            dailyExpensesTotal={dailyExpensesTotal}
+            runningExpensesTotal={runningExpensesTotal}
+            topSellingItems={topSellingItems}
+            handleAddExpense={handleAddExpense}
+            handleDeleteExpense={handleDeleteExpense}
+            handleSaveSalesGoal={handleSaveSalesGoal}
             setEditingBand={setEditingBand}
             setIsBandModalOpen={setIsBandModalOpen}
             bandInfoBio={bandInfoBio}
@@ -6201,9 +6529,12 @@ list.push({
         setUserProfile={setUserProfile}
         activeTab={activeTab as string}
         setActiveTab={setActiveTab as any}
-        shows={shows}
-        inventory={inventory}
+        shows={filteredShows.length > 0 ? filteredShows : shows}
+        inventory={filteredInventory}
+        filteredInventory={filteredInventory}
         setInventory={setInventory}
+        sales={sales}
+        setSales={setSales}
         handleDataSubmit={handleDataSubmit}
         triggerNotification={triggerNotification}
         bandManagement={bandManagement}

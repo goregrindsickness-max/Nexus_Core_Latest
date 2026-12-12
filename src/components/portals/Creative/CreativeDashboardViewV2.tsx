@@ -51,7 +51,15 @@ import {
   resolveCreativeLocation 
 } from '../../../utils/bandProfileUtils';
 import { MASTER_GENRES } from '../../../constants/genres';
-import { COUNTRIES, US_STATES } from '../../../constants/location';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode } from '../../../constants/location';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  formatTimeWithPreference,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  fromStripeMinorUnits,
+} from '../../../utils/localePreferences';
 
 interface CreativeDashboardViewV2Props {
   userProfile: UserProfile;
@@ -428,6 +436,10 @@ export default function CreativeDashboardViewV2({
   }, []);
 
   const upAny = userProfile as any;
+  const localePrefs = useLocalePreferences(null, userProfile);
+  const creativeCurrency = normalizeCurrencyCode(
+    upAny?.currency || upAny?.creative_metadata?.currency || localePrefs.currency
+  );
 
   // Profile fields state (never inherit personal avatar/banner)
   const [displayName, setDisplayName] = useState(resolveCreativeName(userProfile));
@@ -437,7 +449,7 @@ export default function CreativeDashboardViewV2({
   const [bookingEmail, setBookingEmail] = useState(userProfile.email || upAny?.creative_metadata?.booking_email || '');
   const [city, setCity] = useState(userProfile.city || upAny?.creative_metadata?.city || '');
   const [stateProvince, setStateProvince] = useState(userProfile.state_province || upAny?.creative_metadata?.state_province || '');
-  const [country, setCountry] = useState(userProfile.country || upAny?.creative_metadata?.country || 'USA');
+  const [country, setCountry] = useState(normalizeCountryCode(userProfile.country || upAny?.creative_metadata?.country || '', ''));
   const [baseLocation, setBaseLocation] = useState(resolveCreativeLocation(userProfile));
   const [portfolioLink, setPortfolioLink] = useState(upAny?.creative_metadata?.portfolio_link || upAny?.website || '');
   const [bio, setBio] = useState(resolveCreativeBio(userProfile));
@@ -976,22 +988,25 @@ export default function CreativeDashboardViewV2({
             newMsg
           );
         }
+        const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
+        const formattedQuoteRate = formatCurrency(quote.flatRate, quoteCurrency);
         setInboxThreads((prev) =>
           prev.map((t) =>
             t.id === selectedInboxThread.id
-              ? { ...t, lastMessage: `📋 Custom Quote: ${quote.scopeTitle} ($${quote.flatRate})`, messages: [...(t.messages || []), newMsg] }
+              ? { ...t, lastMessage: `📋 Custom Quote: ${quote.scopeTitle} (${formattedQuoteRate})`, messages: [...(t.messages || []), newMsg] }
               : t
           )
         );
         setSelectedInboxThread((prev: any) =>
           prev
-            ? { ...prev, lastMessage: `📋 Custom Quote: ${quote.scopeTitle} ($${quote.flatRate})`, messages: [...(prev.messages || []), newMsg] }
+            ? { ...prev, lastMessage: `📋 Custom Quote: ${quote.scopeTitle} (${formattedQuoteRate})`, messages: [...(prev.messages || []), newMsg] }
             : prev
         );
-        triggerNotification(`📋 Custom Quote "${quote.scopeTitle}" ($${quote.flatRate}) inserted into chat!`);
+        triggerNotification(`📋 Custom Quote "${quote.scopeTitle}" (${formattedQuoteRate}) inserted into chat!`);
       } else if (quoteModalTarget.mode === 'proposal' && quoteModalTarget.proposalId) {
         const propId = quoteModalTarget.proposalId;
-        const quoteWithProp: CreativeQuotePayload = { ...quote, proposalId: propId };
+        const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
+        const quoteWithProp: CreativeQuotePayload = { ...quote, currency: quoteCurrency, proposalId: propId };
         const nextQuotes = { ...proposalQuotes, [propId]: quoteWithProp };
         setProposalQuotes(nextQuotes);
         try {
@@ -1004,7 +1019,7 @@ export default function CreativeDashboardViewV2({
               ? {
                   ...p,
                   projectType: quote.scopeTitle,
-                  proposedFee: `$${quote.flatRate.toLocaleString()} USD`,
+                  proposedFee: `${formatCurrency(quote.flatRate, quoteCurrency)} ${quoteCurrency}`,
                   deadline: quote.dueDate || p.deadline,
                   description: quote.deliverables || p.description,
                 }
@@ -1057,6 +1072,7 @@ export default function CreativeDashboardViewV2({
     setInboxThreads((prev) => prev.map((t) => ({ ...t, messages: updateThreadMsgs(t.messages) })));
     setSelectedInboxThread((prev: any) => (prev ? { ...prev, messages: updateThreadMsgs(prev.messages) } : prev));
 
+    const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
     // Accept existing proposal or create a live accepted commission
     const existingProp = proposals.find((p) => p.id === targetProposalId);
     if (existingProp) {
@@ -1068,7 +1084,7 @@ export default function CreativeDashboardViewV2({
         projectType: quote.scopeTitle,
         deadline: quote.dueDate || 'Flexible',
         description: quote.deliverables,
-        proposedFee: `$${quote.flatRate.toLocaleString()} USD`,
+        proposedFee: `${formatCurrency(quote.flatRate, quoteCurrency)} ${quoteCurrency}`,
         status: 'accepted' as const,
         source: 'custom_quote',
       };
@@ -1093,7 +1109,7 @@ export default function CreativeDashboardViewV2({
     }
 
     await handleSaveProfile({ proposal_quotes: nextQuotes });
-    triggerNotification(`⚡ Quote accepted & $${quote.depositAmount.toLocaleString()} deposit funded! Active contract unlocked.`);
+    triggerNotification(`⚡ Quote accepted & ${formatCurrency(quote.depositAmount, quoteCurrency)} deposit funded! Active contract unlocked.`);
   };
 
   // Publish completed commission to Verified Portfolio (with optional embargo_until date)
@@ -1239,7 +1255,7 @@ export default function CreativeDashboardViewV2({
                   : 'Photo / Video Production',
               deadline: `${c.timeline_days || 5} Days`,
               description: c.project_title || 'Direct hired creative contract.',
-              proposedFee: `$${c.fee || 0} USD`,
+              proposedFee: `${formatCurrency(Number(c.fee || 0), c.currency || creativeCurrency)} ${normalizeCurrencyCode(c.currency || creativeCurrency)}`,
               status: (c.status === 'declined' ? 'declined' : c.status === 'pending' ? 'pending' : 'accepted') as 'pending' | 'accepted' | 'declined',
               source: 'creative_contracts_v1',
             }));
@@ -1293,7 +1309,9 @@ export default function CreativeDashboardViewV2({
               projectType: o.project_type || o.title || 'Creative Commission',
               deadline: o.deadline || o.event_date || 'Flexible',
               description: o.description || o.notes || '',
-              proposedFee: o.offer_amount ? `$${Number(o.offer_amount).toLocaleString()} USD` : 'TBD',
+              proposedFee: o.offer_amount
+                ? `${formatCurrency(Number(o.offer_amount), o.currency || creativeCurrency)} ${normalizeCurrencyCode(o.currency || creativeCurrency)}`
+                : 'TBD',
               status: (o.status === 'accepted' || o.status === 'declined' ? o.status : 'pending') as 'pending' | 'accepted' | 'declined',
               source: 'booking_offers',
             }));
@@ -1761,12 +1779,14 @@ export default function CreativeDashboardViewV2({
           slug: creativeHandle,
           day_rate: updatedMetadata.day_rate,
           base_rate_value: Number(updatedMetadata.day_rate) || 0,
-          rate_range: updatedMetadata.day_rate ? `$${updatedMetadata.day_rate} / Day` : '',
+          rate_range: updatedMetadata.day_rate
+            ? `${!Number.isNaN(Number(updatedMetadata.day_rate)) ? formatCurrency(Number(updatedMetadata.day_rate), creativeCurrency) : updatedMetadata.day_rate} / Day`
+            : '',
           pricing_notes: updatedMetadata.pricing_notes,
           booking_email: updatedMetadata.booking_email,
           city: city || undefined,
           state_province: stateProvince || undefined,
-          country: country || 'USA',
+          country: normalizeCountryCode(country, '') || undefined,
           base_location: compiledLoc,
           location: compiledLoc,
           portfolio_link: updatedMetadata.portfolio_link,
@@ -2136,7 +2156,9 @@ export default function CreativeDashboardViewV2({
     {
       id: 'packages',
       title: 'Set Service Packages & Rates',
-      desc: isRatesConfigured ? `Base rate: $${dayRate}` : 'Configure day rate or fixed-scope gigs',
+      desc: isRatesConfigured
+        ? `Base rate: ${!Number.isNaN(Number(dayRate)) ? formatCurrency(Number(dayRate), creativeCurrency) : dayRate}`
+        : 'Configure day rate or fixed-scope gigs',
       done: isRatesConfigured,
       actionLabel: 'Set Rates',
       onAction: () => {
@@ -2946,7 +2968,9 @@ export default function CreativeDashboardViewV2({
                           <span className="text-[9px] text-zinc-400 uppercase tracking-widest font-mono font-bold">Vault Balance</span>
                           <div className="flex items-center gap-1.5 bg-fuchsia-950/40 border border-fuchsia-500/30 px-2.5 py-1 rounded-lg">
                             <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400 animate-pulse shrink-0" />
-                            <span className="text-xs font-black text-fuchsia-300 font-mono">${clearedBalance.toLocaleString()} USD</span>
+                            <span className="text-xs font-black text-fuchsia-300 font-mono">
+                              {formatCurrency(clearedBalance, creativeCurrency)} {creativeCurrency}
+                            </span>
                           </div>
                         </div>
                       )}
@@ -3158,7 +3182,9 @@ export default function CreativeDashboardViewV2({
                               <div>
                                 <span className="block text-[8px] uppercase text-zinc-500 font-extrabold mb-0.5">Base Rate Details</span>
                                 <p className="text-emerald-400 text-[11px] font-bold">
-                                  {dayRate ? `$${dayRate} ${rateType === 'day' ? '/ Day' : 'Project Tier'}` : 'Not configured yet'}
+                                  {dayRate
+                                    ? `${!Number.isNaN(Number(dayRate)) ? formatCurrency(Number(dayRate), creativeCurrency) : dayRate} ${rateType === 'day' ? '/ Day' : 'Project Tier'}`
+                                    : 'Not configured yet'}
                                   {pricingNotes && <span className="text-zinc-400 font-normal"> ({pricingNotes})</span>}
                                 </p>
                               </div>
@@ -4569,7 +4595,7 @@ export default function CreativeDashboardViewV2({
                                 <div className="space-y-0.5 text-center flex flex-col items-center justify-center w-full">
                                   <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest font-black block text-center">Selected Planner</span>
                                   <h3 className="text-xs font-black uppercase text-white font-mono tracking-wide text-center">
-                                    📅 {calendarSelectedDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                                    📅 {calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                                   </h3>
                                 </div>
                                 <button
@@ -4925,7 +4951,7 @@ export default function CreativeDashboardViewV2({
                                               </div>
                                               <span className="text-zinc-300">Phase 1: Concept & Setup</span>
                                             </div>
-                                            <span className="text-emerald-400 font-bold">$100 (Funded)</span>
+                                            <span className="text-emerald-400 font-bold">{formatCurrency(100, creativeCurrency)} (Funded)</span>
                                           </div>
                                           <div className="w-full max-w-md flex items-center justify-between bg-zinc-950 border border-violet-500/30 shadow-[0_0_10px_rgba(139,92,246,0.1)] p-2.5 rounded-lg text-[10px]">
                                             <div className="flex items-center gap-2">
@@ -4937,7 +4963,7 @@ export default function CreativeDashboardViewV2({
                                             <span className="text-violet-400 font-bold">
                                               {(() => {
                                                 const cleanFee = parseFloat(prop.proposedFee.replace(/[^0-9.]/g, '')) || 250;
-                                                return (cleanFee > 100 ? cleanFee - 100 : cleanFee).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+                                                return formatCurrency(cleanFee > 100 ? cleanFee - 100 : cleanFee, creativeCurrency);
                                               })()} (Protected Payout)
                                             </span>
                                           </div>
@@ -5312,33 +5338,45 @@ export default function CreativeDashboardViewV2({
                             type="text" 
                             value={city} 
                             onChange={(e) => setCity(e.target.value)} 
-                            placeholder="e.g. Austin"
+                            placeholder="e.g. Berlin, Austin, Tokyo"
                             className="w-full bg-zinc-950 border border-zinc-900 p-2.5 rounded-lg text-white font-mono focus:outline-none focus:border-fuchsia-500 text-xs" 
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[9px] uppercase font-black text-zinc-400 mb-1 font-mono">State / Province</label>
-                          <select 
-                            value={stateProvince} 
-                            onChange={(e) => setStateProvince(e.target.value)} 
-                            className="w-full bg-zinc-950 border border-zinc-900 p-2.5 rounded-lg text-white font-mono focus:outline-none focus:border-fuchsia-500 text-xs"
-                          >
-                            <option value="">SELECT STATE...</option>
-                            {US_STATES.map((st, idx) => (
-                              <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
-                            ))}
-                            <option value="OUTSIDE_US">Outside US / Int'l</option>
-                          </select>
+                          <label className="block text-[9px] uppercase font-black text-zinc-400 mb-1 font-mono">
+                            {isUnitedStatesCountry(country) ? 'State' : 'Region / Province / State'}
+                          </label>
+                          {isUnitedStatesCountry(country) ? (
+                            <select 
+                              value={stateProvince} 
+                              onChange={(e) => setStateProvince(e.target.value)} 
+                              className="w-full bg-zinc-950 border border-zinc-900 p-2.5 rounded-lg text-white font-mono focus:outline-none focus:border-fuchsia-500 text-xs"
+                            >
+                              <option value="">SELECT STATE...</option>
+                              {US_STATES.map((st, idx) => (
+                                <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={stateProvince}
+                              onChange={(e) => setStateProvince(e.target.value)}
+                              placeholder="Optional region / province"
+                              className="w-full bg-zinc-950 border border-zinc-900 p-2.5 rounded-lg text-white font-mono focus:outline-none focus:border-fuchsia-500 text-xs"
+                            />
+                          )}
                         </div>
 
                         <div>
                           <label className="block text-[9px] uppercase font-black text-zinc-400 mb-1 font-mono">Country</label>
                           <select 
-                            value={country} 
+                            value={normalizeCountryCode(country, '')} 
                             onChange={(e) => setCountry(e.target.value)} 
                             className="w-full bg-zinc-950 border border-zinc-900 p-2.5 rounded-lg text-white font-mono focus:outline-none focus:border-fuchsia-500 text-xs"
                           >
+                            <option value="">SELECT COUNTRY...</option>
                             {COUNTRIES.map((c, cIdx) => (
                               <option key={`${c.code}-${cIdx}`} value={c.code}>{c.name.toUpperCase()}</option>
                             ))}
@@ -5359,7 +5397,9 @@ export default function CreativeDashboardViewV2({
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] uppercase font-black text-zinc-400 mb-1 font-mono">Base Day Rate Setup ($)</label>
+                        <label className="block text-[9px] uppercase font-black text-zinc-400 mb-1 font-mono">
+                          Base Day Rate Setup ({getCurrencySymbol(creativeCurrency)} {creativeCurrency})
+                        </label>
                         <div className="flex gap-2">
                           <select
                             value={rateType}
@@ -5613,6 +5653,7 @@ export default function CreativeDashboardViewV2({
             grossAmount={
               parseFloat(String(activeReceiptProposal.proposedFee || '0').replace(/[^0-9.]/g, '')) || 250
             }
+            currency={creativeCurrency}
             jobTarget={activeReceiptProposal.projectType || activeReceiptProposal.description}
             hiringReq={activeReceiptProposal.bandName || 'Hiring Band Entity'}
             dispatch={displayName || userProfile?.name || 'Independent Contractor'}
@@ -5629,6 +5670,7 @@ export default function CreativeDashboardViewV2({
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     amount: gross,
+                    currency: creativeCurrency,
                     contractId: activeReceiptProposal.id,
                     connectAccountId:
                       stripeAccountId || userProfile?.stripe_account_id || undefined,
@@ -5657,12 +5699,14 @@ export default function CreativeDashboardViewV2({
                 }
                 const ledger = await fetchPayoutLedgerFromServer();
                 setClearedBalance(
-                  Number(((ledger?.summary?.paidToDateCents || 0) / 100).toFixed(2))
+                  Number(fromStripeMinorUnits(ledger?.summary?.paidToDateCents || 0, creativeCurrency).toFixed(2))
                 );
+                const netAmount =
+                  data.netPayoutCents !== undefined
+                    ? fromStripeMinorUnits(data.netPayoutCents, creativeCurrency)
+                    : gross * 0.9223;
                 triggerNotification(
-                  `⚡ Payout Released: $${(
-                    (data.netPayoutCents || Math.round(gross * 0.9223 * 100)) / 100
-                  ).toFixed(2)} dispatched via Stripe Connect.`
+                  `⚡ Payout Released: ${formatCurrency(netAmount, creativeCurrency)} dispatched via Stripe Connect.`
                 );
                 setActiveReceiptProposal(null);
               } catch (err: any) {
@@ -5863,7 +5907,7 @@ export default function CreativeDashboardViewV2({
                                   </div>
                                 )}
                                 <span className="text-[8.5px] text-zinc-600 mt-0.5">
-                                  {m.created_at ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                                  {m.created_at ? formatTimeWithPreference(m.created_at, localePrefs.timeFormat) : ''}
                                 </span>
                               </div>
                             );

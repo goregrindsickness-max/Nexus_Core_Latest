@@ -16,6 +16,9 @@ import { MetalArchivesImportModal } from '../social/modals/MetalArchivesImportMo
 import { SettingsDrawer } from './SettingsDrawer';
 import { useModalStore } from '../../store/useModalStore';
 import { getSupabase } from '../../lib/supabaseClient';
+import { executeWithSchemaResilience } from '../../supabase';
+import { posSalesStore } from '../../utils/indexedDB';
+import { enqueueOfflineAction } from '../../services/offlineSyncService';
 import { Show, Sale, Band, UserProfile, InventoryItem, normalizeRegisteredWorkspaces, hasRegisteredWorkspace } from '../../types';
 
 export interface GlobalModalsContainerProps {
@@ -32,6 +35,9 @@ export interface GlobalModalsContainerProps {
   setModalType?: (type: 'sale' | 'show' | 'note' | null) => void;
   handleDataSubmit: (type: "sale" | "show" | "note", payload: any) => void;
   inventory: InventoryItem[];
+  filteredInventory?: InventoryItem[];
+  sales?: Sale[];
+  setSales?: React.Dispatch<React.SetStateAction<Sale[]>>;
 
   // Digital Receipt
   selectedSaleReceipt?: Sale | null;
@@ -185,7 +191,9 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
     shows = [],
     handleDataSubmit,
     inventory = [],
+    filteredInventory,
     setInventory = () => {},
+    setSales,
     triggerNotification = () => {},
     editingBand,
     setEditingBand,
@@ -319,7 +327,7 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
         }}
         type={modalType}
         onSubmit={handleDataSubmit}
-        inventory={inventory}
+        inventory={filteredInventory || inventory}
         shows={shows}
       />
 
@@ -328,6 +336,53 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
         selectedSaleReceipt={selectedSaleReceipt}
         onClose={() => setSelectedSaleReceipt(null)}
         triggerNotification={triggerNotification}
+        activeBandName={activeBand?.name || 'Artist'}
+        onRefundSale={async (sale) => {
+          const refundedAt = new Date().toISOString();
+          setSales?.((prev) => {
+            const next = prev.map((s) =>
+              s.id === sale.id ? { ...s, refunded: true, refunded_at: refundedAt } : s
+            );
+            posSalesStore
+              .setItem('nexus_master_pos_sales', JSON.stringify(next))
+              .catch(() => {});
+            return next;
+          });
+          if (selectedSaleReceipt?.id === sale.id) {
+            setSelectedSaleReceipt({ ...sale, refunded: true, refunded_at: refundedAt });
+          }
+          const supabase = getSupabase?.();
+          const hasUuid = Boolean(sale.id && sale.id.length === 36);
+          if (supabase && hasUuid && typeof navigator !== 'undefined' && navigator.onLine) {
+            try {
+              const { error } = await executeWithSchemaResilience(
+                async (p) => await supabase.from('sales').update(p).eq('id', sale.id),
+                { refunded: true, refunded_at: refundedAt }
+              );
+              if (error) throw error;
+            } catch {
+              enqueueOfflineAction({
+                id: `sale_refund_${sale.id}_${Date.now()}`,
+                table: 'sales',
+                action: 'update',
+                payload: { refunded: true, refunded_at: refundedAt },
+                eqFilters: [{ column: 'id', value: sale.id }],
+                timestamp: refundedAt,
+              });
+            }
+          } else if (hasUuid) {
+            enqueueOfflineAction({
+              id: `sale_refund_${sale.id}_${Date.now()}`,
+              table: 'sales',
+              action: 'update',
+              payload: { refunded: true, refunded_at: refundedAt },
+              eqFilters: [{ column: 'id', value: sale.id }],
+              timestamp: refundedAt,
+            });
+          }
+          addLog(`Voided / refunded sale ${sale.item_name} (${sale.id})`);
+          triggerNotification(`Void / refund recorded for ${sale.item_name}.`);
+        }}
       />
 
       {/* Artist Management Roster Switcher Modal */}
@@ -394,6 +449,7 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
               transactions={cashTransactions}
               setTransactions={setCashTransactions}
               triggerNotification={triggerNotification}
+              activeBandId={activeBandId}
             />
           </motion.div>
         )}
@@ -445,7 +501,7 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
           setIsTransferModalOpen(false);
           setTransferPreselectedId(null);
         }}
-        inventory={inventory}
+        inventory={filteredInventory || inventory}
         setInventory={setInventory}
         commitInventoryMutation={commitInventoryMutation}
         triggerNotification={triggerNotification}

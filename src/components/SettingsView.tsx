@@ -65,6 +65,17 @@ import { ReceiptByteBuilder, serializeSaleToReceiptBytes } from '../ReceiptByteB
 import DevSandboxFanDeck from './DevSandboxFanDeck';
 import StripeConnectPayoutSection from './StripeConnectPayoutSection';
 import { pushManager } from '../lib/pushNotifications';
+import { normalizeCountryCode } from '../constants/location';
+import {
+  SUPPORTED_CURRENCIES,
+  COMMON_TIMEZONES,
+  CurrencyCode,
+  DistanceUnit,
+  TimeFormat,
+  LocalePreferences,
+  formatCurrency,
+  useLocalePreferences,
+} from '../utils/localePreferences';
 
 interface SettingsViewProps {
   userProfile: UserProfile;
@@ -318,7 +329,7 @@ export default function SettingsView({
     role: userProfile?.role,
     avatar_url: userProfile?.avatar_url || '',
     account_type: userProfile?.account_type || 'crew',
-    target_region: userProfile?.target_region || 'Texas',
+    target_region: userProfile?.target_region || '',
     venue_name: userProfile?.promoter_metadata?.venue_name || '',
     venue_city: userProfile?.promoter_metadata?.venue_city || '',
     bio: userProfile?.bio || userProfile?.blurb || userProfile?.profileBlurb || '',
@@ -331,7 +342,7 @@ export default function SettingsView({
     name: activeBand?.name || '',
     genre: activeBand?.genre || '',
     logo_url: activeBand?.logo_url || '',
-    homebase: activeBand?.homebase || 'Los Angeles, CA',
+    homebase: activeBand?.homebase || '',
     bio: activeBand?.bio || ''
   });
 
@@ -372,7 +383,7 @@ export default function SettingsView({
         role: userProfile?.role,
         avatar_url: userProfile?.avatar_url || '',
         account_type: userProfile?.account_type || 'crew',
-        target_region: userProfile?.target_region || 'Texas',
+        target_region: userProfile?.target_region || '',
         venue_name: userProfile?.promoter_metadata?.venue_name || '',
         venue_city: userProfile?.promoter_metadata?.venue_city || '',
         bio: userProfile?.bio || userProfile?.blurb || userProfile?.profileBlurb || '',
@@ -384,7 +395,7 @@ export default function SettingsView({
         name: activeBand?.name || '',
         genre: activeBand?.genre || '',
         logo_url: activeBand?.logo_url || '',
-        homebase: activeBand?.homebase || 'Los Angeles, CA',
+        homebase: activeBand?.homebase || '',
         bio: activeBand?.bio || ''
       });
     }
@@ -634,12 +645,12 @@ export default function SettingsView({
     const finalUserRole = (editUserForm.role || '').trim() || 'Manager';
     const finalUserAvatar = (editUserForm.avatar_url || '').trim() || undefined;
     const finalAccountType = editUserForm.account_type || 'crew';
-    const finalTargetRegion = editUserForm.target_region || 'Texas';
+    const finalTargetRegion = (editUserForm.target_region || '').trim();
 
     const finalBandName = (editBandForm.name || '').trim() || 'Artist';
     const finalBandGenre = (editBandForm.genre || '').trim() || '';
     const finalBandLogo = (editBandForm.logo_url || '').trim() || activeBand?.logo_url || '';
-    const finalBandHomebase = (editBandForm.homebase || '').trim() || 'Los Angeles, CA';
+    const finalBandHomebase = (editBandForm.homebase || '').trim();
 
     // Sync Venue if Promoter
     const vName = (editUserForm.venue_name || '').trim();
@@ -660,8 +671,8 @@ export default function SettingsView({
             id: newVenueId,
             name: vName,
             city: vCity,
-            state_province: 'N/A',
-            country: 'N/A',
+            state_province: userProfile?.state_province || '',
+            country: normalizeCountryCode(userProfile?.country, ''),
             capacity: 250,
             email: finalUserEmail,
             buyers: finalUserName,
@@ -1282,9 +1293,91 @@ export default function SettingsView({
     }, 5500);
   };
 
-  // Collapsible: Tour Preferences
-  const [currency, setCurrency] = useState('USD ($)');
-  const [timezone, setTimezone] = useState('GMT-5 (EST)');
+  // Collapsible: Global & Tour Preferences (Persisted to localStorage + Supabase profiles/bands)
+  const { preferences: localePrefs, updatePreferences: updateLocalePreferences } = useLocalePreferences(activeBand, userProfile);
+  const [savingLocalePref, setSavingLocalePref] = useState(false);
+
+  const handleUpdateLocalePreference = async (patch: {
+    currency?: CurrencyCode;
+    distanceUnit?: DistanceUnit;
+    timeFormat?: TimeFormat;
+    timezone?: string;
+  }) => {
+    const next: LocalePreferences = {
+      currency: patch.currency || localePrefs.currency,
+      distanceUnit: patch.distanceUnit || localePrefs.distanceUnit,
+      timeFormat: patch.timeFormat || localePrefs.timeFormat,
+      timezone: patch.timezone || localePrefs.timezone,
+    };
+    updateLocalePreferences(patch);
+
+    // Update client state immediately
+    setUserProfile((prev) => ({
+      ...prev,
+      preferred_currency: next.currency,
+      distance_unit: next.distanceUnit,
+      time_format: next.timeFormat,
+      timezone: next.timezone,
+    }));
+
+    if (activeBand?.id && setBands) {
+      setBands((prev) =>
+        prev.map((b) =>
+          b?.id === activeBand.id
+            ? {
+                ...b,
+                default_currency: next.currency,
+                distance_unit: next.distanceUnit,
+                time_format: next.timeFormat,
+                timezone: next.timezone,
+              }
+            : b
+        )
+      );
+    }
+
+    // Persist to Supabase profiles & active band
+    const supabase = getSupabase();
+    if (supabase && userProfile?.id) {
+      setSavingLocalePref(true);
+      try {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+          {
+            preferred_currency: next.currency,
+            distance_unit: next.distanceUnit,
+            time_format: next.timeFormat,
+            timezone: next.timezone,
+          }
+        );
+
+        if (activeBand?.id) {
+          await executeWithSchemaResilience(
+            async (payload) => supabase.from('bands').update(payload).eq('id', activeBand.id),
+            {
+              default_currency: next.currency,
+              distance_unit: next.distanceUnit,
+              time_format: next.timeFormat,
+              timezone: next.timezone,
+            }
+          );
+        }
+      } catch (err) {
+        console.warn('[SettingsView] Failed to persist locale preferences to Supabase:', err);
+      } finally {
+        setSavingLocalePref(false);
+      }
+    }
+
+    const changedParts: string[] = [];
+    if (patch.currency) changedParts.push(`Currency: ${patch.currency}`);
+    if (patch.distanceUnit) changedParts.push(`Distance: ${patch.distanceUnit.toUpperCase()}`);
+    if (patch.timeFormat) changedParts.push(`Clock: ${patch.timeFormat}`);
+    if (patch.timezone) changedParts.push(`Timezone: ${patch.timezone}`);
+    if (changedParts.length > 0) {
+      triggerNotification(`Locale updated — ${changedParts.join(' • ')}`);
+    }
+  };
 
   // Collapsible: Account password modification states
   const [userPassword, setUserPassword] = useState(() => {
@@ -1375,14 +1468,14 @@ DATE: ${new Date().toLocaleString()}
 PAYMENT METHOD: CASH
 --------------------------------
 
-2x Original Core Hoodie [L]    $70.00
-3x Traditional Hardcore Tee [M] $75.00
+2x Original Core Hoodie [L]    ${formatCurrency(70, localePrefs.currency)}
+3x Traditional Hardcore Tee [M] ${formatCurrency(75, localePrefs.currency)}
 
 --------------------------------
 [ALIGN RIGHT]
 [SIZE DOUBLE HEIGHT]
 TOTAL ITEMS: 5
-TOTAL PAID: $145.00
+TOTAL PAID: ${formatCurrency(145, localePrefs.currency)}
 [SIZE NORMAL]
 
 
@@ -1990,14 +2083,25 @@ Powered by NEXUS CORE
                   const uploadRes = await uploadBase64ToStorage(croppedBase64, 'avatars', userProfileId, 'profile-avatar');
                   const publicUrl = uploadRes || croppedBase64;
                   setEditUserForm(prev => ({ ...prev, avatar_url: publicUrl }));
-                  setUserProfile(prev => ({ ...prev, avatar_url: publicUrl }));
+                  setUserProfile(prev => ({
+                    ...prev,
+                    avatar_url: publicUrl,
+                    avatar: publicUrl,
+                    profile_avatar: publicUrl,
+                    personal_avatar_url: publicUrl,
+                  }));
                   
                   if (typeof window !== 'undefined') {
+                    try {
+                      localStorage.setItem('nexus_user_avatar', publicUrl);
+                      localStorage.setItem('nexus_avatar', publicUrl);
+                    } catch (_) {}
                     window.dispatchEvent(new CustomEvent('nexus_avatar_updated', {
                       detail: {
                         avatarUrl: publicUrl,
+                        avatar_url: publicUrl,
                         authorName: userProfile?.name || 'User',
-                        authorRole: userProfile?.role || 'Member'
+                        authorRole: 'industry_pro'
                       }
                     }));
                   }
@@ -2011,7 +2115,7 @@ Powered by NEXUS CORE
                     activeBand?.id,
                     activeBand?.name || 'Artist',
                     activeBand?.genre || '',
-                    activeBand?.homebase || 'Los Angeles, CA',
+                    activeBand?.homebase || '',
                     activeBand?.logo_url || ''
                   );
                 } else if (croppingTarget === 'band') {
@@ -2031,7 +2135,7 @@ Powered by NEXUS CORE
                     activeBand?.id,
                     activeBand?.name || 'Artist',
                     activeBand?.genre || '',
-                    activeBand?.homebase || 'Los Angeles, CA',
+                    activeBand?.homebase || '',
                     publicUrl
                   );
                 } else {
@@ -2418,7 +2522,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
 
         </div>
 
-        {/* 3. TOUR PREFERENCES */}
+        {/* 3. TOUR & GLOBAL LOCALE PREFERENCES */}
         <div className="bg-[#090b0e]/80 border-y border-zinc-900 w-full overflow-hidden transition-all duration-300">
           <button 
             type="button"
@@ -2430,11 +2534,18 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Sliders className="w-5 h-5 text-emerald-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">3. TOUR PREFERENCES</h3>
-                <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Configure default currency formats and timezone offsets.</p>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">3. GLOBAL &amp; TOUR PREFERENCES</h3>
+                <p className="text-[11px] text-zinc-400 font-sans mt-0.5">
+                  Configure persisted currency, distance units, clock format, and IANA timezone.
+                </p>
               </div>
             </div>
-            {expandedSections.preferences ? <ChevronDown className="w-4 h-4 text-zinc-550" /> : <ChevronRight className="w-4 h-4 text-zinc-550" />}
+            <div className="flex items-center gap-2">
+              {savingLocalePref && (
+                <span className="text-[9px] font-mono uppercase tracking-wider text-emerald-400">Syncing...</span>
+              )}
+              {expandedSections.preferences ? <ChevronDown className="w-4 h-4 text-zinc-550" /> : <ChevronRight className="w-4 h-4 text-zinc-550" />}
+            </div>
           </button>
 
           <AnimatePresence initial={false}>
@@ -2447,32 +2558,73 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
               >
                 <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-mono text-zinc-550 uppercase tracking-widest">Base Currency Unit</label>
+                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Preferred Currency</label>
                     <select
-                      value={currency}
-                      onChange={e => setCurrency(e.target.value)}
+                      value={localePrefs.currency}
+                      onChange={e => handleUpdateLocalePreference({ currency: e.target.value as CurrencyCode })}
                       className="w-full bg-[#111319]/60 border border-zinc-850 text-white rounded-xl px-3.5 py-2.5 font-mono text-xs focus:outline-none focus:border-emerald-500"
                     >
-                      <option value="USD ($)">USD ($) - US Dollar</option>
-                      <option value="EUR (€)">EUR (€) - Euro</option>
-                      <option value="GBP (£)">GBP (£) - British Pound</option>
-                      <option value="CAD ($)">CAD ($) - Canadian Dollar</option>
-                      <option value="AUD ($)">AUD ($) - Australian Dollar</option>
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-mono text-zinc-555 uppercase tracking-widest">Global Timezone Reference</label>
+                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Global Timezone (IANA)</label>
                     <select
-                      value={timezone}
-                      onChange={e => setTimezone(e.target.value)}
+                      value={localePrefs.timezone}
+                      onChange={e => handleUpdateLocalePreference({ timezone: e.target.value })}
                       className="w-full bg-[#111319]/60 border border-zinc-850 text-white rounded-xl px-3.5 py-2.5 font-mono text-xs focus:outline-none focus:border-emerald-500"
                     >
-                      <option value="GMT-5 (EST)">GMT-5 (EST) - Eastern Standard Time</option>
-                      <option value="GMT-6 (CST)">GMT-6 (CST) - Central Standard Time</option>
-                      <option value="GMT-7 (MST)">GMT-7 (MST) - Mountain Standard Time</option>
-                      <option value="GMT-8 (PST)">GMT-8 (PST) - Pacific Standard Time</option>
-                      <option value="GMT+0 (UTC)">GMT+0 (UTC) - Universal Coordinated Time</option>
+                      {!COMMON_TIMEZONES.some(tz => tz.value === localePrefs.timezone) && (
+                        <option value={localePrefs.timezone}>{localePrefs.timezone} (Detected)</option>
+                      )}
+                      {COMMON_TIMEZONES.map((tz) => (
+                        <option key={tz.value} value={tz.value}>{tz.label}</option>
+                      ))}
                     </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Distance Units</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['mi', 'km'] as const).map((unit) => (
+                        <button
+                          key={unit}
+                          type="button"
+                          onClick={() => handleUpdateLocalePreference({ distanceUnit: unit })}
+                          className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                            localePrefs.distanceUnit === unit
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                              : 'bg-[#111319]/60 border-zinc-850 text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {unit === 'mi' ? 'Miles (mi)' : 'Kilometers (km)'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Time Display Format</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['12h', '24h'] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => handleUpdateLocalePreference({ timeFormat: fmt })}
+                          className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                            localePrefs.timeFormat === fmt
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                              : 'bg-[#111319]/60 border-zinc-850 text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {fmt === '12h' ? '12-Hour (7:30 PM)' : '24-Hour (19:30)'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -3063,7 +3215,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                         value={editBandForm.homebase || ''} 
                         onChange={e => setEditBandForm({...editBandForm, homebase: e.target.value})}
                         className="w-full bg-[#131b26] border border-zinc-800 text-white rounded-xl px-4 py-3 font-mono text-sm focus:outline-none focus:border-[#a855f7]"
-                        placeholder="e.g. Los Angeles, CA"
+                        placeholder="e.g. Austin, TX / Berlin, DE / London, UK"
                       />
                     </div>
                     <div className="space-y-2">

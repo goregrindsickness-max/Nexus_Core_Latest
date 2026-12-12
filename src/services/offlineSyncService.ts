@@ -3,6 +3,7 @@ import { getRawSupabase, setQueryBuilderWrapper, ensureValidSupabaseAuthSession 
 import { generateUUID, ensureUUID, sanitizeShowForDb, sanitizeInventoryItemForDb } from './schemaResilienceService';
 import { sanitizeBandPayload } from './bandService';
 import { sanitizeReleaseForDb } from './releasesService';
+import { sanitizeBandExpenseForDb } from './financeService';
 import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export interface OfflineAction {
@@ -235,6 +236,8 @@ export async function processOfflineQueue(): Promise<void> {
           : resolveBandName(payload, filterId);
       } else if (action.table === 'releases' && payload) {
         payload = Array.isArray(payload) ? payload.map(sanitizeReleaseForDb) : sanitizeReleaseForDb(payload);
+      } else if (action.table === 'band_expenses' && payload) {
+        payload = Array.isArray(payload) ? payload.map(sanitizeBandExpenseForDb) : sanitizeBandExpenseForDb(payload);
       }
 
       // Handle Array payloads with bulk execution + sequential individual fallback

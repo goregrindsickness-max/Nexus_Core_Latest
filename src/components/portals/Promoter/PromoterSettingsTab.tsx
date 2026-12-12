@@ -19,6 +19,8 @@ import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from 
 import { GENRE_CLUSTERS } from '../../auth/authConstants';
 import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntitiesSection';
 import { authFetch } from '../../../utils/apiConfig';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../../constants/location';
+import { SUPPORTED_CURRENCIES, useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../utils/localePreferences';
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
 function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
@@ -113,6 +115,8 @@ export default function PromoterSettingsTab({
   initialExpandedSection = null
 }: PromoterSettingsTabProps) {
   
+  const { preferences: localePrefs } = useLocalePreferences(null, userProfile);
+
   const setUserProfile = (updatedProfile: any) => {
     if (externalSetUserProfile) {
       externalSetUserProfile(updatedProfile);
@@ -216,7 +220,7 @@ export default function PromoterSettingsTab({
     String(userProfile.promoter_metadata?.capacity || userProfile.promoter_metadata?.home_venue?.capacity || '350')
   );
   const [promoterCurrency, setPromoterCurrency] = useState(
-    userProfile.promoter_metadata?.currency || 'USD'
+    userProfile.promoter_metadata?.currency || userProfile.preferred_currency || localePrefs.currency || 'USD'
   );
   const [promoterSocialOpen, setPromoterSocialOpen] = useState(false);
   const [promoterInstagram, setPromoterInstagram] = useState(
@@ -251,8 +255,8 @@ export default function PromoterSettingsTab({
   const [promoterState, setPromoterState] = useState(
     userProfile.promoter_metadata?.state || userProfile.promoter_metadata?.state_province || userProfile.promoter_metadata?.home_venue?.state_province || ''
   );
-  const [promoterCountry, setPromoterCountry] = useState(
-    userProfile.promoter_metadata?.country || userProfile.promoter_metadata?.home_venue?.country || 'USA'
+  const [promoterCountry, setPromoterCountry] = useState(() =>
+    normalizeCountryCode(userProfile.promoter_metadata?.country || userProfile.promoter_metadata?.home_venue?.country || userProfile.country, 'US')
   );
   const [promoterTechRider, setPromoterTechRider] = useState(
     userProfile.promoter_metadata?.tech_rider || userProfile.promoter_metadata?.home_venue?.gear_provided || ''
@@ -370,7 +374,7 @@ export default function PromoterSettingsTab({
       setPromoterBookingEmail(userProfile.promoter_booking_email || meta.booking_email || '');
       setPromoterVenueClass(meta.venue_class || 'Club');
       setPromoterCapacity(String(meta.capacity || meta.home_venue?.capacity || '350'));
-      setPromoterCurrency(meta.currency || 'USD');
+      setPromoterCurrency(meta.currency || userProfile.preferred_currency || localePrefs.currency || 'USD');
       setPromoterInstagram(meta.instagram || '');
       setPromoterTwitter(meta.twitter || '');
       setPromoterWebsite(meta.website || meta.portfolio_link || '');
@@ -382,7 +386,7 @@ export default function PromoterSettingsTab({
       setPromoterStreetAddress(meta.street_address || meta.home_venue?.address || '');
       setPromoterCity(meta.city || meta.home_venue?.city || '');
       setPromoterState(meta.state || meta.state_province || meta.home_venue?.state_province || '');
-      setPromoterCountry(meta.country || meta.home_venue?.country || 'USA');
+      setPromoterCountry(normalizeCountryCode(meta.country || meta.home_venue?.country || userProfile.country, 'US'));
       setPromoterTechRider(meta.tech_rider || meta.home_venue?.gear_provided || '');
       setPromoterSecurityMap(meta.security_map || meta.home_venue?.backline_requirements || '');
       setPromoterDeferTechSpecs(Boolean(meta.defer_tech_specs));
@@ -586,7 +590,7 @@ export default function PromoterSettingsTab({
       address: pStreet.trim(),
       city: pCity.trim(),
       state_province: pState.trim(),
-      country: pCountry.trim() || 'USA',
+      country: normalizeCountryCode(pCountry, 'US'),
       capacity: pCapacity ? (Number(pCapacity) || pCapacity) : undefined,
       gear_provided: pTechRider.trim(),
       audio_requirements: pVenueSpecs.trim() || pTechRider.trim(),
@@ -621,7 +625,7 @@ export default function PromoterSettingsTab({
         city: pCity.trim(),
         state: pState.trim(),
         state_province: pState.trim(),
-        country: pCountry.trim() || 'USA',
+        country: normalizeCountryCode(pCountry, 'US'),
         tech_rider: pTechRider.trim(),
         security_map: pSecurityMap.trim(),
         defer_tech_specs: pDeferTech,
@@ -691,7 +695,7 @@ export default function PromoterSettingsTab({
               city: pCity.trim() || null,
               state: pState.trim() || null,
               state_province: pState.trim() || null,
-              country: pCountry.trim() || 'USA',
+              country: normalizeCountryCode(pCountry, 'US'),
               tech_rider: pTechRider.trim() || null,
               security_map: pSecurityMap.trim() || null,
               defer_tech_specs: pDeferTech,
@@ -798,19 +802,19 @@ export default function PromoterSettingsTab({
     {
       id: 'freelance_specialist',
       title: PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.name,
-      price: `$${PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.monthlyPrice} / MONTH`,
+      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.monthlyPrice, 'USD')} / MONTH`,
       details: `Includes 1 secure freelance workspace seat, 1 active placement profile, basic gig bidding tools, and essential portfolio analytics.`,
     },
     {
       id: 'crew_syndicate',
       title: PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.name,
-      price: `$${PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.monthlyPrice} / MONTH`,
+      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.monthlyPrice, 'USD')} / MONTH`,
       details: `Includes up to ${PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit} secure collaborative workspace seats, custom billing invoices & contracts, shared team calendar, and advanced filter routing.`,
     },
     {
       id: 'sovereign_promoter',
       title: PROMOTER_BILLING_MATRIX.tiers.sovereign_promoter.name,
-      price: `$${PROMOTER_BILLING_MATRIX.tiers.sovereign_promoter.monthlyPrice} / MONTH`,
+      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.sovereign_promoter.monthlyPrice, 'USD')} / MONTH`,
       details: `Unlimited seats, unlimited placement profiles, automated co-op splits, custom legal templates, high-resolution bulk reports, and priority dispatch.`,
     }
   ];
@@ -1051,7 +1055,7 @@ export default function PromoterSettingsTab({
                       className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
                       value={promoterRegion}
                       onChange={(e) => setPromoterRegion(e.target.value)}
-                      placeholder="e.g. Texas, South-West USA"
+                      placeholder="e.g. Midwest US, Bavaria, UK Midlands"
                     />
                   </div>
 
@@ -1062,7 +1066,7 @@ export default function PromoterSettingsTab({
                       className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
                       value={promoterPhone}
                       onChange={(e) => setPromoterPhone(e.target.value)}
-                      placeholder="e.g. +1 (512) 555-0199"
+                      placeholder="+1 / +44 / +49..."
                     />
                   </div>
 
@@ -1121,12 +1125,9 @@ export default function PromoterSettingsTab({
                       value={promoterCurrency}
                       onChange={(e) => setPromoterCurrency(e.target.value)}
                     >
-                      <option value="USD">USD ($ United States Dollar)</option>
-                      <option value="EUR">EUR (€ Euro)</option>
-                      <option value="GBP">GBP (£ British Pound)</option>
-                      <option value="CAD">CAD ($ Canadian Dollar)</option>
-                      <option value="AUD">AUD ($ Australian Dollar)</option>
-                      <option value="JPY">JPY (¥ Japanese Yen)</option>
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>{c.code} ({c.symbol} {c.label})</option>
+                      ))}
                     </select>
                   </div>
 
@@ -1238,30 +1239,36 @@ export default function PromoterSettingsTab({
                   />
                 </div>
 
-                <div className="space-y-1.5 text-left">
-                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Legal Entity Type</label>
-                  <select
-                    className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono uppercase"
-                    value={promoterLegalEntityType}
-                    onChange={(e) => setPromoterLegalEntityType(e.target.value)}
-                  >
-                    <option value="SOLE_PROPRIETORSHIP">SOLE PROPRIETORSHIP</option>
-                    <option value="LLC">LLC</option>
-                    <option value="CORPORATION">CORPORATION</option>
-                    <option value="PARTNERSHIP">PARTNERSHIP</option>
-                  </select>
-                </div>
+                {(() => {
+                  const taxCfg = getCountryTaxConfig(promoterCountry);
+                  return (
+                    <>
+                      <div className="space-y-1.5 text-left">
+                        <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">{taxCfg.entityTypeLabel}</label>
+                        <select
+                          className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono uppercase"
+                          value={promoterLegalEntityType}
+                          onChange={(e) => setPromoterLegalEntityType(e.target.value)}
+                        >
+                          {taxCfg.entityOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </select>
+                      </div>
 
-                <div className="space-y-1.5 text-left">
-                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Taxpayer Identification (EIN / SSN)</label>
-                  <input
-                    type="text"
-                    className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
-                    value={promoterTaxId}
-                    onChange={(e) => setPromoterTaxId(e.target.value)}
-                    placeholder="12-3456789 or SSN"
-                  />
-                </div>
+                      <div className="space-y-1.5 text-left">
+                        <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">{taxCfg.taxIdLabel}</label>
+                        <input
+                          type="text"
+                          className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
+                          value={promoterTaxId}
+                          onChange={(e) => setPromoterTaxId(e.target.value)}
+                          placeholder={taxCfg.taxIdPlaceholder}
+                        />
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div className="space-y-1.5 text-left md:col-span-2">
                   <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Venue Operational Street Address</label>
@@ -1281,30 +1288,51 @@ export default function PromoterSettingsTab({
                     className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
                     value={promoterCity}
                     onChange={(e) => setPromoterCity(e.target.value)}
-                    placeholder="City (e.g. Austin)"
+                    placeholder="City (e.g. Austin / Berlin / London)"
                   />
                 </div>
 
                 <div className="space-y-1.5 text-left">
-                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">State / Province</label>
-                  <input
-                    type="text"
-                    className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
-                    value={promoterState}
-                    onChange={(e) => setPromoterState(e.target.value)}
-                    placeholder="e.g. TX"
-                  />
+                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">State / Province / Region</label>
+                  {isUnitedStatesCountry(promoterCountry) ? (
+                    <select
+                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
+                      value={promoterState}
+                      onChange={(e) => setPromoterState(e.target.value)}
+                    >
+                      <option value="">SELECT STATE...</option>
+                      {US_STATES.map((st) => (
+                        <option key={st.code} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
+                      value={promoterState}
+                      onChange={(e) => setPromoterState(e.target.value)}
+                      placeholder="Province / Region / County (Opt.)"
+                    />
+                  )}
                 </div>
 
                 <div className="space-y-1.5 text-left md:col-span-2">
                   <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Country</label>
-                  <input
-                    type="text"
+                  <select
                     className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
-                    value={promoterCountry}
-                    onChange={(e) => setPromoterCountry(e.target.value)}
-                    placeholder="e.g. USA"
-                  />
+                    value={normalizeCountryCode(promoterCountry, 'US')}
+                    onChange={(e) => {
+                      const next = normalizeCountryCode(e.target.value, 'US');
+                      const wasUs = isUnitedStatesCountry(promoterCountry);
+                      const isNowUs = isUnitedStatesCountry(next);
+                      setPromoterCountry(next);
+                      if (wasUs !== isNowUs) setPromoterState('');
+                    }}
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>{c.name.toUpperCase()}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="space-y-1.5 text-left md:col-span-2">
@@ -1397,7 +1425,7 @@ export default function PromoterSettingsTab({
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard Base Guarantee ($ USD)</label>
+                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard Base Guarantee ({promoterCurrency || localePrefs.currency})</label>
                   <input
                     type="text"
                     className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
@@ -1419,7 +1447,7 @@ export default function PromoterSettingsTab({
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard House Nut / Production Fee ($ USD)</label>
+                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard House Nut / Production Fee ({promoterCurrency || localePrefs.currency})</label>
                   <input
                     type="text"
                     className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono"
@@ -1450,7 +1478,7 @@ export default function PromoterSettingsTab({
                     className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-sans leading-relaxed"
                     value={offerNotes}
                     onChange={(e) => setOfferNotes(e.target.value)}
-                    placeholder="e.g. Includes 2 hot meal buyouts ($25/each), 2 cases water, 1 case local beer. Strict 11:30 PM sound curfew."
+                    placeholder={`e.g. Includes 2 hot meal buyouts (${getCurrencySymbol(promoterCurrency || localePrefs.currency)}25/each), 2 cases water, 1 case local beer. Strict 23:30 sound curfew.`}
                   />
                 </div>
               </div>

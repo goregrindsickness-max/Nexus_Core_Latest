@@ -51,7 +51,9 @@ export function buildNexusLivePromoterPayload(userProfile: any): PromoterRecord 
     entity_name: meta.brand_name || meta.agency_name || userProfile?.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations'),
     email: meta.booking_email || meta.admin_email || userProfile?.email || (isOwnerMiguel ? 'goregrindsickness@gmail.com' : ''),
     phone: meta.phone || userProfile?.phone || (isOwnerMiguel ? '(580)952-2047' : ''),
-    location: meta.city ? `${meta.city}, ${meta.state || 'TX'}` : (userProfile?.city || (isOwnerMiguel ? 'Denison, TX' : 'USA / Global')),
+    location: meta.city
+      ? [meta.city, meta.state || meta.state_province || meta.country].filter(Boolean).join(', ')
+      : (userProfile?.city || (isOwnerMiguel ? 'Denison, TX' : 'Global')),
     active_venues: meta.active_venues || (isOwnerMiguel ? [
       'Reggies Rock Club',
       'Subterranean',
@@ -281,8 +283,8 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
       promoter_brand: effectiveBrandName,
       bio: effectiveBio,
       promoter_bio: effectiveBio,
-      city: promoterRecord?.location?.split(',')[0]?.trim() || pm.city || profData?.city || (isOwnerMiguel ? 'Denison' : 'USA'),
-      state: promoterRecord?.location?.split(',')[1]?.trim() || pm.state || profData?.state_province || (isOwnerMiguel ? 'TX' : 'Global'),
+      city: promoterRecord?.location?.split(',')[0]?.trim() || pm.city || profData?.city || (isOwnerMiguel ? 'Denison' : ''),
+      state: promoterRecord?.location?.split(',')[1]?.trim() || pm.state || pm.state_province || profData?.state_province || (isOwnerMiguel ? 'TX' : ''),
       booking_email: promoterRecord?.email || pm.booking_email || profData?.email || userEmail || (isOwnerMiguel ? 'goregrindsickness@gmail.com' : ''),
       phone: promoterRecord?.phone || pm.phone || profData?.phone || (isOwnerMiguel ? '(580)952-2047' : ''),
       logo_url: effectiveLogo,

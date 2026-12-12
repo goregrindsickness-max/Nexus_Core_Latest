@@ -132,6 +132,10 @@ export const VALID_BAND_COLUMNS = new Set([
   'client_roster_notes',
   'status',
   'is_split_up',
+  'default_currency',
+  'distance_unit',
+  'time_format',
+  'timezone',
 ]);
 
 export function sanitizeBandPayload(rawPayload: any): Record<string, any> {

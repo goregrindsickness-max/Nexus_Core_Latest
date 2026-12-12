@@ -1,4 +1,5 @@
 import type { Band, Sale, Show } from '../types';
+import { formatCurrency } from './localePreferences';
 
 export type VenueCutBasis = 'net' | 'gross';
 
@@ -117,25 +118,27 @@ export function calculateMerchSettlement(input: MerchSettlementInput): MerchSett
 export function formatMerchSettlementSummary(params: {
   bandName?: string;
   dateLabel?: string;
+  currency?: string;
   input: MerchSettlementInput;
   result: MerchSettlementResult;
 }): string {
-  const { bandName, dateLabel, input, result } = params;
+  const { bandName, dateLabel, currency = 'USD', input, result } = params;
   const headerBand = (bandName || 'Artist').trim();
-  const dateStr = dateLabel || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const dateStr = dateLabel || new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   const basisLabel = input.venueCutBasis === 'gross' ? 'Gross Sales' : 'Net of Tax & CC Fees';
+  const fmt = (val: number) => formatCurrency(val, currency);
 
   return [
-    `MERCH SETTLEMENT — ${headerBand} (${dateStr})`,
+    `MERCH SETTLEMENT — ${headerBand} (${dateStr}) [${currency}]`,
     `----------------------------------------`,
-    `Gross Merch Sales: $${result.merchGross.toFixed(2)}`,
-    `Payment Mix: ${result.cardMixPct}% Card ($${result.cardVolume.toFixed(2)}) / ${result.cashMixPct}% Cash ($${result.cashVolume.toFixed(2)})`,
-    `Sales Tax (${input.localTaxRate}% incl.): -$${result.taxAmount.toFixed(2)}`,
-    `CC Processing (${input.cardProcessingPct}% on Card Vol): -$${result.creditCardDeduction.toFixed(2)}`,
-    `Adjusted Net Pool: $${result.adjustedPool.toFixed(2)}`,
-    `Venue Cut (${input.venueSplitPct}% of ${basisLabel}): -$${result.venueShare.toFixed(2)}`,
+    `Gross Merch Sales: ${fmt(result.merchGross)}`,
+    `Payment Mix: ${result.cardMixPct}% Card (${fmt(result.cardVolume)}) / ${result.cashMixPct}% Cash (${fmt(result.cashVolume)})`,
+    `Tax / VAT (${input.localTaxRate}% incl.): -${fmt(result.taxAmount)}`,
+    `CC Processing (${input.cardProcessingPct}% on Card Vol): -${fmt(result.creditCardDeduction)}`,
+    `Adjusted Net Pool: ${fmt(result.adjustedPool)}`,
+    `Venue Cut (${input.venueSplitPct}% of ${basisLabel}): -${fmt(result.venueShare)}`,
     `----------------------------------------`,
-    `Artist Take-Home Payout: $${result.artistPayoutShare.toFixed(2)} (${result.retentionPct}% retention)`,
+    `Artist Take-Home Payout: ${fmt(result.artistPayoutShare)} (${result.retentionPct}% retention)`,
   ].join('\n');
 }
 

@@ -134,6 +134,46 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "80e9ff88-7b6a-487b-9824-4006d7ab31be",
+        "title": "Black Blood Butchery",
+        "year": "2017",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1787886251724_1787886251730.jpg?t=1787886251730",
+        "label": "New Standard Elite",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Animosity Incarnate",
+            "duration": "2:50",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/7f/82/41/7f824149-5fcf-132e-c4ba-e9063d6690a0/mzaf_130453365080390254.plus.aac.p.m4a"
+          },
+          {
+            "number": 2,
+            "title": "Black Blood Butchery",
+            "duration": "2:43",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview127/v4/1a/da/b7/1adab723-ebeb-c620-4f1a-33146efd332d/mzaf_8324099613105894195.plus.aac.p.m4a"
+          },
+          {
+            "number": 3,
+            "title": "Shattered Remains",
+            "duration": "3:23",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/bc/60/29/bc6029b0-50c4-bc5f-795e-98a99df06ace/mzaf_2278831250187585295.plus.aac.p.m4a"
+          },
+          {
+            "number": 4,
+            "title": "Summon Horror",
+            "duration": "2:12",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/d0/31/61/d03161b3-3c89-164a-80bd-52bc591128f8/mzaf_5066730217359630527.plus.aac.p.m4a"
+          },
+          {
+            "number": 5,
+            "title": "Predatorial Existence",
+            "duration": "4:10",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/80/80/97/8080971f-f2d6-3655-138d-05306e0ca562/mzaf_7611824095387586182.plus.aac.p.m4a"
+          }
+        ]
+      },
+      {
         "id": "ec5e671d-c703-401f-a0b2-1eaac2e65eb2",
         "title": "Betrayal",
         "year": "2020",
@@ -190,46 +230,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "Black Mass (feat. Mitch Harris)",
             "duration": "4:48"
-          }
-        ]
-      },
-      {
-        "id": "80e9ff88-7b6a-487b-9824-4006d7ab31be",
-        "title": "Black Blood Butchery",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1787886251724_1787886251730.jpg?t=1787886251730",
-        "label": "New Standard Elite",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Animosity Incarnate",
-            "duration": "2:50",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/7f/82/41/7f824149-5fcf-132e-c4ba-e9063d6690a0/mzaf_130453365080390254.plus.aac.p.m4a"
-          },
-          {
-            "number": 2,
-            "title": "Black Blood Butchery",
-            "duration": "2:43",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview127/v4/1a/da/b7/1adab723-ebeb-c620-4f1a-33146efd332d/mzaf_8324099613105894195.plus.aac.p.m4a"
-          },
-          {
-            "number": 3,
-            "title": "Shattered Remains",
-            "duration": "3:23",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/bc/60/29/bc6029b0-50c4-bc5f-795e-98a99df06ace/mzaf_2278831250187585295.plus.aac.p.m4a"
-          },
-          {
-            "number": 4,
-            "title": "Summon Horror",
-            "duration": "2:12",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/d0/31/61/d03161b3-3c89-164a-80bd-52bc591128f8/mzaf_5066730217359630527.plus.aac.p.m4a"
-          },
-          {
-            "number": 5,
-            "title": "Predatorial Existence",
-            "duration": "4:10",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview117/v4/80/80/97/8080971f-f2d6-3655-138d-05306e0ca562/mzaf_7611824095387586182.plus.aac.p.m4a"
           }
         ]
       }
@@ -303,36 +303,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "955ba736-d9fb-4143-8912-5367779a2dab",
-        "title": "A Prelude to the Apocalypse",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&auto=format&fit=crop&q=80",
-        "label": "Sevared Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Dawn of Annihilation",
-            "duration": "1:50"
-          },
-          {
-            "number": 2,
-            "title": "Apocalyptic Carnage",
-            "duration": "3:45"
-          },
-          {
-            "number": 3,
-            "title": "Somatic Evisceration",
-            "duration": "4:10"
-          },
-          {
-            "number": 4,
-            "title": "Human Extinction",
-            "duration": "3:30"
-          }
-        ]
-      },
-      {
         "id": "7c8eca28-41c1-4520-a4de-64177d6fb782",
         "title": "World Wide Terrorism",
         "year": "2013",
@@ -379,6 +349,36 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Mastication of Necrotic Flesh",
             "duration": "1:32"
+          }
+        ]
+      },
+      {
+        "id": "955ba736-d9fb-4143-8912-5367779a2dab",
+        "title": "A Prelude to the Apocalypse",
+        "year": "2020",
+        "type": "album",
+        "cover_url": "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&auto=format&fit=crop&q=80",
+        "label": "Sevared Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Dawn of Annihilation",
+            "duration": "1:50"
+          },
+          {
+            "number": 2,
+            "title": "Apocalyptic Carnage",
+            "duration": "3:45"
+          },
+          {
+            "number": 3,
+            "title": "Somatic Evisceration",
+            "duration": "4:10"
+          },
+          {
+            "number": 4,
+            "title": "Human Extinction",
+            "duration": "3:30"
           }
         ]
       }
@@ -452,27 +452,177 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "a4e43468-1e46-4df1-a16d-e11205973d67",
-        "title": "Pious Impiety",
-        "year": "2026",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019173070_1792019173572.jpg?t=1792019173572",
-        "label": "Relapse Records",
+        "id": "5246db70-023b-48b6-80d3-31f43b0bfdba",
+        "title": "United States of Goregrind",
+        "year": "2005",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019449709_1792019449988.jpg?t=1792019449988",
+        "label": "Grindethic Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Pious Impiety",
-            "duration": "3:36"
+            "title": "If It’s Mental, It Can’t Be Physical – If It’s Physical, It Can’t Be Mental",
+            "duration": "3:05"
           },
           {
             "number": 2,
-            "title": "Mortiferous Dependency",
-            "duration": "3:53"
+            "title": "Neurotransmitter (Bunch of H2o Molecules in a Liquid Form)",
+            "duration": "1:36"
           },
           {
             "number": 3,
-            "title": "Advanced Stage Decomposition",
+            "title": "Ensemble & Classifiers",
+            "duration": "2:32"
+          },
+          {
+            "number": 4,
+            "title": "Machine‐Learning Research",
+            "duration": "3:57"
+          },
+          {
+            "number": 5,
+            "title": "Auto‐Regression or Self‐Progress?",
+            "duration": "1:21"
+          },
+          {
+            "number": 6,
+            "title": "Global Lobotomy",
+            "duration": "1:06"
+          },
+          {
+            "number": 7,
+            "title": "Utopic Unknown Being",
+            "duration": "1:12"
+          },
+          {
+            "number": 8,
+            "title": "Accelerated Existence",
+            "duration": "1:09"
+          },
+          {
+            "number": 9,
+            "title": "Vision of Equal Psychosis",
+            "duration": "1:30"
+          },
+          {
+            "number": 10,
+            "title": "Limited Normality",
+            "duration": "1:10"
+          },
+          {
+            "number": 11,
+            "title": "Reach the Uncontrolled",
+            "duration": "1:10"
+          },
+          {
+            "number": 12,
+            "title": "Random Activity",
+            "duration": "0:54"
+          },
+          {
+            "number": 13,
+            "title": "Gateways of Distorted Sub‐Reality Addicted to Chaotic Paranoia (V2.0)",
+            "duration": "1:00"
+          },
+          {
+            "number": 14,
+            "title": "Forced Alienation",
+            "duration": "1:01"
+          },
+          {
+            "number": 15,
+            "title": "You’re in Urine",
+            "duration": "3:58"
+          },
+          {
+            "number": 16,
+            "title": "Infectious Erection Injections",
+            "duration": "3:09"
+          },
+          {
+            "number": 17,
+            "title": "Blood Supply",
+            "duration": "1:08"
+          },
+          {
+            "number": 18,
+            "title": "Autoerotic Asphyxiation",
+            "duration": "3:28"
+          },
+          {
+            "number": 19,
+            "title": "Babykiller",
             "duration": "4:29"
+          }
+        ]
+      },
+      {
+        "id": "e0036cbc-36ba-33a3-bdc5-8d80bd93783a",
+        "title": "1.3.8.",
+        "year": "2000",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019283193_1792019283831.jpg?t=1792019283831",
+        "label": "Unmatched Brutality Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Babykiller",
+            "duration": "4:29"
+          },
+          {
+            "number": 2,
+            "title": "Shroud of Encryption (demo)",
+            "duration": "2:58"
+          },
+          {
+            "number": 3,
+            "title": "Festering Vomitous Mass (demo)",
+            "duration": "2:34"
+          },
+          {
+            "number": 4,
+            "title": "Choking on Bile (demo)",
+            "duration": "4:16"
+          },
+          {
+            "number": 5,
+            "title": "Festering Vomitous Mass",
+            "duration": "2:51"
+          },
+          {
+            "number": 6,
+            "title": "Postmortal Coprophagia",
+            "duration": "6:15"
+          },
+          {
+            "number": 7,
+            "title": "Choking on Bile",
+            "duration": "4:18"
+          },
+          {
+            "number": 8,
+            "title": "Molesting the Decapitated",
+            "duration": "4:42"
+          },
+          {
+            "number": 9,
+            "title": "Self Disembowelment",
+            "duration": "4:34"
+          },
+          {
+            "number": 10,
+            "title": "Fucked to Death",
+            "duration": "5:29"
+          },
+          {
+            "number": 11,
+            "title": "Devour the Damned",
+            "duration": "4:22"
+          },
+          {
+            "number": 12,
+            "title": "Shroud of Encryption",
+            "duration": "2:58"
           }
         ]
       },
@@ -534,67 +684,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Truculent Antipathy",
             "duration": "5:55"
           }
-        ]
-      },
-      {
-        "id": "273980ba-dce5-41c7-8a38-4255afc15104",
-        "title": "Obscene Majesty",
-        "year": "2019",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/bf0700d2381f2ebff78888287d3e6962/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "A Virulent Strain of Retaliation",
-            "duration": "5:10"
-          },
-          {
-            "number": 2,
-            "title": "Cognitive Sedation Butchery",
-            "duration": "4:52"
-          },
-          {
-            "number": 3,
-            "title": "Narcissistic Paraphilia",
-            "duration": "4:21"
-          },
-          {
-            "number": 4,
-            "title": "Arterial Spray Patterns",
-            "duration": "4:33"
-          },
-          {
-            "number": 5,
-            "title": "Profane Contagion",
-            "duration": "4:18"
-          },
-          {
-            "number": 6,
-            "title": "Dysmorphic Autophagia",
-            "duration": "4:49"
-          },
-          {
-            "number": 7,
-            "title": "Sculpted in Tyranny",
-            "duration": "5:24"
-          },
-          {
-            "number": 8,
-            "title": "Xenochrist",
-            "duration": "4:12"
-          },
-          {
-            "number": 9,
-            "title": "Modum Vomitus",
-            "duration": "4:55"
-          },
-          {
-            "number": 10,
-            "title": "Truculent Antipathy",
-            "duration": "5:48"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019147679_1792019147885.jpg?t=1792019147885"
       },
       {
         "id": "717b72dd-6a16-41ed-82f1-55cae0beaf8f",
@@ -752,111 +844,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "5246db70-023b-48b6-80d3-31f43b0bfdba",
-        "title": "United States of Goregrind",
-        "year": "2005",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019449709_1792019449988.jpg?t=1792019449988",
-        "label": "Grindethic Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "If It’s Mental, It Can’t Be Physical – If It’s Physical, It Can’t Be Mental",
-            "duration": "3:05"
-          },
-          {
-            "number": 2,
-            "title": "Neurotransmitter (Bunch of H2o Molecules in a Liquid Form)",
-            "duration": "1:36"
-          },
-          {
-            "number": 3,
-            "title": "Ensemble & Classifiers",
-            "duration": "2:32"
-          },
-          {
-            "number": 4,
-            "title": "Machine‐Learning Research",
-            "duration": "3:57"
-          },
-          {
-            "number": 5,
-            "title": "Auto‐Regression or Self‐Progress?",
-            "duration": "1:21"
-          },
-          {
-            "number": 6,
-            "title": "Global Lobotomy",
-            "duration": "1:06"
-          },
-          {
-            "number": 7,
-            "title": "Utopic Unknown Being",
-            "duration": "1:12"
-          },
-          {
-            "number": 8,
-            "title": "Accelerated Existence",
-            "duration": "1:09"
-          },
-          {
-            "number": 9,
-            "title": "Vision of Equal Psychosis",
-            "duration": "1:30"
-          },
-          {
-            "number": 10,
-            "title": "Limited Normality",
-            "duration": "1:10"
-          },
-          {
-            "number": 11,
-            "title": "Reach the Uncontrolled",
-            "duration": "1:10"
-          },
-          {
-            "number": 12,
-            "title": "Random Activity",
-            "duration": "0:54"
-          },
-          {
-            "number": 13,
-            "title": "Gateways of Distorted Sub‐Reality Addicted to Chaotic Paranoia (V2.0)",
-            "duration": "1:00"
-          },
-          {
-            "number": 14,
-            "title": "Forced Alienation",
-            "duration": "1:01"
-          },
-          {
-            "number": 15,
-            "title": "You’re in Urine",
-            "duration": "3:58"
-          },
-          {
-            "number": 16,
-            "title": "Infectious Erection Injections",
-            "duration": "3:09"
-          },
-          {
-            "number": 17,
-            "title": "Blood Supply",
-            "duration": "1:08"
-          },
-          {
-            "number": 18,
-            "title": "Autoerotic Asphyxiation",
-            "duration": "3:28"
-          },
-          {
-            "number": 19,
-            "title": "Babykiller",
-            "duration": "4:29"
-          }
-        ]
-      },
-      {
         "id": "1fad1651-6e05-3440-ae95-f8a5a244a713",
         "title": "Butcher the Weak",
         "year": "2005",
@@ -903,76 +890,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Babykiller",
             "duration": "4:29"
-          }
-        ]
-      },
-      {
-        "id": "e0036cbc-36ba-33a3-bdc5-8d80bd93783a",
-        "title": "1.3.8.",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019283193_1792019283831.jpg?t=1792019283831",
-        "label": "Unmatched Brutality Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Babykiller",
-            "duration": "4:29"
-          },
-          {
-            "number": 2,
-            "title": "Shroud of Encryption (demo)",
-            "duration": "2:58"
-          },
-          {
-            "number": 3,
-            "title": "Festering Vomitous Mass (demo)",
-            "duration": "2:34"
-          },
-          {
-            "number": 4,
-            "title": "Choking on Bile (demo)",
-            "duration": "4:16"
-          },
-          {
-            "number": 5,
-            "title": "Festering Vomitous Mass",
-            "duration": "2:51"
-          },
-          {
-            "number": 6,
-            "title": "Postmortal Coprophagia",
-            "duration": "6:15"
-          },
-          {
-            "number": 7,
-            "title": "Choking on Bile",
-            "duration": "4:18"
-          },
-          {
-            "number": 8,
-            "title": "Molesting the Decapitated",
-            "duration": "4:42"
-          },
-          {
-            "number": 9,
-            "title": "Self Disembowelment",
-            "duration": "4:34"
-          },
-          {
-            "number": 10,
-            "title": "Fucked to Death",
-            "duration": "5:29"
-          },
-          {
-            "number": 11,
-            "title": "Devour the Damned",
-            "duration": "4:22"
-          },
-          {
-            "number": 12,
-            "title": "Shroud of Encryption",
-            "duration": "2:58"
           }
         ]
       },
@@ -1024,55 +941,32 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Shroud of Encryption",
             "duration": "2:59"
           }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019387017_1792019387674.jpg?t=1792019387674"
       },
       {
-        "id": "9909c0f5-e4de-4e71-8a38-4255f5bedf9f",
-        "title": "Molesting the Decapitated",
-        "year": "1999",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/bf0700d2381f2ebff78888287d3e6962/1000x1000-000000-80-0-0.jpg",
-        "label": "United Guttural Records",
+        "id": "a4e43468-1e46-4df1-a16d-e11205973d67",
+        "title": "Pious Impiety",
+        "year": "2026",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/fd0f4960-9329-422e-98b8-0a2e44420c1f/release-art_1792019173070_1792019173572.jpg?t=1792019173572",
+        "label": "Relapse Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Festering Vomitous Mass",
-            "duration": "2:51"
+            "title": "Pious Impiety",
+            "duration": "3:36"
           },
           {
             "number": 2,
-            "title": "Post mortal Coprophagia",
-            "duration": "6:15"
+            "title": "Mortiferous Dependency",
+            "duration": "3:53"
           },
           {
             "number": 3,
-            "title": "Choking on Bile",
-            "duration": "4:14"
-          },
-          {
-            "number": 4,
-            "title": "Molesting the Decapitated",
-            "duration": "4:41"
-          },
-          {
-            "number": 5,
-            "title": "Self Disembowelment",
-            "duration": "4:34"
-          },
-          {
-            "number": 6,
-            "title": "Fucked to Death",
-            "duration": "5:28"
-          },
-          {
-            "number": 7,
-            "title": "Devour the Damned",
-            "duration": "4:22"
-          },
-          {
-            "number": 8,
-            "title": "Shroud of Cryptic Decapitation",
-            "duration": "2:59"
+            "title": "Advanced Stage Decomposition",
+            "duration": "4:29"
           }
         ]
       },
@@ -1170,161 +1064,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1787857006637.jpg?t=1787857006637",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "4e0d8674-f5a1-4713-bd28-c60a3d3d3c19",
-        "title": "Chronicles of Lunacy",
-        "year": "2024",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/5a80e8937451cd231b79a23089ab24ab/1000x1000-000000-80-0-0.jpg",
-        "label": "Season of Mist",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Amputationsdrang",
-            "duration": "2:30"
-          },
-          {
-            "number": 2,
-            "title": "The Odour of Sanctity",
-            "duration": "3:35"
-          },
-          {
-            "number": 3,
-            "title": "Accelerating the Rot",
-            "duration": "3:21"
-          },
-          {
-            "number": 4,
-            "title": "Temporal Disintegration",
-            "duration": "5:52"
-          },
-          {
-            "number": 5,
-            "title": "Extrinsically Enraged",
-            "duration": "4:09"
-          },
-          {
-            "number": 6,
-            "title": "A Patriarchy Perverse",
-            "duration": "4:16"
-          },
-          {
-            "number": 7,
-            "title": "Condemned to Vascular Famine",
-            "duration": "6:00"
-          },
-          {
-            "number": 8,
-            "title": "Heredity Violated",
-            "duration": "3:47"
-          }
-        ]
-      },
-      {
-        "id": "2bbb1d07-f3c7-4b58-b167-567b6899f1c7",
-        "title": "Chronicles of Lunacy",
-        "year": "2024",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/5a80e8937451cd231b79a23089ab24ab/1000x1000-000000-80-0-0.jpg",
-        "label": "Season of Mist",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Amputations",
-            "duration": "3:51"
-          },
-          {
-            "number": 2,
-            "title": "The Odour of Sanctity",
-            "duration": "4:12"
-          },
-          {
-            "number": 3,
-            "title": "Accelerating the Rot",
-            "duration": "3:40"
-          },
-          {
-            "number": 4,
-            "title": "Syphilic Spiritual Murk",
-            "duration": "4:05"
-          },
-          {
-            "number": 5,
-            "title": "A Dim View of Sub-Humanity",
-            "duration": "4:32"
-          },
-          {
-            "number": 6,
-            "title": "Extrinsically Oblique",
-            "duration": "4:14"
-          },
-          {
-            "number": 7,
-            "title": "Condemned to Obscurity",
-            "duration": "4:28"
-          },
-          {
-            "number": 8,
-            "title": "Hereditary Vitriol",
-            "duration": "4:52"
-          }
-        ]
-      },
-      {
-        "id": "9e9a9e13-3192-4026-b167-567b2e54ba62",
-        "title": "The Sanguinary Impetus",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/ed97fd7c37024f0eba98bd8149e191a9/1000x1000-000000-80-0-0.jpg",
-        "label": "Willowtip Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Phytodigestion",
-            "duration": "4:06"
-          },
-          {
-            "number": 2,
-            "title": "Imposed Corporeal Inhabitation",
-            "duration": "3:58"
-          },
-          {
-            "number": 3,
-            "title": "Conceived Through Savagery",
-            "duration": "3:33"
-          },
-          {
-            "number": 4,
-            "title": "Entity Dissolving Entity",
-            "duration": "3:48"
-          },
-          {
-            "number": 5,
-            "title": "Dislimbing the Ouroboros",
-            "duration": "3:52"
-          },
-          {
-            "number": 6,
-            "title": "Arboreally Transfixed",
-            "duration": "4:24"
-          },
-          {
-            "number": 7,
-            "title": "Propelled into Sacrilege",
-            "duration": "4:02"
-          },
-          {
-            "number": 8,
-            "title": "Drips of Mysticism",
-            "duration": "4:16"
-          },
-          {
-            "number": 9,
-            "title": "Insecta Incendium",
-            "duration": "4:35"
-          }
-        ]
-      },
       {
         "id": "5466b4b0-4b2e-4042-94db-3ddd1a39da17",
         "title": "Chapters of Repugnance",
@@ -1461,61 +1200,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "4f0b1bd1-2ad9-4aeb-b167-567b378d6772",
-        "title": "Passages into Deformity",
-        "year": "2013",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/ed97fd7c37024f0eba98bd8149e191a9/1000x1000-000000-80-0-0.jpg",
-        "label": "Willowtip Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Initiation",
-            "duration": "1:44"
-          },
-          {
-            "number": 2,
-            "title": "Naraka",
-            "duration": "4:18"
-          },
-          {
-            "number": 3,
-            "title": "Verblendung",
-            "duration": "3:50"
-          },
-          {
-            "number": 2,
-            "title": "Lusting for Transcendence",
-            "duration": "3:45"
-          },
-          {
-            "number": 5,
-            "title": "The Bell",
-            "duration": "3:58"
-          },
-          {
-            "number": 6,
-            "title": "Salvation Through Infinite Suffering",
-            "duration": "4:12"
-          },
-          {
-            "number": 7,
-            "title": "The Purging",
-            "duration": "4:42"
-          },
-          {
-            "number": 8,
-            "title": "Versailles",
-            "duration": "3:54"
-          },
-          {
-            "number": 9,
-            "title": "Martyrdom Unrestrained",
-            "duration": "4:44"
-          }
-        ]
-      },
-      {
         "id": "d273d08a-1dbd-378e-a164-58657683e16d",
         "title": "Prelude to the Tragedy",
         "year": "2011",
@@ -1576,6 +1260,116 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "9e9a9e13-3192-4026-b167-567b2e54ba62",
+        "title": "The Sanguinary Impetus",
+        "year": "2020",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/ed97fd7c37024f0eba98bd8149e191a9/1000x1000-000000-80-0-0.jpg",
+        "label": "Willowtip Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Phytodigestion",
+            "duration": "4:06"
+          },
+          {
+            "number": 2,
+            "title": "Imposed Corporeal Inhabitation",
+            "duration": "3:58"
+          },
+          {
+            "number": 3,
+            "title": "Conceived Through Savagery",
+            "duration": "3:33"
+          },
+          {
+            "number": 4,
+            "title": "Entity Dissolving Entity",
+            "duration": "3:48"
+          },
+          {
+            "number": 5,
+            "title": "Dislimbing the Ouroboros",
+            "duration": "3:52"
+          },
+          {
+            "number": 6,
+            "title": "Arboreally Transfixed",
+            "duration": "4:24"
+          },
+          {
+            "number": 7,
+            "title": "Propelled into Sacrilege",
+            "duration": "4:02"
+          },
+          {
+            "number": 8,
+            "title": "Drips of Mysticism",
+            "duration": "4:16"
+          },
+          {
+            "number": 9,
+            "title": "Insecta Incendium",
+            "duration": "4:35"
+          }
+        ]
+      },
+      {
+        "id": "4f0b1bd1-2ad9-4aeb-b167-567b378d6772",
+        "title": "Passages into Deformity",
+        "year": "2013",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/ed97fd7c37024f0eba98bd8149e191a9/1000x1000-000000-80-0-0.jpg",
+        "label": "Willowtip Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Initiation",
+            "duration": "1:44"
+          },
+          {
+            "number": 2,
+            "title": "Naraka",
+            "duration": "4:18"
+          },
+          {
+            "number": 3,
+            "title": "Verblendung",
+            "duration": "3:50"
+          },
+          {
+            "number": 2,
+            "title": "Lusting for Transcendence",
+            "duration": "3:45"
+          },
+          {
+            "number": 5,
+            "title": "The Bell",
+            "duration": "3:58"
+          },
+          {
+            "number": 6,
+            "title": "Salvation Through Infinite Suffering",
+            "duration": "4:12"
+          },
+          {
+            "number": 7,
+            "title": "The Purging",
+            "duration": "4:42"
+          },
+          {
+            "number": 8,
+            "title": "Versailles",
+            "duration": "3:54"
+          },
+          {
+            "number": 9,
+            "title": "Martyrdom Unrestrained",
+            "duration": "4:44"
+          }
+        ]
+      },
+      {
         "id": "b2bbd92e-da12-36be-a043-082ebeb4bb6d",
         "title": "Psalms of the Moribund",
         "year": "2011",
@@ -1629,6 +1423,58 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "3:44"
           }
         ]
+      },
+      {
+        "id": "4e0d8674-f5a1-4713-bd28-c60a3d3d3c19",
+        "title": "Chronicles of Lunacy",
+        "year": "2024",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/5a80e8937451cd231b79a23089ab24ab/1000x1000-000000-80-0-0.jpg",
+        "label": "Season of Mist",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Amputationsdrang",
+            "duration": "2:30"
+          },
+          {
+            "number": 2,
+            "title": "The Odour of Sanctity",
+            "duration": "3:35"
+          },
+          {
+            "number": 3,
+            "title": "Accelerating the Rot",
+            "duration": "3:21"
+          },
+          {
+            "number": 4,
+            "title": "Temporal Disintegration",
+            "duration": "5:52"
+          },
+          {
+            "number": 5,
+            "title": "Extrinsically Enraged",
+            "duration": "4:09"
+          },
+          {
+            "number": 6,
+            "title": "A Patriarchy Perverse",
+            "duration": "4:16"
+          },
+          {
+            "number": 7,
+            "title": "Condemned to Vascular Famine",
+            "duration": "6:00"
+          },
+          {
+            "number": 8,
+            "title": "Heredity Violated",
+            "duration": "3:47"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/5a80e8937451cd231b79a23089ab24ab/1000x1000-000000-80-0-0.jpg"
       }
     ]
   },
@@ -1699,91 +1545,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1787849712763.jpg?t=1787849712763",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "1ccd2cf0-96b1-4d9a-af11-fa5271a6582e",
-        "title": "Perverseverance",
-        "year": "2018",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/1ccd2cf0-96b1-4d9a-af11-fa5271a6582e/front-250",
-        "label": "Underground Label",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Kill Then Fuck",
-            "duration": "3:23"
-          },
-          {
-            "number": 2,
-            "title": "The Pussy Horde",
-            "duration": "1:33"
-          },
-          {
-            "number": 3,
-            "title": "Meat for the Beast",
-            "duration": "3:01"
-          },
-          {
-            "number": 4,
-            "title": "Cumming with Labial Pulp",
-            "duration": "2:04"
-          },
-          {
-            "number": 5,
-            "title": "Whore Destroyer",
-            "duration": "4:33"
-          },
-          {
-            "number": 6,
-            "title": "Bitch Cunt Fuck",
-            "duration": "1:47"
-          },
-          {
-            "number": 7,
-            "title": "Violated in the Vatican",
-            "duration": "2:19"
-          },
-          {
-            "number": 8,
-            "title": "Parasitic Infestation",
-            "duration": "1:28"
-          },
-          {
-            "number": 9,
-            "title": "Something's Dead",
-            "duration": "3:22"
-          },
-          {
-            "number": 10,
-            "title": "Tampered Flesh",
-            "duration": "1:47"
-          },
-          {
-            "number": 11,
-            "title": "Pussy Lover-Salvation",
-            "duration": "5:33"
-          },
-          {
-            "number": 12,
-            "title": "Perverseverance",
-            "duration": "5:04"
-          }
-        ]
-      },
-      {
-        "id": "d55f3a03-1ecf-4333-ab63-bdb5d4c6956a",
-        "title": "To Desecrate and Defile",
-        "year": "2009",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/d55f3a03-1ecf-4333-ab63-bdb5d4c6956a/front-250",
-        "label": "Underground Label",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "To Desecrate and Defile",
-            "duration": "3:45"
-          }
-        ]
-      },
       {
         "id": "7f63ebcf-9a38-3852-8f37-039bc6fcb0ff",
         "title": "Used, Abused and Left for Dead",
@@ -1860,107 +1621,72 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "b4ea3c31-e0f7-3526-be20-158bc8ce1cc8",
-        "title": "...'Til Only the Sick Remain",
-        "year": "2002",
+        "id": "1ccd2cf0-96b1-4d9a-af11-fa5271a6582e",
+        "title": "Perverseverance",
+        "year": "2018",
         "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/b4ea3c31-e0f7-3526-be20-158bc8ce1cc8/front-250",
+        "cover_url": "https://coverartarchive.org/release-group/1ccd2cf0-96b1-4d9a-af11-fa5271a6582e/front-250",
         "label": "Underground Label",
         "tracks": [
           {
             "number": 1,
-            "title": "...'Til Only the Sick Remain",
-            "duration": "3:45"
-          }
-        ]
-      },
-      {
-        "id": "b66456e6-5193-4099-ac1a-51f7bc6f7c56",
-        "title": "The Age of Clitoral Decay",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/4318493ee89a0417eb522b2c6b545464/1000x1000-000000-80-0-0.jpg",
-        "label": "Ablated Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Pussy Cannibal",
-            "duration": "3:05"
+            "title": "Kill Then Fuck",
+            "duration": "3:23"
           },
           {
             "number": 2,
-            "title": "No Time for Morality",
-            "duration": "2:40"
-          }
-        ]
-      },
-      {
-        "id": "6b03ff8c-9bd8-3a4c-b774-c59fa01fb27a",
-        "title": "The Age of Cilitoral Decay",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/6b03ff8c-9bd8-3a4c-b774-c59fa01fb27a/front-250",
-        "label": "Underground Label",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Oozing Vaginal Discharge",
-            "duration": "3:53"
-          },
-          {
-            "number": 2,
-            "title": "The Urge to Splurge",
-            "duration": "1:37"
+            "title": "The Pussy Horde",
+            "duration": "1:33"
           },
           {
             "number": 3,
-            "title": "Chamber of Bone",
-            "duration": "4:27"
+            "title": "Meat for the Beast",
+            "duration": "3:01"
           },
           {
             "number": 4,
-            "title": "Anal Action Wife",
-            "duration": "4:38"
+            "title": "Cumming with Labial Pulp",
+            "duration": "2:04"
           },
           {
             "number": 5,
-            "title": "Stench of Virginity",
-            "duration": "4:56"
+            "title": "Whore Destroyer",
+            "duration": "4:33"
           },
           {
             "number": 6,
-            "title": "Food",
-            "duration": "3:55"
+            "title": "Bitch Cunt Fuck",
+            "duration": "1:47"
           },
           {
             "number": 7,
-            "title": "Dismembering Her Lifeless Corpse",
-            "duration": "5:04"
+            "title": "Violated in the Vatican",
+            "duration": "2:19"
           },
           {
             "number": 8,
-            "title": "Bloody Pit of Horror",
-            "duration": "3:11"
+            "title": "Parasitic Infestation",
+            "duration": "1:28"
           },
           {
             "number": 9,
-            "title": "Sodomy Ritual",
-            "duration": "3:06"
-          }
-        ]
-      },
-      {
-        "id": "892e1f0c-7d52-44d5-b8c9-623c98416ba5",
-        "title": "Rejoice in Morbidity",
-        "year": "1996",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release-group/892e1f0c-7d52-44d5-b8c9-623c98416ba5/front-250",
-        "label": "Underground Label",
-        "tracks": [
+            "title": "Something's Dead",
+            "duration": "3:22"
+          },
           {
-            "number": 1,
-            "title": "Rejoice in Morbidity",
-            "duration": "3:45"
+            "number": 10,
+            "title": "Tampered Flesh",
+            "duration": "1:47"
+          },
+          {
+            "number": 11,
+            "title": "Pussy Lover-Salvation",
+            "duration": "5:33"
+          },
+          {
+            "number": 12,
+            "title": "Perverseverance",
+            "duration": "5:04"
           }
         ]
       },
@@ -2026,6 +1752,126 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 11,
             "title": "Rectal Wench (Balls Deep version)",
             "duration": "2:19"
+          }
+        ]
+      },
+      {
+        "id": "6b03ff8c-9bd8-3a4c-b774-c59fa01fb27a",
+        "title": "The Age of Cilitoral Decay",
+        "year": "2000",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/6b03ff8c-9bd8-3a4c-b774-c59fa01fb27a/front-250",
+        "label": "Underground Label",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Oozing Vaginal Discharge",
+            "duration": "3:53"
+          },
+          {
+            "number": 2,
+            "title": "The Urge to Splurge",
+            "duration": "1:37"
+          },
+          {
+            "number": 3,
+            "title": "Chamber of Bone",
+            "duration": "4:27"
+          },
+          {
+            "number": 4,
+            "title": "Anal Action Wife",
+            "duration": "4:38"
+          },
+          {
+            "number": 5,
+            "title": "Stench of Virginity",
+            "duration": "4:56"
+          },
+          {
+            "number": 6,
+            "title": "Food",
+            "duration": "3:55"
+          },
+          {
+            "number": 7,
+            "title": "Dismembering Her Lifeless Corpse",
+            "duration": "5:04"
+          },
+          {
+            "number": 8,
+            "title": "Bloody Pit of Horror",
+            "duration": "3:11"
+          },
+          {
+            "number": 9,
+            "title": "Sodomy Ritual",
+            "duration": "3:06"
+          }
+        ]
+      },
+      {
+        "id": "b66456e6-5193-4099-ac1a-51f7bc6f7c56",
+        "title": "The Age of Clitoral Decay",
+        "year": "2000",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/4318493ee89a0417eb522b2c6b545464/1000x1000-000000-80-0-0.jpg",
+        "label": "Ablated Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Pussy Cannibal",
+            "duration": "3:05"
+          },
+          {
+            "number": 2,
+            "title": "No Time for Morality",
+            "duration": "2:40"
+          }
+        ]
+      },
+      {
+        "id": "d55f3a03-1ecf-4333-ab63-bdb5d4c6956a",
+        "title": "To Desecrate and Defile",
+        "year": "2009",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/d55f3a03-1ecf-4333-ab63-bdb5d4c6956a/front-250",
+        "label": "Underground Label",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "To Desecrate and Defile",
+            "duration": "3:45"
+          }
+        ]
+      },
+      {
+        "id": "b4ea3c31-e0f7-3526-be20-158bc8ce1cc8",
+        "title": "...'Til Only the Sick Remain",
+        "year": "2002",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/b4ea3c31-e0f7-3526-be20-158bc8ce1cc8/front-250",
+        "label": "Underground Label",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "...'Til Only the Sick Remain",
+            "duration": "3:45"
+          }
+        ]
+      },
+      {
+        "id": "892e1f0c-7d52-44d5-b8c9-623c98416ba5",
+        "title": "Rejoice in Morbidity",
+        "year": "1996",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release-group/892e1f0c-7d52-44d5-b8c9-623c98416ba5/front-250",
+        "label": "Underground Label",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Rejoice in Morbidity",
+            "duration": "3:45"
           }
         ]
       }
@@ -2098,71 +1944,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1790219065820_1790219065833.jpg?t=1790219065833",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "f90ba88e-9bc1-43c2-8f07-f7d6d255b794",
-        "title": "Eon of Obscenity",
-        "year": "2026",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/76/cd/ff/76cdff6a-e92e-3b01-a2ee-2096e9a09556/196873453736.jpg/600x600bb.jpg",
-        "label": "Century Media Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Rotting Eternal",
-            "duration": "1:24"
-          },
-          {
-            "number": 2,
-            "title": "Inhuman Torture Chamber",
-            "duration": "2:58"
-          },
-          {
-            "number": 3,
-            "title": "Masticate the Subdued",
-            "duration": "2:41"
-          },
-          {
-            "number": 4,
-            "title": "Eon of Obscenity",
-            "duration": "2:10"
-          },
-          {
-            "number": 5,
-            "title": "Reborn to Kill Once More",
-            "duration": "3:16"
-          },
-          {
-            "number": 6,
-            "title": "Ruminations",
-            "duration": "1:34"
-          },
-          {
-            "number": 7,
-            "title": "Nauseating Composition (feat. Ricky Myers)",
-            "duration": "3:09"
-          },
-          {
-            "number": 8,
-            "title": "Their Melted Remains",
-            "duration": "4:04"
-          },
-          {
-            "number": 9,
-            "title": "Sonoluminescent Hemoglobinopathy",
-            "duration": "1:52"
-          },
-          {
-            "number": 10,
-            "title": "Symphony of Absurdity",
-            "duration": "4:12"
-          },
-          {
-            "number": 11,
-            "title": "Sinking Into Catatonic Reality",
-            "duration": "3:33"
-          }
-        ]
-      },
       {
         "id": "3e431ae8-8e0f-427b-a9ef-a7f2fd72712d",
         "title": "Extirpated Mortal Process",
@@ -2262,6 +2043,71 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "3:01"
           }
         ]
+      },
+      {
+        "id": "f90ba88e-9bc1-43c2-8f07-f7d6d255b794",
+        "title": "Eon of Obscenity",
+        "year": "2026",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/76/cd/ff/76cdff6a-e92e-3b01-a2ee-2096e9a09556/196873453736.jpg/600x600bb.jpg",
+        "label": "Century Media Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Rotting Eternal",
+            "duration": "1:24"
+          },
+          {
+            "number": 2,
+            "title": "Inhuman Torture Chamber",
+            "duration": "2:58"
+          },
+          {
+            "number": 3,
+            "title": "Masticate the Subdued",
+            "duration": "2:41"
+          },
+          {
+            "number": 4,
+            "title": "Eon of Obscenity",
+            "duration": "2:10"
+          },
+          {
+            "number": 5,
+            "title": "Reborn to Kill Once More",
+            "duration": "3:16"
+          },
+          {
+            "number": 6,
+            "title": "Ruminations",
+            "duration": "1:34"
+          },
+          {
+            "number": 7,
+            "title": "Nauseating Composition (feat. Ricky Myers)",
+            "duration": "3:09"
+          },
+          {
+            "number": 8,
+            "title": "Their Melted Remains",
+            "duration": "4:04"
+          },
+          {
+            "number": 9,
+            "title": "Sonoluminescent Hemoglobinopathy",
+            "duration": "1:52"
+          },
+          {
+            "number": 10,
+            "title": "Symphony of Absurdity",
+            "duration": "4:12"
+          },
+          {
+            "number": 11,
+            "title": "Sinking Into Catatonic Reality",
+            "duration": "3:33"
+          }
+        ]
       }
     ]
   },
@@ -2330,46 +2176,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1787807883534.jpg?t=1787807883534",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "68b8b33e-241c-46b9-9265-a9f60689b4c1",
-        "title": "Ravaged Corpse Decor",
-        "year": "2025",
-        "type": "single",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/8a/0e/2d/8a0e2db5-71e6-7f66-098e-dfdd81870b47/760137192985.png/600x600bb.jpg",
-        "label": "New Standard Elite",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Ravaged Corpse Decor",
-            "duration": "2:38"
-          }
-        ]
-      },
-      {
-        "id": "4c9027e5-0828-48e5-ba52-68dfbd389beb",
-        "title": "Sadichist",
-        "year": "2024",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/7c785401-ab4f-49b6-aff3-defadeb68c35/front-500",
-        "label": "Brutal Mind",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Carnal Demise",
-            "duration": "3:17"
-          },
-          {
-            "number": 2,
-            "title": "Sadichist",
-            "duration": "2:48"
-          },
-          {
-            "number": 3,
-            "title": "Mutilation Maze",
-            "duration": "4:22"
-          }
-        ]
-      },
       {
         "id": "c4180de0-0360-4bb4-a0b2-1eaaea7c104f",
         "title": "Destined to Violate",
@@ -2443,147 +2249,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Mouthful of Menstruation",
             "duration": "3:15"
           }
-        ]
-      },
-      {
-        "id": "e438e628-6208-4a4c-9b6d-f0ffc19d949f",
-        "title": "Destined to Violate",
-        "year": "2014",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/5f935ee0-c49a-4024-a878-215ad3c8885a/front-500",
-        "label": "Extremities Productions",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Starved for Perversion",
-            "duration": "2:53"
-          },
-          {
-            "number": 2,
-            "title": "Kuntkiller",
-            "duration": "2:30"
-          },
-          {
-            "number": 3,
-            "title": "Destined to Violate",
-            "duration": "4:20"
-          },
-          {
-            "number": 4,
-            "title": "Funeral Gangbang",
-            "duration": "3:30"
-          },
-          {
-            "number": 5,
-            "title": "Carnivwhore",
-            "duration": "2:33"
-          },
-          {
-            "number": 6,
-            "title": "Preserved for Pleasure",
-            "duration": "3:18"
-          },
-          {
-            "number": 7,
-            "title": "Visceral Discharge",
-            "duration": "3:39"
-          },
-          {
-            "number": 8,
-            "title": "Lubricated in Vomit",
-            "duration": "1:36"
-          },
-          {
-            "number": 9,
-            "title": "Infected With Lunacy",
-            "duration": "2:09"
-          },
-          {
-            "number": 10,
-            "title": "Sadistic Bliss",
-            "duration": "3:17"
-          },
-          {
-            "number": 11,
-            "title": "Corpsified",
-            "duration": "3:10"
-          },
-          {
-            "number": 12,
-            "title": "Depraved Depredation",
-            "duration": "3:05"
-          },
-          {
-            "number": 13,
-            "title": "Mouthful of Menstruation",
-            "duration": "3:15"
-          }
-        ]
-      },
-      {
-        "id": "e11a7e2d-466c-429d-bd24-08faeececf9d",
-        "title": "Orgy of Murder",
-        "year": "2011",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/2ee0f425-c184-48da-aa26-dafcf91f8e8d/front-500",
-        "label": "Brutal Bands",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Bloodlust",
-            "duration": "2:43"
-          },
-          {
-            "number": 2,
-            "title": "Dirty Cunt Beatdown",
-            "duration": "2:11"
-          },
-          {
-            "number": 3,
-            "title": "Axe to Mouth",
-            "duration": "2:56"
-          },
-          {
-            "number": 4,
-            "title": "Infection Induced Erection",
-            "duration": "2:46"
-          },
-          {
-            "number": 5,
-            "title": "Decapitation Sodomy",
-            "duration": "2:22"
-          },
-          {
-            "number": 6,
-            "title": "Exhibit of Repugnance",
-            "duration": "3:40"
-          },
-          {
-            "number": 7,
-            "title": "Cum Inside the Carcass",
-            "duration": "2:31"
-          },
-          {
-            "number": 8,
-            "title": "Third Degree Taste",
-            "duration": "2:00"
-          },
-          {
-            "number": 9,
-            "title": "Erotic Dislimbing",
-            "duration": "2:41"
-          },
-          {
-            "number": 10,
-            "title": "Scourge of the Christians",
-            "duration": "2:08"
-          },
-          {
-            "number": 11,
-            "title": "Silence Follows Dismemberment",
-            "duration": "3:03"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://coverartarchive.org/release/5f935ee0-c49a-4024-a878-215ad3c8885a/front-500"
       },
       {
         "id": "1a6899cd-8ece-3284-9f6a-50999a8d0eae",
@@ -2656,122 +2324,67 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "75c0dd01-ee28-3ace-90dd-9129da799801",
-        "title": "Masticate to Dominate",
-        "year": "2003",
+        "id": "e11a7e2d-466c-429d-bd24-08faeececf9d",
+        "title": "Orgy of Murder",
+        "year": "2011",
         "type": "album",
-        "cover_url": "https://coverartarchive.org/release/8dcdea22-33a7-4ff9-bf86-c4f5838995a2/front-500",
-        "label": "Unique Leader Records",
+        "cover_url": "https://coverartarchive.org/release/2ee0f425-c184-48da-aa26-dafcf91f8e8d/front-500",
+        "label": "Brutal Bands",
         "tracks": [
           {
             "number": 1,
-            "title": "Anal Skewer",
-            "duration": "2:44"
+            "title": "Bloodlust",
+            "duration": "2:43"
           },
           {
             "number": 2,
-            "title": "Stitched Oral Asphyxia",
-            "duration": "3:15"
+            "title": "Dirty Cunt Beatdown",
+            "duration": "2:11"
           },
           {
             "number": 3,
-            "title": "Corpsefiend",
-            "duration": "2:40"
+            "title": "Axe to Mouth",
+            "duration": "2:56"
           },
           {
             "number": 4,
-            "title": "Lacerated Masturbation",
-            "duration": "3:11"
+            "title": "Infection Induced Erection",
+            "duration": "2:46"
           },
           {
             "number": 5,
-            "title": "Masticate to Dominate",
-            "duration": "2:40"
+            "title": "Decapitation Sodomy",
+            "duration": "2:22"
           },
           {
             "number": 6,
-            "title": "Charred Vaginal Effluence",
-            "duration": "2:34"
+            "title": "Exhibit of Repugnance",
+            "duration": "3:40"
           },
           {
             "number": 7,
-            "title": "Repulsive Cuntortion",
-            "duration": "3:38"
+            "title": "Cum Inside the Carcass",
+            "duration": "2:31"
           },
           {
             "number": 8,
-            "title": "Concubine of Despise",
-            "duration": "2:34"
+            "title": "Third Degree Taste",
+            "duration": "2:00"
           },
           {
             "number": 9,
-            "title": "Seminal Embalment",
-            "duration": "3:26"
+            "title": "Erotic Dislimbing",
+            "duration": "2:41"
           },
           {
             "number": 10,
-            "title": "Deadfuck",
-            "duration": "3:43"
-          }
-        ]
-      },
-      {
-        "id": "6f85ef4e-3edf-4da6-a0b2-1eaa4cb8703b",
-        "title": "Masticate to Dominate",
-        "year": "2003",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/8dcdea22-33a7-4ff9-bf86-c4f5838995a2/front-500",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Anal Skewer",
-            "duration": "2:44"
+            "title": "Scourge of the Christians",
+            "duration": "2:08"
           },
           {
-            "number": 2,
-            "title": "Stitched Oral Asphyxia",
-            "duration": "3:15"
-          },
-          {
-            "number": 3,
-            "title": "Corpsefiend",
-            "duration": "2:40"
-          },
-          {
-            "number": 4,
-            "title": "Lacerated Masturbation",
-            "duration": "3:11"
-          },
-          {
-            "number": 5,
-            "title": "Masticate to Dominate",
-            "duration": "2:40"
-          },
-          {
-            "number": 6,
-            "title": "Charred Vaginal Effluence",
-            "duration": "2:34"
-          },
-          {
-            "number": 7,
-            "title": "Repulsive Cuntortion",
-            "duration": "3:38"
-          },
-          {
-            "number": 8,
-            "title": "Concubine of Despise",
-            "duration": "2:34"
-          },
-          {
-            "number": 9,
-            "title": "Seminal Embalment",
-            "duration": "3:26"
-          },
-          {
-            "number": 10,
-            "title": "Deadfuck",
-            "duration": "3:43"
+            "number": 11,
+            "title": "Silence Follows Dismemberment",
+            "duration": "3:03"
           }
         ]
       },
@@ -2838,70 +2451,109 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Disembodied",
             "duration": "3:10"
           }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://coverartarchive.org/release/a0e3d1e1-1a09-382a-9c1c-b6693876ea8d/front-500"
       },
       {
-        "id": "c5567bfb-1ba0-4bd4-a0b2-1eaaaa5f9593",
-        "title": "Bleeding Profusely",
-        "year": "2001",
+        "id": "75c0dd01-ee28-3ace-90dd-9129da799801",
+        "title": "Masticate to Dominate",
+        "year": "2003",
         "type": "album",
-        "cover_url": "https://coverartarchive.org/release/a0e3d1e1-1a09-382a-9c1c-b6693876ea8d/front-500",
-        "label": "Extremist Records",
+        "cover_url": "https://coverartarchive.org/release/8dcdea22-33a7-4ff9-bf86-c4f5838995a2/front-500",
+        "label": "Unique Leader Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Bleeding Profusely",
-            "duration": "2:06"
+            "title": "Anal Skewer",
+            "duration": "2:44"
           },
           {
             "number": 2,
-            "title": "Morbid Overgrowth",
-            "duration": "2:04"
+            "title": "Stitched Oral Asphyxia",
+            "duration": "3:15"
           },
           {
             "number": 3,
-            "title": "Stripped to the Bone",
-            "duration": "1:38"
+            "title": "Corpsefiend",
+            "duration": "2:40"
           },
           {
             "number": 4,
-            "title": "Fucking the Viscera",
-            "duration": "2:22"
+            "title": "Lacerated Masturbation",
+            "duration": "3:11"
           },
           {
             "number": 5,
-            "title": "Voracious",
-            "duration": "2:05"
+            "title": "Masticate to Dominate",
+            "duration": "2:40"
           },
           {
             "number": 6,
-            "title": "The Essence of Putrescence",
-            "duration": "1:56"
+            "title": "Charred Vaginal Effluence",
+            "duration": "2:34"
           },
           {
             "number": 7,
-            "title": "Post Coital Truncation",
-            "duration": "1:51"
+            "title": "Repulsive Cuntortion",
+            "duration": "3:38"
           },
           {
             "number": 8,
-            "title": "Severed Ecstasy",
-            "duration": "2:14"
+            "title": "Concubine of Despise",
+            "duration": "2:34"
           },
           {
             "number": 9,
-            "title": "Lesbian Stool Orgy",
-            "duration": "1:56"
+            "title": "Seminal Embalment",
+            "duration": "3:26"
           },
           {
             "number": 10,
-            "title": "Fisticunt",
-            "duration": "2:33"
+            "title": "Deadfuck",
+            "duration": "3:43"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://coverartarchive.org/release/8dcdea22-33a7-4ff9-bf86-c4f5838995a2/front-500"
+      },
+      {
+        "id": "4c9027e5-0828-48e5-ba52-68dfbd389beb",
+        "title": "Sadichist",
+        "year": "2024",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/7c785401-ab4f-49b6-aff3-defadeb68c35/front-500",
+        "label": "Brutal Mind",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Carnal Demise",
+            "duration": "3:17"
           },
           {
-            "number": 11,
-            "title": "Disembodied",
-            "duration": "3:10"
+            "number": 2,
+            "title": "Sadichist",
+            "duration": "2:48"
+          },
+          {
+            "number": 3,
+            "title": "Mutilation Maze",
+            "duration": "4:22"
+          }
+        ]
+      },
+      {
+        "id": "68b8b33e-241c-46b9-9265-a9f60689b4c1",
+        "title": "Ravaged Corpse Decor",
+        "year": "2025",
+        "type": "single",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/8a/0e/2d/8a0e2db5-71e6-7f66-098e-dfdd81870b47/760137192985.png/600x600bb.jpg",
+        "label": "New Standard Elite",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Ravaged Corpse Decor",
+            "duration": "2:38"
           }
         ]
       }
@@ -2965,86 +2617,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1788071912318_1788071912325.jpg?t=1788071912325",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "c4733793-9320-45cb-b492-a7c0464f7864",
-        "title": "Harbinger of Woe",
-        "year": "2024",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788242958006_1788242958012.jpg?t=1788242958012",
-        "label": "Season of Mist",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Diabolical Edict",
-            "duration": "3:27"
-          },
-          {
-            "number": 2,
-            "title": "Fall of the Leaf",
-            "duration": "2:33"
-          },
-          {
-            "number": 3,
-            "title": "Theresiana",
-            "duration": "3:03"
-          },
-          {
-            "number": 4,
-            "title": "Of Pillars and Trees",
-            "duration": "4:03"
-          },
-          {
-            "number": 5,
-            "title": "Tenaillement",
-            "duration": "2:53"
-          },
-          {
-            "number": 6,
-            "title": "Maleficium",
-            "duration": "3:09"
-          },
-          {
-            "number": 7,
-            "title": "VII Nails",
-            "duration": "2:17"
-          },
-          {
-            "number": 8,
-            "title": "Vredens dag",
-            "duration": "3:20"
-          },
-          {
-            "number": 9,
-            "title": "Suffocation in Ash",
-            "duration": "3:05"
-          },
-          {
-            "number": 10,
-            "title": "Harbinger of Woe",
-            "duration": "4:04"
-          }
-        ]
-      },
-      {
-        "id": "a7e81535-3f3d-490b-996a-2fc431fc7bf4",
-        "title": "Perpetuation of Suffering",
-        "year": "2022",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788242982902_1788242982915.jpg?t=1788242982915",
-        "label": "Season of Mist Underground Activists",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "VII Nails",
-            "duration": "2:18"
-          },
-          {
-            "number": 2,
-            "title": "Tenaillement",
-            "duration": "2:52"
-          }
-        ]
-      },
       {
         "id": "687170bf-1c0d-33f2-9a63-488466e71e50",
         "title": "Methods of Execution",
@@ -3111,61 +2683,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "b08883c7-5bd9-38e6-9047-795492c35f0f",
-        "title": "Created to Kill",
-        "year": "2002",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/90ebf1e5-7aa7-4c0c-8bbb-054fb2c56001/release-art_1792018921728_1792018922645.jpg?t=1792018922645",
-        "label": "Bones Brigade",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Days of Decline",
-            "duration": "2:29"
-          },
-          {
-            "number": 2,
-            "title": "Creation",
-            "duration": "3:46"
-          },
-          {
-            "number": 3,
-            "title": "From the Anatomical Deeps",
-            "duration": "1:40"
-          },
-          {
-            "number": 4,
-            "title": "Raped in the Back of Chad’s Van",
-            "duration": "1:52"
-          },
-          {
-            "number": 5,
-            "title": "The Garotte",
-            "duration": "1:39"
-          },
-          {
-            "number": 6,
-            "title": "Generic Murder Concept",
-            "duration": "5:07"
-          },
-          {
-            "number": 7,
-            "title": "Suffer the Children",
-            "duration": "4:32"
-          },
-          {
-            "number": 8,
-            "title": "Manufacturing Greed",
-            "duration": "3:38"
-          },
-          {
-            "number": 9,
-            "title": "Your Pain Is Nothing",
-            "duration": "4:18"
-          }
-        ]
-      },
-      {
         "id": "ab430177-3a36-3e4d-aafc-37db44a93585",
         "title": "Festival of Death",
         "year": "2001",
@@ -3227,6 +2744,121 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 11,
             "title": "Auto de Fa",
             "duration": "4:36"
+          }
+        ]
+      },
+      {
+        "id": "c4733793-9320-45cb-b492-a7c0464f7864",
+        "title": "Harbinger of Woe",
+        "year": "2024",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788242958006_1788242958012.jpg?t=1788242958012",
+        "label": "Season of Mist",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Diabolical Edict",
+            "duration": "3:27"
+          },
+          {
+            "number": 2,
+            "title": "Fall of the Leaf",
+            "duration": "2:33"
+          },
+          {
+            "number": 3,
+            "title": "Theresiana",
+            "duration": "3:03"
+          },
+          {
+            "number": 4,
+            "title": "Of Pillars and Trees",
+            "duration": "4:03"
+          },
+          {
+            "number": 5,
+            "title": "Tenaillement",
+            "duration": "2:53"
+          },
+          {
+            "number": 6,
+            "title": "Maleficium",
+            "duration": "3:09"
+          },
+          {
+            "number": 7,
+            "title": "VII Nails",
+            "duration": "2:17"
+          },
+          {
+            "number": 8,
+            "title": "Vredens dag",
+            "duration": "3:20"
+          },
+          {
+            "number": 9,
+            "title": "Suffocation in Ash",
+            "duration": "3:05"
+          },
+          {
+            "number": 10,
+            "title": "Harbinger of Woe",
+            "duration": "4:04"
+          }
+        ]
+      },
+      {
+        "id": "b08883c7-5bd9-38e6-9047-795492c35f0f",
+        "title": "Created to Kill",
+        "year": "2002",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/90ebf1e5-7aa7-4c0c-8bbb-054fb2c56001/release-art_1792018921728_1792018922645.jpg?t=1792018922645",
+        "label": "Bones Brigade",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Days of Decline",
+            "duration": "2:29"
+          },
+          {
+            "number": 2,
+            "title": "Creation",
+            "duration": "3:46"
+          },
+          {
+            "number": 3,
+            "title": "From the Anatomical Deeps",
+            "duration": "1:40"
+          },
+          {
+            "number": 4,
+            "title": "Raped in the Back of Chad’s Van",
+            "duration": "1:52"
+          },
+          {
+            "number": 5,
+            "title": "The Garotte",
+            "duration": "1:39"
+          },
+          {
+            "number": 6,
+            "title": "Generic Murder Concept",
+            "duration": "5:07"
+          },
+          {
+            "number": 7,
+            "title": "Suffer the Children",
+            "duration": "4:32"
+          },
+          {
+            "number": 8,
+            "title": "Manufacturing Greed",
+            "duration": "3:38"
+          },
+          {
+            "number": 9,
+            "title": "Your Pain Is Nothing",
+            "duration": "4:18"
           }
         ]
       },
@@ -3299,6 +2931,26 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "1:37"
           }
         ]
+      },
+      {
+        "id": "a7e81535-3f3d-490b-996a-2fc431fc7bf4",
+        "title": "Perpetuation of Suffering",
+        "year": "2022",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788242982902_1788242982915.jpg?t=1788242982915",
+        "label": "Season of Mist Underground Activists",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "VII Nails",
+            "duration": "2:18"
+          },
+          {
+            "number": 2,
+            "title": "Tenaillement",
+            "duration": "2:52"
+          }
+        ]
       }
     ]
   },
@@ -3345,391 +2997,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1787798355413.jpg?t=1787798355413",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "d158748f-73a3-475f-bd2c-6094c7f4e3ea",
-        "title": "Revel in Lunacy",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/353b6a02afb261fa1bb8d97de9ac5d64/1000x1000-000000-80-0-0.jpg",
-        "label": "Sevared Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Death Waits for No One",
-            "duration": "3:42"
-          },
-          {
-            "number": 2,
-            "title": "Devilish",
-            "duration": "3:32"
-          },
-          {
-            "number": 3,
-            "title": "Gore and More",
-            "duration": "3:05"
-          },
-          {
-            "number": 4,
-            "title": "Savage Lust for Blood",
-            "duration": "2:41"
-          },
-          {
-            "number": 5,
-            "title": "Cunt Kebab",
-            "duration": "0:36"
-          },
-          {
-            "number": 6,
-            "title": "Bonedigger",
-            "duration": "2:50"
-          },
-          {
-            "number": 7,
-            "title": "Fit Subject for a Murder",
-            "duration": "2:27"
-          },
-          {
-            "number": 8,
-            "title": "Half-Ghoul",
-            "duration": "1:41"
-          },
-          {
-            "number": 9,
-            "title": "Starving for Your Blood",
-            "duration": "3:41"
-          },
-          {
-            "number": 10,
-            "title": "No Rest for the Wicked",
-            "duration": "3:51"
-          },
-          {
-            "number": 11,
-            "title": "I'd Rather Have You Dead",
-            "duration": "4:56"
-          }
-        ]
-      },
-      {
-        "id": "0c8350ba-e6f8-4ee9-ba5a-9bc54da4c74c",
-        "title": "Paraphiliac Perversions",
-        "year": "2016",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/40a14ed8f651031621beb57d8be8c1be/1000x1000-000000-80-0-0.jpg",
-        "label": "Sevared Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Intro",
-            "duration": "1:17"
-          },
-          {
-            "number": 2,
-            "title": "Death Decor",
-            "duration": "4:11"
-          },
-          {
-            "number": 3,
-            "title": "Punishment",
-            "duration": "2:02"
-          },
-          {
-            "number": 4,
-            "title": "Human Stress Reliever",
-            "duration": "2:05"
-          },
-          {
-            "number": 5,
-            "title": "The Kiss of Death",
-            "duration": "3:45"
-          },
-          {
-            "number": 6,
-            "title": "Puke on It",
-            "duration": "0:19"
-          },
-          {
-            "number": 7,
-            "title": "Gutter Sludge Tramp",
-            "duration": "2:48"
-          },
-          {
-            "number": 8,
-            "title": "Humiliation Modus Operandi",
-            "duration": "3:17"
-          },
-          {
-            "number": 9,
-            "title": "A Necrophiliac's Pastime",
-            "duration": "3:01"
-          },
-          {
-            "number": 10,
-            "title": "Necro-Pack Rat",
-            "duration": "4:36"
-          },
-          {
-            "number": 11,
-            "title": "Whore Annihilation",
-            "duration": "0:43"
-          },
-          {
-            "number": 12,
-            "title": "My Semen Rots in You",
-            "duration": "3:02"
-          },
-          {
-            "number": 13,
-            "title": "I Need You Dead",
-            "duration": "3:12"
-          },
-          {
-            "number": 14,
-            "title": "Onward the Dogs of War",
-            "duration": "3:42"
-          },
-          {
-            "number": 15,
-            "title": "Toxic Shock Therapy",
-            "duration": "0:04"
-          },
-          {
-            "number": 16,
-            "title": "You Dead = Me Satisfied",
-            "duration": "3:08"
-          },
-          {
-            "number": 17,
-            "title": "Outro",
-            "duration": "3:19"
-          }
-        ]
-      },
-      {
-        "id": "b590f913-6646-4fa0-94cf-c034c2a471a1",
-        "title": "Paraphiliac Perversions",
-        "year": "2016",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music20/v4/05/ac/c4/05acc49e-b0f7-f3a2-42cd-1599f910aaac/cover.jpg/600x600bb.jpg",
-        "label": "Sevared Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Intro",
-            "duration": "1:17"
-          },
-          {
-            "number": 2,
-            "title": "Death Decor",
-            "duration": "4:11"
-          },
-          {
-            "number": 3,
-            "title": "Punishment",
-            "duration": "2:05"
-          },
-          {
-            "number": 4,
-            "title": "Human Stress Reliever",
-            "duration": "2:02"
-          },
-          {
-            "number": 5,
-            "title": "The Kiss of Death",
-            "duration": "3:45"
-          },
-          {
-            "number": 6,
-            "title": "Puke On It",
-            "duration": "0:19"
-          },
-          {
-            "number": 7,
-            "title": "Gutter Sludge Tramp",
-            "duration": "2:48"
-          },
-          {
-            "number": 8,
-            "title": "Humiliation Modus Operandi",
-            "duration": "3:17"
-          },
-          {
-            "number": 9,
-            "title": "A Necrophiliac's Pastime",
-            "duration": "3:01"
-          },
-          {
-            "number": 10,
-            "title": "Necro-Pack Rat",
-            "duration": "4:36"
-          },
-          {
-            "number": 11,
-            "title": "Whore Annihilation",
-            "duration": "0:44"
-          },
-          {
-            "number": 12,
-            "title": "My Semen Rots In You",
-            "duration": "3:02"
-          },
-          {
-            "number": 13,
-            "title": "I Need You Dead",
-            "duration": "3:12"
-          },
-          {
-            "number": 14,
-            "title": "Onward the Dogs of War",
-            "duration": "3:42"
-          },
-          {
-            "number": 15,
-            "title": "Toxic Shock Therapy",
-            "duration": "0:04"
-          },
-          {
-            "number": 16,
-            "title": "You Dead = Me Satisfied",
-            "duration": "3:08"
-          },
-          {
-            "number": 17,
-            "title": "Damien",
-            "duration": "3:19"
-          }
-        ]
-      },
-      {
-        "id": "f5b434a0-eda5-4724-9e27-99a3d47e15cb",
-        "title": "Blood Fetish",
-        "year": "2012",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/0c9ed18ce7d25bf841abac928fd657b8/1000x1000-000000-80-0-0.jpg",
-        "label": "Sevared Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Blood Fetish",
-            "duration": "3:55"
-          },
-          {
-            "number": 2,
-            "title": "Necroneat-o",
-            "duration": "2:54"
-          },
-          {
-            "number": 3,
-            "title": "Pottymouth",
-            "duration": "4:28"
-          },
-          {
-            "number": 4,
-            "title": "Face-Pounding Madness",
-            "duration": "3:26"
-          },
-          {
-            "number": 5,
-            "title": "Tortured Soul",
-            "duration": "4:16"
-          },
-          {
-            "number": 6,
-            "title": "Operation Splatterhouse",
-            "duration": "0:35"
-          },
-          {
-            "number": 7,
-            "title": "Strangulation Is the Only Answer",
-            "duration": "3:22"
-          },
-          {
-            "number": 8,
-            "title": "Bowel Batter",
-            "duration": "3:04"
-          },
-          {
-            "number": 9,
-            "title": "Deepfried Evil",
-            "duration": "0:52"
-          },
-          {
-            "number": 10,
-            "title": "Petty Leftovers",
-            "duration": "2:52"
-          },
-          {
-            "number": 11,
-            "title": "Perpetual Bloodlust",
-            "duration": "3:18"
-          }
-        ]
-      },
-      {
-        "id": "f9acbd75-a4c1-4fe6-a238-171b8aec0592",
-        "title": "Blood Fetish",
-        "year": "2012",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/19/5e/ca/195eca8a-cffd-9ca8-94d3-f43c565b19cb/cover.jpg/600x600bb.jpg",
-        "label": "Severed Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Blood Fetish",
-            "duration": "3:55"
-          },
-          {
-            "number": 2,
-            "title": "Necroneat-O",
-            "duration": "2:54"
-          },
-          {
-            "number": 3,
-            "title": "Pottymouth",
-            "duration": "4:28"
-          },
-          {
-            "number": 4,
-            "title": "Face-Pounding Madness",
-            "duration": "3:26"
-          },
-          {
-            "number": 5,
-            "title": "Tortured Soul",
-            "duration": "4:16"
-          },
-          {
-            "number": 6,
-            "title": "Operation Splatterhouse",
-            "duration": "0:35"
-          },
-          {
-            "number": 7,
-            "title": "Strangulation Is the Only Answer",
-            "duration": "3:22"
-          },
-          {
-            "number": 8,
-            "title": "Bowel Batter",
-            "duration": "3:04"
-          },
-          {
-            "number": 9,
-            "title": "Deepfried Evil",
-            "duration": "0:52"
-          },
-          {
-            "number": 10,
-            "title": "Petty Leftovers",
-            "duration": "2:52"
-          },
-          {
-            "number": 11,
-            "title": "Perpetual Bloodlust",
-            "duration": "3:18"
-          }
-        ]
-      },
       {
         "id": "b10b7ae7-3250-3cd9-8a84-2dd01738a9dd",
         "title": "The Pleasure in Suffering",
@@ -3876,44 +3143,171 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "1c015c75-6c28-4a09-9b1e-779a3da26c82",
-        "title": "Split",
-        "year": "2010",
+        "id": "43f35b15-7867-453d-9ae2-87bb01c406ef",
+        "title": "Collection of Butchery",
+        "year": "2003",
         "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/b2/30/d4/b230d475-e0f7-509e-64fd-639b7406ceca/mzi.jppvddwd.jpg/600x600bb.jpg",
-        "label": "Relapse Records",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1794350140750_1794350140755.jpg",
+        "label": "United Guttural Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Dog Food Lube",
-            "duration": "3:07"
+            "title": "Drenched in Gasoline",
+            "duration": "2:49"
           },
           {
             "number": 2,
-            "title": "Methlab Machete Massacre",
-            "duration": "3:07"
+            "title": "Gallery of Horrors",
+            "duration": "3:16"
           },
           {
             "number": 3,
-            "title": "Cod Piece Face",
-            "duration": "3:09"
+            "title": "Bodies on Display",
+            "duration": "1:24"
           },
           {
             "number": 4,
-            "title": "The Satisfying Dead",
-            "duration": "2:50"
+            "title": "Collection of Butchery",
+            "duration": "3:38"
           },
           {
             "number": 5,
-            "title": "A Fitting End",
-            "duration": "2:55"
+            "title": "Remnants of Insanity",
+            "duration": "2:07"
           },
           {
             "number": 6,
-            "title": "Lifeless....Not Useless",
-            "duration": "3:50"
+            "title": "Covered in Excrement",
+            "duration": "3:15"
+          },
+          {
+            "number": 7,
+            "title": "Bleed for Me",
+            "duration": "0:15"
+          },
+          {
+            "number": 8,
+            "title": "Severed Head Memento",
+            "duration": "3:56"
+          },
+          {
+            "number": 9,
+            "title": "Held Captive for Torture",
+            "duration": "3:19"
+          },
+          {
+            "number": 10,
+            "title": "Dead in the Alleway",
+            "duration": "2:34"
+          },
+          {
+            "number": 11,
+            "title": "Merciless Homocide",
+            "duration": "3:23"
+          },
+          {
+            "number": 12,
+            "title": "Shit Body Painting",
+            "duration": "2:14"
           }
         ]
+      },
+      {
+        "id": "0c8350ba-e6f8-4ee9-ba5a-9bc54da4c74c",
+        "title": "Paraphiliac Perversions",
+        "year": "2016",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/40a14ed8f651031621beb57d8be8c1be/1000x1000-000000-80-0-0.jpg",
+        "label": "Sevared Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Intro",
+            "duration": "1:17"
+          },
+          {
+            "number": 2,
+            "title": "Death Decor",
+            "duration": "4:11"
+          },
+          {
+            "number": 3,
+            "title": "Punishment",
+            "duration": "2:02"
+          },
+          {
+            "number": 4,
+            "title": "Human Stress Reliever",
+            "duration": "2:05"
+          },
+          {
+            "number": 5,
+            "title": "The Kiss of Death",
+            "duration": "3:45"
+          },
+          {
+            "number": 6,
+            "title": "Puke on It",
+            "duration": "0:19"
+          },
+          {
+            "number": 7,
+            "title": "Gutter Sludge Tramp",
+            "duration": "2:48"
+          },
+          {
+            "number": 8,
+            "title": "Humiliation Modus Operandi",
+            "duration": "3:17"
+          },
+          {
+            "number": 9,
+            "title": "A Necrophiliac's Pastime",
+            "duration": "3:01"
+          },
+          {
+            "number": 10,
+            "title": "Necro-Pack Rat",
+            "duration": "4:36"
+          },
+          {
+            "number": 11,
+            "title": "Whore Annihilation",
+            "duration": "0:43"
+          },
+          {
+            "number": 12,
+            "title": "My Semen Rots in You",
+            "duration": "3:02"
+          },
+          {
+            "number": 13,
+            "title": "I Need You Dead",
+            "duration": "3:12"
+          },
+          {
+            "number": 14,
+            "title": "Onward the Dogs of War",
+            "duration": "3:42"
+          },
+          {
+            "number": 15,
+            "title": "Toxic Shock Therapy",
+            "duration": "0:04"
+          },
+          {
+            "number": 16,
+            "title": "You Dead = Me Satisfied",
+            "duration": "3:08"
+          },
+          {
+            "number": 17,
+            "title": "Outro",
+            "duration": "3:19"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/40a14ed8f651031621beb57d8be8c1be/1000x1000-000000-80-0-0.jpg"
       },
       {
         "id": "218846c1-dc16-4929-b464-238b75b96463",
@@ -4058,145 +3452,179 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Shit Bodypainting (Live)",
             "duration": "2:17"
           }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://is1-ssl.mzstatic.com/image/thumb/Features124/v4/49/2f/b5/492fb575-4033-f890-74bc-7ffee73ad2aa/dj.vaessxfc.jpg/600x600bb.jpg"
       },
       {
-        "id": "9f6c5647-a300-3bcf-b063-b66d7db60dfe",
-        "title": "Dyscrasia / Putrid Pile",
-        "year": "2005",
+        "id": "d158748f-73a3-475f-bd2c-6094c7f4e3ea",
+        "title": "Revel in Lunacy",
+        "year": "2020",
         "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/d27559cf1a28664fcf251f8c1cd08d32/1000x1000-000000-80-0-0.jpg",
-        "label": "Bizarre Leprous Productions",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/353b6a02afb261fa1bb8d97de9ac5d64/1000x1000-000000-80-0-0.jpg",
+        "label": "Sevared Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Penetration Decimation (Anal Decapitation)",
-            "duration": "3:51"
+            "title": "Death Waits for No One",
+            "duration": "3:42"
           },
           {
             "number": 2,
-            "title": "Genocide of the Unborn",
-            "duration": "2:02"
+            "title": "Devilish",
+            "duration": "3:32"
           },
           {
             "number": 3,
-            "title": "Semen Soaked C-Section",
-            "duration": "3:15"
+            "title": "Gore and More",
+            "duration": "3:05"
           },
           {
             "number": 4,
-            "title": "Massive Morgue Molestations",
-            "duration": "4:01"
+            "title": "Savage Lust for Blood",
+            "duration": "2:41"
           },
           {
             "number": 5,
-            "title": "Grinded Into Fetal Sludge",
-            "duration": "3:00"
+            "title": "Cunt Kebab",
+            "duration": "0:36"
           },
           {
             "number": 6,
-            "title": "Atrocious Appetite for Cauterized Cooter",
-            "duration": "2:24"
+            "title": "Bonedigger",
+            "duration": "2:50"
           },
           {
             "number": 7,
-            "title": "Bodies on Display",
+            "title": "Fit Subject for a Murder",
             "duration": "2:27"
           },
           {
             "number": 8,
-            "title": "Drenched in Gasoline",
-            "duration": "2:53"
+            "title": "Half-Ghoul",
+            "duration": "1:41"
           },
           {
             "number": 9,
-            "title": "Merciless Homicide (live)",
-            "duration": "3:38"
+            "title": "Starving for Your Blood",
+            "duration": "3:41"
           },
           {
             "number": 10,
-            "title": "Covered in Excrement (live)",
-            "duration": "3:32"
+            "title": "No Rest for the Wicked",
+            "duration": "3:51"
           },
           {
             "number": 11,
-            "title": "Gallery of Horrors (live)",
-            "duration": "3:26"
-          },
-          {
-            "number": 12,
-            "title": "Shit Bodypainting (live)",
-            "duration": "2:15"
+            "title": "I'd Rather Have You Dead",
+            "duration": "4:56"
           }
         ]
       },
       {
-        "id": "43f35b15-7867-453d-9ae2-87bb01c406ef",
-        "title": "Collection of Butchery",
-        "year": "2003",
+        "id": "f5b434a0-eda5-4724-9e27-99a3d47e15cb",
+        "title": "Blood Fetish",
+        "year": "2012",
         "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1794350140750_1794350140755.jpg",
-        "label": "United Guttural Records",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/0c9ed18ce7d25bf841abac928fd657b8/1000x1000-000000-80-0-0.jpg",
+        "label": "Sevared Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Drenched in Gasoline",
-            "duration": "2:49"
+            "title": "Blood Fetish",
+            "duration": "3:55"
           },
           {
             "number": 2,
-            "title": "Gallery of Horrors",
-            "duration": "3:16"
+            "title": "Necroneat-o",
+            "duration": "2:54"
           },
           {
             "number": 3,
-            "title": "Bodies on Display",
-            "duration": "1:24"
+            "title": "Pottymouth",
+            "duration": "4:28"
           },
           {
             "number": 4,
-            "title": "Collection of Butchery",
-            "duration": "3:38"
+            "title": "Face-Pounding Madness",
+            "duration": "3:26"
           },
           {
             "number": 5,
-            "title": "Remnants of Insanity",
-            "duration": "2:07"
+            "title": "Tortured Soul",
+            "duration": "4:16"
           },
           {
             "number": 6,
-            "title": "Covered in Excrement",
-            "duration": "3:15"
+            "title": "Operation Splatterhouse",
+            "duration": "0:35"
           },
           {
             "number": 7,
-            "title": "Bleed for Me",
-            "duration": "0:15"
+            "title": "Strangulation Is the Only Answer",
+            "duration": "3:22"
           },
           {
             "number": 8,
-            "title": "Severed Head Memento",
-            "duration": "3:56"
+            "title": "Bowel Batter",
+            "duration": "3:04"
           },
           {
             "number": 9,
-            "title": "Held Captive for Torture",
-            "duration": "3:19"
+            "title": "Deepfried Evil",
+            "duration": "0:52"
           },
           {
             "number": 10,
-            "title": "Dead in the Alleway",
-            "duration": "2:34"
+            "title": "Petty Leftovers",
+            "duration": "2:52"
           },
           {
             "number": 11,
-            "title": "Merciless Homocide",
-            "duration": "3:23"
+            "title": "Perpetual Bloodlust",
+            "duration": "3:18"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/0c9ed18ce7d25bf841abac928fd657b8/1000x1000-000000-80-0-0.jpg"
+      },
+      {
+        "id": "1c015c75-6c28-4a09-9b1e-779a3da26c82",
+        "title": "Split",
+        "year": "2010",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/b2/30/d4/b230d475-e0f7-509e-64fd-639b7406ceca/mzi.jppvddwd.jpg/600x600bb.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Dog Food Lube",
+            "duration": "3:07"
           },
           {
-            "number": 12,
-            "title": "Shit Body Painting",
-            "duration": "2:14"
+            "number": 2,
+            "title": "Methlab Machete Massacre",
+            "duration": "3:07"
+          },
+          {
+            "number": 3,
+            "title": "Cod Piece Face",
+            "duration": "3:09"
+          },
+          {
+            "number": 4,
+            "title": "The Satisfying Dead",
+            "duration": "2:50"
+          },
+          {
+            "number": 5,
+            "title": "A Fitting End",
+            "duration": "2:55"
+          },
+          {
+            "number": 6,
+            "title": "Lifeless....Not Useless",
+            "duration": "3:50"
           }
         ]
       }
@@ -4266,186 +3694,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1787869083014.jpg?t=1787869083014",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "eaa4e79f-1fa1-48bd-8112-43f63ddc04eb",
-        "title": "Chaosmos",
-        "year": "2022",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/95715b7e5d8051345b2da43465578448/1000x1000-000000-80-0-0.jpg",
-        "label": "Agonia Records / Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Ecophagy",
-            "duration": "4:07"
-          },
-          {
-            "number": 2,
-            "title": "Chaosmos",
-            "duration": "3:16"
-          },
-          {
-            "number": 3,
-            "title": "Cogito, Tamen Non Sum",
-            "duration": "3:46"
-          },
-          {
-            "number": 4,
-            "title": "Panoptical",
-            "duration": "4:08"
-          },
-          {
-            "number": 5,
-            "title": "Decolonizer",
-            "duration": "6:30"
-          },
-          {
-            "number": 6,
-            "title": "Cullscape",
-            "duration": "4:53"
-          },
-          {
-            "number": 7,
-            "title": "Nostalgia for Oblivion",
-            "duration": "6:23"
-          },
-          {
-            "number": 8,
-            "title": "Heat Death",
-            "duration": "11:21"
-          }
-        ]
-      },
-      {
-        "id": "c0ccb368-e097-4767-9fcc-e80bc90bbe7e",
-        "title": "Abiogenesis - A Coming Into Existence",
-        "year": "2019",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/5d4d350ef22119a1d55b36c5ddbe48ae/1000x1000-000000-80-0-0.jpg",
-        "label": "Agonia Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Insanity",
-            "duration": "2:52"
-          },
-          {
-            "number": 2,
-            "title": "Mauled",
-            "duration": "2:16"
-          },
-          {
-            "number": 3,
-            "title": "Autopsied Alive",
-            "duration": "1:16"
-          },
-          {
-            "number": 4,
-            "title": "Spastic Regurgitation",
-            "duration": "1:51"
-          },
-          {
-            "number": 5,
-            "title": "Bleed as Me",
-            "duration": "2:48"
-          },
-          {
-            "number": 6,
-            "title": "Mind Asylum",
-            "duration": "1:35"
-          },
-          {
-            "number": 7,
-            "title": "Infestation",
-            "duration": "1:53"
-          },
-          {
-            "number": 8,
-            "title": "Murderer",
-            "duration": "1:24"
-          },
-          {
-            "number": 9,
-            "title": "Lethal Mainpulation the Bone Crusher Chronicles",
-            "duration": "2:15"
-          },
-          {
-            "number": 10,
-            "title": "Sociocide",
-            "duration": "3:53"
-          },
-          {
-            "number": 11,
-            "title": "Manimal Instincts",
-            "duration": "2:41"
-          },
-          {
-            "number": 12,
-            "title": "Inner Reflections the Pain From Within",
-            "duration": "3:10"
-          }
-        ]
-      },
-      {
-        "id": "b3bbce74-ddb3-446b-9f3f-e2666666af5f",
-        "title": "Unparalleled Universe",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/48/b6/c8/48b6c8c5-61be-0d6f-885b-fc3097dce223/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Infinitesimal to the Infinite",
-            "duration": "2:23"
-          },
-          {
-            "number": 2,
-            "title": "Accident and Error",
-            "duration": "3:41"
-          },
-          {
-            "number": 3,
-            "title": "Cascading Failures, Diminishing Returns",
-            "duration": "4:19"
-          },
-          {
-            "number": 4,
-            "title": "Mithridatic",
-            "duration": "3:13"
-          },
-          {
-            "number": 5,
-            "title": "Truthslayer",
-            "duration": "2:07"
-          },
-          {
-            "number": 6,
-            "title": "Invariance Under Transformation",
-            "duration": "4:36"
-          },
-          {
-            "number": 7,
-            "title": "Dajjal",
-            "duration": "2:34"
-          },
-          {
-            "number": 8,
-            "title": "A Burden of Prescience",
-            "duration": "4:02"
-          },
-          {
-            "number": 9,
-            "title": "Unequivocal",
-            "duration": "9:54"
-          },
-          {
-            "number": 10,
-            "title": "Revolución",
-            "duration": "4:05"
-          }
-        ]
-      },
       {
         "id": "5c94deaa-4e87-4ed1-b214-865f54e343e1",
         "title": "Omnipresent",
@@ -4522,6 +3770,76 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "c0ccb368-e097-4767-9fcc-e80bc90bbe7e",
+        "title": "Abiogenesis - A Coming Into Existence",
+        "year": "2019",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/5d4d350ef22119a1d55b36c5ddbe48ae/1000x1000-000000-80-0-0.jpg",
+        "label": "Agonia Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Insanity",
+            "duration": "2:52"
+          },
+          {
+            "number": 2,
+            "title": "Mauled",
+            "duration": "2:16"
+          },
+          {
+            "number": 3,
+            "title": "Autopsied Alive",
+            "duration": "1:16"
+          },
+          {
+            "number": 4,
+            "title": "Spastic Regurgitation",
+            "duration": "1:51"
+          },
+          {
+            "number": 5,
+            "title": "Bleed as Me",
+            "duration": "2:48"
+          },
+          {
+            "number": 6,
+            "title": "Mind Asylum",
+            "duration": "1:35"
+          },
+          {
+            "number": 7,
+            "title": "Infestation",
+            "duration": "1:53"
+          },
+          {
+            "number": 8,
+            "title": "Murderer",
+            "duration": "1:24"
+          },
+          {
+            "number": 9,
+            "title": "Lethal Mainpulation the Bone Crusher Chronicles",
+            "duration": "2:15"
+          },
+          {
+            "number": 10,
+            "title": "Sociocide",
+            "duration": "3:53"
+          },
+          {
+            "number": 11,
+            "title": "Manimal Instincts",
+            "duration": "2:41"
+          },
+          {
+            "number": 12,
+            "title": "Inner Reflections the Pain From Within",
+            "duration": "3:10"
+          }
+        ]
+      },
+      {
         "id": "4c8950fe-9a1a-47f2-8112-43f61dcad00a",
         "title": "Entity",
         "year": "2011",
@@ -4592,6 +3910,66 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "b3bbce74-ddb3-446b-9f3f-e2666666af5f",
+        "title": "Unparalleled Universe",
+        "year": "2017",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/48/b6/c8/48b6c8c5-61be-0d6f-885b-fc3097dce223/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Infinitesimal to the Infinite",
+            "duration": "2:23"
+          },
+          {
+            "number": 2,
+            "title": "Accident and Error",
+            "duration": "3:41"
+          },
+          {
+            "number": 3,
+            "title": "Cascading Failures, Diminishing Returns",
+            "duration": "4:19"
+          },
+          {
+            "number": 4,
+            "title": "Mithridatic",
+            "duration": "3:13"
+          },
+          {
+            "number": 5,
+            "title": "Truthslayer",
+            "duration": "2:07"
+          },
+          {
+            "number": 6,
+            "title": "Invariance Under Transformation",
+            "duration": "4:36"
+          },
+          {
+            "number": 7,
+            "title": "Dajjal",
+            "duration": "2:34"
+          },
+          {
+            "number": 8,
+            "title": "A Burden of Prescience",
+            "duration": "4:02"
+          },
+          {
+            "number": 9,
+            "title": "Unequivocal",
+            "duration": "9:54"
+          },
+          {
+            "number": 10,
+            "title": "Revolución",
+            "duration": "4:05"
+          }
+        ]
+      },
+      {
         "id": "ca8d1c4e-e6e7-468b-8112-43f6203b84b6",
         "title": "Antithesis",
         "year": "2008",
@@ -4648,61 +4026,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "Antithesis",
             "duration": "9:32"
-          }
-        ]
-      },
-      {
-        "id": "e3408192-543c-3bf1-8f59-1f96e7cf07f8",
-        "title": "Echoes of Decimation",
-        "year": "2005",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/cab4de0e2303daafdb650f833588e3d5/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Reciprocal",
-            "duration": "2:26"
-          },
-          {
-            "number": 2,
-            "title": "Endless Cure",
-            "duration": "2:20"
-          },
-          {
-            "number": 3,
-            "title": "The Burner",
-            "duration": "2:20"
-          },
-          {
-            "number": 4,
-            "title": "Designed to Expire",
-            "duration": "3:10"
-          },
-          {
-            "number": 5,
-            "title": "Cloning the Stillborn",
-            "duration": "2:13"
-          },
-          {
-            "number": 6,
-            "title": "Staring From the Abyss",
-            "duration": "3:57"
-          },
-          {
-            "number": 7,
-            "title": "Amoeba",
-            "duration": "2:19"
-          },
-          {
-            "number": 8,
-            "title": "Debased Humanity",
-            "duration": "3:38"
-          },
-          {
-            "number": 9,
-            "title": "Echoes of Decimation",
-            "duration": "4:01"
           }
         ]
       },
@@ -4767,6 +4090,61 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "e3408192-543c-3bf1-8f59-1f96e7cf07f8",
+        "title": "Echoes of Decimation",
+        "year": "2005",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/cab4de0e2303daafdb650f833588e3d5/1000x1000-000000-80-0-0.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Reciprocal",
+            "duration": "2:26"
+          },
+          {
+            "number": 2,
+            "title": "Endless Cure",
+            "duration": "2:20"
+          },
+          {
+            "number": 3,
+            "title": "The Burner",
+            "duration": "2:20"
+          },
+          {
+            "number": 4,
+            "title": "Designed to Expire",
+            "duration": "3:10"
+          },
+          {
+            "number": 5,
+            "title": "Cloning the Stillborn",
+            "duration": "2:13"
+          },
+          {
+            "number": 6,
+            "title": "Staring From the Abyss",
+            "duration": "3:57"
+          },
+          {
+            "number": 7,
+            "title": "Amoeba",
+            "duration": "2:19"
+          },
+          {
+            "number": 8,
+            "title": "Debased Humanity",
+            "duration": "3:38"
+          },
+          {
+            "number": 9,
+            "title": "Echoes of Decimation",
+            "duration": "4:01"
+          }
+        ]
+      },
+      {
         "id": "5d6fc8e8-7399-3f0d-8286-6d62954b22c1",
         "title": "Origin",
         "year": "2000",
@@ -4818,6 +4196,56 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 9,
             "title": "Inner Reflections",
             "duration": "3:24"
+          }
+        ]
+      },
+      {
+        "id": "eaa4e79f-1fa1-48bd-8112-43f63ddc04eb",
+        "title": "Chaosmos",
+        "year": "2022",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/95715b7e5d8051345b2da43465578448/1000x1000-000000-80-0-0.jpg",
+        "label": "Agonia Records / Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Ecophagy",
+            "duration": "4:07"
+          },
+          {
+            "number": 2,
+            "title": "Chaosmos",
+            "duration": "3:16"
+          },
+          {
+            "number": 3,
+            "title": "Cogito, Tamen Non Sum",
+            "duration": "3:46"
+          },
+          {
+            "number": 4,
+            "title": "Panoptical",
+            "duration": "4:08"
+          },
+          {
+            "number": 5,
+            "title": "Decolonizer",
+            "duration": "6:30"
+          },
+          {
+            "number": 6,
+            "title": "Cullscape",
+            "duration": "4:53"
+          },
+          {
+            "number": 7,
+            "title": "Nostalgia for Oblivion",
+            "duration": "6:23"
+          },
+          {
+            "number": 8,
+            "title": "Heat Death",
+            "duration": "11:21"
           }
         ]
       }
@@ -5052,131 +4480,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "9195eee0-000b-4099-9dd2-2c4c079dc6b0",
-        "title": "Make Them Beg for Death",
-        "year": "2023",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/4189a7fa9aeed62e27332f77a04b39cd/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Enlighten Through Agony",
-            "duration": "3:45"
-          },
-          {
-            "number": 2,
-            "title": "Compulsion for Cruelty",
-            "duration": "4:36"
-          },
-          {
-            "number": 3,
-            "title": "Feast of Ashes",
-            "duration": "4:35"
-          },
-          {
-            "number": 4,
-            "title": "Throw Them in the Van",
-            "duration": "1:42"
-          },
-          {
-            "number": 5,
-            "title": "Unbridled Fury",
-            "duration": "3:30"
-          },
-          {
-            "number": 6,
-            "title": "When the Trend Ends",
-            "duration": "3:54"
-          },
-          {
-            "number": 7,
-            "title": "Undulating Carnage",
-            "duration": "4:08"
-          },
-          {
-            "number": 8,
-            "title": "Raise the Beast",
-            "duration": "3:55"
-          },
-          {
-            "number": 9,
-            "title": "Hero's Grave",
-            "duration": "3:51"
-          },
-          {
-            "number": 10,
-            "title": "Subterfuge",
-            "duration": "4:18"
-          }
-        ]
-      },
-      {
-        "id": "d2ce33f6-7e10-44f7-a9ab-79c631cb0d88",
-        "title": "Wrong One to Fuck With",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/9fd4bd083e685c3f53ab440ac69f43b6/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Fixated on Devastation",
-            "duration": "4:05"
-          },
-          {
-            "number": 2,
-            "title": "Panic Amongst the Herd",
-            "duration": "3:18"
-          },
-          {
-            "number": 3,
-            "title": "Die With Integrity",
-            "duration": "5:14"
-          },
-          {
-            "number": 4,
-            "title": "Reveling in the Abyss",
-            "duration": "6:29"
-          },
-          {
-            "number": 5,
-            "title": "Seething With Disdain",
-            "duration": "5:33"
-          },
-          {
-            "number": 6,
-            "title": "Ideological Subjugation",
-            "duration": "5:19"
-          },
-          {
-            "number": 7,
-            "title": "Weaken the Structure",
-            "duration": "5:01"
-          },
-          {
-            "number": 8,
-            "title": "Fallacy",
-            "duration": "4:30"
-          },
-          {
-            "number": 9,
-            "title": "Unmitigated Detestation",
-            "duration": "5:20"
-          },
-          {
-            "number": 10,
-            "title": "Wrong One to Fuck With",
-            "duration": "4:52"
-          },
-          {
-            "number": 11,
-            "title": "Induce Terror",
-            "duration": "4:19"
-          }
-        ]
-      },
-      {
         "id": "4bb378cd-1b2c-4bf4-9dd2-2c4c0c6fbe5a",
         "title": "Reign Supreme",
         "year": "2012",
@@ -5228,161 +4531,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 9,
             "title": "Dead Whores Don't Lie",
             "duration": "3:02"
-          }
-        ]
-      },
-      {
-        "id": "578cbdf7-150a-3675-aac6-de54125ba1fd",
-        "title": "Grotesque Impalement",
-        "year": "2011",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/35/05/8a/mzi.bbrgeluu.jpg/600x600bb.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Grotesque Impalement",
-            "duration": "5:08"
-          },
-          {
-            "number": 2,
-            "title": "Streaks of Blood",
-            "duration": "4:31"
-          },
-          {
-            "number": 3,
-            "title": "Bringing Back the Glory",
-            "duration": "3:33"
-          },
-          {
-            "number": 4,
-            "title": "Tearing Inside the Womb",
-            "duration": "4:44"
-          },
-          {
-            "number": 5,
-            "title": "Final Scream (Prelude to Evil: Davey's Nightmare)",
-            "duration": "0:59"
-          },
-          {
-            "number": 6,
-            "title": "Hail Mighty North / Forest Trolls of Satan (Anno Clitoris 666 Opus II)",
-            "duration": "2:55"
-          },
-          {
-            "number": 7,
-            "title": "Reduced to Slavery",
-            "duration": "3:27"
-          },
-          {
-            "number": 8,
-            "title": "Purged of My Worldly Being (live)",
-            "duration": "3:53"
-          },
-          {
-            "number": 9,
-            "title": "Dumpster Love",
-            "duration": "2:37"
-          }
-        ]
-      },
-      {
-        "id": "4d1dbe89-31a8-450d-916b-04fd9c4aafaf",
-        "title": "History Repeats…",
-        "year": "2011",
-        "type": "ep",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/551a95bbd5e024c8215b0fbbde233cc6/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Fade Into Obscurity",
-            "duration": "4:24"
-          },
-          {
-            "number": 2,
-            "title": "Unchallenged Hate",
-            "duration": "2:09"
-          },
-          {
-            "number": 3,
-            "title": "Gorehog",
-            "duration": "2:00"
-          },
-          {
-            "number": 4,
-            "title": "Rohypnol",
-            "duration": "0:43"
-          },
-          {
-            "number": 5,
-            "title": "Unleashed Upon Mankind",
-            "duration": "5:18"
-          },
-          {
-            "number": 6,
-            "title": "Twisted Truth",
-            "duration": "4:06"
-          },
-          {
-            "number": 7,
-            "title": "Born in a Casket",
-            "duration": "3:18"
-          }
-        ]
-      },
-      {
-        "id": "ee80934a-b471-3e58-b260-a65168158442",
-        "title": "War of Attrition",
-        "year": "2007",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/cafa50c403ab69260ca438d61df66fd8/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Homicidal Retribution",
-            "duration": "5:29"
-          },
-          {
-            "number": 2,
-            "title": "Fate of the Condemned",
-            "duration": "4:41"
-          },
-          {
-            "number": 3,
-            "title": "The Ancient Rivalry",
-            "duration": "3:41"
-          },
-          {
-            "number": 4,
-            "title": "Unadulterated Hatred",
-            "duration": "4:47"
-          },
-          {
-            "number": 5,
-            "title": "Raping the System",
-            "duration": "6:11"
-          },
-          {
-            "number": 6,
-            "title": "Insidious Repression",
-            "duration": "3:32"
-          },
-          {
-            "number": 7,
-            "title": "Parasites of Catastrophe",
-            "duration": "4:12"
-          },
-          {
-            "number": 8,
-            "title": "Obsolete Deterrence",
-            "duration": "4:13"
-          },
-          {
-            "number": 9,
-            "title": "Twisted Truth",
-            "duration": "4:06"
           }
         ]
       },
@@ -5484,57 +4632,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Justifiable Homicide",
             "duration": "5:49"
           }
-        ]
-      },
-      {
-        "id": "1cbe50f2-9436-487a-acbe-50f29436d87a",
-        "title": "Destroy the Opposition",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/photo-pit/5403162d-1947-43aa-b5f6-38a1bd2a1b80/album-cover_1787444781737.jpg?t=1787444781737",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Praise the Lord (Opium of the Masses)",
-            "duration": "5:31"
-          },
-          {
-            "number": 2,
-            "title": "Destroy the Opposition",
-            "duration": "5:11"
-          },
-          {
-            "number": 3,
-            "title": "Born in Sodom",
-            "duration": "4:46"
-          },
-          {
-            "number": 4,
-            "title": "Epidemic of Hate",
-            "duration": "4:43"
-          },
-          {
-            "number": 5,
-            "title": "Pissing in the Mainstream",
-            "duration": "1:45"
-          },
-          {
-            "number": 6,
-            "title": "In Times of War",
-            "duration": "3:08"
-          },
-          {
-            "number": 7,
-            "title": "For US or Against Us",
-            "duration": "5:34"
-          },
-          {
-            "number": 8,
-            "title": "Justifiable Homicide",
-            "duration": "5:35"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/photo-pit/5403162d-1947-43aa-b5f6-38a1bd2a1b80/album-cover_1787444781737.jpg?t=1787444781737"
       },
       {
         "id": "d87a1cbe-50f2-4436-a87a-1cbe50f29436",
@@ -5634,6 +4734,286 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "2:53"
           }
         ]
+      },
+      {
+        "id": "d2ce33f6-7e10-44f7-a9ab-79c631cb0d88",
+        "title": "Wrong One to Fuck With",
+        "year": "2017",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/9fd4bd083e685c3f53ab440ac69f43b6/1000x1000-000000-80-0-0.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Fixated on Devastation",
+            "duration": "4:05"
+          },
+          {
+            "number": 2,
+            "title": "Panic Amongst the Herd",
+            "duration": "3:18"
+          },
+          {
+            "number": 3,
+            "title": "Die With Integrity",
+            "duration": "5:14"
+          },
+          {
+            "number": 4,
+            "title": "Reveling in the Abyss",
+            "duration": "6:29"
+          },
+          {
+            "number": 5,
+            "title": "Seething With Disdain",
+            "duration": "5:33"
+          },
+          {
+            "number": 6,
+            "title": "Ideological Subjugation",
+            "duration": "5:19"
+          },
+          {
+            "number": 7,
+            "title": "Weaken the Structure",
+            "duration": "5:01"
+          },
+          {
+            "number": 8,
+            "title": "Fallacy",
+            "duration": "4:30"
+          },
+          {
+            "number": 9,
+            "title": "Unmitigated Detestation",
+            "duration": "5:20"
+          },
+          {
+            "number": 10,
+            "title": "Wrong One to Fuck With",
+            "duration": "4:52"
+          },
+          {
+            "number": 11,
+            "title": "Induce Terror",
+            "duration": "4:19"
+          }
+        ]
+      },
+      {
+        "id": "9195eee0-000b-4099-9dd2-2c4c079dc6b0",
+        "title": "Make Them Beg for Death",
+        "year": "2023",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/4189a7fa9aeed62e27332f77a04b39cd/1000x1000-000000-80-0-0.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Enlighten Through Agony",
+            "duration": "3:45"
+          },
+          {
+            "number": 2,
+            "title": "Compulsion for Cruelty",
+            "duration": "4:36"
+          },
+          {
+            "number": 3,
+            "title": "Feast of Ashes",
+            "duration": "4:35"
+          },
+          {
+            "number": 4,
+            "title": "Throw Them in the Van",
+            "duration": "1:42"
+          },
+          {
+            "number": 5,
+            "title": "Unbridled Fury",
+            "duration": "3:30"
+          },
+          {
+            "number": 6,
+            "title": "When the Trend Ends",
+            "duration": "3:54"
+          },
+          {
+            "number": 7,
+            "title": "Undulating Carnage",
+            "duration": "4:08"
+          },
+          {
+            "number": 8,
+            "title": "Raise the Beast",
+            "duration": "3:55"
+          },
+          {
+            "number": 9,
+            "title": "Hero's Grave",
+            "duration": "3:51"
+          },
+          {
+            "number": 10,
+            "title": "Subterfuge",
+            "duration": "4:18"
+          }
+        ]
+      },
+      {
+        "id": "578cbdf7-150a-3675-aac6-de54125ba1fd",
+        "title": "Grotesque Impalement",
+        "year": "2011",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/35/05/8a/mzi.bbrgeluu.jpg/600x600bb.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Grotesque Impalement",
+            "duration": "5:08"
+          },
+          {
+            "number": 2,
+            "title": "Streaks of Blood",
+            "duration": "4:31"
+          },
+          {
+            "number": 3,
+            "title": "Bringing Back the Glory",
+            "duration": "3:33"
+          },
+          {
+            "number": 4,
+            "title": "Tearing Inside the Womb",
+            "duration": "4:44"
+          },
+          {
+            "number": 5,
+            "title": "Final Scream (Prelude to Evil: Davey's Nightmare)",
+            "duration": "0:59"
+          },
+          {
+            "number": 6,
+            "title": "Hail Mighty North / Forest Trolls of Satan (Anno Clitoris 666 Opus II)",
+            "duration": "2:55"
+          },
+          {
+            "number": 7,
+            "title": "Reduced to Slavery",
+            "duration": "3:27"
+          },
+          {
+            "number": 8,
+            "title": "Purged of My Worldly Being (live)",
+            "duration": "3:53"
+          },
+          {
+            "number": 9,
+            "title": "Dumpster Love",
+            "duration": "2:37"
+          }
+        ]
+      },
+      {
+        "id": "ee80934a-b471-3e58-b260-a65168158442",
+        "title": "War of Attrition",
+        "year": "2007",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/cafa50c403ab69260ca438d61df66fd8/1000x1000-000000-80-0-0.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Homicidal Retribution",
+            "duration": "5:29"
+          },
+          {
+            "number": 2,
+            "title": "Fate of the Condemned",
+            "duration": "4:41"
+          },
+          {
+            "number": 3,
+            "title": "The Ancient Rivalry",
+            "duration": "3:41"
+          },
+          {
+            "number": 4,
+            "title": "Unadulterated Hatred",
+            "duration": "4:47"
+          },
+          {
+            "number": 5,
+            "title": "Raping the System",
+            "duration": "6:11"
+          },
+          {
+            "number": 6,
+            "title": "Insidious Repression",
+            "duration": "3:32"
+          },
+          {
+            "number": 7,
+            "title": "Parasites of Catastrophe",
+            "duration": "4:12"
+          },
+          {
+            "number": 8,
+            "title": "Obsolete Deterrence",
+            "duration": "4:13"
+          },
+          {
+            "number": 9,
+            "title": "Twisted Truth",
+            "duration": "4:06"
+          }
+        ]
+      },
+      {
+        "id": "4d1dbe89-31a8-450d-916b-04fd9c4aafaf",
+        "title": "History Repeats…",
+        "year": "2011",
+        "type": "ep",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/551a95bbd5e024c8215b0fbbde233cc6/1000x1000-000000-80-0-0.jpg",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Fade Into Obscurity",
+            "duration": "4:24"
+          },
+          {
+            "number": 2,
+            "title": "Unchallenged Hate",
+            "duration": "2:09"
+          },
+          {
+            "number": 3,
+            "title": "Gorehog",
+            "duration": "2:00"
+          },
+          {
+            "number": 4,
+            "title": "Rohypnol",
+            "duration": "0:43"
+          },
+          {
+            "number": 5,
+            "title": "Unleashed Upon Mankind",
+            "duration": "5:18"
+          },
+          {
+            "number": 6,
+            "title": "Twisted Truth",
+            "duration": "4:06"
+          },
+          {
+            "number": 7,
+            "title": "Born in a Casket",
+            "duration": "3:18"
+          }
+        ]
       }
     ]
   },
@@ -5705,21 +5085,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "ec518916-c50f-4012-a824-52c7acea4b87",
-        "title": "Hideous Aftermath",
-        "year": "2025",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/ec518916-c50f-4012-a824-52c7acea4b87/front-250",
-        "label": "Underground Label",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Hideous Aftermath",
-            "duration": "3:45"
-          }
-        ]
-      },
-      {
         "id": "86aea77d-cb86-42a2-9fbb-21fc678e0b83",
         "title": "Homicidal Ecstasy",
         "year": "2023",
@@ -5752,27 +5117,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "A Lesson in Savagery",
             "duration": "4:02"
           }
-        ]
-      },
-      {
-        "id": "01ae3559-9118-41e8-9fbb-21fc4a298850",
-        "title": "Homicidal Ecstasy",
-        "year": "2023",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/489b6c23454d35864e1ad68180b1cd41/1000x1000-000000-80-0-0.jpg",
-        "label": "Century Media",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Black Market Vasectomy",
-            "duration": "2:56"
-          },
-          {
-            "number": 2,
-            "title": "Face Ripped Off",
-            "duration": "3:43"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/489b6c23454d35864e1ad68180b1cd41/1000x1000-000000-80-0-0.jpg"
       },
       {
         "id": "da94507d-5c8f-4797-9fbb-21fcbb882757",
@@ -5791,6 +5138,21 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 2,
             "title": "Turkish Tub",
             "duration": "2:40"
+          }
+        ]
+      },
+      {
+        "id": "ec518916-c50f-4012-a824-52c7acea4b87",
+        "title": "Hideous Aftermath",
+        "year": "2025",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/ec518916-c50f-4012-a824-52c7acea4b87/front-250",
+        "label": "Underground Label",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Hideous Aftermath",
+            "duration": "3:45"
           }
         ]
       }
@@ -6439,67 +5801,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Noturam Demondo / Outro",
             "duration": "2:49"
           }
-        ]
-      },
-      {
-        "id": "3feed11c-8083-3b33-bc12-0d1c36d679a8",
-        "title": "House by the Cemetery",
-        "year": "1995",
-        "type": "ep",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/43a76a6508f78006c06d6c17b3c65b96/1000x1000-000000-80-0-0.jpg",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Intro / Defiler of the Dead",
-            "duration": "2:54"
-          },
-          {
-            "number": 2,
-            "title": "Barbaric Cruelties",
-            "duration": "0:56"
-          },
-          {
-            "number": 3,
-            "title": "World Domination",
-            "duration": "3:00"
-          },
-          {
-            "number": 4,
-            "title": "Driller Killer",
-            "duration": "2:01"
-          },
-          {
-            "number": 5,
-            "title": "House by the Cemetery / Outro",
-            "duration": "2:55"
-          },
-          {
-            "number": 6,
-            "title": "Procreation (of the Wicked)",
-            "duration": "4:04"
-          },
-          {
-            "number": 7,
-            "title": "Scum",
-            "duration": "2:25"
-          },
-          {
-            "number": 8,
-            "title": "Intro / Gateway to Beyond",
-            "duration": "2:02"
-          },
-          {
-            "number": 9,
-            "title": "Flesheaters",
-            "duration": "1:42"
-          },
-          {
-            "number": 10,
-            "title": "Noturam Demondo / Outro",
-            "duration": "2:49"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/43a76a6508f78006c06d6c17b3c65b96/1000x1000-000000-80-0-0.jpg"
       }
     ]
   },
@@ -6570,176 +5874,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1788075872226_1788075872243.jpg?t=1788075872243",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "3685a1ce-6b4c-4548-a9ef-a7f2dbb650e2",
-        "title": "Hymns from the Apocrypha",
-        "year": "2023",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788239813563_1788239813569.jpg?t=1788239813569",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Hymns from the Apocrypha",
-            "duration": "5:13"
-          },
-          {
-            "number": 2,
-            "title": "Perpetual Deception",
-            "duration": "4:15"
-          },
-          {
-            "number": 3,
-            "title": "Dim Veil of Obscurity",
-            "duration": "4:18"
-          },
-          {
-            "number": 4,
-            "title": "Immortal Execration",
-            "duration": "4:11"
-          },
-          {
-            "number": 5,
-            "title": "Seraphim Enslavement",
-            "duration": "4:26"
-          },
-          {
-            "number": 6,
-            "title": "Descendants",
-            "duration": "4:20"
-          },
-          {
-            "number": 7,
-            "title": "Embrace the Suffering",
-            "duration": "4:33"
-          },
-          {
-            "number": 8,
-            "title": "Delusions of Mortality",
-            "duration": "3:47"
-          },
-          {
-            "number": 9,
-            "title": "Ignorant Deprivation (Re-recorded)",
-            "duration": "5:02"
-          }
-        ]
-      },
-      {
-        "id": "f8379231-fe8f-45a7-99e0-6377f553b08a",
-        "title": "...of the Dark Light",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788238944714_1788238944716.jpg?t=1788238944716",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Clarity Through Deprivation",
-            "duration": "4:04"
-          },
-          {
-            "number": 2,
-            "title": "The Warmth Within the Dark",
-            "duration": "3:39"
-          },
-          {
-            "number": 3,
-            "title": "Your Last Breaths",
-            "duration": "3:46"
-          },
-          {
-            "number": 4,
-            "title": "Return to the Abyss",
-            "duration": "3:56"
-          },
-          {
-            "number": 5,
-            "title": "The Violation",
-            "duration": "3:41"
-          },
-          {
-            "number": 6,
-            "title": "...of the Dark Light",
-            "duration": "3:41"
-          },
-          {
-            "number": 7,
-            "title": "Some Things Should Be Left Alone",
-            "duration": "3:23"
-          },
-          {
-            "number": 8,
-            "title": "Caught Between Two Worlds",
-            "duration": "4:19"
-          },
-          {
-            "number": 9,
-            "title": "Epitaph of the Credulous",
-            "duration": "3:58"
-          }
-        ]
-      },
-      {
-        "id": "9f3c6e12-d9d0-41d9-88d5-02bc10cc9346",
-        "title": "Pinnacle of Bedlam",
-        "year": "2013",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788237357119_1788237357121.jpg?t=1788237357121",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Cycles of Suffering",
-            "duration": "3:56"
-          },
-          {
-            "number": 2,
-            "title": "Purgatorial Punishment",
-            "duration": "2:44"
-          },
-          {
-            "number": 3,
-            "title": "Eminent Wrath",
-            "duration": "3:40"
-          },
-          {
-            "number": 4,
-            "title": "As Grace Descends",
-            "duration": "3:04"
-          },
-          {
-            "number": 5,
-            "title": "Sullen Days",
-            "duration": "4:57"
-          },
-          {
-            "number": 6,
-            "title": "Pinnacle of Bedlam",
-            "duration": "3:42"
-          },
-          {
-            "number": 7,
-            "title": "My Demise",
-            "duration": "4:03"
-          },
-          {
-            "number": 8,
-            "title": "Inversion",
-            "duration": "3:50"
-          },
-          {
-            "number": 9,
-            "title": "Rapture of Revocation",
-            "duration": "3:49"
-          },
-          {
-            "number": 10,
-            "title": "Beginning of Sorrow",
-            "duration": "4:32"
-          }
-        ]
-      },
       {
         "id": "934e5f34-c244-4a47-a6ea-07bb1122d301",
         "title": "Blood Oath",
@@ -6891,112 +6025,172 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "74e3d168-2e71-4a4a-874a-e2a73ab65800",
-        "title": "Surgery of Impalement",
-        "year": "2004",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788237587089_1788237587090.jpg?t=1788237587090",
-        "label": "Relapse Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Surgery of Impalement",
-            "duration": "3:51"
-          },
-          {
-            "number": 2,
-            "title": "Subconsciously Enslaved",
-            "duration": "4:24"
-          },
-          {
-            "number": 3,
-            "title": "Funeral Inception",
-            "duration": "3:56"
-          }
-        ]
-      },
-      {
-        "id": "dac1b6c5-90be-385d-bc31-2be08c58b0a9",
-        "title": "Souls to Deny",
-        "year": "2004",
+        "id": "9f3c6e12-d9d0-41d9-88d5-02bc10cc9346",
+        "title": "Pinnacle of Bedlam",
+        "year": "2013",
         "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236633231_1788236633236.jpg?t=1788236633236",
-        "label": "Relapse Records",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788237357119_1788237357121.jpg?t=1788237357121",
+        "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Deceit",
-            "duration": "4:40"
+            "title": "Cycles of Suffering",
+            "duration": "3:56"
           },
           {
             "number": 2,
-            "title": "To Weep Once More",
-            "duration": "4:30"
+            "title": "Purgatorial Punishment",
+            "duration": "2:44"
           },
           {
             "number": 3,
-            "title": "Souls to Deny",
-            "duration": "5:45"
+            "title": "Eminent Wrath",
+            "duration": "3:40"
           },
           {
             "number": 4,
-            "title": "Surgery of Impalement",
-            "duration": "3:50"
+            "title": "As Grace Descends",
+            "duration": "3:04"
           },
           {
             "number": 5,
-            "title": "Demise of the Clone",
-            "duration": "4:36"
+            "title": "Sullen Days",
+            "duration": "4:57"
           },
           {
             "number": 6,
-            "title": "Subconsciously Enslaved",
-            "duration": "4:23"
+            "title": "Pinnacle of Bedlam",
+            "duration": "3:42"
           },
           {
             "number": 7,
-            "title": "Immortally Condemned",
-            "duration": "6:02"
+            "title": "My Demise",
+            "duration": "4:03"
           },
           {
             "number": 8,
-            "title": "Tomes of Acrimony",
-            "duration": "4:30"
+            "title": "Inversion",
+            "duration": "3:50"
+          },
+          {
+            "number": 9,
+            "title": "Rapture of Revocation",
+            "duration": "3:49"
+          },
+          {
+            "number": 10,
+            "title": "Beginning of Sorrow",
+            "duration": "4:32"
           }
         ]
       },
       {
-        "id": "59b992e4-f32b-3918-85d3-5fb892bdb16c",
-        "title": "Despise the Sun",
-        "year": "1998",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236440208_1788236440218.jpg?t=1788236440218",
-        "label": "Relapse Records",
+        "id": "3685a1ce-6b4c-4548-a9ef-a7f2dbb650e2",
+        "title": "Hymns from the Apocrypha",
+        "year": "2023",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788239813563_1788239813569.jpg?t=1788239813569",
+        "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Funeral Inception",
-            "duration": "3:57"
+            "title": "Hymns from the Apocrypha",
+            "duration": "5:13"
           },
           {
             "number": 2,
-            "title": "Devoid of Truth",
-            "duration": "2:31"
+            "title": "Perpetual Deception",
+            "duration": "4:15"
           },
           {
             "number": 3,
-            "title": "Despise the Sun",
-            "duration": "3:20"
+            "title": "Dim Veil of Obscurity",
+            "duration": "4:18"
           },
           {
             "number": 4,
-            "title": "Bloodchurn",
-            "duration": "2:43"
+            "title": "Immortal Execration",
+            "duration": "4:11"
           },
           {
             "number": 5,
-            "title": "Catatonia",
-            "duration": "4:02"
+            "title": "Seraphim Enslavement",
+            "duration": "4:26"
+          },
+          {
+            "number": 6,
+            "title": "Descendants",
+            "duration": "4:20"
+          },
+          {
+            "number": 7,
+            "title": "Embrace the Suffering",
+            "duration": "4:33"
+          },
+          {
+            "number": 8,
+            "title": "Delusions of Mortality",
+            "duration": "3:47"
+          },
+          {
+            "number": 9,
+            "title": "Ignorant Deprivation (Re-recorded)",
+            "duration": "5:02"
+          }
+        ]
+      },
+      {
+        "id": "f8379231-fe8f-45a7-99e0-6377f553b08a",
+        "title": "...of the Dark Light",
+        "year": "2017",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788238944714_1788238944716.jpg?t=1788238944716",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Clarity Through Deprivation",
+            "duration": "4:04"
+          },
+          {
+            "number": 2,
+            "title": "The Warmth Within the Dark",
+            "duration": "3:39"
+          },
+          {
+            "number": 3,
+            "title": "Your Last Breaths",
+            "duration": "3:46"
+          },
+          {
+            "number": 4,
+            "title": "Return to the Abyss",
+            "duration": "3:56"
+          },
+          {
+            "number": 5,
+            "title": "The Violation",
+            "duration": "3:41"
+          },
+          {
+            "number": 6,
+            "title": "...of the Dark Light",
+            "duration": "3:41"
+          },
+          {
+            "number": 7,
+            "title": "Some Things Should Be Left Alone",
+            "duration": "3:23"
+          },
+          {
+            "number": 8,
+            "title": "Caught Between Two Worlds",
+            "duration": "4:19"
+          },
+          {
+            "number": 9,
+            "title": "Epitaph of the Credulous",
+            "duration": "3:58"
           }
         ]
       },
@@ -7056,106 +6250,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "8e2986f7-d7ed-3df2-a4dc-57978302f068",
-        "title": "Breeding the Spawn",
-        "year": "1993",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236486852_1788236486857.jpg?t=1788236486857",
-        "label": "Listenable Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Beginning of Sorrow",
-            "duration": "4:17"
-          },
-          {
-            "number": 2,
-            "title": "Breeding the Spawn",
-            "duration": "4:46"
-          },
-          {
-            "number": 3,
-            "title": "Epitaph of the Credulous",
-            "duration": "3:44"
-          },
-          {
-            "number": 4,
-            "title": "Marital Decimation",
-            "duration": "4:05"
-          },
-          {
-            "number": 5,
-            "title": "Prelude to Repulsion",
-            "duration": "4:49"
-          },
-          {
-            "number": 6,
-            "title": "Anomalistic Offerings",
-            "duration": "4:40"
-          },
-          {
-            "number": 7,
-            "title": "Ornaments of Decrepancy",
-            "duration": "4:41"
-          },
-          {
-            "number": 8,
-            "title": "Ignorant Deprivation",
-            "duration": "4:51"
-          }
-        ]
-      },
-      {
-        "id": "179d0304-326d-4f75-a9ef-a7f277dc002f",
-        "title": "Breeding the Spawn",
-        "year": "1993",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236486852_1788236486857.jpg?t=1788236486857",
-        "label": "Roadrunner Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Beginning of Sorrow",
-            "duration": "3:17"
-          },
-          {
-            "number": 2,
-            "title": "Breeding the Spawn",
-            "duration": "4:47"
-          },
-          {
-            "number": 3,
-            "title": "Epitaph of the Credulous",
-            "duration": "3:45"
-          },
-          {
-            "number": 4,
-            "title": "Marital Decimation",
-            "duration": "4:06"
-          },
-          {
-            "number": 5,
-            "title": "Prelude to Repulsion",
-            "duration": "4:50"
-          },
-          {
-            "number": 6,
-            "title": "Anomalistic Offerings",
-            "duration": "4:41"
-          },
-          {
-            "number": 7,
-            "title": "Ornaments of Decrepitude",
-            "duration": "4:42"
-          },
-          {
-            "number": 8,
-            "title": "Ignorant Deprivation",
-            "duration": "4:50"
-          }
-        ]
-      },
-      {
         "id": "c7675fd3-4436-4a2c-a9ef-a7f23bc7966d",
         "title": "Effigy of the Forgotten",
         "year": "1991",
@@ -7211,6 +6305,108 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "dac1b6c5-90be-385d-bc31-2be08c58b0a9",
+        "title": "Souls to Deny",
+        "year": "2004",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236633231_1788236633236.jpg?t=1788236633236",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Deceit",
+            "duration": "4:40"
+          },
+          {
+            "number": 2,
+            "title": "To Weep Once More",
+            "duration": "4:30"
+          },
+          {
+            "number": 3,
+            "title": "Souls to Deny",
+            "duration": "5:45"
+          },
+          {
+            "number": 4,
+            "title": "Surgery of Impalement",
+            "duration": "3:50"
+          },
+          {
+            "number": 5,
+            "title": "Demise of the Clone",
+            "duration": "4:36"
+          },
+          {
+            "number": 6,
+            "title": "Subconsciously Enslaved",
+            "duration": "4:23"
+          },
+          {
+            "number": 7,
+            "title": "Immortally Condemned",
+            "duration": "6:02"
+          },
+          {
+            "number": 8,
+            "title": "Tomes of Acrimony",
+            "duration": "4:30"
+          }
+        ]
+      },
+      {
+        "id": "8e2986f7-d7ed-3df2-a4dc-57978302f068",
+        "title": "Breeding the Spawn",
+        "year": "1993",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236486852_1788236486857.jpg?t=1788236486857",
+        "label": "Listenable Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Beginning of Sorrow",
+            "duration": "4:17"
+          },
+          {
+            "number": 2,
+            "title": "Breeding the Spawn",
+            "duration": "4:46"
+          },
+          {
+            "number": 3,
+            "title": "Epitaph of the Credulous",
+            "duration": "3:44"
+          },
+          {
+            "number": 4,
+            "title": "Marital Decimation",
+            "duration": "4:05"
+          },
+          {
+            "number": 5,
+            "title": "Prelude to Repulsion",
+            "duration": "4:49"
+          },
+          {
+            "number": 6,
+            "title": "Anomalistic Offerings",
+            "duration": "4:40"
+          },
+          {
+            "number": 7,
+            "title": "Ornaments of Decrepancy",
+            "duration": "4:41"
+          },
+          {
+            "number": 8,
+            "title": "Ignorant Deprivation",
+            "duration": "4:51"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236486852_1788236486857.jpg?t=1788236486857"
+      },
+      {
         "id": "7069d65e-1656-3db8-88a4-8139488ad108",
         "title": "Human Waste",
         "year": "1991",
@@ -7257,6 +6453,66 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Reincremation",
             "duration": "2:54"
+          }
+        ]
+      },
+      {
+        "id": "59b992e4-f32b-3918-85d3-5fb892bdb16c",
+        "title": "Despise the Sun",
+        "year": "1998",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788236440208_1788236440218.jpg?t=1788236440218",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Funeral Inception",
+            "duration": "3:57"
+          },
+          {
+            "number": 2,
+            "title": "Devoid of Truth",
+            "duration": "2:31"
+          },
+          {
+            "number": 3,
+            "title": "Despise the Sun",
+            "duration": "3:20"
+          },
+          {
+            "number": 4,
+            "title": "Bloodchurn",
+            "duration": "2:43"
+          },
+          {
+            "number": 5,
+            "title": "Catatonia",
+            "duration": "4:02"
+          }
+        ]
+      },
+      {
+        "id": "74e3d168-2e71-4a4a-874a-e2a73ab65800",
+        "title": "Surgery of Impalement",
+        "year": "2004",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788237587089_1788237587090.jpg?t=1788237587090",
+        "label": "Relapse Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Surgery of Impalement",
+            "duration": "3:51"
+          },
+          {
+            "number": 2,
+            "title": "Subconsciously Enslaved",
+            "duration": "4:24"
+          },
+          {
+            "number": 3,
+            "title": "Funeral Inception",
+            "duration": "3:56"
           }
         ]
       }
@@ -7355,57 +6611,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Unpredictable (Gerogot)",
             "duration": "3:19"
           }
-        ]
-      },
-      {
-        "id": "d806647f-a08d-4055-8417-695651fc538e",
-        "title": "Heinous Interstellar Malformations",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/e7261c3c-c4cd-4376-bd1c-4dc08d07552a/front-500",
-        "label": "Underground Slam",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Symbiotic Voracity (Virulent Excision)",
-            "duration": "4:04"
-          },
-          {
-            "number": 2,
-            "title": "Xenomorphic Trepidation (Virulent Excision)",
-            "duration": "3:39"
-          },
-          {
-            "number": 3,
-            "title": "Hierarchy of Foul Mutilation (Facelife Deformation)",
-            "duration": "2:24"
-          },
-          {
-            "number": 4,
-            "title": "Posthuman Demoniac Parasitism (Facelift Deformation)",
-            "duration": "3:20"
-          },
-          {
-            "number": 5,
-            "title": "Neutron Star Collapse (Gravitational Distortion)",
-            "duration": "3:01"
-          },
-          {
-            "number": 6,
-            "title": "Compressed to a Singularity (Gravitational Distortion)",
-            "duration": "3:52"
-          },
-          {
-            "number": 7,
-            "title": "The Sign of... (Gerogot)",
-            "duration": "3:14"
-          },
-          {
-            "number": 8,
-            "title": "Unpredictable (Gerogot)",
-            "duration": "3:19"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-rel-1787473858271-cover_1787474234754.jpg?t=1787474234754"
       }
     ]
   },
@@ -7483,646 +6691,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1788545093569_1788545093584.jpg?t=1788545093584",
     "verification_status": "community_archive",
     "discography": [
-      {
-        "id": "2f4b1f8e-623c-4c58-95f5-3305d826a6ae",
-        "title": "Humanihility",
-        "year": "2025",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release-group/55329612-810c-4697-af5e-b4ad780888cc/front-500",
-        "label": "Catalog Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Humanihility",
-            "duration": "3:30"
-          }
-        ]
-      },
-      {
-        "id": "378a201b-3e5b-4f21-a59c-0bfeddb76c5a",
-        "title": "Solitude in Madness",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/e7/24/38/e72438ad-399d-497c-1819-8996233ce82d/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Shock and Awe",
-            "duration": "2:16"
-          },
-          {
-            "number": 2,
-            "title": "Into Oblivion",
-            "duration": "2:24"
-          },
-          {
-            "number": 3,
-            "title": "Despair",
-            "duration": "1:18"
-          },
-          {
-            "number": 4,
-            "title": "Incineration of the Gods",
-            "duration": "3:32"
-          },
-          {
-            "number": 5,
-            "title": "Sanctification Denied",
-            "duration": "3:35"
-          },
-          {
-            "number": 6,
-            "title": "And Satan Wept",
-            "duration": "3:18"
-          },
-          {
-            "number": 7,
-            "title": "Emptiness",
-            "duration": "2:40"
-          },
-          {
-            "number": 8,
-            "title": "Final Declaration",
-            "duration": "2:17"
-          },
-          {
-            "number": 9,
-            "title": "Dancing in the Slaughterhouse",
-            "duration": "2:29"
-          },
-          {
-            "number": 10,
-            "title": "Stigma of Divinity",
-            "duration": "1:47"
-          },
-          {
-            "number": 11,
-            "title": "Bones",
-            "duration": "3:57"
-          }
-        ]
-      },
-      {
-        "id": "fe30dbad-9856-4aa4-85d9-941bfb00f90e",
-        "title": "Solitude in Madness",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/e7/24/38/e72438ad-399d-497c-1819-8996233ce82d/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Shock and Awe",
-            "duration": "2:16"
-          },
-          {
-            "number": 2,
-            "title": "Into Oblivion",
-            "duration": "2:24"
-          },
-          {
-            "number": 3,
-            "title": "Despair",
-            "duration": "1:18"
-          },
-          {
-            "number": 4,
-            "title": "Incineration of the Gods",
-            "duration": "3:32"
-          },
-          {
-            "number": 5,
-            "title": "Sanctification Denied",
-            "duration": "3:35"
-          },
-          {
-            "number": 6,
-            "title": "And Satan Wept",
-            "duration": "3:17"
-          },
-          {
-            "number": 7,
-            "title": "Emptiness",
-            "duration": "2:40"
-          },
-          {
-            "number": 8,
-            "title": "Final Declaration",
-            "duration": "2:16"
-          },
-          {
-            "number": 9,
-            "title": "Dancing in the Slaughterhouse",
-            "duration": "2:28"
-          },
-          {
-            "number": 10,
-            "title": "Stigma of Divinity",
-            "duration": "1:47"
-          },
-          {
-            "number": 11,
-            "title": "Bones",
-            "duration": "3:56"
-          }
-        ]
-      },
-      {
-        "id": "a8efb000-2230-4ed2-8a50-24877d3725be",
-        "title": "Thy Messenger - EP",
-        "year": "2019",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/b1/e6/0f/b1e60f02-9d2f-b3f6-45f7-6e98b160a5bd/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Grand Deceiver",
-            "duration": "2:14"
-          },
-          {
-            "number": 2,
-            "title": "Litany",
-            "duration": "3:09"
-          },
-          {
-            "number": 3,
-            "title": "Emptiness",
-            "duration": "2:37"
-          },
-          {
-            "number": 4,
-            "title": "Despair",
-            "duration": "1:17"
-          },
-          {
-            "number": 5,
-            "title": "Steeler",
-            "duration": "4:03"
-          }
-        ]
-      },
-      {
-        "id": "a5eb560c-05db-4ed9-969f-98b9f42f8957",
-        "title": "Dark Age",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/20/8a/66/208a66f1-22ab-980c-bbbf-3ff70ca776aa/cover.jpg/600x600bb.jpg",
-        "label": "BADMUSIC.PL",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Dark Age",
-            "duration": "4:32"
-          },
-          {
-            "number": 2,
-            "title": "Vicious Circle",
-            "duration": "2:36"
-          },
-          {
-            "number": 3,
-            "title": "The Crucified Ones",
-            "duration": "3:18"
-          },
-          {
-            "number": 4,
-            "title": "Final Massacre",
-            "duration": "4:24"
-          },
-          {
-            "number": 5,
-            "title": "Testimony",
-            "duration": "3:50"
-          },
-          {
-            "number": 6,
-            "title": "Chaos",
-            "duration": "4:16"
-          },
-          {
-            "number": 7,
-            "title": "One Step to Salvation",
-            "duration": "3:37"
-          },
-          {
-            "number": 8,
-            "title": "Demon’s Wind",
-            "duration": "4:12"
-          },
-          {
-            "number": 9,
-            "title": "Decapitated Saints",
-            "duration": "2:40"
-          },
-          {
-            "number": 10,
-            "title": "Breath of Centuries",
-            "duration": "4:28"
-          }
-        ]
-      },
-      {
-        "id": "40cc1505-22a7-4e71-ac6a-5aecb30b89c4",
-        "title": "The Empire",
-        "year": "2016",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/1a/2d/a1/1a2da1ff-9016-00bf-6836-3abc7ebc0f37/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Angels of Steel",
-            "duration": "2:16"
-          },
-          {
-            "number": 2,
-            "title": "Tempest",
-            "duration": "2:41"
-          },
-          {
-            "number": 3,
-            "title": "Prayer to the God of War",
-            "duration": "2:47"
-          },
-          {
-            "number": 4,
-            "title": "Iron Reign",
-            "duration": "4:37"
-          },
-          {
-            "number": 5,
-            "title": "No Gravity",
-            "duration": "4:08"
-          },
-          {
-            "number": 6,
-            "title": "Genocidius",
-            "duration": "2:59"
-          },
-          {
-            "number": 7,
-            "title": "The Army-Geddon",
-            "duration": "4:10"
-          },
-          {
-            "number": 8,
-            "title": "Feel My Pain",
-            "duration": "3:24"
-          },
-          {
-            "number": 9,
-            "title": "Parabellum",
-            "duration": "2:28"
-          },
-          {
-            "number": 10,
-            "title": "Send Me Back to Hell",
-            "duration": "3:32"
-          }
-        ]
-      },
-      {
-        "id": "063bbd1b-9729-4445-8a50-2487c4352781",
-        "title": "Iron Times - EP",
-        "year": "2016",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/74/89/9b/74899bd3-edc5-58fd-60f9-6c115ba01358/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Parabellum",
-            "duration": "2:28"
-          },
-          {
-            "number": 2,
-            "title": "Prayer to the God of War",
-            "duration": "2:47"
-          },
-          {
-            "number": 3,
-            "title": "Piesc I Stal",
-            "duration": "4:05"
-          },
-          {
-            "number": 4,
-            "title": "Overkill",
-            "duration": "4:17"
-          }
-        ]
-      },
-      {
-        "id": "b1e212f7-bb7b-4870-92a6-3430805bbcd0",
-        "title": "Future of the Past II: Hell in the East",
-        "year": "2015",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music118/v4/a0/60/84/a06084d9-aab0-d571-d8ab-870ffd3f7d64/cover.jpg/600x600bb.jpg",
-        "label": "BADMUSIC.PL",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Ostatni Diakon",
-            "duration": "3:35"
-          },
-          {
-            "number": 2,
-            "title": "Noc Demona",
-            "duration": "3:30"
-          },
-          {
-            "number": 3,
-            "title": "Necronomicon",
-            "duration": "5:02"
-          },
-          {
-            "number": 4,
-            "title": "Totalni Destrukce",
-            "duration": "5:13"
-          },
-          {
-            "number": 5,
-            "title": "Sen Schizofrenika",
-            "duration": "4:11"
-          },
-          {
-            "number": 6,
-            "title": "The Beginning of Darkness",
-            "duration": "4:11"
-          },
-          {
-            "number": 7,
-            "title": "Ostatni Sakrament",
-            "duration": "0:57"
-          },
-          {
-            "number": 8,
-            "title": "No Return",
-            "duration": "1:15"
-          },
-          {
-            "number": 9,
-            "title": "Czas Apokalipsy",
-            "duration": "3:36"
-          },
-          {
-            "number": 10,
-            "title": "Necromaniac",
-            "duration": "3:38"
-          },
-          {
-            "number": 11,
-            "title": "Czarny Aniol",
-            "duration": "3:11"
-          },
-          {
-            "number": 12,
-            "title": "Wyrocznia (Bonus Track)",
-            "duration": "3:26"
-          }
-        ]
-      },
-      {
-        "id": "48918763-6067-459b-ab89-da5c5f2d34d7",
-        "title": "Tibi Et Igni",
-        "year": "2014",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/3a/60/18/3a6018fc-f3ae-bd48-385c-e813595ed66e/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Go to Hell",
-            "duration": "4:36"
-          },
-          {
-            "number": 2,
-            "title": "Where Angels Weep",
-            "duration": "2:18"
-          },
-          {
-            "number": 3,
-            "title": "Armada on Fire",
-            "duration": "3:50"
-          },
-          {
-            "number": 4,
-            "title": "Triumph of Death",
-            "duration": "3:45"
-          },
-          {
-            "number": 5,
-            "title": "Hexenkessel",
-            "duration": "5:28"
-          },
-          {
-            "number": 6,
-            "title": "Abandon All Hope",
-            "duration": "2:23"
-          },
-          {
-            "number": 7,
-            "title": "Worms of Eden",
-            "duration": "3:34"
-          },
-          {
-            "number": 8,
-            "title": "The Eye of the Abyss",
-            "duration": "6:45"
-          },
-          {
-            "number": 9,
-            "title": "Light Reaper",
-            "duration": "4:28"
-          },
-          {
-            "number": 10,
-            "title": "The End",
-            "duration": "4:55"
-          },
-          {
-            "number": 11,
-            "title": "Necropolis",
-            "duration": "4:15"
-          },
-          {
-            "number": 12,
-            "title": "Des Satans neue Kleider",
-            "duration": "4:44"
-          },
-          {
-            "number": 13,
-            "title": "Przeklęty Na Wieki (Cursed Eternally) [feat. Marta Gabriel] [Alternative Version]",
-            "duration": "6:36"
-          }
-        ]
-      },
-      {
-        "id": "8dea68e3-16e2-4009-933a-71c3bdca0418",
-        "title": "Welcome to the Morbid Reich",
-        "year": "2011",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/ca/99/85/ca998590-429a-e58f-1444-e3dd57ac46d6/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Ultima Thule",
-            "duration": "0:48"
-          },
-          {
-            "number": 2,
-            "title": "Return to the Morbid Reich",
-            "duration": "3:26"
-          },
-          {
-            "number": 3,
-            "title": "The Black Eye",
-            "duration": "4:12"
-          },
-          {
-            "number": 4,
-            "title": "Come and See My Sacrifice",
-            "duration": "4:44"
-          },
-          {
-            "number": 5,
-            "title": "Only Hell Knows",
-            "duration": "2:13"
-          },
-          {
-            "number": 6,
-            "title": "I Am Who Feasts Upon Your Soul",
-            "duration": "4:50"
-          },
-          {
-            "number": 7,
-            "title": "Don't Rip the Beast's Heart Out",
-            "duration": "3:58"
-          },
-          {
-            "number": 8,
-            "title": "I Had a Dream",
-            "duration": "3:02"
-          },
-          {
-            "number": 9,
-            "title": "Lord of Thorns",
-            "duration": "2:38"
-          },
-          {
-            "number": 10,
-            "title": "Decapitated Saints",
-            "duration": "2:41"
-          },
-          {
-            "number": 11,
-            "title": "They Are Coming",
-            "duration": "1:46"
-          },
-          {
-            "number": 12,
-            "title": "Black Velvet and Skulls of Steel",
-            "duration": "3:19"
-          },
-          {
-            "number": 13,
-            "title": "Raping the Earth",
-            "duration": "1:54"
-          },
-          {
-            "number": 14,
-            "title": "Troops of Tomorrow",
-            "duration": "4:56"
-          }
-        ]
-      },
-      {
-        "id": "5ecdae84-e5c3-4e7f-933a-71c30e5bbd81",
-        "title": "Necropolis",
-        "year": "2009",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/85/eb/86/85eb8666-7a26-4b26-4566-6a0cf0e54cac/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Devilizer",
-            "duration": "3:19"
-          },
-          {
-            "number": 2,
-            "title": "Rise of the Undead",
-            "duration": "3:52"
-          },
-          {
-            "number": 3,
-            "title": "Never Say My Name",
-            "duration": "2:01"
-          },
-          {
-            "number": 4,
-            "title": "Blast",
-            "duration": "1:50"
-          },
-          {
-            "number": 5,
-            "title": "The Seal",
-            "duration": "2:10"
-          },
-          {
-            "number": 6,
-            "title": "Dark Heart",
-            "duration": "2:59"
-          },
-          {
-            "number": 7,
-            "title": "Impure",
-            "duration": "3:40"
-          },
-          {
-            "number": 8,
-            "title": "Summoning the Futura",
-            "duration": "1:05"
-          },
-          {
-            "number": 9,
-            "title": "Anger",
-            "duration": "2:14"
-          },
-          {
-            "number": 10,
-            "title": "We Are the Horde",
-            "duration": "3:10"
-          },
-          {
-            "number": 11,
-            "title": "When the Sun Drowns in Dark",
-            "duration": "7:06"
-          },
-          {
-            "number": 12,
-            "title": "Black Metal (feat. Bart Krysiuk)",
-            "duration": "3:13"
-          },
-          {
-            "number": 13,
-            "title": "Fight Fire with Fire (feat. Maciej Taff)",
-            "duration": "4:05"
-          },
-          {
-            "number": 14,
-            "title": "Rise of the Undead (Early Version)",
-            "duration": "3:51"
-          },
-          {
-            "number": 15,
-            "title": "Impure (Early Version)",
-            "duration": "3:34"
-          }
-        ]
-      },
       {
         "id": "f532b272-04e2-4ebf-b917-9e1e4c2ae0f3",
         "title": "XXV",
@@ -8264,577 +6832,167 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "d2488cbd-5618-4efa-9157-21c3ceb1e46e",
-        "title": "Impressions In Blood",
-        "year": "2007",
+        "id": "5ecdae84-e5c3-4e7f-933a-71c30e5bbd81",
+        "title": "Necropolis",
+        "year": "2009",
         "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/68/c4/99/mzi.emmwrplv.jpg/600x600bb.jpg",
-        "label": "Regain Records",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/85/eb/86/85eb8666-7a26-4b26-4566-6a0cf0e54cac/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Between Day and Night",
-            "duration": "0:41"
+            "title": "Devilizer",
+            "duration": "3:19"
           },
           {
             "number": 2,
-            "title": "Shadowfear",
-            "duration": "4:50"
+            "title": "Rise of the Undead",
+            "duration": "3:52"
           },
           {
             "number": 3,
-            "title": "As Heavens Collide...",
-            "duration": "2:40"
+            "title": "Never Say My Name",
+            "duration": "2:01"
           },
           {
             "number": 4,
-            "title": "Helleluyah!!! (God Is Dead)",
-            "duration": "3:02"
+            "title": "Blast",
+            "duration": "1:50"
           },
           {
             "number": 5,
-            "title": "Field of Heads",
-            "duration": "4:06"
+            "title": "The Seal",
+            "duration": "2:10"
           },
           {
             "number": 6,
-            "title": "Predator",
-            "duration": "5:12"
+            "title": "Dark Heart",
+            "duration": "2:59"
           },
           {
             "number": 7,
-            "title": "Warlords",
-            "duration": "2:43"
+            "title": "Impure",
+            "duration": "3:40"
           },
           {
             "number": 8,
-            "title": "Red Code",
-            "duration": "2:30"
+            "title": "Summoning the Futura",
+            "duration": "1:05"
           },
           {
             "number": 9,
-            "title": "Amongst the Ruins",
-            "duration": "4:07"
+            "title": "Anger",
+            "duration": "2:14"
           },
           {
             "number": 10,
-            "title": "They Live!!!",
-            "duration": "2:13"
+            "title": "We Are the Horde",
+            "duration": "3:10"
           },
           {
             "number": 11,
-            "title": "The Book",
-            "duration": "5:07"
-          }
-        ]
-      },
-      {
-        "id": "28aac509-e484-4ddb-ab01-4312a9c06aeb",
-        "title": "The Beast",
-        "year": "2004",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/dd/fd/7d/ddfd7d05-3f34-1857-6444-e4c8d6419af3/s05.vyaejndd.jpg/600x600bb.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Intro",
-            "duration": "0:59"
+            "title": "When the Sun Drowns in Dark",
+            "duration": "7:06"
           },
           {
-            "number": 2,
-            "title": "Out of the Deep",
-            "duration": "4:50"
+            "number": 12,
+            "title": "Black Metal (feat. Bart Krysiuk)",
+            "duration": "3:13"
           },
           {
-            "number": 3,
-            "title": "Dark Transmission",
-            "duration": "4:09"
-          },
-          {
-            "number": 4,
-            "title": "Firebringer",
-            "duration": "3:32"
-          },
-          {
-            "number": 5,
-            "title": "The Sea Came In At Last",
+            "number": 13,
+            "title": "Fight Fire with Fire (feat. Maciej Taff)",
             "duration": "4:05"
           },
           {
-            "number": 6,
-            "title": "I Shall Prevail",
-            "duration": "3:49"
-          },
-          {
-            "number": 7,
-            "title": "The Zone",
-            "duration": "4:30"
-          },
-          {
-            "number": 8,
-            "title": "Insomnia",
-            "duration": "3:26"
-          },
-          {
-            "number": 9,
-            "title": "Apopheniac",
-            "duration": "4:12"
-          },
-          {
-            "number": 10,
-            "title": "Choices",
-            "duration": "4:07"
-          }
-        ]
-      },
-      {
-        "id": "511e72b7-94a1-4ddc-9983-2e343636faa6",
-        "title": "Blood",
-        "year": "2003",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release-group/337aa44a-5741-33b2-bd0b-4ba8cd871ab8/front-500",
-        "label": "Catalog Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Blood",
-            "duration": "3:30"
-          }
-        ]
-      },
-      {
-        "id": "97f30ad9-9407-4ffc-8e00-5886f621e12c",
-        "title": "Revelations",
-        "year": "2002",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/38/32/45/38324519-943a-38a4-cfbb-83f47236562c/s05.bvfcbjqg.jpg/600x600bb.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Epitaph (For Humanity)",
-            "duration": "3:44"
-          },
-          {
-            "number": 2,
-            "title": "The Nomad",
-            "duration": "3:50"
-          },
-          {
-            "number": 3,
-            "title": "Wolftribe",
-            "duration": "2:25"
-          },
-          {
-            "number": 4,
-            "title": "Whisper",
-            "duration": "3:26"
-          },
-          {
-            "number": 5,
-            "title": "When Darkness Calls",
-            "duration": "5:16"
-          },
-          {
-            "number": 6,
-            "title": "Torch of War",
-            "duration": "2:45"
-          },
-          {
-            "number": 7,
-            "title": "The Code",
-            "duration": "2:24"
-          },
-          {
-            "number": 8,
-            "title": "Lukewarm Race",
-            "duration": "2:26"
-          },
-          {
-            "number": 9,
-            "title": "Revelation of Black Moses",
-            "duration": "6:56"
-          },
-          {
-            "number": 10,
-            "title": "Reign Forever World (Bonus Track)",
-            "duration": "4:01"
-          },
-          {
-            "number": 11,
-            "title": "Frozen Paths (Bonus Track)",
-            "duration": "2:13"
-          },
-          {
-            "number": 12,
-            "title": "Privilege of the Gods (Bonus Track)",
-            "duration": "4:54"
-          }
-        ]
-      },
-      {
-        "id": "7314ab1b-d157-414d-9bb4-259142951c2c",
-        "title": "Black to the Blind / Darkest Age - Live '93",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/c2b921bf-07c9-4e5d-9cb9-1e4070d02ca9/front-500",
-        "label": "Catalog Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Black to the Blind / Darkest Age - Live '93",
-            "duration": "3:30"
-          }
-        ]
-      },
-      {
-        "id": "221a88e2-a91c-4d9b-a59c-0bfecc16d17b",
-        "title": "Litany",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0d/1d/1b/0d1d1be3-fae7-bf8e-50f3-7456f66ed525/dj.kxnccpgq.jpg/600x600bb.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Wings",
-            "duration": "3:10"
-          },
-          {
-            "number": 2,
-            "title": "The One Made of Dreams",
-            "duration": "1:49"
-          },
-          {
-            "number": 3,
-            "title": "Xeper",
-            "duration": "4:00"
-          },
-          {
-            "number": 4,
-            "title": "Litany",
-            "duration": "3:01"
-          },
-          {
-            "number": 5,
-            "title": "Cold Demons",
-            "duration": "3:12"
-          },
-          {
-            "number": 6,
-            "title": "The Calling",
-            "duration": "3:10"
-          },
-          {
-            "number": 7,
-            "title": "North",
-            "duration": "1:36"
-          },
-          {
-            "number": 8,
-            "title": "Forwards to Die!!!",
-            "duration": "1:38"
-          },
-          {
-            "number": 9,
-            "title": "A World of Hurt",
-            "duration": "1:51"
-          },
-          {
-            "number": 10,
-            "title": "The Word Made Flesh",
-            "duration": "2:48"
-          },
-          {
-            "number": 11,
-            "title": "The Final Massacre",
-            "duration": "4:29"
-          }
-        ]
-      },
-      {
-        "id": "f07c154d-ee16-4339-ab8e-e9d345dc8e77",
-        "title": "Reborn in Chaos",
-        "year": "1998",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/8e/a5/8b/8ea58b24-4ff4-aa4c-8cbf-9086e0ee1416/840588161560.jpg/600x600bb.jpg",
-        "label": "Karmageddon Media",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "From Beyond",
-            "duration": "1:02"
-          },
-          {
-            "number": 2,
-            "title": "Chaos",
-            "duration": "4:27"
-          },
-          {
-            "number": 3,
-            "title": "Vicious Circle",
-            "duration": "2:48"
-          },
-          {
-            "number": 4,
-            "title": "Breath of Centuries",
-            "duration": "4:16"
-          },
-          {
-            "number": 5,
-            "title": "The Final Massacre",
-            "duration": "4:48"
-          },
-          {
-            "number": 6,
-            "title": "Reign-Carrion",
-            "duration": "6:05"
-          },
-          {
-            "number": 7,
-            "title": "Decapitated Saints",
-            "duration": "3:31"
-          },
-          {
-            "number": 8,
-            "title": "Reborn in Flames",
-            "duration": "4:08"
-          },
-          {
-            "number": 9,
-            "title": "The Final Massacre (Demo)",
-            "duration": "4:33"
-          },
-          {
-            "number": 10,
-            "title": "The Wrath",
-            "duration": "3:57"
-          },
-          {
-            "number": 11,
-            "title": "Death Metal (Bonus Track)",
-            "duration": "2:38"
-          },
-          {
-            "number": 12,
-            "title": "Immortal Rites (Bonus Track)",
-            "duration": "3:59"
-          }
-        ]
-      },
-      {
-        "id": "602ebd4e-133c-4231-933a-71c3ff766cea",
-        "title": "Morbid Reich - EP",
-        "year": "1998",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music118/v4/db/0f/4b/db0f4bc3-2417-b25b-10cc-72e91cd74db6/cover.jpg/600x600bb.jpg",
-        "label": "BADMUSIC.PL",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "From Beyond",
-            "duration": "1:01"
-          },
-          {
-            "number": 2,
-            "title": "Chaos",
-            "duration": "4:26"
-          },
-          {
-            "number": 3,
-            "title": "Bicious Cirle",
-            "duration": "2:48"
-          },
-          {
-            "number": 4,
-            "title": "Breath of Centuries",
-            "duration": "4:15"
-          },
-          {
-            "number": 5,
-            "title": "The Final Massacre",
-            "duration": "4:48"
-          },
-          {
-            "number": 6,
-            "title": "Reign – Carrion",
-            "duration": "6:03"
-          }
-        ]
-      },
-      {
-        "id": "ccc8ec97-afef-4871-bbb0-145768fe680b",
-        "title": "Black To The Blind (Remastered)",
-        "year": "1997",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/de/7c/28/de7c28f7-9f1b-a104-59e3-cefa8a9a24a0/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Heading For Internal Darkness (Remastered 2024)",
-            "duration": "3:46"
-          },
-          {
-            "number": 2,
-            "title": "The Innermost Ambience (Remastered 2024)",
-            "duration": "1:32"
-          },
-          {
-            "number": 3,
-            "title": "Carnal (Remastered 2024)",
-            "duration": "2:08"
-          },
-          {
-            "number": 4,
-            "title": "Fractal Light (Remastered 2024)",
-            "duration": "2:42"
-          },
-          {
-            "number": 5,
-            "title": "True Names (Remastered 2024)",
-            "duration": "3:36"
-          },
-          {
-            "number": 6,
-            "title": "Beast Raping (Remastered 2024)",
-            "duration": "2:42"
-          },
-          {
-            "number": 7,
-            "title": "Foetus God (Remastered 2024)",
-            "duration": "2:44"
-          },
-          {
-            "number": 8,
-            "title": "The Red Passage (Remastered 2024)",
-            "duration": "3:00"
-          },
-          {
-            "number": 9,
-            "title": "Distant Dream (Remastered 2024)",
-            "duration": "2:25"
-          },
-          {
-            "number": 10,
-            "title": "Black To The Blind (Remastered 2024)",
-            "duration": "4:07"
-          },
-          {
-            "number": 11,
-            "title": "Anamnesis (Remastered 2024)",
-            "duration": "3:14"
-          }
-        ]
-      },
-      {
-        "id": "d7b69816-3dd9-42bd-a59c-0bfe969451c0",
-        "title": "De Profundis",
-        "year": "1995",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/0a/25/70/0a2570e4-ed21-4b69-4c0c-c2e03cab47c1/cover.jpg/600x600bb.jpg",
-        "label": "Impact Records / Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Silent Empire",
-            "duration": "4:02"
-          },
-          {
-            "number": 2,
-            "title": "An Act of Darkness",
-            "duration": "3:03"
-          },
-          {
-            "number": 3,
-            "title": "Blood of Kingu",
-            "duration": "4:38"
-          },
-          {
-            "number": 4,
-            "title": "Incarnation",
-            "duration": "3:07"
-          },
-          {
-            "number": 5,
-            "title": "Sothis",
-            "duration": "3:42"
-          },
-          {
-            "number": 6,
-            "title": "Revolt",
-            "duration": "2:29"
-          },
-          {
-            "number": 7,
-            "title": "Of Moon, Blood and Spirit",
-            "duration": "2:44"
-          },
-          {
-            "number": 8,
-            "title": "Vision and the Voice",
-            "duration": "3:28"
-          },
-          {
-            "number": 9,
-            "title": "Reborn in Flames",
-            "duration": "5:42"
-          }
-        ]
-      },
-      {
-        "id": "c7815aff-ac91-41a9-a0d3-151dafca721a",
-        "title": "De Profundis",
-        "year": "1995",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/0a/25/70/0a2570e4-ed21-4b69-4c0c-c2e03cab47c1/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Silent Empire",
-            "duration": "4:02"
-          },
-          {
-            "number": 2,
-            "title": "An Act of Darkness",
-            "duration": "1:55"
-          },
-          {
-            "number": 3,
-            "title": "Blood of Kingu",
-            "duration": "4:38"
-          },
-          {
-            "number": 4,
-            "title": "Incarnation",
-            "duration": "3:07"
-          },
-          {
-            "number": 5,
-            "title": "Sothis",
-            "duration": "3:42"
-          },
-          {
-            "number": 6,
-            "title": "Revolt",
-            "duration": "3:36"
-          },
-          {
-            "number": 7,
-            "title": "Of Moon, Blood, Dream and Me",
+            "number": 14,
+            "title": "Rise of the Undead (Early Version)",
             "duration": "3:51"
           },
           {
+            "number": 15,
+            "title": "Impure (Early Version)",
+            "duration": "3:34"
+          }
+        ]
+      },
+      {
+        "id": "8dea68e3-16e2-4009-933a-71c3bdca0418",
+        "title": "Welcome to the Morbid Reich",
+        "year": "2011",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/ca/99/85/ca998590-429a-e58f-1444-e3dd57ac46d6/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Ultima Thule",
+            "duration": "0:48"
+          },
+          {
+            "number": 2,
+            "title": "Return to the Morbid Reich",
+            "duration": "3:26"
+          },
+          {
+            "number": 3,
+            "title": "The Black Eye",
+            "duration": "4:12"
+          },
+          {
+            "number": 4,
+            "title": "Come and See My Sacrifice",
+            "duration": "4:44"
+          },
+          {
+            "number": 5,
+            "title": "Only Hell Knows",
+            "duration": "2:13"
+          },
+          {
+            "number": 6,
+            "title": "I Am Who Feasts Upon Your Soul",
+            "duration": "4:50"
+          },
+          {
+            "number": 7,
+            "title": "Don't Rip the Beast's Heart Out",
+            "duration": "3:58"
+          },
+          {
             "number": 8,
-            "title": "Vision and the Voice",
-            "duration": "3:28"
+            "title": "I Had a Dream",
+            "duration": "3:02"
           },
           {
             "number": 9,
-            "title": "Reborn in Flames",
-            "duration": "5:42"
+            "title": "Lord of Thorns",
+            "duration": "2:38"
+          },
+          {
+            "number": 10,
+            "title": "Decapitated Saints",
+            "duration": "2:41"
+          },
+          {
+            "number": 11,
+            "title": "They Are Coming",
+            "duration": "1:46"
+          },
+          {
+            "number": 12,
+            "title": "Black Velvet and Skulls of Steel",
+            "duration": "3:19"
+          },
+          {
+            "number": 13,
+            "title": "Raping the Earth",
+            "duration": "1:54"
+          },
+          {
+            "number": 14,
+            "title": "Troops of Tomorrow",
+            "duration": "4:56"
           }
         ]
       },
@@ -8919,6 +7077,291 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "48918763-6067-459b-ab89-da5c5f2d34d7",
+        "title": "Tibi Et Igni",
+        "year": "2014",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/3a/60/18/3a6018fc-f3ae-bd48-385c-e813595ed66e/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Go to Hell",
+            "duration": "4:36"
+          },
+          {
+            "number": 2,
+            "title": "Where Angels Weep",
+            "duration": "2:18"
+          },
+          {
+            "number": 3,
+            "title": "Armada on Fire",
+            "duration": "3:50"
+          },
+          {
+            "number": 4,
+            "title": "Triumph of Death",
+            "duration": "3:45"
+          },
+          {
+            "number": 5,
+            "title": "Hexenkessel",
+            "duration": "5:28"
+          },
+          {
+            "number": 6,
+            "title": "Abandon All Hope",
+            "duration": "2:23"
+          },
+          {
+            "number": 7,
+            "title": "Worms of Eden",
+            "duration": "3:34"
+          },
+          {
+            "number": 8,
+            "title": "The Eye of the Abyss",
+            "duration": "6:45"
+          },
+          {
+            "number": 9,
+            "title": "Light Reaper",
+            "duration": "4:28"
+          },
+          {
+            "number": 10,
+            "title": "The End",
+            "duration": "4:55"
+          },
+          {
+            "number": 11,
+            "title": "Necropolis",
+            "duration": "4:15"
+          },
+          {
+            "number": 12,
+            "title": "Des Satans neue Kleider",
+            "duration": "4:44"
+          },
+          {
+            "number": 13,
+            "title": "Przeklęty Na Wieki (Cursed Eternally) [feat. Marta Gabriel] [Alternative Version]",
+            "duration": "6:36"
+          }
+        ]
+      },
+      {
+        "id": "b1e212f7-bb7b-4870-92a6-3430805bbcd0",
+        "title": "Future of the Past II: Hell in the East",
+        "year": "2015",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music118/v4/a0/60/84/a06084d9-aab0-d571-d8ab-870ffd3f7d64/cover.jpg/600x600bb.jpg",
+        "label": "BADMUSIC.PL",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Ostatni Diakon",
+            "duration": "3:35"
+          },
+          {
+            "number": 2,
+            "title": "Noc Demona",
+            "duration": "3:30"
+          },
+          {
+            "number": 3,
+            "title": "Necronomicon",
+            "duration": "5:02"
+          },
+          {
+            "number": 4,
+            "title": "Totalni Destrukce",
+            "duration": "5:13"
+          },
+          {
+            "number": 5,
+            "title": "Sen Schizofrenika",
+            "duration": "4:11"
+          },
+          {
+            "number": 6,
+            "title": "The Beginning of Darkness",
+            "duration": "4:11"
+          },
+          {
+            "number": 7,
+            "title": "Ostatni Sakrament",
+            "duration": "0:57"
+          },
+          {
+            "number": 8,
+            "title": "No Return",
+            "duration": "1:15"
+          },
+          {
+            "number": 9,
+            "title": "Czas Apokalipsy",
+            "duration": "3:36"
+          },
+          {
+            "number": 10,
+            "title": "Necromaniac",
+            "duration": "3:38"
+          },
+          {
+            "number": 11,
+            "title": "Czarny Aniol",
+            "duration": "3:11"
+          },
+          {
+            "number": 12,
+            "title": "Wyrocznia (Bonus Track)",
+            "duration": "3:26"
+          }
+        ]
+      },
+      {
+        "id": "97f30ad9-9407-4ffc-8e00-5886f621e12c",
+        "title": "Revelations",
+        "year": "2002",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/38/32/45/38324519-943a-38a4-cfbb-83f47236562c/s05.bvfcbjqg.jpg/600x600bb.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Epitaph (For Humanity)",
+            "duration": "3:44"
+          },
+          {
+            "number": 2,
+            "title": "The Nomad",
+            "duration": "3:50"
+          },
+          {
+            "number": 3,
+            "title": "Wolftribe",
+            "duration": "2:25"
+          },
+          {
+            "number": 4,
+            "title": "Whisper",
+            "duration": "3:26"
+          },
+          {
+            "number": 5,
+            "title": "When Darkness Calls",
+            "duration": "5:16"
+          },
+          {
+            "number": 6,
+            "title": "Torch of War",
+            "duration": "2:45"
+          },
+          {
+            "number": 7,
+            "title": "The Code",
+            "duration": "2:24"
+          },
+          {
+            "number": 8,
+            "title": "Lukewarm Race",
+            "duration": "2:26"
+          },
+          {
+            "number": 9,
+            "title": "Revelation of Black Moses",
+            "duration": "6:56"
+          },
+          {
+            "number": 10,
+            "title": "Reign Forever World (Bonus Track)",
+            "duration": "4:01"
+          },
+          {
+            "number": 11,
+            "title": "Frozen Paths (Bonus Track)",
+            "duration": "2:13"
+          },
+          {
+            "number": 12,
+            "title": "Privilege of the Gods (Bonus Track)",
+            "duration": "4:54"
+          }
+        ]
+      },
+      {
+        "id": "f07c154d-ee16-4339-ab8e-e9d345dc8e77",
+        "title": "Reborn in Chaos",
+        "year": "1998",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/8e/a5/8b/8ea58b24-4ff4-aa4c-8cbf-9086e0ee1416/840588161560.jpg/600x600bb.jpg",
+        "label": "Karmageddon Media",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "From Beyond",
+            "duration": "1:02"
+          },
+          {
+            "number": 2,
+            "title": "Chaos",
+            "duration": "4:27"
+          },
+          {
+            "number": 3,
+            "title": "Vicious Circle",
+            "duration": "2:48"
+          },
+          {
+            "number": 4,
+            "title": "Breath of Centuries",
+            "duration": "4:16"
+          },
+          {
+            "number": 5,
+            "title": "The Final Massacre",
+            "duration": "4:48"
+          },
+          {
+            "number": 6,
+            "title": "Reign-Carrion",
+            "duration": "6:05"
+          },
+          {
+            "number": 7,
+            "title": "Decapitated Saints",
+            "duration": "3:31"
+          },
+          {
+            "number": 8,
+            "title": "Reborn in Flames",
+            "duration": "4:08"
+          },
+          {
+            "number": 9,
+            "title": "The Final Massacre (Demo)",
+            "duration": "4:33"
+          },
+          {
+            "number": 10,
+            "title": "The Wrath",
+            "duration": "3:57"
+          },
+          {
+            "number": 11,
+            "title": "Death Metal (Bonus Track)",
+            "duration": "2:38"
+          },
+          {
+            "number": 12,
+            "title": "Immortal Rites (Bonus Track)",
+            "duration": "3:59"
+          }
+        ]
+      },
+      {
         "id": "37c11fb1-8746-48f6-9baf-7694491fa3d2",
         "title": "The Ultimate Incantation",
         "year": "1992",
@@ -8986,75 +7429,656 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Breath of Centuries",
             "duration": "4:53"
           }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://is1-ssl.mzstatic.com/image/thumb/Music/a0/5d/e4/mzi.uetllaxj.jpg/600x600bb.jpg"
       },
       {
-        "id": "f8aafb44-6eb3-43ad-a59c-0bfe3bb2816e",
-        "title": "The Ultimate Incantation",
-        "year": "1992",
+        "id": "378a201b-3e5b-4f21-a59c-0bfeddb76c5a",
+        "title": "Solitude in Madness",
+        "year": "2020",
         "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/a0/5d/e4/mzi.uetllaxj.jpg/600x600bb.jpg",
-        "label": "Earache Records",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/e7/24/38/e72438ad-399d-497c-1819-8996233ce82d/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Creation (Intro)",
-            "duration": "1:29"
+            "title": "Shock and Awe",
+            "duration": "2:16"
           },
           {
             "number": 2,
-            "title": "Dark Age",
-            "duration": "4:40"
+            "title": "Into Oblivion",
+            "duration": "2:24"
           },
           {
             "number": 3,
-            "title": "Vicious Circle",
-            "duration": "2:53"
+            "title": "Despair",
+            "duration": "1:18"
           },
           {
             "number": 4,
-            "title": "The Crucified Ones",
-            "duration": "3:36"
+            "title": "Incineration of the Gods",
+            "duration": "3:32"
           },
           {
             "number": 5,
-            "title": "Final Massacre",
-            "duration": "4:54"
+            "title": "Sanctification Denied",
+            "duration": "3:35"
           },
           {
             "number": 6,
-            "title": "Testimony",
-            "duration": "4:00"
+            "title": "And Satan Wept",
+            "duration": "3:18"
           },
           {
             "number": 7,
-            "title": "Reign Carrion",
-            "duration": "6:48"
+            "title": "Emptiness",
+            "duration": "2:40"
           },
           {
             "number": 8,
-            "title": "Chaos",
-            "duration": "4:27"
+            "title": "Final Declaration",
+            "duration": "2:17"
           },
           {
             "number": 9,
-            "title": "One Step to Salvation",
-            "duration": "3:48"
+            "title": "Dancing in the Slaughterhouse",
+            "duration": "2:29"
           },
           {
             "number": 10,
-            "title": "Demons Wind",
-            "duration": "4:27"
+            "title": "Stigma of Divinity",
+            "duration": "1:47"
           },
           {
             "number": 11,
-            "title": "Decapitated Saints",
-            "duration": "2:27"
+            "title": "Bones",
+            "duration": "3:57"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/e7/24/38/e72438ad-399d-497c-1819-8996233ce82d/cover.jpg/600x600bb.jpg"
+      },
+      {
+        "id": "d2488cbd-5618-4efa-9157-21c3ceb1e46e",
+        "title": "Impressions In Blood",
+        "year": "2007",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/68/c4/99/mzi.emmwrplv.jpg/600x600bb.jpg",
+        "label": "Regain Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Between Day and Night",
+            "duration": "0:41"
           },
           {
-            "number": 12,
+            "number": 2,
+            "title": "Shadowfear",
+            "duration": "4:50"
+          },
+          {
+            "number": 3,
+            "title": "As Heavens Collide...",
+            "duration": "2:40"
+          },
+          {
+            "number": 4,
+            "title": "Helleluyah!!! (God Is Dead)",
+            "duration": "3:02"
+          },
+          {
+            "number": 5,
+            "title": "Field of Heads",
+            "duration": "4:06"
+          },
+          {
+            "number": 6,
+            "title": "Predator",
+            "duration": "5:12"
+          },
+          {
+            "number": 7,
+            "title": "Warlords",
+            "duration": "2:43"
+          },
+          {
+            "number": 8,
+            "title": "Red Code",
+            "duration": "2:30"
+          },
+          {
+            "number": 9,
+            "title": "Amongst the Ruins",
+            "duration": "4:07"
+          },
+          {
+            "number": 10,
+            "title": "They Live!!!",
+            "duration": "2:13"
+          },
+          {
+            "number": 11,
+            "title": "The Book",
+            "duration": "5:07"
+          }
+        ]
+      },
+      {
+        "id": "221a88e2-a91c-4d9b-a59c-0bfecc16d17b",
+        "title": "Litany",
+        "year": "2000",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0d/1d/1b/0d1d1be3-fae7-bf8e-50f3-7456f66ed525/dj.kxnccpgq.jpg/600x600bb.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Wings",
+            "duration": "3:10"
+          },
+          {
+            "number": 2,
+            "title": "The One Made of Dreams",
+            "duration": "1:49"
+          },
+          {
+            "number": 3,
+            "title": "Xeper",
+            "duration": "4:00"
+          },
+          {
+            "number": 4,
+            "title": "Litany",
+            "duration": "3:01"
+          },
+          {
+            "number": 5,
+            "title": "Cold Demons",
+            "duration": "3:12"
+          },
+          {
+            "number": 6,
+            "title": "The Calling",
+            "duration": "3:10"
+          },
+          {
+            "number": 7,
+            "title": "North",
+            "duration": "1:36"
+          },
+          {
+            "number": 8,
+            "title": "Forwards to Die!!!",
+            "duration": "1:38"
+          },
+          {
+            "number": 9,
+            "title": "A World of Hurt",
+            "duration": "1:51"
+          },
+          {
+            "number": 10,
+            "title": "The Word Made Flesh",
+            "duration": "2:48"
+          },
+          {
+            "number": 11,
+            "title": "The Final Massacre",
+            "duration": "4:29"
+          }
+        ]
+      },
+      {
+        "id": "ccc8ec97-afef-4871-bbb0-145768fe680b",
+        "title": "Black To The Blind (Remastered)",
+        "year": "1997",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/de/7c/28/de7c28f7-9f1b-a104-59e3-cefa8a9a24a0/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Heading For Internal Darkness (Remastered 2024)",
+            "duration": "3:46"
+          },
+          {
+            "number": 2,
+            "title": "The Innermost Ambience (Remastered 2024)",
+            "duration": "1:32"
+          },
+          {
+            "number": 3,
+            "title": "Carnal (Remastered 2024)",
+            "duration": "2:08"
+          },
+          {
+            "number": 4,
+            "title": "Fractal Light (Remastered 2024)",
+            "duration": "2:42"
+          },
+          {
+            "number": 5,
+            "title": "True Names (Remastered 2024)",
+            "duration": "3:36"
+          },
+          {
+            "number": 6,
+            "title": "Beast Raping (Remastered 2024)",
+            "duration": "2:42"
+          },
+          {
+            "number": 7,
+            "title": "Foetus God (Remastered 2024)",
+            "duration": "2:44"
+          },
+          {
+            "number": 8,
+            "title": "The Red Passage (Remastered 2024)",
+            "duration": "3:00"
+          },
+          {
+            "number": 9,
+            "title": "Distant Dream (Remastered 2024)",
+            "duration": "2:25"
+          },
+          {
+            "number": 10,
+            "title": "Black To The Blind (Remastered 2024)",
+            "duration": "4:07"
+          },
+          {
+            "number": 11,
+            "title": "Anamnesis (Remastered 2024)",
+            "duration": "3:14"
+          }
+        ]
+      },
+      {
+        "id": "a5eb560c-05db-4ed9-969f-98b9f42f8957",
+        "title": "Dark Age",
+        "year": "2017",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/20/8a/66/208a66f1-22ab-980c-bbbf-3ff70ca776aa/cover.jpg/600x600bb.jpg",
+        "label": "BADMUSIC.PL",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Dark Age",
+            "duration": "4:32"
+          },
+          {
+            "number": 2,
+            "title": "Vicious Circle",
+            "duration": "2:36"
+          },
+          {
+            "number": 3,
+            "title": "The Crucified Ones",
+            "duration": "3:18"
+          },
+          {
+            "number": 4,
+            "title": "Final Massacre",
+            "duration": "4:24"
+          },
+          {
+            "number": 5,
+            "title": "Testimony",
+            "duration": "3:50"
+          },
+          {
+            "number": 6,
+            "title": "Chaos",
+            "duration": "4:16"
+          },
+          {
+            "number": 7,
+            "title": "One Step to Salvation",
+            "duration": "3:37"
+          },
+          {
+            "number": 8,
+            "title": "Demon’s Wind",
+            "duration": "4:12"
+          },
+          {
+            "number": 9,
+            "title": "Decapitated Saints",
+            "duration": "2:40"
+          },
+          {
+            "number": 10,
             "title": "Breath of Centuries",
-            "duration": "4:53"
+            "duration": "4:28"
+          }
+        ]
+      },
+      {
+        "id": "40cc1505-22a7-4e71-ac6a-5aecb30b89c4",
+        "title": "The Empire",
+        "year": "2016",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/1a/2d/a1/1a2da1ff-9016-00bf-6836-3abc7ebc0f37/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Angels of Steel",
+            "duration": "2:16"
+          },
+          {
+            "number": 2,
+            "title": "Tempest",
+            "duration": "2:41"
+          },
+          {
+            "number": 3,
+            "title": "Prayer to the God of War",
+            "duration": "2:47"
+          },
+          {
+            "number": 4,
+            "title": "Iron Reign",
+            "duration": "4:37"
+          },
+          {
+            "number": 5,
+            "title": "No Gravity",
+            "duration": "4:08"
+          },
+          {
+            "number": 6,
+            "title": "Genocidius",
+            "duration": "2:59"
+          },
+          {
+            "number": 7,
+            "title": "The Army-Geddon",
+            "duration": "4:10"
+          },
+          {
+            "number": 8,
+            "title": "Feel My Pain",
+            "duration": "3:24"
+          },
+          {
+            "number": 9,
+            "title": "Parabellum",
+            "duration": "2:28"
+          },
+          {
+            "number": 10,
+            "title": "Send Me Back to Hell",
+            "duration": "3:32"
+          }
+        ]
+      },
+      {
+        "id": "28aac509-e484-4ddb-ab01-4312a9c06aeb",
+        "title": "The Beast",
+        "year": "2004",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/dd/fd/7d/ddfd7d05-3f34-1857-6444-e4c8d6419af3/s05.vyaejndd.jpg/600x600bb.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Intro",
+            "duration": "0:59"
+          },
+          {
+            "number": 2,
+            "title": "Out of the Deep",
+            "duration": "4:50"
+          },
+          {
+            "number": 3,
+            "title": "Dark Transmission",
+            "duration": "4:09"
+          },
+          {
+            "number": 4,
+            "title": "Firebringer",
+            "duration": "3:32"
+          },
+          {
+            "number": 5,
+            "title": "The Sea Came In At Last",
+            "duration": "4:05"
+          },
+          {
+            "number": 6,
+            "title": "I Shall Prevail",
+            "duration": "3:49"
+          },
+          {
+            "number": 7,
+            "title": "The Zone",
+            "duration": "4:30"
+          },
+          {
+            "number": 8,
+            "title": "Insomnia",
+            "duration": "3:26"
+          },
+          {
+            "number": 9,
+            "title": "Apopheniac",
+            "duration": "4:12"
+          },
+          {
+            "number": 10,
+            "title": "Choices",
+            "duration": "4:07"
+          }
+        ]
+      },
+      {
+        "id": "d7b69816-3dd9-42bd-a59c-0bfe969451c0",
+        "title": "De Profundis",
+        "year": "1995",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/0a/25/70/0a2570e4-ed21-4b69-4c0c-c2e03cab47c1/cover.jpg/600x600bb.jpg",
+        "label": "Impact Records / Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Silent Empire",
+            "duration": "4:02"
+          },
+          {
+            "number": 2,
+            "title": "An Act of Darkness",
+            "duration": "3:03"
+          },
+          {
+            "number": 3,
+            "title": "Blood of Kingu",
+            "duration": "4:38"
+          },
+          {
+            "number": 4,
+            "title": "Incarnation",
+            "duration": "3:07"
+          },
+          {
+            "number": 5,
+            "title": "Sothis",
+            "duration": "3:42"
+          },
+          {
+            "number": 6,
+            "title": "Revolt",
+            "duration": "2:29"
+          },
+          {
+            "number": 7,
+            "title": "Of Moon, Blood and Spirit",
+            "duration": "2:44"
+          },
+          {
+            "number": 8,
+            "title": "Vision and the Voice",
+            "duration": "3:28"
+          },
+          {
+            "number": 9,
+            "title": "Reborn in Flames",
+            "duration": "5:42"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/0a/25/70/0a2570e4-ed21-4b69-4c0c-c2e03cab47c1/cover.jpg/600x600bb.jpg"
+      },
+      {
+        "id": "602ebd4e-133c-4231-933a-71c3ff766cea",
+        "title": "Morbid Reich - EP",
+        "year": "1998",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music118/v4/db/0f/4b/db0f4bc3-2417-b25b-10cc-72e91cd74db6/cover.jpg/600x600bb.jpg",
+        "label": "BADMUSIC.PL",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "From Beyond",
+            "duration": "1:01"
+          },
+          {
+            "number": 2,
+            "title": "Chaos",
+            "duration": "4:26"
+          },
+          {
+            "number": 3,
+            "title": "Bicious Cirle",
+            "duration": "2:48"
+          },
+          {
+            "number": 4,
+            "title": "Breath of Centuries",
+            "duration": "4:15"
+          },
+          {
+            "number": 5,
+            "title": "The Final Massacre",
+            "duration": "4:48"
+          },
+          {
+            "number": 6,
+            "title": "Reign – Carrion",
+            "duration": "6:03"
+          }
+        ]
+      },
+      {
+        "id": "a8efb000-2230-4ed2-8a50-24877d3725be",
+        "title": "Thy Messenger - EP",
+        "year": "2019",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/b1/e6/0f/b1e60f02-9d2f-b3f6-45f7-6e98b160a5bd/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Grand Deceiver",
+            "duration": "2:14"
+          },
+          {
+            "number": 2,
+            "title": "Litany",
+            "duration": "3:09"
+          },
+          {
+            "number": 3,
+            "title": "Emptiness",
+            "duration": "2:37"
+          },
+          {
+            "number": 4,
+            "title": "Despair",
+            "duration": "1:17"
+          },
+          {
+            "number": 5,
+            "title": "Steeler",
+            "duration": "4:03"
+          }
+        ]
+      },
+      {
+        "id": "063bbd1b-9729-4445-8a50-2487c4352781",
+        "title": "Iron Times - EP",
+        "year": "2016",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/74/89/9b/74899bd3-edc5-58fd-60f9-6c115ba01358/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Parabellum",
+            "duration": "2:28"
+          },
+          {
+            "number": 2,
+            "title": "Prayer to the God of War",
+            "duration": "2:47"
+          },
+          {
+            "number": 3,
+            "title": "Piesc I Stal",
+            "duration": "4:05"
+          },
+          {
+            "number": 4,
+            "title": "Overkill",
+            "duration": "4:17"
+          }
+        ]
+      },
+      {
+        "id": "2f4b1f8e-623c-4c58-95f5-3305d826a6ae",
+        "title": "Humanihility",
+        "year": "2025",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release-group/55329612-810c-4697-af5e-b4ad780888cc/front-500",
+        "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Humanihility",
+            "duration": "3:30"
+          }
+        ]
+      },
+      {
+        "id": "511e72b7-94a1-4ddc-9983-2e343636faa6",
+        "title": "Blood",
+        "year": "2003",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release-group/337aa44a-5741-33b2-bd0b-4ba8cd871ab8/front-500",
+        "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Blood",
+            "duration": "3:30"
+          }
+        ]
+      },
+      {
+        "id": "7314ab1b-d157-414d-9bb4-259142951c2c",
+        "title": "Black to the Blind / Darkest Age - Live '93",
+        "year": "2000",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/c2b921bf-07c9-4e5d-9cb9-1e4070d02ca9/front-500",
+        "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Black to the Blind / Darkest Age - Live '93",
+            "duration": "3:30"
           }
         ]
       }
@@ -9135,96 +8159,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "6b7e1360-0e6a-45f4-a9eb-57ce46335002",
-        "title": "PF Radio 2",
-        "year": "2025",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/4e21eaff-e544-497a-9bba-1e36f765cca8/front-500",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Introlude (slowed)",
-            "duration": "2:32"
-          },
-          {
-            "number": 2,
-            "title": "Redacted (slowed)",
-            "duration": "2:36"
-          },
-          {
-            "number": 3,
-            "title": "Channel Zero (slowed)",
-            "duration": "4:12"
-          },
-          {
-            "number": 4,
-            "title": "Holdin’ (slowed)",
-            "duration": "3:06"
-          },
-          {
-            "number": 5,
-            "title": "Autistimus Prime (slowed)",
-            "duration": "2:13"
-          },
-          {
-            "number": 6,
-            "title": "Flesh Cathedral (slowed)",
-            "duration": "3:31"
-          },
-          {
-            "number": 7,
-            "title": "Middlelude (slowed)",
-            "duration": "2:08"
-          },
-          {
-            "number": 8,
-            "title": "Midnight (slowed)",
-            "duration": "1:52"
-          },
-          {
-            "number": 9,
-            "title": "DVPB (slowed)",
-            "duration": "3:19"
-          },
-          {
-            "number": 10,
-            "title": "Outerlude (slowed)",
-            "duration": "1:04"
-          }
-        ]
-      },
-      {
-        "id": "7f66718c-2ad5-4d2f-b64e-90981f86c53d",
-        "title": "OKC X GTHC",
-        "year": "2025",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/819fad68-e181-4e2c-b3c4-a84233c23ef0/front-500",
-        "label": "DAZE",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Bed Bath Body in the Basement",
-            "duration": "2:47"
-          },
-          {
-            "number": 2,
-            "title": "Mickey Free Is Not a Girl",
-            "duration": "2:47"
-          },
-          {
-            "number": 3,
-            "title": "Reaper on Speed Dial",
-            "duration": "3:12"
-          },
-          {
-            "number": 4,
-            "title": "Weaponised",
-            "duration": "2:45"
-          }
-        ]
-      },
-      {
         "id": "ed7d1d93-3e40-493b-91d0-4771f274a45d",
         "title": "The G Code",
         "year": "2024",
@@ -9286,186 +8220,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 11,
             "title": "Outro",
             "duration": "1:05"
-          }
-        ]
-      },
-      {
-        "id": "9cf5d957-e0e4-4e9e-9263-716c33dac70d",
-        "title": "Ghetto as Hell",
-        "year": "2023",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/326a0a43-a62e-4907-a8c6-36637be4593c/front-500",
-        "label": "Fix My Face Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Beefy 5 Layer Penetrated Assault",
-            "duration": "1:46"
-          },
-          {
-            "number": 2,
-            "title": "I Got Fired Today I'm Headed to the Casino",
-            "duration": "1:56"
-          },
-          {
-            "number": 3,
-            "title": "P.E.M.D.A.S.",
-            "duration": "2:41"
-          },
-          {
-            "number": 4,
-            "title": "Body Found with No Structural Integrity",
-            "duration": "2:25"
-          }
-        ]
-      },
-      {
-        "id": "bb649299-b8bc-4e6f-b06d-80dcb84eb0bb",
-        "title": "PF Radio",
-        "year": "2023",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/5568f6fa-7246-4d08-86fb-ac91ebc7aa38/front-500",
-        "label": "Vile Tapes Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "12 Gauge Autopsy",
-            "duration": "4:03"
-          },
-          {
-            "number": 2,
-            "title": "Matar a palos",
-            "duration": "3:18"
-          },
-          {
-            "number": 3,
-            "title": "Set Trip",
-            "duration": "2:15"
-          },
-          {
-            "number": 4,
-            "title": "The Come Up",
-            "duration": "4:02"
-          }
-        ]
-      },
-      {
-        "id": "f654a800-57d0-4f9a-9520-b6cbbac0820d",
-        "title": "Slamaholics Vol. 2",
-        "year": "2023",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/a4a3af68-064e-47de-8323-82f6ee12abe2/front-500",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Simptro",
-            "duration": "0:43"
-          },
-          {
-            "number": 2,
-            "title": "Make a Move",
-            "duration": "2:12"
-          },
-          {
-            "number": 3,
-            "title": "211/187",
-            "duration": "2:05"
-          },
-          {
-            "number": 4,
-            "title": "F.F.W.A.S",
-            "duration": "2:36"
-          },
-          {
-            "number": 5,
-            "title": "Intrusive Thots",
-            "duration": "2:32"
-          },
-          {
-            "number": 6,
-            "title": "Uncle Joey’s Outro",
-            "duration": "1:02"
-          }
-        ]
-      },
-      {
-        "id": "eed78d29-a52e-42a4-bc2c-78bba390f8d0",
-        "title": "Human Pudding",
-        "year": "2022",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/6a0c0a6e-f4ef-4f4b-b6c0-cfce909f48a5/front-500",
-        "label": "Vile Tapes Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Dirtnap Dissection",
-            "duration": "1:50"
-          },
-          {
-            "number": 2,
-            "title": "G Check (Ft. 7 of Snuffed On Sight)",
-            "duration": "1:59"
-          },
-          {
-            "number": 3,
-            "title": "Axe To The Face",
-            "duration": "2:16"
-          },
-          {
-            "number": 4,
-            "title": "Bodega Bloodbath (Ft.Ruben Elaes of Filth Embedded)",
-            "duration": "2:08"
-          },
-          {
-            "number": 5,
-            "title": "School Zone Speed Bump",
-            "duration": "2:15"
-          },
-          {
-            "number": 6,
-            "title": "Human Pudding (Ft. Skyler Conder of Cell and Matt Yakesh of No Face No Case)",
-            "duration": "2:51"
-          }
-        ]
-      },
-      {
-        "id": "945e5aad-aafe-4e53-91d0-4771e6e2c827",
-        "title": "Slamaholics Vol. 2",
-        "year": "2022",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/a4a3af68-064e-47de-8323-82f6ee12abe2/front-500",
-        "label": "Independent",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Simptro",
-            "duration": "0:43"
-          },
-          {
-            "number": 2,
-            "title": "Make a Move",
-            "duration": "2:12"
-          },
-          {
-            "number": 3,
-            "title": "211/187",
-            "duration": "2:05"
-          },
-          {
-            "number": 4,
-            "title": "F.F.W.A.S",
-            "duration": "2:36"
-          },
-          {
-            "number": 5,
-            "title": "Intrusive Thots",
-            "duration": "2:32"
-          },
-          {
-            "number": 6,
-            "title": "Uncle Joey’s Outro",
-            "duration": "1:02"
           }
         ]
       },
@@ -9540,6 +8294,66 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "6b7e1360-0e6a-45f4-a9eb-57ce46335002",
+        "title": "PF Radio 2",
+        "year": "2025",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release/4e21eaff-e544-497a-9bba-1e36f765cca8/front-500",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Introlude (slowed)",
+            "duration": "2:32"
+          },
+          {
+            "number": 2,
+            "title": "Redacted (slowed)",
+            "duration": "2:36"
+          },
+          {
+            "number": 3,
+            "title": "Channel Zero (slowed)",
+            "duration": "4:12"
+          },
+          {
+            "number": 4,
+            "title": "Holdin’ (slowed)",
+            "duration": "3:06"
+          },
+          {
+            "number": 5,
+            "title": "Autistimus Prime (slowed)",
+            "duration": "2:13"
+          },
+          {
+            "number": 6,
+            "title": "Flesh Cathedral (slowed)",
+            "duration": "3:31"
+          },
+          {
+            "number": 7,
+            "title": "Middlelude (slowed)",
+            "duration": "2:08"
+          },
+          {
+            "number": 8,
+            "title": "Midnight (slowed)",
+            "duration": "1:52"
+          },
+          {
+            "number": 9,
+            "title": "DVPB (slowed)",
+            "duration": "3:19"
+          },
+          {
+            "number": 10,
+            "title": "Outerlude (slowed)",
+            "duration": "1:04"
+          }
+        ]
+      },
+      {
         "id": "3eb3ab2a-fa08-422d-b425-902d38be9400",
         "title": "Slamaholics Mixtape",
         "year": "2021",
@@ -9581,6 +8395,178 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 7,
             "title": "La ChonaEctomy",
             "duration": "0:28"
+          }
+        ]
+      },
+      {
+        "id": "f654a800-57d0-4f9a-9520-b6cbbac0820d",
+        "title": "Slamaholics Vol. 2",
+        "year": "2023",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/a4a3af68-064e-47de-8323-82f6ee12abe2/front-500",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Simptro",
+            "duration": "0:43"
+          },
+          {
+            "number": 2,
+            "title": "Make a Move",
+            "duration": "2:12"
+          },
+          {
+            "number": 3,
+            "title": "211/187",
+            "duration": "2:05"
+          },
+          {
+            "number": 4,
+            "title": "F.F.W.A.S",
+            "duration": "2:36"
+          },
+          {
+            "number": 5,
+            "title": "Intrusive Thots",
+            "duration": "2:32"
+          },
+          {
+            "number": 6,
+            "title": "Uncle Joey’s Outro",
+            "duration": "1:02"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://coverartarchive.org/release/a4a3af68-064e-47de-8323-82f6ee12abe2/front-500"
+      },
+      {
+        "id": "eed78d29-a52e-42a4-bc2c-78bba390f8d0",
+        "title": "Human Pudding",
+        "year": "2022",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/6a0c0a6e-f4ef-4f4b-b6c0-cfce909f48a5/front-500",
+        "label": "Vile Tapes Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Dirtnap Dissection",
+            "duration": "1:50"
+          },
+          {
+            "number": 2,
+            "title": "G Check (Ft. 7 of Snuffed On Sight)",
+            "duration": "1:59"
+          },
+          {
+            "number": 3,
+            "title": "Axe To The Face",
+            "duration": "2:16"
+          },
+          {
+            "number": 4,
+            "title": "Bodega Bloodbath (Ft.Ruben Elaes of Filth Embedded)",
+            "duration": "2:08"
+          },
+          {
+            "number": 5,
+            "title": "School Zone Speed Bump",
+            "duration": "2:15"
+          },
+          {
+            "number": 6,
+            "title": "Human Pudding (Ft. Skyler Conder of Cell and Matt Yakesh of No Face No Case)",
+            "duration": "2:51"
+          }
+        ]
+      },
+      {
+        "id": "7f66718c-2ad5-4d2f-b64e-90981f86c53d",
+        "title": "OKC X GTHC",
+        "year": "2025",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/819fad68-e181-4e2c-b3c4-a84233c23ef0/front-500",
+        "label": "DAZE",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Bed Bath Body in the Basement",
+            "duration": "2:47"
+          },
+          {
+            "number": 2,
+            "title": "Mickey Free Is Not a Girl",
+            "duration": "2:47"
+          },
+          {
+            "number": 3,
+            "title": "Reaper on Speed Dial",
+            "duration": "3:12"
+          },
+          {
+            "number": 4,
+            "title": "Weaponised",
+            "duration": "2:45"
+          }
+        ]
+      },
+      {
+        "id": "9cf5d957-e0e4-4e9e-9263-716c33dac70d",
+        "title": "Ghetto as Hell",
+        "year": "2023",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/326a0a43-a62e-4907-a8c6-36637be4593c/front-500",
+        "label": "Fix My Face Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Beefy 5 Layer Penetrated Assault",
+            "duration": "1:46"
+          },
+          {
+            "number": 2,
+            "title": "I Got Fired Today I'm Headed to the Casino",
+            "duration": "1:56"
+          },
+          {
+            "number": 3,
+            "title": "P.E.M.D.A.S.",
+            "duration": "2:41"
+          },
+          {
+            "number": 4,
+            "title": "Body Found with No Structural Integrity",
+            "duration": "2:25"
+          }
+        ]
+      },
+      {
+        "id": "bb649299-b8bc-4e6f-b06d-80dcb84eb0bb",
+        "title": "PF Radio",
+        "year": "2023",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/5568f6fa-7246-4d08-86fb-ac91ebc7aa38/front-500",
+        "label": "Vile Tapes Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "12 Gauge Autopsy",
+            "duration": "4:03"
+          },
+          {
+            "number": 2,
+            "title": "Matar a palos",
+            "duration": "3:18"
+          },
+          {
+            "number": 3,
+            "title": "Set Trip",
+            "duration": "2:15"
+          },
+          {
+            "number": 4,
+            "title": "The Come Up",
+            "duration": "4:02"
           }
         ]
       }
@@ -9749,57 +8735,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Praise the Filth",
             "duration": "5:50"
           }
-        ]
-      },
-      {
-        "id": "f6f1aca6-aab5-4439-99e5-cf20117e7960",
-        "title": "As Gomorrah Burns",
-        "year": "2023",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1787895227833_1787895227838.jpg?t=1787895227838",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Lascivious Misfits",
-            "duration": "3:32"
-          },
-          {
-            "number": 2,
-            "title": "In Abeyance",
-            "duration": "3:49"
-          },
-          {
-            "number": 3,
-            "title": "Godless Deceiver",
-            "duration": "3:40"
-          },
-          {
-            "number": 4,
-            "title": "Ill Omen",
-            "duration": "4:00"
-          },
-          {
-            "number": 5,
-            "title": "Flayed the Swine",
-            "duration": "4:25"
-          },
-          {
-            "number": 6,
-            "title": "The Righteous Lost",
-            "duration": "4:16"
-          },
-          {
-            "number": 7,
-            "title": "Oubliette",
-            "duration": "3:58"
-          },
-          {
-            "number": 8,
-            "title": "Praise the Filth",
-            "duration": "5:50"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1787895227833_1787895227838.jpg?t=1787895227838"
       },
       {
         "id": "e50f2943-6d87-41cb-b50f-29436d87a1cb",
@@ -9848,136 +8786,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Cleansing the Hosts",
             "duration": "4:35"
-          }
-        ]
-      },
-      {
-        "id": "c34f3b7c-9663-365b-9ea3-52abaa746eb1",
-        "title": "The Unspoken King",
-        "year": "2008",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/dd12187d090c6ccbcd164e73892dac5e/1000x1000-000000-80-0-0.jpg",
-        "label": "Victor",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Worship Your Demons",
-            "duration": "2:12"
-          },
-          {
-            "number": 2,
-            "title": "The Headsmen",
-            "duration": "5:14"
-          },
-          {
-            "number": 3,
-            "title": "Silence the Tyrants",
-            "duration": "4:09"
-          },
-          {
-            "number": 4,
-            "title": "Bemoan the Martyr",
-            "duration": "4:10"
-          },
-          {
-            "number": 5,
-            "title": "Leach",
-            "duration": "4:48"
-          },
-          {
-            "number": 6,
-            "title": "The Plagued",
-            "duration": "4:09"
-          },
-          {
-            "number": 7,
-            "title": "Resurgence of an Empire",
-            "duration": "4:40"
-          },
-          {
-            "number": 8,
-            "title": "Anoint the Dead",
-            "duration": "3:19"
-          },
-          {
-            "number": 9,
-            "title": "Contemplate Regicide",
-            "duration": "5:29"
-          },
-          {
-            "number": 10,
-            "title": "Bound Dead",
-            "duration": "6:26"
-          },
-          {
-            "number": 11,
-            "title": "(Exit) The Few",
-            "duration": "2:31"
-          },
-          {
-            "number": 12,
-            "title": "Oh My Fucking God",
-            "duration": "3:29"
-          }
-        ]
-      },
-      {
-        "id": "6b581c7a-64e2-3940-afb2-457daca93505",
-        "title": "Blasphemy Made Flesh",
-        "year": "2008",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/f72467e4e62d1ceffe3184db6fc83e0d/1000x1000-000000-80-0-0.jpg",
-        "label": "Galy Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Defenstration",
-            "duration": "4:32"
-          },
-          {
-            "number": 2,
-            "title": "Abigor",
-            "duration": "3:51"
-          },
-          {
-            "number": 3,
-            "title": "Open Face Surgery",
-            "duration": "4:24"
-          },
-          {
-            "number": 4,
-            "title": "Serial Messiah",
-            "duration": "4:01"
-          },
-          {
-            "number": 5,
-            "title": "Born Headless",
-            "duration": "4:29"
-          },
-          {
-            "number": 6,
-            "title": "Swine at the Cross",
-            "duration": "3:06"
-          },
-          {
-            "number": 7,
-            "title": "Gravaged (A Cryptosy)",
-            "duration": "2:46"
-          },
-          {
-            "number": 8,
-            "title": "Memories of Blood",
-            "duration": "3:34"
-          },
-          {
-            "number": 9,
-            "title": "Mutant Christ",
-            "duration": "4:21"
-          },
-          {
-            "number": 10,
-            "title": "Pathological Frolic",
-            "duration": "4:34"
           }
         ]
       },
@@ -10057,6 +8865,76 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "c34f3b7c-9663-365b-9ea3-52abaa746eb1",
+        "title": "The Unspoken King",
+        "year": "2008",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/dd12187d090c6ccbcd164e73892dac5e/1000x1000-000000-80-0-0.jpg",
+        "label": "Victor",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Worship Your Demons",
+            "duration": "2:12"
+          },
+          {
+            "number": 2,
+            "title": "The Headsmen",
+            "duration": "5:14"
+          },
+          {
+            "number": 3,
+            "title": "Silence the Tyrants",
+            "duration": "4:09"
+          },
+          {
+            "number": 4,
+            "title": "Bemoan the Martyr",
+            "duration": "4:10"
+          },
+          {
+            "number": 5,
+            "title": "Leach",
+            "duration": "4:48"
+          },
+          {
+            "number": 6,
+            "title": "The Plagued",
+            "duration": "4:09"
+          },
+          {
+            "number": 7,
+            "title": "Resurgence of an Empire",
+            "duration": "4:40"
+          },
+          {
+            "number": 8,
+            "title": "Anoint the Dead",
+            "duration": "3:19"
+          },
+          {
+            "number": 9,
+            "title": "Contemplate Regicide",
+            "duration": "5:29"
+          },
+          {
+            "number": 10,
+            "title": "Bound Dead",
+            "duration": "6:26"
+          },
+          {
+            "number": 11,
+            "title": "(Exit) The Few",
+            "duration": "2:31"
+          },
+          {
+            "number": 12,
+            "title": "Oh My Fucking God",
+            "duration": "3:29"
+          }
+        ]
+      },
+      {
         "id": "a63eca93-ef2d-3d1e-8eb1-169420478325",
         "title": "And Then You’ll Beg",
         "year": "2000",
@@ -10122,162 +9000,12 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "b8ca6f8f-a5bc-306b-88e1-4f176eb0a0ea",
-        "title": "None So Vile",
-        "year": "1999",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/c752f227052fbaeaab13b069539d93b6/1000x1000-000000-80-0-0.jpg",
-        "label": "Victor",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Crown of Horns",
-            "duration": "3:58"
-          },
-          {
-            "number": 2,
-            "title": "Slit Your Guts",
-            "duration": "4:01"
-          },
-          {
-            "number": 3,
-            "title": "Graves of the Fathers",
-            "duration": "4:11"
-          },
-          {
-            "number": 4,
-            "title": "Dead and Dripping",
-            "duration": "3:53"
-          },
-          {
-            "number": 5,
-            "title": "Benedictine Convulsions",
-            "duration": "3:59"
-          },
-          {
-            "number": 6,
-            "title": "Phobophile",
-            "duration": "4:37"
-          },
-          {
-            "number": 7,
-            "title": "Lichmistress",
-            "duration": "2:30"
-          },
-          {
-            "number": 8,
-            "title": "Orgiastic Disembowelment",
-            "duration": "4:51"
-          }
-        ]
-      },
-      {
-        "id": "aae84c61-2d85-3125-86a9-84952434e080",
-        "title": "Whisper Supremacy",
-        "year": "1998",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/a09c350fef6cfdba4ac3d9a4e851764e/1000x1000-000000-80-0-0.jpg",
-        "label": "Century Media",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Emaciate",
-            "duration": "5:00"
-          },
-          {
-            "number": 2,
-            "title": "Cold Hate, Warm Blood",
-            "duration": "3:53"
-          },
-          {
-            "number": 3,
-            "title": "Loathe",
-            "duration": "4:53"
-          },
-          {
-            "number": 4,
-            "title": "White Worms",
-            "duration": "3:41"
-          },
-          {
-            "number": 5,
-            "title": "Flame to the Surface",
-            "duration": "3:05"
-          },
-          {
-            "number": 6,
-            "title": "Depths You’ve Fallen",
-            "duration": "3:58"
-          },
-          {
-            "number": 7,
-            "title": "Faceless Unknown",
-            "duration": "3:19"
-          },
-          {
-            "number": 8,
-            "title": "Serpent’s Coil",
-            "duration": "3:18"
-          }
-        ]
-      },
-      {
-        "id": "996fb652-0e08-4f39-99e5-cf20f76dcfdf",
-        "title": "None So Vile",
-        "year": "1996",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/c752f227052fbaeaab13b069539d93b6/1000x1000-000000-80-0-0.jpg",
-        "label": "Wrong Again Records / Century Media",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Crown of Horns",
-            "duration": "3:57"
-          },
-          {
-            "number": 2,
-            "title": "Slit Your Guts",
-            "duration": "4:02"
-          },
-          {
-            "number": 3,
-            "title": "Graves of the Fathers",
-            "duration": "4:11"
-          },
-          {
-            "number": 4,
-            "title": "Dead and Grotesque",
-            "duration": "4:19"
-          },
-          {
-            "number": 5,
-            "title": "Defenestration",
-            "duration": "4:32"
-          },
-          {
-            "number": 6,
-            "title": "Benedictine Convulsions",
-            "duration": "4:00"
-          },
-          {
-            "number": 7,
-            "title": "Phobophile",
-            "duration": "4:38"
-          },
-          {
-            "number": 8,
-            "title": "Lichmistress",
-            "duration": "2:31"
-          }
-        ]
-      },
-      {
-        "id": "31bde019-2b3f-4821-99e5-cf2025a33c9c",
+        "id": "6b581c7a-64e2-3940-afb2-457daca93505",
         "title": "Blasphemy Made Flesh",
-        "year": "1994",
+        "year": "2008",
         "type": "album",
         "cover_url": "https://cdn-images.dzcdn.net/images/cover/f72467e4e62d1ceffe3184db6fc83e0d/1000x1000-000000-80-0-0.jpg",
-        "label": "Invasion Records",
+        "label": "Galy Records",
         "tracks": [
           {
             "number": 1,
@@ -10328,6 +9056,110 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "Pathological Frolic",
             "duration": "4:34"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/f72467e4e62d1ceffe3184db6fc83e0d/1000x1000-000000-80-0-0.jpg"
+      },
+      {
+        "id": "b8ca6f8f-a5bc-306b-88e1-4f176eb0a0ea",
+        "title": "None So Vile",
+        "year": "1999",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/c752f227052fbaeaab13b069539d93b6/1000x1000-000000-80-0-0.jpg",
+        "label": "Victor",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Crown of Horns",
+            "duration": "3:58"
+          },
+          {
+            "number": 2,
+            "title": "Slit Your Guts",
+            "duration": "4:01"
+          },
+          {
+            "number": 3,
+            "title": "Graves of the Fathers",
+            "duration": "4:11"
+          },
+          {
+            "number": 4,
+            "title": "Dead and Dripping",
+            "duration": "3:53"
+          },
+          {
+            "number": 5,
+            "title": "Benedictine Convulsions",
+            "duration": "3:59"
+          },
+          {
+            "number": 6,
+            "title": "Phobophile",
+            "duration": "4:37"
+          },
+          {
+            "number": 7,
+            "title": "Lichmistress",
+            "duration": "2:30"
+          },
+          {
+            "number": 8,
+            "title": "Orgiastic Disembowelment",
+            "duration": "4:51"
+          }
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/c752f227052fbaeaab13b069539d93b6/1000x1000-000000-80-0-0.jpg"
+      },
+      {
+        "id": "aae84c61-2d85-3125-86a9-84952434e080",
+        "title": "Whisper Supremacy",
+        "year": "1998",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/a09c350fef6cfdba4ac3d9a4e851764e/1000x1000-000000-80-0-0.jpg",
+        "label": "Century Media",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Emaciate",
+            "duration": "5:00"
+          },
+          {
+            "number": 2,
+            "title": "Cold Hate, Warm Blood",
+            "duration": "3:53"
+          },
+          {
+            "number": 3,
+            "title": "Loathe",
+            "duration": "4:53"
+          },
+          {
+            "number": 4,
+            "title": "White Worms",
+            "duration": "3:41"
+          },
+          {
+            "number": 5,
+            "title": "Flame to the Surface",
+            "duration": "3:05"
+          },
+          {
+            "number": 6,
+            "title": "Depths You’ve Fallen",
+            "duration": "3:58"
+          },
+          {
+            "number": 7,
+            "title": "Faceless Unknown",
+            "duration": "3:19"
+          },
+          {
+            "number": 8,
+            "title": "Serpent’s Coil",
+            "duration": "3:18"
           }
         ]
       }
@@ -10398,41 +9230,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "ef3d6f8e-9023-4091-93c6-5db0665435c0",
-        "title": "Brute",
-        "year": "2025",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1789861453209_1789861453220.jpg?t=1789861453220",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Brute",
-            "duration": "0:56"
-          },
-          {
-            "number": 2,
-            "title": "Assault of Severed Genitalia",
-            "duration": "4:18"
-          },
-          {
-            "number": 3,
-            "title": "Sensual Regurgitation",
-            "duration": "3:01"
-          },
-          {
-            "number": 4,
-            "title": "Maggot Filled Colonoscopy",
-            "duration": "3:52"
-          },
-          {
-            "number": 5,
-            "title": "Knuckle Deep Convulsions",
-            "duration": "4:08"
-          }
-        ]
-      },
-      {
         "id": "a28690bb-4ff5-42a6-b810-abad7dd8fd12",
         "title": "Repugnant",
         "year": "2023",
@@ -10489,31 +9286,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "Frozen Feces Evisceration",
             "duration": "3:30"
-          }
-        ]
-      },
-      {
-        "id": "bb9495ab-4b2d-4a46-b810-abadeb15c52a",
-        "title": "Acts of Sadistic Cruelty",
-        "year": "2022",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/archives/f1fea79f-c86a-4c26-8f4f-d29b1788d8f3/release-art_1792006897109_1792006898815.png?t=1792006898815",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Gangrened Genital Tumor Exhibit",
-            "duration": "1:57"
-          },
-          {
-            "number": 2,
-            "title": "Purulent Rectal Discharge",
-            "duration": "2:59"
-          },
-          {
-            "number": 3,
-            "title": "Butchered Transurethral Prostate Removal",
-            "duration": "3:32"
           }
         ]
       },
@@ -10636,6 +9408,66 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "4:22"
           }
         ]
+      },
+      {
+        "id": "ef3d6f8e-9023-4091-93c6-5db0665435c0",
+        "title": "Brute",
+        "year": "2025",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1789861453209_1789861453220.jpg?t=1789861453220",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Brute",
+            "duration": "0:56"
+          },
+          {
+            "number": 2,
+            "title": "Assault of Severed Genitalia",
+            "duration": "4:18"
+          },
+          {
+            "number": 3,
+            "title": "Sensual Regurgitation",
+            "duration": "3:01"
+          },
+          {
+            "number": 4,
+            "title": "Maggot Filled Colonoscopy",
+            "duration": "3:52"
+          },
+          {
+            "number": 5,
+            "title": "Knuckle Deep Convulsions",
+            "duration": "4:08"
+          }
+        ]
+      },
+      {
+        "id": "bb9495ab-4b2d-4a46-b810-abadeb15c52a",
+        "title": "Acts of Sadistic Cruelty",
+        "year": "2022",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/archives/f1fea79f-c86a-4c26-8f4f-d29b1788d8f3/release-art_1792006897109_1792006898815.png?t=1792006898815",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Gangrened Genital Tumor Exhibit",
+            "duration": "1:57"
+          },
+          {
+            "number": 2,
+            "title": "Purulent Rectal Discharge",
+            "duration": "2:59"
+          },
+          {
+            "number": 3,
+            "title": "Butchered Transurethral Prostate Removal",
+            "duration": "3:32"
+          }
+        ]
       }
     ]
   },
@@ -10703,6 +9535,71 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1787848876245.jpg?t=1787848876245",
     "verification_status": "community_archive",
     "discography": [
+      {
+        "id": "0705a8e4-d458-43a3-9d19-52a9d42b693c",
+        "title": "The Kraanialepsy Split",
+        "year": "2017",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release/054224db-e2f6-4199-a833-b7f7f5d10d6c/front-500",
+        "label": "Rising Nemesis Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Razor Wire Sodomy",
+            "duration": "0:55"
+          },
+          {
+            "number": 2,
+            "title": "Split Her Head in Half",
+            "duration": "4:32"
+          },
+          {
+            "number": 3,
+            "title": "Ritualized Defleshment",
+            "duration": "3:44"
+          },
+          {
+            "number": 4,
+            "title": "Erotic Encopresis Perversions",
+            "duration": "4:08"
+          },
+          {
+            "number": 5,
+            "title": "Double Barrel Penetration",
+            "duration": "3:06"
+          },
+          {
+            "number": 6,
+            "title": "Fetish for the Putrefied",
+            "duration": "4:03"
+          },
+          {
+            "number": 7,
+            "title": "New Inception of Inhuman Cryotechnologies",
+            "duration": "3:17"
+          },
+          {
+            "number": 8,
+            "title": "Doomsday Revealed",
+            "duration": "2:32"
+          },
+          {
+            "number": 9,
+            "title": "Intracranial Radioactive Malformation",
+            "duration": "2:41"
+          },
+          {
+            "number": 10,
+            "title": "Abnormous Devastation",
+            "duration": "3:32"
+          },
+          {
+            "number": 11,
+            "title": "Hall of Emptiness",
+            "duration": "2:20"
+          }
+        ]
+      },
       {
         "id": "688b9ef9-68b0-4175-90d4-3288abae2a01",
         "title": "Quiescence",
@@ -10821,132 +9718,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Omen of Return",
             "duration": "2:15"
           }
-        ]
-      },
-      {
-        "id": "c71584b7-7a1e-40c1-ab39-908acb7dd51b",
-        "title": "Atrocities From Beyond",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/1f/bc/1d/1fbc1de2-7d77-8009-d5ca-e45b06015cc5/cover.jpg/600x600bb.jpg",
-        "label": "Rising Nemesis Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Apocalyptic Premonition",
-            "duration": "3:25"
-          },
-          {
-            "number": 2,
-            "title": "Rifts to Abhorrence",
-            "duration": "2:23"
-          },
-          {
-            "number": 3,
-            "title": "The Vermin Devourer",
-            "duration": "2:31"
-          },
-          {
-            "number": 4,
-            "title": "Witnesses of Extinction",
-            "duration": "3:00"
-          },
-          {
-            "number": 5,
-            "title": "Ferocious Aftermath",
-            "duration": "2:32"
-          },
-          {
-            "number": 6,
-            "title": "Engorged Absorption",
-            "duration": "3:06"
-          },
-          {
-            "number": 7,
-            "title": "Eons in Vacuum",
-            "duration": "2:35"
-          },
-          {
-            "number": 8,
-            "title": "Depths of Agony",
-            "duration": "4:18"
-          },
-          {
-            "number": 9,
-            "title": "Atrocity Deeds",
-            "duration": "4:01"
-          },
-          {
-            "number": 10,
-            "title": "Omen of Return",
-            "duration": "2:15"
-          }
-        ]
-      },
-      {
-        "id": "0705a8e4-d458-43a3-9d19-52a9d42b693c",
-        "title": "The Kraanialepsy Split",
-        "year": "2017",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/054224db-e2f6-4199-a833-b7f7f5d10d6c/front-500",
-        "label": "Rising Nemesis Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Razor Wire Sodomy",
-            "duration": "0:55"
-          },
-          {
-            "number": 2,
-            "title": "Split Her Head in Half",
-            "duration": "4:32"
-          },
-          {
-            "number": 3,
-            "title": "Ritualized Defleshment",
-            "duration": "3:44"
-          },
-          {
-            "number": 4,
-            "title": "Erotic Encopresis Perversions",
-            "duration": "4:08"
-          },
-          {
-            "number": 5,
-            "title": "Double Barrel Penetration",
-            "duration": "3:06"
-          },
-          {
-            "number": 6,
-            "title": "Fetish for the Putrefied",
-            "duration": "4:03"
-          },
-          {
-            "number": 7,
-            "title": "New Inception of Inhuman Cryotechnologies",
-            "duration": "3:17"
-          },
-          {
-            "number": 8,
-            "title": "Doomsday Revealed",
-            "duration": "2:32"
-          },
-          {
-            "number": 9,
-            "title": "Intracranial Radioactive Malformation",
-            "duration": "2:41"
-          },
-          {
-            "number": 10,
-            "title": "Abnormous Devastation",
-            "duration": "3:32"
-          },
-          {
-            "number": 11,
-            "title": "Hall of Emptiness",
-            "duration": "2:20"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/1f/bc/1d/1fbc1de2-7d77-8009-d5ca-e45b06015cc5/cover.jpg/600x600bb.jpg"
       },
       {
         "id": "e9d2c399-bd35-40ff-850d-41504cd7ad46",
@@ -10996,57 +9770,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Food for the Maggots",
             "duration": "3:25"
           }
-        ]
-      },
-      {
-        "id": "16216f34-1731-4269-8a50-24877d51aef5",
-        "title": "Dehumanization by Supremacy",
-        "year": "2015",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/88/79/5d/88795d89-54ed-f4bf-61a9-26d9abbf1ca9/cover.jpg/600x600bb.jpg",
-        "label": "Miasma Records & Vomit Your Shirt",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Neo-Born Virus (Instrumental)",
-            "duration": "0:51"
-          },
-          {
-            "number": 2,
-            "title": "Colossal Human Consumption",
-            "duration": "2:12"
-          },
-          {
-            "number": 3,
-            "title": "Genetic Mutations",
-            "duration": "3:47"
-          },
-          {
-            "number": 4,
-            "title": "Worm Putrefaction",
-            "duration": "2:28"
-          },
-          {
-            "number": 5,
-            "title": "Post Incubation Period",
-            "duration": "3:07"
-          },
-          {
-            "number": 6,
-            "title": "Lethal Injection",
-            "duration": "3:04"
-          },
-          {
-            "number": 7,
-            "title": "Viral Disease",
-            "duration": "3:15"
-          },
-          {
-            "number": 8,
-            "title": "Food for the Maggots",
-            "duration": "3:24"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/88/79/5d/88795d89-54ed-f4bf-61a9-26d9abbf1ca9/cover.jpg/600x600bb.jpg"
       }
     ]
   },
@@ -11124,61 +9850,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "4b8e5dab-66d8-4c68-b50d-6e6155160fe3",
-        "title": "Subjected To A Partying",
-        "year": "2026",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4b/2f/ae/4b2fae2d-e4ef-ba2a-9819-6a1faa468f35/820200017963.jpg/600x600bb.jpg",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Parisian Bedbug",
-            "duration": "2:19"
-          },
-          {
-            "number": 2,
-            "title": "Thirst Trap",
-            "duration": "2:23"
-          },
-          {
-            "number": 3,
-            "title": "High Tariff Behaviour",
-            "duration": "3:54"
-          },
-          {
-            "number": 4,
-            "title": "Improper Use Of A Speculum",
-            "duration": "4:54"
-          },
-          {
-            "number": 5,
-            "title": "Thirst Trap (Kmac2021 Remix)",
-            "duration": "1:58"
-          },
-          {
-            "number": 6,
-            "title": "Low IQ Behaviour (Frontierer Remix)",
-            "duration": "3:26"
-          },
-          {
-            "number": 7,
-            "title": "High Tariff Overture (Ritual Remix)",
-            "duration": "4:34"
-          },
-          {
-            "number": 8,
-            "title": "High Tariff Behaviour (Live In Glasgow 2025)",
-            "duration": "5:09"
-          },
-          {
-            "number": 9,
-            "title": "Human Slime (Live In Glasgow 2025)",
-            "duration": "3:51"
-          }
-        ]
-      },
-      {
         "id": "0e632d82-ae35-4df2-91d0-4771c8360429",
         "title": "Injuries Are Inevitable",
         "year": "2024",
@@ -11235,111 +9906,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "Human Slime",
             "duration": "2:02"
-          }
-        ]
-      },
-      {
-        "id": "a4cd8935-6d1e-4cf2-91d0-477118975669",
-        "title": "Volumes of Vomit",
-        "year": "2022",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/41/10/97/4110977b-d176-346d-382d-79a2efb79a8f/617395989072.jpg/600x600bb.jpg",
-        "label": "Gore House Productions",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Tactical Chunder",
-            "duration": "6:49"
-          },
-          {
-            "number": 2,
-            "title": "Grass Obliteration (Blazed and Confused) [feat. Don Campan]",
-            "duration": "2:45"
-          },
-          {
-            "number": 3,
-            "title": "Nauseating and Unpalatable (feat. Ross Sewage)",
-            "duration": "5:40"
-          },
-          {
-            "number": 4,
-            "title": "Naked Beach Frenzy",
-            "duration": "2:46"
-          },
-          {
-            "number": 5,
-            "title": "60 Stone Threesome",
-            "duration": "6:07"
-          },
-          {
-            "number": 6,
-            "title": "1000%",
-            "duration": "2:41"
-          },
-          {
-            "number": 7,
-            "title": "Electric Soldier Porygon (feat. Andrew LoMastro)",
-            "duration": "4:52"
-          },
-          {
-            "number": 8,
-            "title": "I Believe in Dani Filth",
-            "duration": "6:07"
-          },
-          {
-            "number": 9,
-            "title": "The Dirty Bubble",
-            "duration": "6:55"
-          }
-        ]
-      },
-      {
-        "id": "0c12a0c9-aace-4016-9dab-26f23f16c8e3",
-        "title": "Cannons of Gore Soaked, Blood Drenched, Parasitic Sickness",
-        "year": "2019",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/570f8704-37e1-4bfe-8f37-f85cb4a3d355/front-500",
-        "label": "Catalog Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Cannons of Gore Soaked, Blood Drenched, Parasitic Sickness",
-            "duration": "3:30"
-          }
-        ]
-      },
-      {
-        "id": "c18e5d2d-710c-4301-8256-49639afa6b19",
-        "title": "Perverse Party Platter - EP",
-        "year": "2017",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/4c/c4/6b/4cc46b98-2e03-3996-de6f-bf8838b01649/cover.jpg/600x600bb.jpg",
-        "label": "Gore House Productions",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Everyone Is Still Dead To Me",
-            "duration": "4:35"
-          },
-          {
-            "number": 2,
-            "title": "Soft, White, Gelatinous Body",
-            "duration": "5:57"
-          },
-          {
-            "number": 3,
-            "title": "Fornicating In Ethically Sourced Fair Trade Chocolate",
-            "duration": "3:16"
-          },
-          {
-            "number": 4,
-            "title": "Keg Crusher",
-            "duration": "4:27"
-          },
-          {
-            "number": 5,
-            "title": "Partypocalypse",
-            "duration": "4:28"
           }
         ]
       },
@@ -11404,6 +9970,116 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "4b8e5dab-66d8-4c68-b50d-6e6155160fe3",
+        "title": "Subjected To A Partying",
+        "year": "2026",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4b/2f/ae/4b2fae2d-e4ef-ba2a-9819-6a1faa468f35/820200017963.jpg/600x600bb.jpg",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Parisian Bedbug",
+            "duration": "2:19"
+          },
+          {
+            "number": 2,
+            "title": "Thirst Trap",
+            "duration": "2:23"
+          },
+          {
+            "number": 3,
+            "title": "High Tariff Behaviour",
+            "duration": "3:54"
+          },
+          {
+            "number": 4,
+            "title": "Improper Use Of A Speculum",
+            "duration": "4:54"
+          },
+          {
+            "number": 5,
+            "title": "Thirst Trap (Kmac2021 Remix)",
+            "duration": "1:58"
+          },
+          {
+            "number": 6,
+            "title": "Low IQ Behaviour (Frontierer Remix)",
+            "duration": "3:26"
+          },
+          {
+            "number": 7,
+            "title": "High Tariff Overture (Ritual Remix)",
+            "duration": "4:34"
+          },
+          {
+            "number": 8,
+            "title": "High Tariff Behaviour (Live In Glasgow 2025)",
+            "duration": "5:09"
+          },
+          {
+            "number": 9,
+            "title": "Human Slime (Live In Glasgow 2025)",
+            "duration": "3:51"
+          }
+        ]
+      },
+      {
+        "id": "a4cd8935-6d1e-4cf2-91d0-477118975669",
+        "title": "Volumes of Vomit",
+        "year": "2022",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/41/10/97/4110977b-d176-346d-382d-79a2efb79a8f/617395989072.jpg/600x600bb.jpg",
+        "label": "Gore House Productions",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Tactical Chunder",
+            "duration": "6:49"
+          },
+          {
+            "number": 2,
+            "title": "Grass Obliteration (Blazed and Confused) [feat. Don Campan]",
+            "duration": "2:45"
+          },
+          {
+            "number": 3,
+            "title": "Nauseating and Unpalatable (feat. Ross Sewage)",
+            "duration": "5:40"
+          },
+          {
+            "number": 4,
+            "title": "Naked Beach Frenzy",
+            "duration": "2:46"
+          },
+          {
+            "number": 5,
+            "title": "60 Stone Threesome",
+            "duration": "6:07"
+          },
+          {
+            "number": 6,
+            "title": "1000%",
+            "duration": "2:41"
+          },
+          {
+            "number": 7,
+            "title": "Electric Soldier Porygon (feat. Andrew LoMastro)",
+            "duration": "4:52"
+          },
+          {
+            "number": 8,
+            "title": "I Believe in Dani Filth",
+            "duration": "6:07"
+          },
+          {
+            "number": 9,
+            "title": "The Dirty Bubble",
+            "duration": "6:55"
+          }
+        ]
+      },
+      {
         "id": "4f7b0add-d12e-4448-948b-73ee589f3aaa",
         "title": "Partied in Half - EP",
         "year": "2014",
@@ -11440,6 +10116,56 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 6,
             "title": "Battle of the Spider-Men!",
             "duration": "6:06"
+          }
+        ]
+      },
+      {
+        "id": "c18e5d2d-710c-4301-8256-49639afa6b19",
+        "title": "Perverse Party Platter - EP",
+        "year": "2017",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/4c/c4/6b/4cc46b98-2e03-3996-de6f-bf8838b01649/cover.jpg/600x600bb.jpg",
+        "label": "Gore House Productions",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Everyone Is Still Dead To Me",
+            "duration": "4:35"
+          },
+          {
+            "number": 2,
+            "title": "Soft, White, Gelatinous Body",
+            "duration": "5:57"
+          },
+          {
+            "number": 3,
+            "title": "Fornicating In Ethically Sourced Fair Trade Chocolate",
+            "duration": "3:16"
+          },
+          {
+            "number": 4,
+            "title": "Keg Crusher",
+            "duration": "4:27"
+          },
+          {
+            "number": 5,
+            "title": "Partypocalypse",
+            "duration": "4:28"
+          }
+        ]
+      },
+      {
+        "id": "0c12a0c9-aace-4016-9dab-26f23f16c8e3",
+        "title": "Cannons of Gore Soaked, Blood Drenched, Parasitic Sickness",
+        "year": "2019",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/570f8704-37e1-4bfe-8f37-f85cb4a3d355/front-500",
+        "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Cannons of Gore Soaked, Blood Drenched, Parasitic Sickness",
+            "duration": "3:30"
           }
         ]
       }
@@ -11837,31 +10563,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "a44f57e0-1a10-4039-b440-d727b47d9522",
-        "title": "Acts of Sadistic Cruelty",
-        "year": "2022",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/photo-pit/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788155159033_1788155159138.png?t=1788155159138",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Kill Everything - No Lives Matter",
-            "duration": "3:37"
-          },
-          {
-            "number": 2,
-            "title": "Kill Everything - Maggot Frenzy",
-            "duration": "3:18"
-          },
-          {
-            "number": 3,
-            "title": "Kill Everything - The Violator",
-            "duration": "3:09"
-          }
-        ]
-      },
-      {
         "id": "a32f90f0-cc16-4e5c-84ed-9a7858c760a0",
         "title": "Scorched Earth",
         "year": "2018",
@@ -11908,6 +10609,31 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Carnivorous Lunar Activities",
             "duration": "4:29"
+          }
+        ]
+      },
+      {
+        "id": "a44f57e0-1a10-4039-b440-d727b47d9522",
+        "title": "Acts of Sadistic Cruelty",
+        "year": "2022",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/photo-pit/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788155159033_1788155159138.png?t=1788155159138",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Kill Everything - No Lives Matter",
+            "duration": "3:37"
+          },
+          {
+            "number": 2,
+            "title": "Kill Everything - Maggot Frenzy",
+            "duration": "3:18"
+          },
+          {
+            "number": 3,
+            "title": "Kill Everything - The Violator",
+            "duration": "3:09"
           }
         ]
       }
@@ -11977,46 +10703,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "29436d87-a1cb-450f-b943-6d87a1cbe50f",
-        "title": "Clitoraldectomy",
-        "year": "2011",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1787807748809.jpg?t=1787807748809",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Clitoraldectomy",
-            "duration": "2:17",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/0a/00/a1/0a00a1b0-5471-e7e3-7ee5-0ee762042726/mzaf_18353186847373395702.plus.aac.p.m4a"
-          },
-          {
-            "number": 2,
-            "title": "Fingering the Rot",
-            "duration": "3:05",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/73/fd/0f/73fd0fb4-abb5-46c8-a153-630124768f7b/mzaf_8458539298123901222.plus.aac.p.m4a"
-          },
-          {
-            "number": 3,
-            "title": "Razerblade Catheter",
-            "duration": "2:56",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/44/3c/a1/443ca152-3cde-5b0f-f325-dfd8f6e9b445/mzaf_18305250791704170499.plus.aac.p.m4a"
-          },
-          {
-            "number": 4,
-            "title": "Fornication with a Decomposing Stump",
-            "duration": "3:19",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview116/v4/d0/c6/ef/d0c6efba-e5a0-28cc-54a6-425e1f2eccbd/mzaf_8812737199029079048.plus.aac.p.m4a"
-          },
-          {
-            "number": 5,
-            "title": "Infecting the Crypts (Suffocation Cover)",
-            "duration": "4:49",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview116/v4/de/8e/95/de8e9531-3a31-ec39-e5f5-0d0633998539/mzaf_5136868546638560456.plus.aac.p.m4a"
-          }
-        ]
-      },
-      {
         "id": "8149d4c6-daae-4f6a-9c83-70ee2019d072",
         "title": "Tales of Necrophilia",
         "year": "1999",
@@ -12063,6 +10749,46 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Fetal Suffocation",
             "duration": "0:57"
+          }
+        ]
+      },
+      {
+        "id": "29436d87-a1cb-450f-b943-6d87a1cbe50f",
+        "title": "Clitoraldectomy",
+        "year": "2011",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1787807748809.jpg?t=1787807748809",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Clitoraldectomy",
+            "duration": "2:17",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/0a/00/a1/0a00a1b0-5471-e7e3-7ee5-0ee762042726/mzaf_18353186847373395702.plus.aac.p.m4a"
+          },
+          {
+            "number": 2,
+            "title": "Fingering the Rot",
+            "duration": "3:05",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/73/fd/0f/73fd0fb4-abb5-46c8-a153-630124768f7b/mzaf_8458539298123901222.plus.aac.p.m4a"
+          },
+          {
+            "number": 3,
+            "title": "Razerblade Catheter",
+            "duration": "2:56",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/44/3c/a1/443ca152-3cde-5b0f-f325-dfd8f6e9b445/mzaf_18305250791704170499.plus.aac.p.m4a"
+          },
+          {
+            "number": 4,
+            "title": "Fornication with a Decomposing Stump",
+            "duration": "3:19",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview116/v4/d0/c6/ef/d0c6efba-e5a0-28cc-54a6-425e1f2eccbd/mzaf_8812737199029079048.plus.aac.p.m4a"
+          },
+          {
+            "number": 5,
+            "title": "Infecting the Crypts (Suffocation Cover)",
+            "duration": "4:49",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview116/v4/de/8e/95/de8e9531-3a31-ec39-e5f5-0d0633998539/mzaf_5136868546638560456.plus.aac.p.m4a"
           }
         ]
       }
@@ -12264,61 +10990,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "459717b0-7e43-4985-b91f-085a48c7b959",
-        "title": "Anatomize",
-        "year": "2008",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788153269486_1788153269503.jpg?t=1788153269503",
-        "label": "Brutal Bands",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Continuum",
-            "duration": "0:28"
-          },
-          {
-            "number": 2,
-            "title": "Emissary",
-            "duration": "4:51"
-          },
-          {
-            "number": 3,
-            "title": "Depravity",
-            "duration": "3:45"
-          },
-          {
-            "number": 4,
-            "title": "Inherited",
-            "duration": "1:40"
-          },
-          {
-            "number": 5,
-            "title": "Infantiphagia",
-            "duration": "3:59"
-          },
-          {
-            "number": 6,
-            "title": "Harvest",
-            "duration": "3:02"
-          },
-          {
-            "number": 7,
-            "title": "Exsanguinate",
-            "duration": "4:16"
-          },
-          {
-            "number": 8,
-            "title": "Ascendant",
-            "duration": "3:46"
-          },
-          {
-            "number": 9,
-            "title": "Anathema",
-            "duration": "5:08"
-          }
-        ]
-      },
-      {
         "id": "c3b261ba-9e36-425f-b28a-477b238d9084",
         "title": "Dissecting the Angels",
         "year": "2002",
@@ -12375,6 +11046,61 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "Raping Mary",
             "duration": "6:51"
+          }
+        ]
+      },
+      {
+        "id": "459717b0-7e43-4985-b91f-085a48c7b959",
+        "title": "Anatomize",
+        "year": "2008",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788153269486_1788153269503.jpg?t=1788153269503",
+        "label": "Brutal Bands",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Continuum",
+            "duration": "0:28"
+          },
+          {
+            "number": 2,
+            "title": "Emissary",
+            "duration": "4:51"
+          },
+          {
+            "number": 3,
+            "title": "Depravity",
+            "duration": "3:45"
+          },
+          {
+            "number": 4,
+            "title": "Inherited",
+            "duration": "1:40"
+          },
+          {
+            "number": 5,
+            "title": "Infantiphagia",
+            "duration": "3:59"
+          },
+          {
+            "number": 6,
+            "title": "Harvest",
+            "duration": "3:02"
+          },
+          {
+            "number": 7,
+            "title": "Exsanguinate",
+            "duration": "4:16"
+          },
+          {
+            "number": 8,
+            "title": "Ascendant",
+            "duration": "3:46"
+          },
+          {
+            "number": 9,
+            "title": "Anathema",
+            "duration": "5:08"
           }
         ]
       }
@@ -12506,26 +11232,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "0d5648d4-0c9d-459b-b814-fe4bc5939350",
-        "title": "Excruciating Metamorphosis",
-        "year": "2019",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788073230078_1788073230080.jpg?t=1788073230080",
-        "label": "Permeated Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Divine Ceremonial Mutilation",
-            "duration": "4:26"
-          },
-          {
-            "number": 2,
-            "title": "Excruciating Metamorphosis",
-            "duration": "3:03"
-          }
-        ]
-      },
-      {
         "id": "81f1fe44-7e23-3a56-b00f-5ba139dc85c6",
         "title": "Revelation IV: Rise of the Nemesis",
         "year": "2009",
@@ -12577,36 +11283,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 9,
             "title": "The Source of Inhumanity",
             "duration": "4:25"
-          }
-        ]
-      },
-      {
-        "id": "8859bb3a-5b08-48ac-a7c0-f9f20bbcd52c",
-        "title": "Supreme Misanthropic Brutality",
-        "year": "2007",
-        "type": "ep",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788073180433_1788073180437.jpg?t=1788073180437",
-        "label": "Revenge Productions",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Steps to Supremacy",
-            "duration": "3:53"
-          },
-          {
-            "number": 2,
-            "title": "There Is Nothing",
-            "duration": "3:32"
-          },
-          {
-            "number": 3,
-            "title": "Infected With Life",
-            "duration": "3:53"
-          },
-          {
-            "number": 4,
-            "title": "Catatonia (Suffocation Cover)",
-            "duration": "3:41"
           }
         ]
       },
@@ -12704,6 +11380,56 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "2:18"
           }
         ]
+      },
+      {
+        "id": "8859bb3a-5b08-48ac-a7c0-f9f20bbcd52c",
+        "title": "Supreme Misanthropic Brutality",
+        "year": "2007",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788073180433_1788073180437.jpg?t=1788073180437",
+        "label": "Revenge Productions",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Steps to Supremacy",
+            "duration": "3:53"
+          },
+          {
+            "number": 2,
+            "title": "There Is Nothing",
+            "duration": "3:32"
+          },
+          {
+            "number": 3,
+            "title": "Infected With Life",
+            "duration": "3:53"
+          },
+          {
+            "number": 4,
+            "title": "Catatonia (Suffocation Cover)",
+            "duration": "3:41"
+          }
+        ]
+      },
+      {
+        "id": "0d5648d4-0c9d-459b-b814-fe4bc5939350",
+        "title": "Excruciating Metamorphosis",
+        "year": "2019",
+        "type": "ep",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1788073230078_1788073230080.jpg?t=1788073230080",
+        "label": "Permeated Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Divine Ceremonial Mutilation",
+            "duration": "4:26"
+          },
+          {
+            "number": 2,
+            "title": "Excruciating Metamorphosis",
+            "duration": "3:03"
+          }
+        ]
       }
     ]
   },
@@ -12777,6 +11503,71 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "banner_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-banner_1788478443064_1788478443069.jpg?t=1788478443069",
     "verification_status": "community_archive",
     "discography": [
+      {
+        "id": "52013bb6-87ea-466d-b831-cb296065fc68",
+        "title": "Unmercifully Beaten",
+        "year": "2006",
+        "type": "album",
+        "cover_url": "https://cdn-images.dzcdn.net/images/cover/1ceec0c5cd4baa156d9967f43b93fcb5/1000x1000-000000-80-0-0.jpg",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Masochistic Rampage",
+            "duration": "2:57"
+          },
+          {
+            "number": 2,
+            "title": "Cast to Flames",
+            "duration": "3:21"
+          },
+          {
+            "number": 3,
+            "title": "Unmercifully Beaten",
+            "duration": "1:36"
+          },
+          {
+            "number": 4,
+            "title": "Mass Execution",
+            "duration": "3:21"
+          },
+          {
+            "number": 5,
+            "title": "Retribution",
+            "duration": "2:48"
+          },
+          {
+            "number": 6,
+            "title": "Shotgun Sodomy",
+            "duration": "2:09"
+          },
+          {
+            "number": 7,
+            "title": "Legion of Sickness",
+            "duration": "2:06"
+          },
+          {
+            "number": 8,
+            "title": "Seething Darkness",
+            "duration": "3:34"
+          },
+          {
+            "number": 9,
+            "title": "Catatonia (live)",
+            "duration": "4:05"
+          },
+          {
+            "number": 10,
+            "title": "Shotgun Sodomy (live)",
+            "duration": "2:47"
+          },
+          {
+            "number": 11,
+            "title": "Legion of Sickness (live)",
+            "duration": "2:22"
+          }
+        ]
+      },
       {
         "id": "e65987ee-36b0-49af-a696-e92dc4ba963d",
         "title": "Devouring Darkness",
@@ -12890,62 +11681,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Inexorable Decay",
             "duration": "3:59"
           }
-        ]
-      },
-      {
-        "id": "30fc0e46-46a8-4985-b831-cb29f4e87bde",
-        "title": "Wrath Encompassed",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/eccd416f27fb467fdc3479d386152bf8/1000x1000-000000-80-0-0.jpg",
-        "label": "Willowtip Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "The Incineration",
-            "duration": "5:02"
-          },
-          {
-            "number": 2,
-            "title": "Blazing Hatred",
-            "duration": "3:34"
-          },
-          {
-            "number": 3,
-            "title": "Predator to Prey",
-            "duration": "4:33"
-          },
-          {
-            "number": 4,
-            "title": "Wrath Encompassed",
-            "duration": "3:54"
-          },
-          {
-            "number": 5,
-            "title": "Carnage Unleashed",
-            "duration": "5:13"
-          },
-          {
-            "number": 6,
-            "title": "The Stench of Fear",
-            "duration": "3:46"
-          },
-          {
-            "number": 7,
-            "title": "Furious Precision",
-            "duration": "3:44"
-          },
-          {
-            "number": 8,
-            "title": "Oblivious Descent",
-            "duration": "4:39"
-          },
-          {
-            "number": 9,
-            "title": "Inexorable Decay",
-            "duration": "3:59"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://cdn-images.dzcdn.net/images/cover/eccd416f27fb467fdc3479d386152bf8/1000x1000-000000-80-0-0.jpg"
       },
       {
         "id": "0fa4f124-c53d-43dd-8e67-f31279ce3e37",
@@ -12999,71 +11737,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 9,
             "title": "Methodic Absolution (instrumental)",
             "duration": "4:44"
-          }
-        ]
-      },
-      {
-        "id": "52013bb6-87ea-466d-b831-cb296065fc68",
-        "title": "Unmercifully Beaten",
-        "year": "2006",
-        "type": "album",
-        "cover_url": "https://cdn-images.dzcdn.net/images/cover/1ceec0c5cd4baa156d9967f43b93fcb5/1000x1000-000000-80-0-0.jpg",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Masochistic Rampage",
-            "duration": "2:57"
-          },
-          {
-            "number": 2,
-            "title": "Cast to Flames",
-            "duration": "3:21"
-          },
-          {
-            "number": 3,
-            "title": "Unmercifully Beaten",
-            "duration": "1:36"
-          },
-          {
-            "number": 4,
-            "title": "Mass Execution",
-            "duration": "3:21"
-          },
-          {
-            "number": 5,
-            "title": "Retribution",
-            "duration": "2:48"
-          },
-          {
-            "number": 6,
-            "title": "Shotgun Sodomy",
-            "duration": "2:09"
-          },
-          {
-            "number": 7,
-            "title": "Legion of Sickness",
-            "duration": "2:06"
-          },
-          {
-            "number": 8,
-            "title": "Seething Darkness",
-            "duration": "3:34"
-          },
-          {
-            "number": 9,
-            "title": "Catatonia (live)",
-            "duration": "4:05"
-          },
-          {
-            "number": 10,
-            "title": "Shotgun Sodomy (live)",
-            "duration": "2:47"
-          },
-          {
-            "number": 11,
-            "title": "Legion of Sickness (live)",
-            "duration": "2:22"
           }
         ]
       }
@@ -13334,41 +12007,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "c0f9949e-a247-45b7-885f-5d1ceae29e45",
-        "title": "The Killing Quartet Vol. 2 - Omnipotence",
-        "year": "2024",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/b1cc64c0-782a-4441-9420-9ab8f099f148/front-500",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Omnipotence",
-            "duration": "5:04"
-          },
-          {
-            "number": 2,
-            "title": "Details of Sadistic Killings",
-            "duration": "2:56"
-          },
-          {
-            "number": 3,
-            "title": "Satisfaction of Suffocation",
-            "duration": "2:31"
-          },
-          {
-            "number": 4,
-            "title": "Watch the Suffer",
-            "duration": "2:42"
-          },
-          {
-            "number": 5,
-            "title": "Virulence Necrosis",
-            "duration": "3:50"
-          }
-        ]
-      },
-      {
         "id": "38ae13a9-1357-405a-9f99-991a43f3fcc2",
         "title": "The Killing Quartet Vol. 1 - Reflection of Murder",
         "year": "2022",
@@ -13405,6 +12043,41 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 6,
             "title": "A Violent Ending",
             "duration": "3:56"
+          }
+        ]
+      },
+      {
+        "id": "c0f9949e-a247-45b7-885f-5d1ceae29e45",
+        "title": "The Killing Quartet Vol. 2 - Omnipotence",
+        "year": "2024",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/b1cc64c0-782a-4441-9420-9ab8f099f148/front-500",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Omnipotence",
+            "duration": "5:04"
+          },
+          {
+            "number": 2,
+            "title": "Details of Sadistic Killings",
+            "duration": "2:56"
+          },
+          {
+            "number": 3,
+            "title": "Satisfaction of Suffocation",
+            "duration": "2:31"
+          },
+          {
+            "number": 4,
+            "title": "Watch the Suffer",
+            "duration": "2:42"
+          },
+          {
+            "number": 5,
+            "title": "Virulence Necrosis",
+            "duration": "3:50"
           }
         ]
       }
@@ -13611,26 +12284,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     "verification_status": "community_archive",
     "discography": [
       {
-        "id": "6ea5f9d7-7286-4857-84ed-9a782fd809fb",
-        "title": "Morbid Realization",
-        "year": "2023",
-        "type": "album",
-        "cover_url": "https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=800&auto=format&fit=crop&q=80",
-        "label": "Independent",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Morbid Realization",
-            "duration": "3:20"
-          },
-          {
-            "number": 2,
-            "title": "Cold Slab",
-            "duration": "3:40"
-          }
-        ]
-      },
-      {
         "id": "fe7a06ba-eadf-4fe4-b338-7ea8ef4c2c9e",
         "title": "Necessary Death",
         "year": "2022",
@@ -13662,6 +12315,26 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 5,
             "title": "Bootlicker",
             "duration": "1:56"
+          }
+        ]
+      },
+      {
+        "id": "6ea5f9d7-7286-4857-84ed-9a782fd809fb",
+        "title": "Morbid Realization",
+        "year": "2023",
+        "type": "album",
+        "cover_url": "https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=800&auto=format&fit=crop&q=80",
+        "label": "Independent",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Morbid Realization",
+            "duration": "3:20"
+          },
+          {
+            "number": 2,
+            "title": "Cold Slab",
+            "duration": "3:40"
           }
         ]
       }
@@ -13738,131 +12411,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
       }
     ],
     "discography": [
-      {
-        "id": "37a31aef-7184-42f2-963e-0ec646934d51",
-        "title": "Chaos Horrific",
-        "year": "2023",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/be03b928-115e-4e4c-989f-96ae2d215905/front-500",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Overlords of Violence",
-            "duration": "3:07"
-          },
-          {
-            "number": 2,
-            "title": "Frenzied Feeding",
-            "duration": "3:33"
-          },
-          {
-            "number": 3,
-            "title": "Summoned for Sacrifice",
-            "duration": "4:05"
-          },
-          {
-            "number": 4,
-            "title": "Blood Blind",
-            "duration": "4:34"
-          },
-          {
-            "number": 5,
-            "title": "Vengeful Invasion",
-            "duration": "4:44"
-          },
-          {
-            "number": 6,
-            "title": "Chaos Horrific",
-            "duration": "3:32"
-          },
-          {
-            "number": 7,
-            "title": "Fracture and Refracture",
-            "duration": "3:36"
-          },
-          {
-            "number": 8,
-            "title": "Pitchfork Impalement",
-            "duration": "3:16"
-          },
-          {
-            "number": 9,
-            "title": "Pestilential Rictus",
-            "duration": "4:13"
-          },
-          {
-            "number": 10,
-            "title": "Drain You Empty",
-            "duration": "4:35"
-          }
-        ]
-      },
-      {
-        "id": "d4a4d838-33ed-413c-b9cc-d26b39e84b44",
-        "title": "Violence Unimagined",
-        "year": "2021",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/99cc75bc-1d24-4ad6-a559-ecec0354cf3b/30435145707-500.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Murderous Rampage",
-            "duration": "4:07"
-          },
-          {
-            "number": 2,
-            "title": "Necrogenic Resurrection",
-            "duration": "3:06"
-          },
-          {
-            "number": 3,
-            "title": "Inhumane Harvest",
-            "duration": "4:33"
-          },
-          {
-            "number": 4,
-            "title": "Condemnation Contagion",
-            "duration": "4:17"
-          },
-          {
-            "number": 5,
-            "title": "Surround, Kill, Devour",
-            "duration": "4:10"
-          },
-          {
-            "number": 6,
-            "title": "Ritual Annihilation",
-            "duration": "3:48"
-          },
-          {
-            "number": 7,
-            "title": "Follow the Blood",
-            "duration": "4:39"
-          },
-          {
-            "number": 8,
-            "title": "Bound and Burned",
-            "duration": "4:04"
-          },
-          {
-            "number": 9,
-            "title": "Slowly Sawn",
-            "duration": "3:30"
-          },
-          {
-            "number": 10,
-            "title": "Overtorture",
-            "duration": "2:28"
-          },
-          {
-            "number": 11,
-            "title": "Cerements of the Flayed",
-            "duration": "4:07"
-          }
-        ]
-      },
       {
         "id": "391c4460-de79-43f0-b9cc-d26b735114a1",
         "title": "Red Before Black",
@@ -13965,76 +12513,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 19,
             "title": "Behind Bars",
             "duration": "2:19"
-          }
-        ]
-      },
-      {
-        "id": "8fcdfb53-14fb-4d38-b9cc-d26b3653fb97",
-        "title": "A Skeletal Domain",
-        "year": "2014",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/d03cc681-4bd7-47ef-b5d6-ce7bee92dbbf/26117173736-500.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "High Velocity Impact Spatter",
-            "duration": "4:06"
-          },
-          {
-            "number": 2,
-            "title": "Sadistic Embodiment",
-            "duration": "3:17"
-          },
-          {
-            "number": 3,
-            "title": "Kill or Become",
-            "duration": "3:50"
-          },
-          {
-            "number": 4,
-            "title": "A Skeletal Domain",
-            "duration": "3:38"
-          },
-          {
-            "number": 5,
-            "title": "Headlong Into Carnage",
-            "duration": "3:01"
-          },
-          {
-            "number": 6,
-            "title": "The Murderer's Pact",
-            "duration": "5:05"
-          },
-          {
-            "number": 7,
-            "title": "Funeral Cremation",
-            "duration": "3:41"
-          },
-          {
-            "number": 8,
-            "title": "Icepick Lobotomy",
-            "duration": "3:16"
-          },
-          {
-            "number": 9,
-            "title": "Vector of Cruelty",
-            "duration": "3:25"
-          },
-          {
-            "number": 10,
-            "title": "Bloodstained Cement",
-            "duration": "3:41"
-          },
-          {
-            "number": 11,
-            "title": "Asphyxiate to Resuscitate",
-            "duration": "3:47"
-          },
-          {
-            "number": 12,
-            "title": "Hollowed Bodies",
-            "duration": "3:05"
           }
         ]
       },
@@ -14199,6 +12677,86 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "e7279fcf-3e47-4664-b660-ba11f5611a29",
+        "title": "Gallery of Suicide",
+        "year": "1998",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release/714aaa44-623d-4ab9-bae1-dddbe262126e/4631530641-500.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "I Will Kill You",
+            "duration": "2:47"
+          },
+          {
+            "number": 2,
+            "title": "Disposal of the Body",
+            "duration": "1:54"
+          },
+          {
+            "number": 3,
+            "title": "Sentenced to Burn",
+            "duration": "3:07"
+          },
+          {
+            "number": 4,
+            "title": "Blood Drenched Execution",
+            "duration": "2:40"
+          },
+          {
+            "number": 5,
+            "title": "Gallery of Suicide",
+            "duration": "3:56"
+          },
+          {
+            "number": 6,
+            "title": "Dismembered and Molested",
+            "duration": "1:54"
+          },
+          {
+            "number": 7,
+            "title": "From Skin to Liquid",
+            "duration": "5:30"
+          },
+          {
+            "number": 8,
+            "title": "Unite the Dead",
+            "duration": "3:05"
+          },
+          {
+            "number": 9,
+            "title": "Stabbed in the Throat",
+            "duration": "3:27"
+          },
+          {
+            "number": 10,
+            "title": "Chambers of Blood",
+            "duration": "4:11"
+          },
+          {
+            "number": 11,
+            "title": "Headless",
+            "duration": "2:22"
+          },
+          {
+            "number": 12,
+            "title": "Every Bone Broken",
+            "duration": "3:18"
+          },
+          {
+            "number": 13,
+            "title": "Centuries of Torment",
+            "duration": "4:05"
+          },
+          {
+            "number": 14,
+            "title": "Crushing the Despised",
+            "duration": "1:57"
+          }
+        ]
+      },
+      {
         "id": "e7228da2-7d16-400b-b9cc-d26b94f66883",
         "title": "Kill",
         "year": "2006",
@@ -14349,42 +12907,72 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "58c71759-2bda-4346-b9cc-d26bcc87d7bf",
-        "title": "Worm Infested",
-        "year": "2003",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/ba6bb3be-f33e-4787-8202-47eed9761c30/19557214459-500.jpg",
+        "id": "8fcdfb53-14fb-4d38-b9cc-d26b3653fb97",
+        "title": "A Skeletal Domain",
+        "year": "2014",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release/d03cc681-4bd7-47ef-b5d6-ce7bee92dbbf/26117173736-500.jpg",
         "label": "Metal Blade Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Systematic Elimination",
-            "duration": "2:53"
+            "title": "High Velocity Impact Spatter",
+            "duration": "4:06"
           },
           {
             "number": 2,
-            "title": "Worm Infested",
-            "duration": "3:29"
+            "title": "Sadistic Embodiment",
+            "duration": "3:17"
           },
           {
             "number": 3,
-            "title": "Demon's Night",
-            "duration": "4:16"
+            "title": "Kill or Become",
+            "duration": "3:50"
           },
           {
             "number": 4,
-            "title": "The Undead Will Feast",
-            "duration": "2:53"
+            "title": "A Skeletal Domain",
+            "duration": "3:38"
           },
           {
             "number": 5,
-            "title": "Confessions",
-            "duration": "2:56"
+            "title": "Headlong Into Carnage",
+            "duration": "3:01"
           },
           {
             "number": 6,
-            "title": "No Remorse",
-            "duration": "6:15"
+            "title": "The Murderer's Pact",
+            "duration": "5:05"
+          },
+          {
+            "number": 7,
+            "title": "Funeral Cremation",
+            "duration": "3:41"
+          },
+          {
+            "number": 8,
+            "title": "Icepick Lobotomy",
+            "duration": "3:16"
+          },
+          {
+            "number": 9,
+            "title": "Vector of Cruelty",
+            "duration": "3:25"
+          },
+          {
+            "number": 10,
+            "title": "Bloodstained Cement",
+            "duration": "3:41"
+          },
+          {
+            "number": 11,
+            "title": "Asphyxiate to Resuscitate",
+            "duration": "3:47"
+          },
+          {
+            "number": 12,
+            "title": "Hollowed Bodies",
+            "duration": "3:05"
           }
         ]
       },
@@ -14529,82 +13117,67 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "e7279fcf-3e47-4664-b660-ba11f5611a29",
-        "title": "Gallery of Suicide",
-        "year": "1998",
+        "id": "d4a4d838-33ed-413c-b9cc-d26b39e84b44",
+        "title": "Violence Unimagined",
+        "year": "2021",
         "type": "album",
-        "cover_url": "https://coverartarchive.org/release/714aaa44-623d-4ab9-bae1-dddbe262126e/4631530641-500.jpg",
+        "cover_url": "https://coverartarchive.org/release/99cc75bc-1d24-4ad6-a559-ecec0354cf3b/30435145707-500.jpg",
         "label": "Metal Blade Records",
         "tracks": [
           {
             "number": 1,
-            "title": "I Will Kill You",
-            "duration": "2:47"
+            "title": "Murderous Rampage",
+            "duration": "4:07"
           },
           {
             "number": 2,
-            "title": "Disposal of the Body",
-            "duration": "1:54"
+            "title": "Necrogenic Resurrection",
+            "duration": "3:06"
           },
           {
             "number": 3,
-            "title": "Sentenced to Burn",
-            "duration": "3:07"
+            "title": "Inhumane Harvest",
+            "duration": "4:33"
           },
           {
             "number": 4,
-            "title": "Blood Drenched Execution",
-            "duration": "2:40"
+            "title": "Condemnation Contagion",
+            "duration": "4:17"
           },
           {
             "number": 5,
-            "title": "Gallery of Suicide",
-            "duration": "3:56"
+            "title": "Surround, Kill, Devour",
+            "duration": "4:10"
           },
           {
             "number": 6,
-            "title": "Dismembered and Molested",
-            "duration": "1:54"
+            "title": "Ritual Annihilation",
+            "duration": "3:48"
           },
           {
             "number": 7,
-            "title": "From Skin to Liquid",
-            "duration": "5:30"
+            "title": "Follow the Blood",
+            "duration": "4:39"
           },
           {
             "number": 8,
-            "title": "Unite the Dead",
-            "duration": "3:05"
+            "title": "Bound and Burned",
+            "duration": "4:04"
           },
           {
             "number": 9,
-            "title": "Stabbed in the Throat",
-            "duration": "3:27"
+            "title": "Slowly Sawn",
+            "duration": "3:30"
           },
           {
             "number": 10,
-            "title": "Chambers of Blood",
-            "duration": "4:11"
+            "title": "Overtorture",
+            "duration": "2:28"
           },
           {
             "number": 11,
-            "title": "Headless",
-            "duration": "2:22"
-          },
-          {
-            "number": 12,
-            "title": "Every Bone Broken",
-            "duration": "3:18"
-          },
-          {
-            "number": 13,
-            "title": "Centuries of Torment",
-            "duration": "4:05"
-          },
-          {
-            "number": 14,
-            "title": "Crushing the Despised",
-            "duration": "1:57"
+            "title": "Cerements of the Flayed",
+            "duration": "4:07"
           }
         ]
       },
@@ -14674,6 +13247,131 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "a3cd69b7-85e4-433c-b660-ba11d65161e8",
+        "title": "Eaten Back to Life",
+        "year": "1990",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release/0a8ca6e2-2000-4a8f-8f9a-f86b34b6bac2/44112179307-500.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Shredded Humans",
+            "duration": "5:10"
+          },
+          {
+            "number": 2,
+            "title": "Edible Autopsy",
+            "duration": "4:30"
+          },
+          {
+            "number": 3,
+            "title": "Put Them to Death",
+            "duration": "1:45"
+          },
+          {
+            "number": 4,
+            "title": "Mangled",
+            "duration": "4:27"
+          },
+          {
+            "number": 5,
+            "title": "Scattered Remains, Splattered Brains",
+            "duration": "2:31"
+          },
+          {
+            "number": 6,
+            "title": "Born in a Casket",
+            "duration": "3:17"
+          },
+          {
+            "number": 7,
+            "title": "Rotting Head",
+            "duration": "2:23"
+          },
+          {
+            "number": 8,
+            "title": "The Undead Will Feast",
+            "duration": "2:46"
+          },
+          {
+            "number": 9,
+            "title": "Bloody Chunks",
+            "duration": "1:48"
+          },
+          {
+            "number": 10,
+            "title": "A Skull Full of Maggots",
+            "duration": "2:04"
+          },
+          {
+            "number": 11,
+            "title": "Buried in the Backyard",
+            "duration": "5:15"
+          }
+        ]
+      },
+      {
+        "id": "37a31aef-7184-42f2-963e-0ec646934d51",
+        "title": "Chaos Horrific",
+        "year": "2023",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/be03b928-115e-4e4c-989f-96ae2d215905/front-500",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Overlords of Violence",
+            "duration": "3:07"
+          },
+          {
+            "number": 2,
+            "title": "Frenzied Feeding",
+            "duration": "3:33"
+          },
+          {
+            "number": 3,
+            "title": "Summoned for Sacrifice",
+            "duration": "4:05"
+          },
+          {
+            "number": 4,
+            "title": "Blood Blind",
+            "duration": "4:34"
+          },
+          {
+            "number": 5,
+            "title": "Vengeful Invasion",
+            "duration": "4:44"
+          },
+          {
+            "number": 6,
+            "title": "Chaos Horrific",
+            "duration": "3:32"
+          },
+          {
+            "number": 7,
+            "title": "Fracture and Refracture",
+            "duration": "3:36"
+          },
+          {
+            "number": 8,
+            "title": "Pitchfork Impalement",
+            "duration": "3:16"
+          },
+          {
+            "number": 9,
+            "title": "Pestilential Rictus",
+            "duration": "4:13"
+          },
+          {
+            "number": 10,
+            "title": "Drain You Empty",
+            "duration": "4:35"
+          }
+        ]
+      },
+      {
         "id": "452ddea5-8ce7-4c0f-b660-ba11302319ef",
         "title": "The Bleeding",
         "year": "1994",
@@ -14730,41 +13428,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "An Experiment in Homicide",
             "duration": "2:38"
-          }
-        ]
-      },
-      {
-        "id": "c3ed0b22-5558-4142-b660-ba116773f2eb",
-        "title": "Hammer Smashed Face",
-        "year": "1993",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release/a723cb40-9e9b-4e04-b560-b71cd25ff4d2/38732182248-500.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Hammer Smashed Face",
-            "duration": "4:04"
-          },
-          {
-            "number": 2,
-            "title": "The Exorcist",
-            "duration": "4:37"
-          },
-          {
-            "number": 3,
-            "title": "Zero the Hero",
-            "duration": "6:35"
-          },
-          {
-            "number": 4,
-            "title": "Meat Hook Sodomy",
-            "duration": "5:46"
-          },
-          {
-            "number": 5,
-            "title": "Shredded Humans",
-            "duration": "5:10"
           }
         ]
       },
@@ -14879,67 +13542,77 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "a3cd69b7-85e4-433c-b660-ba11d65161e8",
-        "title": "Eaten Back to Life",
-        "year": "1990",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release/0a8ca6e2-2000-4a8f-8f9a-f86b34b6bac2/44112179307-500.jpg",
+        "id": "58c71759-2bda-4346-b9cc-d26bcc87d7bf",
+        "title": "Worm Infested",
+        "year": "2003",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/ba6bb3be-f33e-4787-8202-47eed9761c30/19557214459-500.jpg",
         "label": "Metal Blade Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Shredded Humans",
-            "duration": "5:10"
+            "title": "Systematic Elimination",
+            "duration": "2:53"
           },
           {
             "number": 2,
-            "title": "Edible Autopsy",
-            "duration": "4:30"
+            "title": "Worm Infested",
+            "duration": "3:29"
           },
           {
             "number": 3,
-            "title": "Put Them to Death",
-            "duration": "1:45"
+            "title": "Demon's Night",
+            "duration": "4:16"
           },
           {
             "number": 4,
-            "title": "Mangled",
-            "duration": "4:27"
+            "title": "The Undead Will Feast",
+            "duration": "2:53"
           },
           {
             "number": 5,
-            "title": "Scattered Remains, Splattered Brains",
-            "duration": "2:31"
+            "title": "Confessions",
+            "duration": "2:56"
           },
           {
             "number": 6,
-            "title": "Born in a Casket",
-            "duration": "3:17"
+            "title": "No Remorse",
+            "duration": "6:15"
+          }
+        ]
+      },
+      {
+        "id": "c3ed0b22-5558-4142-b660-ba116773f2eb",
+        "title": "Hammer Smashed Face",
+        "year": "1993",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release/a723cb40-9e9b-4e04-b560-b71cd25ff4d2/38732182248-500.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Hammer Smashed Face",
+            "duration": "4:04"
           },
           {
-            "number": 7,
-            "title": "Rotting Head",
-            "duration": "2:23"
+            "number": 2,
+            "title": "The Exorcist",
+            "duration": "4:37"
           },
           {
-            "number": 8,
-            "title": "The Undead Will Feast",
-            "duration": "2:46"
+            "number": 3,
+            "title": "Zero the Hero",
+            "duration": "6:35"
           },
           {
-            "number": 9,
-            "title": "Bloody Chunks",
-            "duration": "1:48"
+            "number": 4,
+            "title": "Meat Hook Sodomy",
+            "duration": "5:46"
           },
           {
-            "number": 10,
-            "title": "A Skull Full of Maggots",
-            "duration": "2:04"
-          },
-          {
-            "number": 11,
-            "title": "Buried in the Backyard",
-            "duration": "5:15"
+            "number": 5,
+            "title": "Shredded Humans",
+            "duration": "5:10"
           }
         ]
       }
@@ -14996,6 +13669,66 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
+        "id": "dcd952be-31a2-4ea8-918e-069b24326397",
+        "title": "Phoenix Amongst the Ashes",
+        "year": "2011",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1793949290647_1793949290681.jpg",
+        "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Rebirth",
+            "duration": "1:17"
+          },
+          {
+            "number": 2,
+            "title": "The Eternal Ruler",
+            "duration": "3:10"
+          },
+          {
+            "number": 3,
+            "title": "Thorns of Acacia",
+            "duration": "4:29"
+          },
+          {
+            "number": 4,
+            "title": "Haunting Abound",
+            "duration": "5:00"
+          },
+          {
+            "number": 5,
+            "title": "The Art of Redemption",
+            "duration": "4:42"
+          },
+          {
+            "number": 6,
+            "title": "Phoenix Amongst the Ashes",
+            "duration": "5:42"
+          },
+          {
+            "number": 7,
+            "title": "Deathveil",
+            "duration": "3:31"
+          },
+          {
+            "number": 8,
+            "title": "Hatesworn",
+            "duration": "4:48"
+          },
+          {
+            "number": 9,
+            "title": "Lake Ablaze",
+            "duration": "4:29"
+          },
+          {
+            "number": 10,
+            "title": "The Fire of Resurrection",
+            "duration": "3:57"
+          }
+        ]
+      },
+      {
         "id": "72fd1c74-4402-4a80-a2e4-7b336afdf358",
         "title": "Upon Desolate Sands",
         "year": "2018",
@@ -15047,6 +13780,71 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 9,
             "title": "For Whom We Have Lost",
             "duration": "3:17"
+          }
+        ]
+      },
+      {
+        "id": "a9b940fc-ab01-4632-9619-40cf617519ad",
+        "title": "Conquering the Throne",
+        "year": "1999",
+        "type": "album",
+        "cover_url": "https://coverartarchive.org/release-group/b2102ef0-64c2-3eca-bd02-00019fafaa3c/front-500",
+        "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Praise of the Almighty",
+            "duration": "2:38"
+          },
+          {
+            "number": 2,
+            "title": "Dogma Condemned",
+            "duration": "3:00"
+          },
+          {
+            "number": 3,
+            "title": "Catacombs",
+            "duration": "3:16"
+          },
+          {
+            "number": 4,
+            "title": "Nailed to Obscurity",
+            "duration": "2:22"
+          },
+          {
+            "number": 5,
+            "title": "By His Own Decree",
+            "duration": "3:25"
+          },
+          {
+            "number": 6,
+            "title": "The Creed of Chaotic Divinity",
+            "duration": "2:58"
+          },
+          {
+            "number": 7,
+            "title": "Dethroned",
+            "duration": "2:35"
+          },
+          {
+            "number": 8,
+            "title": "Sacrilege of Hate",
+            "duration": "2:22"
+          },
+          {
+            "number": 9,
+            "title": "Spiritual Holocaust",
+            "duration": "3:27"
+          },
+          {
+            "number": 10,
+            "title": "Darkness By Oath",
+            "duration": "4:10"
+          },
+          {
+            "number": 11,
+            "title": "Saturated In Dejection",
+            "duration": "3:08"
           }
         ]
       },
@@ -15107,66 +13905,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 10,
             "title": "O Majestic Being, Hear My Call",
             "duration": "5:55"
-          }
-        ]
-      },
-      {
-        "id": "dcd952be-31a2-4ea8-918e-069b24326397",
-        "title": "Phoenix Amongst the Ashes",
-        "year": "2011",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1793949290647_1793949290681.jpg",
-        "label": "Catalog Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Rebirth",
-            "duration": "1:17"
-          },
-          {
-            "number": 2,
-            "title": "The Eternal Ruler",
-            "duration": "3:10"
-          },
-          {
-            "number": 3,
-            "title": "Thorns of Acacia",
-            "duration": "4:29"
-          },
-          {
-            "number": 4,
-            "title": "Haunting Abound",
-            "duration": "5:00"
-          },
-          {
-            "number": 5,
-            "title": "The Art of Redemption",
-            "duration": "4:42"
-          },
-          {
-            "number": 6,
-            "title": "Phoenix Amongst the Ashes",
-            "duration": "5:42"
-          },
-          {
-            "number": 7,
-            "title": "Deathveil",
-            "duration": "3:31"
-          },
-          {
-            "number": 8,
-            "title": "Hatesworn",
-            "duration": "4:48"
-          },
-          {
-            "number": 9,
-            "title": "Lake Ablaze",
-            "duration": "4:29"
-          },
-          {
-            "number": 10,
-            "title": "The Fire of Resurrection",
-            "duration": "3:57"
           }
         ]
       },
@@ -15349,71 +14087,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "4:30"
           }
         ]
-      },
-      {
-        "id": "a9b940fc-ab01-4632-9619-40cf617519ad",
-        "title": "Conquering the Throne",
-        "year": "1999",
-        "type": "album",
-        "cover_url": "https://coverartarchive.org/release-group/b2102ef0-64c2-3eca-bd02-00019fafaa3c/front-500",
-        "label": "Catalog Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Praise of the Almighty",
-            "duration": "2:38"
-          },
-          {
-            "number": 2,
-            "title": "Dogma Condemned",
-            "duration": "3:00"
-          },
-          {
-            "number": 3,
-            "title": "Catacombs",
-            "duration": "3:16"
-          },
-          {
-            "number": 4,
-            "title": "Nailed to Obscurity",
-            "duration": "2:22"
-          },
-          {
-            "number": 5,
-            "title": "By His Own Decree",
-            "duration": "3:25"
-          },
-          {
-            "number": 6,
-            "title": "The Creed of Chaotic Divinity",
-            "duration": "2:58"
-          },
-          {
-            "number": 7,
-            "title": "Dethroned",
-            "duration": "2:35"
-          },
-          {
-            "number": 8,
-            "title": "Sacrilege of Hate",
-            "duration": "2:22"
-          },
-          {
-            "number": 9,
-            "title": "Spiritual Holocaust",
-            "duration": "3:27"
-          },
-          {
-            "number": 10,
-            "title": "Darkness By Oath",
-            "duration": "4:10"
-          },
-          {
-            "number": 11,
-            "title": "Saturated In Dejection",
-            "duration": "3:08"
-          }
-        ]
       }
     ],
     "avatar_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793904491994_1793904492011.jpg",
@@ -15476,6 +14149,71 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
       }
     ],
     "discography": [
+      {
+        "id": "9104d34c-7576-44df-ab7d-0beaa7fed3bd",
+        "title": "Trading Pieces",
+        "year": "1996",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/9e/e2/ff/9ee2ffca-634b-4dc7-eacb-c6acdd77ac35/191773824174.jpg/600x600bb.jpg",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Carnivorous Ways",
+            "duration": "3:34"
+          },
+          {
+            "number": 2,
+            "title": "Born Then Torn Apart",
+            "duration": "2:07"
+          },
+          {
+            "number": 3,
+            "title": "Trading Pieces",
+            "duration": "2:45"
+          },
+          {
+            "number": 4,
+            "title": "Hunting Humans",
+            "duration": "2:39"
+          },
+          {
+            "number": 5,
+            "title": "Impious Offerings",
+            "duration": "3:00"
+          },
+          {
+            "number": 6,
+            "title": "Acid Troops",
+            "duration": "3:36"
+          },
+          {
+            "number": 7,
+            "title": "Deeds of Flesh",
+            "duration": "2:57"
+          },
+          {
+            "number": 8,
+            "title": "Erected on Stakes",
+            "duration": "1:55"
+          },
+          {
+            "number": 9,
+            "title": "Chunks in the Shower",
+            "duration": "2:28"
+          },
+          {
+            "number": 10,
+            "title": "Blasted",
+            "duration": "2:09"
+          },
+          {
+            "number": 11,
+            "title": "Outro",
+            "duration": "2:33"
+          }
+        ]
+      },
       {
         "id": "0674c998-5c86-499d-a141-1744bf42f855",
         "title": "Nucleus",
@@ -15697,56 +14435,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "e5923113-d25d-45cb-be71-807700279cd3",
-        "title": "Reduced to Ashes",
-        "year": "2003",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/b2/da/c9/b2dac96a-03b5-ef9d-d15c-1e859af9732d/194491307509.jpg/600x600bb.jpg",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Reduced to Ashes",
-            "duration": "3:26"
-          },
-          {
-            "number": 2,
-            "title": "Infested",
-            "duration": "3:39"
-          },
-          {
-            "number": 3,
-            "title": "The Human Affliction",
-            "duration": "3:45"
-          },
-          {
-            "number": 4,
-            "title": "Emaciated",
-            "duration": "4:18"
-          },
-          {
-            "number": 5,
-            "title": "Banished",
-            "duration": "3:39"
-          },
-          {
-            "number": 6,
-            "title": "Disfigured",
-            "duration": "3:05"
-          },
-          {
-            "number": 7,
-            "title": "In The Shadow of The Earth",
-            "duration": "4:22"
-          },
-          {
-            "number": 8,
-            "title": "The Curse of The Gods",
-            "duration": "3:56"
-          }
-        ]
-      },
-      {
         "id": "c0f0e880-e41e-4e3e-ab7d-0bea07ad1465",
         "title": "Mark of the Legion",
         "year": "2001",
@@ -15857,6 +14545,56 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "e5923113-d25d-45cb-be71-807700279cd3",
+        "title": "Reduced to Ashes",
+        "year": "2003",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/b2/da/c9/b2dac96a-03b5-ef9d-d15c-1e859af9732d/194491307509.jpg/600x600bb.jpg",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Reduced to Ashes",
+            "duration": "3:26"
+          },
+          {
+            "number": 2,
+            "title": "Infested",
+            "duration": "3:39"
+          },
+          {
+            "number": 3,
+            "title": "The Human Affliction",
+            "duration": "3:45"
+          },
+          {
+            "number": 4,
+            "title": "Emaciated",
+            "duration": "4:18"
+          },
+          {
+            "number": 5,
+            "title": "Banished",
+            "duration": "3:39"
+          },
+          {
+            "number": 6,
+            "title": "Disfigured",
+            "duration": "3:05"
+          },
+          {
+            "number": 7,
+            "title": "In The Shadow of The Earth",
+            "duration": "4:22"
+          },
+          {
+            "number": 8,
+            "title": "The Curse of The Gods",
+            "duration": "3:56"
+          }
+        ]
+      },
+      {
         "id": "fac4dfb9-7288-43ae-ba66-55bc45f53022",
         "title": "Inbreeding the Anthropophagi",
         "year": "1998",
@@ -15903,71 +14641,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 8,
             "title": "Gradually Melted",
             "duration": "4:23"
-          }
-        ]
-      },
-      {
-        "id": "9104d34c-7576-44df-ab7d-0beaa7fed3bd",
-        "title": "Trading Pieces",
-        "year": "1996",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/9e/e2/ff/9ee2ffca-634b-4dc7-eacb-c6acdd77ac35/191773824174.jpg/600x600bb.jpg",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Carnivorous Ways",
-            "duration": "3:34"
-          },
-          {
-            "number": 2,
-            "title": "Born Then Torn Apart",
-            "duration": "2:07"
-          },
-          {
-            "number": 3,
-            "title": "Trading Pieces",
-            "duration": "2:45"
-          },
-          {
-            "number": 4,
-            "title": "Hunting Humans",
-            "duration": "2:39"
-          },
-          {
-            "number": 5,
-            "title": "Impious Offerings",
-            "duration": "3:00"
-          },
-          {
-            "number": 6,
-            "title": "Acid Troops",
-            "duration": "3:36"
-          },
-          {
-            "number": 7,
-            "title": "Deeds of Flesh",
-            "duration": "2:57"
-          },
-          {
-            "number": 8,
-            "title": "Erected on Stakes",
-            "duration": "1:55"
-          },
-          {
-            "number": 9,
-            "title": "Chunks in the Shower",
-            "duration": "2:28"
-          },
-          {
-            "number": 10,
-            "title": "Blasted",
-            "duration": "2:09"
-          },
-          {
-            "number": 11,
-            "title": "Outro",
-            "duration": "2:33"
           }
         ]
       },
@@ -16055,27 +14728,137 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
-        "id": "f916e816-5ba3-41bc-8ddc-d95dd50fe47d",
-        "title": "Satanic Skinhead",
-        "year": "2023",
+        "id": "3b8c4d31-532f-4e92-bcf0-9a161b8fe291",
+        "title": "Alive Autopsy",
+        "year": "2004",
         "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793901312509_1793901312531.jpg",
-        "label": "Everlasting Spew Records",
+        "cover_url": "https://coverartarchive.org/release/52e45180-f508-4876-99a8-dfe4c36c8874/33316778994-500.jpg",
+        "label": "Razorback Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Satanic Skinhead",
-            "duration": "1:32"
+            "title": "Barbarian Bar",
+            "duration": "0:56"
           },
           {
             "number": 2,
-            "title": "Super Collider",
-            "duration": "1:18"
+            "title": "Electrodeath",
+            "duration": "1:49"
           },
           {
             "number": 3,
-            "title": "Craft Beer",
-            "duration": "1:45"
+            "title": "Skyrat",
+            "duration": "1:19"
+          },
+          {
+            "number": 4,
+            "title": "Kick on the Cross",
+            "duration": "0:54"
+          },
+          {
+            "number": 5,
+            "title": "Victim of the Anal Abscess",
+            "duration": "1:48"
+          },
+          {
+            "number": 6,
+            "title": "Alive Autopsy",
+            "duration": "1:20"
+          },
+          {
+            "number": 7,
+            "title": "Bullchrist",
+            "duration": "1:37"
+          },
+          {
+            "number": 8,
+            "title": "Repulsive Regurgitation",
+            "duration": "0:52"
+          },
+          {
+            "number": 9,
+            "title": "The Gay and the Demon",
+            "duration": "2:28"
+          },
+          {
+            "number": 10,
+            "title": "Crazy Island",
+            "duration": "1:56"
+          },
+          {
+            "number": 11,
+            "title": "Loser of the Universe",
+            "duration": "1:57"
+          },
+          {
+            "number": 12,
+            "title": "The Return of the Blasphemous Birdgorilla",
+            "duration": "3:34"
+          },
+          {
+            "number": 13,
+            "title": "Mongolized",
+            "duration": "1:30"
+          },
+          {
+            "number": 14,
+            "title": "Ken Is Dead",
+            "duration": "0:04"
+          },
+          {
+            "number": 15,
+            "title": "Motorbed",
+            "duration": "1:17"
+          },
+          {
+            "number": 16,
+            "title": "I Will Always Hate You",
+            "duration": "2:19"
+          },
+          {
+            "number": 17,
+            "title": "Murderfire",
+            "duration": "2:02"
+          },
+          {
+            "number": 18,
+            "title": "The Hungry Vagina",
+            "duration": "0:51"
+          },
+          {
+            "number": 19,
+            "title": "Trip to the Grave",
+            "duration": "1:07"
+          },
+          {
+            "number": 20,
+            "title": "Burgers of the Fucking Dead",
+            "duration": "0:58"
+          },
+          {
+            "number": 21,
+            "title": "Teenage Mutilator",
+            "duration": "3:15"
+          },
+          {
+            "number": 22,
+            "title": "Arabian Dreams",
+            "duration": "3:15"
+          },
+          {
+            "number": 23,
+            "title": "Vicious World",
+            "duration": "3:15"
+          },
+          {
+            "number": 24,
+            "title": "Destination Shanghai",
+            "duration": "3:15"
+          },
+          {
+            "number": 25,
+            "title": "Walk Of Insanity",
+            "duration": "3:15"
           }
         ]
       },
@@ -16359,137 +15142,27 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "3b8c4d31-532f-4e92-bcf0-9a161b8fe291",
-        "title": "Alive Autopsy",
-        "year": "2004",
+        "id": "f916e816-5ba3-41bc-8ddc-d95dd50fe47d",
+        "title": "Satanic Skinhead",
+        "year": "2023",
         "type": "album",
-        "cover_url": "https://coverartarchive.org/release/52e45180-f508-4876-99a8-dfe4c36c8874/33316778994-500.jpg",
-        "label": "Razorback Records",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793901312509_1793901312531.jpg",
+        "label": "Everlasting Spew Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Barbarian Bar",
-            "duration": "0:56"
+            "title": "Satanic Skinhead",
+            "duration": "1:32"
           },
           {
             "number": 2,
-            "title": "Electrodeath",
-            "duration": "1:49"
+            "title": "Super Collider",
+            "duration": "1:18"
           },
           {
             "number": 3,
-            "title": "Skyrat",
-            "duration": "1:19"
-          },
-          {
-            "number": 4,
-            "title": "Kick on the Cross",
-            "duration": "0:54"
-          },
-          {
-            "number": 5,
-            "title": "Victim of the Anal Abscess",
-            "duration": "1:48"
-          },
-          {
-            "number": 6,
-            "title": "Alive Autopsy",
-            "duration": "1:20"
-          },
-          {
-            "number": 7,
-            "title": "Bullchrist",
-            "duration": "1:37"
-          },
-          {
-            "number": 8,
-            "title": "Repulsive Regurgitation",
-            "duration": "0:52"
-          },
-          {
-            "number": 9,
-            "title": "The Gay and the Demon",
-            "duration": "2:28"
-          },
-          {
-            "number": 10,
-            "title": "Crazy Island",
-            "duration": "1:56"
-          },
-          {
-            "number": 11,
-            "title": "Loser of the Universe",
-            "duration": "1:57"
-          },
-          {
-            "number": 12,
-            "title": "The Return of the Blasphemous Birdgorilla",
-            "duration": "3:34"
-          },
-          {
-            "number": 13,
-            "title": "Mongolized",
-            "duration": "1:30"
-          },
-          {
-            "number": 14,
-            "title": "Ken Is Dead",
-            "duration": "0:04"
-          },
-          {
-            "number": 15,
-            "title": "Motorbed",
-            "duration": "1:17"
-          },
-          {
-            "number": 16,
-            "title": "I Will Always Hate You",
-            "duration": "2:19"
-          },
-          {
-            "number": 17,
-            "title": "Murderfire",
-            "duration": "2:02"
-          },
-          {
-            "number": 18,
-            "title": "The Hungry Vagina",
-            "duration": "0:51"
-          },
-          {
-            "number": 19,
-            "title": "Trip to the Grave",
-            "duration": "1:07"
-          },
-          {
-            "number": 20,
-            "title": "Burgers of the Fucking Dead",
-            "duration": "0:58"
-          },
-          {
-            "number": 21,
-            "title": "Teenage Mutilator",
-            "duration": "3:15"
-          },
-          {
-            "number": 22,
-            "title": "Arabian Dreams",
-            "duration": "3:15"
-          },
-          {
-            "number": 23,
-            "title": "Vicious World",
-            "duration": "3:15"
-          },
-          {
-            "number": 24,
-            "title": "Destination Shanghai",
-            "duration": "3:15"
-          },
-          {
-            "number": 25,
-            "title": "Walk Of Insanity",
-            "duration": "3:15"
+            "title": "Craft Beer",
+            "duration": "1:45"
           }
         ]
       }
@@ -16695,53 +15368,9 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "3:33",
             "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/72/78/10/727810bc-0e74-3efc-2e1b-d792be6936a6/mzaf_11927039351800031586.plus.aac.p.m4a"
           }
-        ]
-      },
-      {
-        "id": "37851629-ab9e-4df7-8a50-248702478339",
-        "title": "Black EP",
-        "year": "2020",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/9f/a9/df/9fa9df51-fe05-e823-59d0-26764311615c/195497297177.jpg/600x600bb.jpg",
-        "label": "Housecore Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Doom",
-            "duration": "3:01",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/90/cb/b9/90cbb974-13e6-5dde-a50c-fcf23aa9a924/mzaf_11424399845720035341.plus.aac.p.m4a"
-          },
-          {
-            "number": 2,
-            "title": "Nail",
-            "duration": "2:29",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/6e/4c/0d/6e4c0d8f-1316-dc91-cf42-3c5206f46675/mzaf_5385325641426624441.plus.aac.p.m4a"
-          },
-          {
-            "number": 3,
-            "title": "Propaganda",
-            "duration": "1:56",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/b9/7a/5d/b97a5d13-0b03-3f4b-aaf9-eddc3b252d8e/mzaf_14609706049415868879.plus.aac.p.m4a"
-          },
-          {
-            "number": 4,
-            "title": "Flames",
-            "duration": "2:52",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/a2/33/f2/a233f27d-d3bb-b96b-b89a-8da31441845d/mzaf_8603180930699449364.plus.aac.p.m4a"
-          },
-          {
-            "number": 5,
-            "title": "Microbes",
-            "duration": "2:03",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/c4/82/9e/c4829e18-5e61-b875-336c-b58d5b7d93a1/mzaf_10918562408818884427.plus.aac.p.m4a"
-          },
-          {
-            "number": 6,
-            "title": "Subprime",
-            "duration": "3:33",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/72/78/10/727810bc-0e74-3efc-2e1b-d792be6936a6/mzaf_11927039351800031586.plus.aac.p.m4a"
-          }
-        ]
+        ],
+        "catalog_id": null,
+        "cover_image": "https://coverartarchive.org/release-group/a2125d1c-f340-4430-aece-7bb8ad9aca99/front-500"
       },
       {
         "id": "90d4ad42-1fd2-4e4a-840c-084385a67d1a",
@@ -16985,26 +15614,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "24bc8b6b-98a6-49d1-abe1-18d5f5449747",
-        "title": "Love Songs for My Dead Girlfriend",
-        "year": "2005",
-        "type": "album",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793817137712_1793817137737.jpg",
-        "label": "Obscene Productions",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Dead Girlfriend",
-            "duration": "1:52"
-          },
-          {
-            "number": 2,
-            "title": "Abhorrent",
-            "duration": "1:29"
-          }
-        ]
-      },
-      {
         "id": "fec63426-5b5d-41e8-b7e3-e7110e897ada",
         "title": "No Mercy",
         "year": "2004",
@@ -17085,6 +15694,26 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "24bc8b6b-98a6-49d1-abe1-18d5f5449747",
+        "title": "Love Songs for My Dead Girlfriend",
+        "year": "2005",
+        "type": "album",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793817137712_1793817137737.jpg",
+        "label": "Obscene Productions",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Dead Girlfriend",
+            "duration": "1:52"
+          },
+          {
+            "number": 2,
+            "title": "Abhorrent",
+            "duration": "1:29"
+          }
+        ]
+      },
+      {
         "id": "40e4179e-cc8c-47ad-9bdb-215212db52cb",
         "title": "Tantalizing Brutality",
         "year": "1999",
@@ -17161,6 +15790,61 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
+        "id": "85296868-a0e5-4a6f-ac6a-5aec1fe8f519",
+        "title": "Infesting the Exhumed",
+        "year": "2002",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/28/d3/52/28d3523d-0d1d-b0a6-dd90-521baf6dd9e4/827166266923.png/600x600bb.jpg",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Infesting the Exhumed",
+            "duration": "3:20"
+          },
+          {
+            "number": 2,
+            "title": "Carnal Devourment",
+            "duration": "2:55"
+          },
+          {
+            "number": 3,
+            "title": "Putrid Putrescence",
+            "duration": "3:10"
+          },
+          {
+            "number": 4,
+            "title": "Vaginal Necrosis",
+            "duration": "2:45"
+          }
+        ]
+      },
+      {
+        "id": "3656bc7a-b8e2-4239-ac6a-5aecd58afebd",
+        "title": "Kingdom of Corpses",
+        "year": "2004",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/57/cd/9e/57cd9e5f-0efc-28c8-e30e-3b39505fb629/827166103020.png/600x600bb.jpg",
+        "label": "Comatose Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Kingdom of Corpses",
+            "duration": "3:40"
+          },
+          {
+            "number": 2,
+            "title": "Decimated",
+            "duration": "3:05"
+          },
+          {
+            "number": 3,
+            "title": "Mutilated Remains",
+            "duration": "3:15"
+          }
+        ]
+      },
+      {
         "id": "8d1b782b-7755-4383-8a50-24877daf8d79",
         "title": "Purity Through Dismemberment",
         "year": "2014",
@@ -17217,61 +15901,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 2,
             "title": "Lust of Decay",
             "duration": "3:12"
-          }
-        ]
-      },
-      {
-        "id": "3656bc7a-b8e2-4239-ac6a-5aecd58afebd",
-        "title": "Kingdom of Corpses",
-        "year": "2004",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/57/cd/9e/57cd9e5f-0efc-28c8-e30e-3b39505fb629/827166103020.png/600x600bb.jpg",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Kingdom of Corpses",
-            "duration": "3:40"
-          },
-          {
-            "number": 2,
-            "title": "Decimated",
-            "duration": "3:05"
-          },
-          {
-            "number": 3,
-            "title": "Mutilated Remains",
-            "duration": "3:15"
-          }
-        ]
-      },
-      {
-        "id": "85296868-a0e5-4a6f-ac6a-5aec1fe8f519",
-        "title": "Infesting the Exhumed",
-        "year": "2002",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/28/d3/52/28d3523d-0d1d-b0a6-dd90-521baf6dd9e4/827166266923.png/600x600bb.jpg",
-        "label": "Comatose Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Infesting the Exhumed",
-            "duration": "3:20"
-          },
-          {
-            "number": 2,
-            "title": "Carnal Devourment",
-            "duration": "2:55"
-          },
-          {
-            "number": 3,
-            "title": "Putrid Putrescence",
-            "duration": "3:10"
-          },
-          {
-            "number": 4,
-            "title": "Vaginal Necrosis",
-            "duration": "2:45"
           }
         ]
       }
@@ -17529,164 +16158,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "f42f3c1a-7ed5-4055-a7d3-402bd8c9a92c",
-        "title": "Path of Fire",
-        "year": "2010",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/4e/c2/f1/4ec2f1b8-1a93-678a-587f-5dce1c0b6977/mzi.ycaqvweq.jpg/600x600bb.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Forgiveness Denied",
-            "duration": "4:06",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/42/97/a8/4297a852-5757-f452-286a-1ae5d9531440/mzaf_4455321751168440991.plus.aac.p.m4a"
-          },
-          {
-            "number": 2,
-            "title": "Kill Them All",
-            "duration": "3:12",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/06/da/ae/06daae3d-cc80-cc88-739e-078250221feb/mzaf_5160562277545676849.plus.aac.p.m4a"
-          },
-          {
-            "number": 3,
-            "title": "Inheritance",
-            "duration": "3:41",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/ab/82/d8/ab82d82c-02c1-98c1-9a7c-c070c3af9a1e/mzaf_9768802753374675578.plus.aac.p.m4a"
-          },
-          {
-            "number": 4,
-            "title": "Abomination to God",
-            "duration": "3:45",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/b8/ff/59/b8ff59a5-f7e4-2f3e-5ef9-8cfa165ca076/mzaf_2464912642512279947.plus.aac.p.m4a"
-          },
-          {
-            "number": 5,
-            "title": "Total Kristus Inversus",
-            "duration": "1:38",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/e4/e9/c1/e4e9c1d4-7088-87de-7420-c42f4dfe6efa/mzaf_14140346957087018546.plus.aac.p.m4a"
-          },
-          {
-            "number": 6,
-            "title": "Of Fire",
-            "duration": "4:05",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/56/d3/be/56d3be1d-9c54-695d-c18e-02372df05152/mzaf_1187954807477410049.plus.aac.p.m4a"
-          },
-          {
-            "number": 7,
-            "title": "I Will Burn",
-            "duration": "3:14",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/ce/c0/77/cec07786-749d-124a-2574-68d83d15c3d9/mzaf_6014961322860355981.plus.aac.p.m4a"
-          },
-          {
-            "number": 8,
-            "title": "Suffer the Soul",
-            "duration": "3:35",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/cc/47/9e/cc479e4e-cb76-1a89-9153-38aaa74b77c5/mzaf_11070495621474661836.plus.aac.p.m4a"
-          },
-          {
-            "number": 9,
-            "title": "The Sacrament",
-            "duration": "4:22",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/4a/2d/be/4a2dbe9d-41fe-c62d-b362-52b25a9d8864/mzaf_17315634472467561792.plus.aac.p.m4a"
-          },
-          {
-            "number": 10,
-            "title": "Liar in the Name of God",
-            "duration": "4:16",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/28/c0/54/28c0540e-2459-5ff3-84e0-7437b7e0a5de/mzaf_5571099577670073471.plus.aac.p.m4a"
-          },
-          {
-            "number": 11,
-            "title": "God of War",
-            "duration": "5:53",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/b4/a2/9a/b4a29aab-91ac-29e2-38b4-44cee9b64a05/mzaf_7656193388311902785.plus.aac.p.m4a"
-          }
-        ]
-      },
-      {
-        "id": "8e6b996a-fbd9-45dd-9d58-376e96a2a1d2",
-        "title": "Rise to Dominate",
-        "year": "2007",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/92/da/28/mzi.ceffwtwv.jpg/600x600bb.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Helel Ben-Shachar",
-            "duration": "3:29",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/55/4a/68/554a6868-3d81-1d55-16af-2bc15a28fc1f/mzaf_13876868979473492390.plus.aac.p.m4a"
-          },
-          {
-            "number": 2,
-            "title": "Spreading Their Disease",
-            "duration": "3:40",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/67/b9/1c/67b91cbd-0d39-2838-792a-fe3b32adf729/mzaf_11535553076656856361.plus.aac.p.m4a"
-          },
-          {
-            "number": 3,
-            "title": "Living Sin",
-            "duration": "3:09",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/1f/3b/c7/1f3bc709-990b-27cc-9fee-5482b9c25b26/mzaf_12363659698929967869.plus.aac.p.m4a"
-          },
-          {
-            "number": 4,
-            "title": "Hate Them",
-            "duration": "2:45",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/b9/0f/33/b90f3330-7f98-db6c-a711-0e349059daf7/mzaf_17791619935011850723.plus.aac.p.m4a"
-          },
-          {
-            "number": 5,
-            "title": "You Pray to Nothing",
-            "duration": "4:31",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/5b/ca/d6/5bcad67b-05e6-5c17-637f-a5972b9717ff/mzaf_10972213568888515555.plus.aac.p.m4a"
-          },
-          {
-            "number": 6,
-            "title": "Caressed By the Holy Man",
-            "duration": "3:58",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/10/ec/b2/10ecb254-bdc9-df0d-7789-54bc7efbc2a6/mzaf_2001320629086668525.plus.aac.p.m4a"
-          },
-          {
-            "number": 7,
-            "title": "House of Greed",
-            "duration": "4:47",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/d8/05/18/d805189d-e22a-ac73-3a55-4097250d2438/mzaf_15946303006573731133.plus.aac.p.m4a"
-          },
-          {
-            "number": 8,
-            "title": "Godless",
-            "duration": "2:49",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/be/fd/37/befd3715-cd1c-f8dc-078a-47bf09309e65/mzaf_3975057317098544908.plus.aac.p.m4a"
-          },
-          {
-            "number": 9,
-            "title": "When the War Comes",
-            "duration": "4:08",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/bc/b1/a4/bcb1a482-2ae0-0bff-af6b-bf9da84d64e6/mzaf_11987589446700344050.plus.aac.p.m4a"
-          },
-          {
-            "number": 10,
-            "title": "There Will Be No Heaven for Me",
-            "duration": "4:40",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/98/fa/b7/98fab769-89c1-a134-c68d-2d84be0827f5/mzaf_1321286457019243021.plus.aac.p.m4a"
-          },
-          {
-            "number": 11,
-            "title": "Luke 4:5-7",
-            "duration": "3:49",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/37/4f/80/374f80e7-8a80-8b05-f9a9-98db4f0b4070/mzaf_11539057800242774035.plus.aac.p.m4a"
-          },
-          {
-            "number": 12,
-            "title": "No One Escapes Us",
-            "duration": "3:18",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/9a/af/cc/9aafcc51-ec93-2710-ae7e-2401ae6de678/mzaf_937536146088497530.plus.aac.p.m4a"
-          }
-        ]
-      },
-      {
         "id": "6ba32bcf-d8cb-4bab-96b1-d4c44bd3899e",
         "title": "Bleeding the False",
         "year": "2005",
@@ -17785,6 +16256,164 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/bf/03/04/bf03048e-3679-579a-a2c5-b42165d0e742/mzaf_2044554386625573210.plus.aac.p.m4a"
           }
         ]
+      },
+      {
+        "id": "8e6b996a-fbd9-45dd-9d58-376e96a2a1d2",
+        "title": "Rise to Dominate",
+        "year": "2007",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/92/da/28/mzi.ceffwtwv.jpg/600x600bb.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Helel Ben-Shachar",
+            "duration": "3:29",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/55/4a/68/554a6868-3d81-1d55-16af-2bc15a28fc1f/mzaf_13876868979473492390.plus.aac.p.m4a"
+          },
+          {
+            "number": 2,
+            "title": "Spreading Their Disease",
+            "duration": "3:40",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/67/b9/1c/67b91cbd-0d39-2838-792a-fe3b32adf729/mzaf_11535553076656856361.plus.aac.p.m4a"
+          },
+          {
+            "number": 3,
+            "title": "Living Sin",
+            "duration": "3:09",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/1f/3b/c7/1f3bc709-990b-27cc-9fee-5482b9c25b26/mzaf_12363659698929967869.plus.aac.p.m4a"
+          },
+          {
+            "number": 4,
+            "title": "Hate Them",
+            "duration": "2:45",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/b9/0f/33/b90f3330-7f98-db6c-a711-0e349059daf7/mzaf_17791619935011850723.plus.aac.p.m4a"
+          },
+          {
+            "number": 5,
+            "title": "You Pray to Nothing",
+            "duration": "4:31",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/5b/ca/d6/5bcad67b-05e6-5c17-637f-a5972b9717ff/mzaf_10972213568888515555.plus.aac.p.m4a"
+          },
+          {
+            "number": 6,
+            "title": "Caressed By the Holy Man",
+            "duration": "3:58",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/10/ec/b2/10ecb254-bdc9-df0d-7789-54bc7efbc2a6/mzaf_2001320629086668525.plus.aac.p.m4a"
+          },
+          {
+            "number": 7,
+            "title": "House of Greed",
+            "duration": "4:47",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/d8/05/18/d805189d-e22a-ac73-3a55-4097250d2438/mzaf_15946303006573731133.plus.aac.p.m4a"
+          },
+          {
+            "number": 8,
+            "title": "Godless",
+            "duration": "2:49",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/be/fd/37/befd3715-cd1c-f8dc-078a-47bf09309e65/mzaf_3975057317098544908.plus.aac.p.m4a"
+          },
+          {
+            "number": 9,
+            "title": "When the War Comes",
+            "duration": "4:08",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/bc/b1/a4/bcb1a482-2ae0-0bff-af6b-bf9da84d64e6/mzaf_11987589446700344050.plus.aac.p.m4a"
+          },
+          {
+            "number": 10,
+            "title": "There Will Be No Heaven for Me",
+            "duration": "4:40",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/98/fa/b7/98fab769-89c1-a134-c68d-2d84be0827f5/mzaf_1321286457019243021.plus.aac.p.m4a"
+          },
+          {
+            "number": 11,
+            "title": "Luke 4:5-7",
+            "duration": "3:49",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/37/4f/80/374f80e7-8a80-8b05-f9a9-98db4f0b4070/mzaf_11539057800242774035.plus.aac.p.m4a"
+          },
+          {
+            "number": 12,
+            "title": "No One Escapes Us",
+            "duration": "3:18",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/9a/af/cc/9aafcc51-ec93-2710-ae7e-2401ae6de678/mzaf_937536146088497530.plus.aac.p.m4a"
+          }
+        ]
+      },
+      {
+        "id": "f42f3c1a-7ed5-4055-a7d3-402bd8c9a92c",
+        "title": "Path of Fire",
+        "year": "2010",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/4e/c2/f1/4ec2f1b8-1a93-678a-587f-5dce1c0b6977/mzi.ycaqvweq.jpg/600x600bb.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Forgiveness Denied",
+            "duration": "4:06",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/42/97/a8/4297a852-5757-f452-286a-1ae5d9531440/mzaf_4455321751168440991.plus.aac.p.m4a"
+          },
+          {
+            "number": 2,
+            "title": "Kill Them All",
+            "duration": "3:12",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/06/da/ae/06daae3d-cc80-cc88-739e-078250221feb/mzaf_5160562277545676849.plus.aac.p.m4a"
+          },
+          {
+            "number": 3,
+            "title": "Inheritance",
+            "duration": "3:41",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/ab/82/d8/ab82d82c-02c1-98c1-9a7c-c070c3af9a1e/mzaf_9768802753374675578.plus.aac.p.m4a"
+          },
+          {
+            "number": 4,
+            "title": "Abomination to God",
+            "duration": "3:45",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/b8/ff/59/b8ff59a5-f7e4-2f3e-5ef9-8cfa165ca076/mzaf_2464912642512279947.plus.aac.p.m4a"
+          },
+          {
+            "number": 5,
+            "title": "Total Kristus Inversus",
+            "duration": "1:38",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/e4/e9/c1/e4e9c1d4-7088-87de-7420-c42f4dfe6efa/mzaf_14140346957087018546.plus.aac.p.m4a"
+          },
+          {
+            "number": 6,
+            "title": "Of Fire",
+            "duration": "4:05",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/56/d3/be/56d3be1d-9c54-695d-c18e-02372df05152/mzaf_1187954807477410049.plus.aac.p.m4a"
+          },
+          {
+            "number": 7,
+            "title": "I Will Burn",
+            "duration": "3:14",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/ce/c0/77/cec07786-749d-124a-2574-68d83d15c3d9/mzaf_6014961322860355981.plus.aac.p.m4a"
+          },
+          {
+            "number": 8,
+            "title": "Suffer the Soul",
+            "duration": "3:35",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/cc/47/9e/cc479e4e-cb76-1a89-9153-38aaa74b77c5/mzaf_11070495621474661836.plus.aac.p.m4a"
+          },
+          {
+            "number": 9,
+            "title": "The Sacrament",
+            "duration": "4:22",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/4a/2d/be/4a2dbe9d-41fe-c62d-b362-52b25a9d8864/mzaf_17315634472467561792.plus.aac.p.m4a"
+          },
+          {
+            "number": 10,
+            "title": "Liar in the Name of God",
+            "duration": "4:16",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/28/c0/54/28c0540e-2459-5ff3-84e0-7437b7e0a5de/mzaf_5571099577670073471.plus.aac.p.m4a"
+          },
+          {
+            "number": 11,
+            "title": "God of War",
+            "duration": "5:53",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/b4/a2/9a/b4a29aab-91ac-29e2-38b4-44cee9b64a05/mzaf_7656193388311902785.plus.aac.p.m4a"
+          }
+        ]
       }
     ],
     "logo_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793837330305_1793837330330.jpg",
@@ -17854,141 +16483,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
       }
     ],
     "discography": [
-      {
-        "id": "8cedca56-8997-49eb-926a-7bff504f996f",
-        "title": "Ravage Of Empires",
-        "year": "2026",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/c4/c9/a8/c4c9a874-5b3f-a154-a62d-cfdce332086f/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "A Carrion Harvest",
-            "duration": "3:25"
-          },
-          {
-            "number": 2,
-            "title": "Beyond the Veil (of the Grey Mare)",
-            "duration": "5:15"
-          },
-          {
-            "number": 3,
-            "title": "Genesis Chamber",
-            "duration": "4:10"
-          },
-          {
-            "number": 4,
-            "title": "Deviant Spine",
-            "duration": "4:48"
-          },
-          {
-            "number": 5,
-            "title": "Engines of War",
-            "duration": "3:09"
-          },
-          {
-            "number": 6,
-            "title": "The Finality of Perpetuation",
-            "duration": "3:59"
-          },
-          {
-            "number": 7,
-            "title": "Crawling over Corpses",
-            "duration": "4:41"
-          },
-          {
-            "number": 8,
-            "title": "In the Dread of the Night",
-            "duration": "4:50"
-          },
-          {
-            "number": 9,
-            "title": "Drought of Mercy",
-            "duration": "4:55"
-          },
-          {
-            "number": 10,
-            "title": "Psychosister",
-            "duration": "3:23"
-          },
-          {
-            "number": 11,
-            "title": "Ravage Of Empires",
-            "duration": "4:44"
-          }
-        ]
-      },
-      {
-        "id": "18b1ce93-936e-49a1-a7e7-db5fd6a5064f",
-        "title": "Scriptures",
-        "year": "2020",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/9d/a2/c5/9da2c500-ca1f-1540-9bc7-129e5a841e72/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Iterations of I",
-            "duration": "4:15"
-          },
-          {
-            "number": 2,
-            "title": "Scriptures in Scarlet",
-            "duration": "3:26"
-          },
-          {
-            "number": 3,
-            "title": "The Crooked Man",
-            "duration": "3:52"
-          },
-          {
-            "number": 4,
-            "title": "Stormcrow",
-            "duration": "3:06"
-          },
-          {
-            "number": 5,
-            "title": "Progenitors of a New Paradigm (feat. Kam Lee)",
-            "duration": "5:24"
-          },
-          {
-            "number": 6,
-            "title": "Rabid Carnality",
-            "duration": "2:45"
-          },
-          {
-            "number": 7,
-            "title": "In Our Hands, the Scars",
-            "duration": "4:36"
-          },
-          {
-            "number": 8,
-            "title": "Tear off These Wings",
-            "duration": "4:19"
-          },
-          {
-            "number": 9,
-            "title": "Embrace the Kill",
-            "duration": "2:57"
-          },
-          {
-            "number": 10,
-            "title": "Neverwhen",
-            "duration": "4:10"
-          },
-          {
-            "number": 11,
-            "title": "The Blight at the End",
-            "duration": "3:12"
-          },
-          {
-            "number": 12,
-            "title": "We Are Legion",
-            "duration": "4:48"
-          }
-        ]
-      },
       {
         "id": "7381f601-c2ba-4f89-9082-7f49bc02ff4a",
         "title": "Killing Music",
@@ -18160,6 +16654,141 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
+        "id": "18b1ce93-936e-49a1-a7e7-db5fd6a5064f",
+        "title": "Scriptures",
+        "year": "2020",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/9d/a2/c5/9da2c500-ca1f-1540-9bc7-129e5a841e72/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Iterations of I",
+            "duration": "4:15"
+          },
+          {
+            "number": 2,
+            "title": "Scriptures in Scarlet",
+            "duration": "3:26"
+          },
+          {
+            "number": 3,
+            "title": "The Crooked Man",
+            "duration": "3:52"
+          },
+          {
+            "number": 4,
+            "title": "Stormcrow",
+            "duration": "3:06"
+          },
+          {
+            "number": 5,
+            "title": "Progenitors of a New Paradigm (feat. Kam Lee)",
+            "duration": "5:24"
+          },
+          {
+            "number": 6,
+            "title": "Rabid Carnality",
+            "duration": "2:45"
+          },
+          {
+            "number": 7,
+            "title": "In Our Hands, the Scars",
+            "duration": "4:36"
+          },
+          {
+            "number": 8,
+            "title": "Tear off These Wings",
+            "duration": "4:19"
+          },
+          {
+            "number": 9,
+            "title": "Embrace the Kill",
+            "duration": "2:57"
+          },
+          {
+            "number": 10,
+            "title": "Neverwhen",
+            "duration": "4:10"
+          },
+          {
+            "number": 11,
+            "title": "The Blight at the End",
+            "duration": "3:12"
+          },
+          {
+            "number": 12,
+            "title": "We Are Legion",
+            "duration": "4:48"
+          }
+        ]
+      },
+      {
+        "id": "8cedca56-8997-49eb-926a-7bff504f996f",
+        "title": "Ravage Of Empires",
+        "year": "2026",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/c4/c9/a8/c4c9a874-5b3f-a154-a62d-cfdce332086f/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "A Carrion Harvest",
+            "duration": "3:25"
+          },
+          {
+            "number": 2,
+            "title": "Beyond the Veil (of the Grey Mare)",
+            "duration": "5:15"
+          },
+          {
+            "number": 3,
+            "title": "Genesis Chamber",
+            "duration": "4:10"
+          },
+          {
+            "number": 4,
+            "title": "Deviant Spine",
+            "duration": "4:48"
+          },
+          {
+            "number": 5,
+            "title": "Engines of War",
+            "duration": "3:09"
+          },
+          {
+            "number": 6,
+            "title": "The Finality of Perpetuation",
+            "duration": "3:59"
+          },
+          {
+            "number": 7,
+            "title": "Crawling over Corpses",
+            "duration": "4:41"
+          },
+          {
+            "number": 8,
+            "title": "In the Dread of the Night",
+            "duration": "4:50"
+          },
+          {
+            "number": 9,
+            "title": "Drought of Mercy",
+            "duration": "4:55"
+          },
+          {
+            "number": 10,
+            "title": "Psychosister",
+            "duration": "3:23"
+          },
+          {
+            "number": 11,
+            "title": "Ravage Of Empires",
+            "duration": "4:44"
+          }
+        ]
+      },
+      {
         "id": "d66a67ec-19b9-441a-b3f3-d138be166066",
         "title": "The Dreams You Dread",
         "year": "1995",
@@ -18225,41 +16854,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "fa115e11-68b8-4fec-b5d7-f869e437c2a5",
-        "title": "The Grotesque-Ashen Epitaph - EP",
-        "year": "1994",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/90/ab/5a/90ab5aa3-286e-738c-8ac1-d4114b22fadb/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "The Grotesque",
-            "duration": "3:25"
-          },
-          {
-            "number": 2,
-            "title": "Ashen Epitaph",
-            "duration": "3:35"
-          },
-          {
-            "number": 3,
-            "title": "Violation Domain (Live)",
-            "duration": "4:35"
-          },
-          {
-            "number": 4,
-            "title": "Subconscious Terror (Live)",
-            "duration": "3:44"
-          },
-          {
-            "number": 5,
-            "title": "Vision in the Shroud (Live)",
-            "duration": "3:58"
-          }
-        ]
-      },
-      {
         "id": "dc620044-9434-4a06-b3f3-d138bc3b0c0e",
         "title": "Transcend The Rubicon",
         "year": "1993",
@@ -18321,41 +16915,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 11,
             "title": "Artefacted / Spit Forth",
             "duration": "6:46"
-          }
-        ]
-      },
-      {
-        "id": "6b71b050-bbc9-4bb8-8a50-248766b70c24",
-        "title": "Dark Is the Season - EP",
-        "year": "1992",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/2e/fc/fb/2efcfb0d-fbbe-f1b6-37a7-e0b95f505e34/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Foetus Noose",
-            "duration": "4:32"
-          },
-          {
-            "number": 2,
-            "title": "Forged in Fire",
-            "duration": "4:47"
-          },
-          {
-            "number": 3,
-            "title": "Dark Is the Season",
-            "duration": "5:38"
-          },
-          {
-            "number": 4,
-            "title": "Jumping at Shadows",
-            "duration": "6:04"
-          },
-          {
-            "number": 5,
-            "title": "Experimental Stage (Ian Treacy Version)",
-            "duration": "3:53"
           }
         ]
       },
@@ -18478,6 +17037,76 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "3:55"
           }
         ]
+      },
+      {
+        "id": "fa115e11-68b8-4fec-b5d7-f869e437c2a5",
+        "title": "The Grotesque-Ashen Epitaph - EP",
+        "year": "1994",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/90/ab/5a/90ab5aa3-286e-738c-8ac1-d4114b22fadb/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "The Grotesque",
+            "duration": "3:25"
+          },
+          {
+            "number": 2,
+            "title": "Ashen Epitaph",
+            "duration": "3:35"
+          },
+          {
+            "number": 3,
+            "title": "Violation Domain (Live)",
+            "duration": "4:35"
+          },
+          {
+            "number": 4,
+            "title": "Subconscious Terror (Live)",
+            "duration": "3:44"
+          },
+          {
+            "number": 5,
+            "title": "Vision in the Shroud (Live)",
+            "duration": "3:58"
+          }
+        ]
+      },
+      {
+        "id": "6b71b050-bbc9-4bb8-8a50-248766b70c24",
+        "title": "Dark Is the Season - EP",
+        "year": "1992",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/2e/fc/fb/2efcfb0d-fbbe-f1b6-37a7-e0b95f505e34/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Foetus Noose",
+            "duration": "4:32"
+          },
+          {
+            "number": 2,
+            "title": "Forged in Fire",
+            "duration": "4:47"
+          },
+          {
+            "number": 3,
+            "title": "Dark Is the Season",
+            "duration": "5:38"
+          },
+          {
+            "number": 4,
+            "title": "Jumping at Shadows",
+            "duration": "6:04"
+          },
+          {
+            "number": 5,
+            "title": "Experimental Stage (Ian Treacy Version)",
+            "duration": "3:53"
+          }
+        ]
       }
     ],
     "logo_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793898055445_1793898055462.jpg",
@@ -18541,642 +17170,97 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
-        "id": "e62f4e76-3c2c-499e-ab89-da5cf73f537a",
-        "title": "Worship",
-        "year": "2021",
+        "id": "64790025-c7b9-4750-8256-496319b3ad89",
+        "title": "Osculum Obscenum",
+        "year": "1993",
         "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/63/e7/a1/63e7a164-6760-396a-b1cc-0b1240115de4/cover.jpg/600x600bb.jpg",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/df/fc/6d/dffc6d8b-ea38-9cd9-711d-dd5fb8629ef6/cover.jpg/600x600bb.jpg",
         "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Worship",
-            "duration": "4:42"
+            "title": "Pleasure of Molestation",
+            "duration": "6:01"
           },
           {
             "number": 2,
-            "title": "Chemical Whore",
-            "duration": "5:19"
-          },
-          {
-            "number": 3,
-            "title": "Greedy Bastards",
-            "duration": "4:03"
-          },
-          {
-            "number": 4,
-            "title": "Dead World",
-            "duration": "4:09"
-          },
-          {
-            "number": 5,
-            "title": "We're the Walking Dead",
-            "duration": "5:19"
-          },
-          {
-            "number": 6,
-            "title": "Brotherhood of the Serpent",
-            "duration": "4:23"
-          },
-          {
-            "number": 7,
-            "title": "Children of the Gray",
-            "duration": "5:16"
-          },
-          {
-            "number": 8,
-            "title": "Another Day",
-            "duration": "3:11"
-          },
-          {
-            "number": 9,
-            "title": "They Will Arrive",
-            "duration": "4:25"
-          },
-          {
-            "number": 10,
-            "title": "Bug in the Net",
-            "duration": "4:51"
-          },
-          {
-            "number": 11,
-            "title": "Gods of the Underground",
-            "duration": "4:48"
-          }
-        ]
-      },
-      {
-        "id": "9dfab114-417f-4738-a78a-5874354e621c",
-        "title": "End of Disclosure (Remaster 2026)",
-        "year": "2013",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/2a/ad/cf/2aadcf4f-aba5-8596-f73d-89f620d4c6c9/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "End of Disclosure (Remaster 2026)",
-            "duration": "4:46"
-          },
-          {
-            "number": 2,
-            "title": "Tales of Thy Spineless (Remaster 2026)",
-            "duration": "4:36"
-          },
-          {
-            "number": 3,
-            "title": "The Eye (Remaster 2026)",
-            "duration": "5:41"
-          },
-          {
-            "number": 4,
-            "title": "United We Fall (Remaster 2026)",
-            "duration": "4:50"
-          },
-          {
-            "number": 5,
-            "title": "44 Double Zero (Remaster 2026)",
-            "duration": "4:27"
-          },
-          {
-            "number": 6,
-            "title": "Hell Is Where I Stay (Remaster 2026)",
-            "duration": "4:34"
-          },
-          {
-            "number": 7,
-            "title": "Soldier of Fortune (Remaster 2026)",
-            "duration": "4:51"
-          },
-          {
-            "number": 8,
-            "title": "When Death Calls (Remaster 2026)",
-            "duration": "3:54"
-          },
-          {
-            "number": 9,
-            "title": "The Return (Remaster 2026)",
-            "duration": "6:06"
-          },
-          {
-            "number": 10,
-            "title": "Living Dead (Remaster 2026)",
-            "duration": "3:51"
-          }
-        ]
-      },
-      {
-        "id": "ef49c9af-1dbb-4694-b161-c90e079f7692",
-        "title": "A Taste Of Extreme Divinity (Remaster 2025)",
-        "year": "2009",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/8c/ae/e4/8caee416-929b-1cb9-e5e9-a61f32b736d7/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Valley of the Damned (Remaster 2025)",
-            "duration": "4:17"
-          },
-          {
-            "number": 2,
-            "title": "Hang Him High (Remaster 2025)",
-            "duration": "4:33"
-          },
-          {
-            "number": 3,
-            "title": "Solar Empire (Remaster 2025)",
-            "duration": "5:15"
-          },
-          {
-            "number": 4,
-            "title": "Weed out the Weak (Remaster 2025)",
-            "duration": "3:50"
-          },
-          {
-            "number": 5,
-            "title": "No Tomorrow (Remaster 2025)",
-            "duration": "4:16"
-          },
-          {
-            "number": 6,
-            "title": "Global Domination (Remaster 2025)",
-            "duration": "5:14"
-          },
-          {
-            "number": 7,
-            "title": "Taste The Extreme Divinity (Remaster 2025)",
-            "duration": "3:36"
-          },
-          {
-            "number": 8,
-            "title": "Alive (Remaster 2025)",
-            "duration": "4:21"
-          },
-          {
-            "number": 9,
-            "title": "The Quest (Remaster 2025)",
-            "duration": "6:02"
-          },
-          {
-            "number": 10,
-            "title": "Tamed (Filled with Fear) [Remaster 2025]",
-            "duration": "4:37"
-          },
-          {
-            "number": 11,
-            "title": "Sky Is Falling Down (Remaster 2025)",
-            "duration": "4:32"
-          },
-          {
-            "number": 12,
-            "title": "The Sinner (Bonus Track) [Remaster 2025]",
-            "duration": "5:36"
-          }
-        ]
-      },
-      {
-        "id": "5268044c-8eed-4277-9f3a-f8e498705a39",
-        "title": "Catch 22 - V2.0.08 (Remixed & Remastered)",
-        "year": "2008",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/aa/9b/e6/aa9be6d5-8258-523a-556d-66e09c083424/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Don't Judge Me (Remixed & Remastered)",
-            "duration": "2:32"
-          },
-          {
-            "number": 2,
-            "title": "Destroyed (Remixed & Remastered)",
-            "duration": "4:04"
-          },
-          {
-            "number": 3,
-            "title": "Edge of Madness (Remixed & Remastered)",
-            "duration": "5:03"
-          },
-          {
-            "number": 4,
-            "title": "A Public Puppet (Remixed & Remastered)",
-            "duration": "3:46"
-          },
-          {
-            "number": 5,
-            "title": "Uncontrolled (Remixed & Remastered)",
-            "duration": "4:43"
-          },
-          {
-            "number": 6,
-            "title": "Turn the Page (Remixed & Remastered)",
-            "duration": "4:06"
-          },
-          {
-            "number": 7,
-            "title": "Hatred (Remixed & Remastered)",
-            "duration": "4:46"
-          },
-          {
-            "number": 8,
-            "title": "Another Dead End (For Another Dead Man) [Remixed & Remastered]",
-            "duration": "3:42"
-          },
-          {
-            "number": 9,
-            "title": "Seeds of the Chosen One (Remixed & Remastered)",
-            "duration": "5:13"
-          },
-          {
-            "number": 10,
-            "title": "All Turns Black (Remixed & Remastered)",
-            "duration": "4:25"
-          },
-          {
-            "number": 11,
-            "title": "Nowhere to Run (Remixed & Remastered)",
-            "duration": "3:19"
-          }
-        ]
-      },
-      {
-        "id": "4370530a-d3a8-4e77-8674-5303bcae7f55",
-        "title": "Virus",
-        "year": "2005",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/92/90/77/929077a7-d2d5-cc30-8cd9-1f9c28f399cf/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "XVI (Remaster 2025)",
-            "duration": "0:15"
-          },
-          {
-            "number": 2,
-            "title": "Warpath (Remaster 2025)",
-            "duration": "4:23"
-          },
-          {
-            "number": 3,
-            "title": "Scrutinized (Remaster 2025)",
-            "duration": "4:24"
-          },
-          {
-            "number": 4,
-            "title": "Fearless (Remaster 2025)",
-            "duration": "4:21"
-          },
-          {
-            "number": 5,
-            "title": "Craving for Another Killing (Remaster 2025)",
-            "duration": "3:50"
-          },
-          {
-            "number": 6,
-            "title": "Let the Knife Do The Talking (Remaster 2025)",
-            "duration": "4:17"
-          },
-          {
-            "number": 7,
-            "title": "A Thousand Lies (Remaster 2025)",
-            "duration": "4:50"
-          },
-          {
-            "number": 8,
-            "title": "Incised Before I've Ceased (Remaster 2025)",
-            "duration": "4:28"
-          },
-          {
-            "number": 9,
-            "title": "Blooddrenched (Remaster 2025)",
-            "duration": "3:43"
-          },
-          {
-            "number": 10,
-            "title": "Compulsive Psychosis (Remaster 2025)",
-            "duration": "4:14"
-          },
-          {
-            "number": 11,
-            "title": "Living to Die (Remaster 2025)",
-            "duration": "5:34"
-          },
-          {
-            "number": 12,
-            "title": "Watch Out (Remaster 2025, Bonus Track)",
-            "duration": "3:35"
-          }
-        ]
-      },
-      {
-        "id": "3e7521ea-970e-4e53-8a50-24872caafe83",
-        "title": "The Arrival",
-        "year": "2004",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/fc/6d/56/fc6d5632-6ae5-9dea-28fe-523f22084105/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Born Dead Buried Alive",
-            "duration": "4:10"
-          },
-          {
-            "number": 2,
-            "title": "Eraser",
-            "duration": "4:26"
-          },
-          {
-            "number": 3,
-            "title": "Still Born",
-            "duration": "3:24"
-          },
-          {
-            "number": 4,
-            "title": "Slave to the Parasites",
-            "duration": "5:02"
-          },
-          {
-            "number": 5,
-            "title": "New World",
-            "duration": "4:10"
-          },
-          {
-            "number": 6,
-            "title": "The Abyss",
-            "duration": "4:24"
-          },
-          {
-            "number": 7,
-            "title": "Dead Sky Dawning",
-            "duration": "4:27"
-          },
-          {
-            "number": 8,
-            "title": "Departure",
-            "duration": "5:18"
-          },
-          {
-            "number": 9,
-            "title": "War Within",
-            "duration": "4:52"
-          }
-        ]
-      },
-      {
-        "id": "ff1db184-455c-46fe-912b-2ceedc8dcfdf",
-        "title": "Catch 22",
-        "year": "2002",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/7f/a9/cc/7fa9cc52-5c50-8a56-bfd9-d398964f0185/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Don't Judge Me",
-            "duration": "2:26"
-          },
-          {
-            "number": 2,
-            "title": "Destroyed",
-            "duration": "3:56"
-          },
-          {
-            "number": 3,
-            "title": "Edge of Madness",
-            "duration": "4:56"
-          },
-          {
-            "number": 4,
-            "title": "A Public Puppet",
-            "duration": "3:40"
-          },
-          {
-            "number": 5,
-            "title": "Uncontrolled",
-            "duration": "4:41"
-          },
-          {
-            "number": 6,
-            "title": "Turn the Page",
-            "duration": "4:05"
-          },
-          {
-            "number": 7,
-            "title": "Hatred",
-            "duration": "4:45"
-          },
-          {
-            "number": 8,
-            "title": "Another Dead End (For Another Dead Man)",
-            "duration": "3:44"
-          },
-          {
-            "number": 9,
-            "title": "Seeds of the Choosen One",
-            "duration": "5:06"
-          },
-          {
-            "number": 10,
-            "title": "All Turns Black",
-            "duration": "4:23"
-          }
-        ]
-      },
-      {
-        "id": "26e2fe65-3ea5-4f9e-8256-496343262f1a",
-        "title": "Into The Abyss",
-        "year": "2000",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/e7/cf/0f/e7cf0f15-6496-5409-35ec-5d09953ec5ce/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Legions Descend (Remaster 2023)",
-            "duration": "3:53"
-          },
-          {
-            "number": 2,
-            "title": "Blinded (Remaster 2023)",
-            "duration": "4:17"
-          },
-          {
-            "number": 3,
-            "title": "Resurrected (Remaster 2023)",
-            "duration": "5:36"
-          },
-          {
-            "number": 4,
-            "title": "Unleash The Beast (Remaster 2023)",
-            "duration": "3:29"
-          },
-          {
-            "number": 5,
-            "title": "Digital Prophecy (Remaster 2023)",
-            "duration": "3:07"
-          },
-          {
-            "number": 6,
-            "title": "Fire In The Sky (Remaster 2023)",
-            "duration": "4:58"
-          },
-          {
-            "number": 7,
-            "title": "Total Eclipse (Remaster 2023)",
-            "duration": "3:09"
-          },
-          {
-            "number": 8,
-            "title": "Unfold The Sorrow (Remaster 2023)",
-            "duration": "4:27"
-          },
-          {
-            "number": 9,
-            "title": "Sodomized (Remaster 2023)",
-            "duration": "3:18"
-          },
-          {
-            "number": 10,
-            "title": "Deathrow (No Regrets) [Remaster 2023]",
-            "duration": "5:46"
-          }
-        ]
-      },
-      {
-        "id": "24bd1e75-8470-43c9-8cea-9c2c66f00168",
-        "title": "Hypocrisy",
-        "year": "1999",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/c8/87/05/c88705fc-b34a-8661-d110-fa1eb62052e9/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Fractured Millenium",
-            "duration": "5:18"
-          },
-          {
-            "number": 2,
-            "title": "Apocalyptic Hybrid",
-            "duration": "4:04"
-          },
-          {
-            "number": 3,
-            "title": "Fusion Programmed Minds",
-            "duration": "5:18"
-          },
-          {
-            "number": 4,
-            "title": "Elastic Inverted Vision",
-            "duration": "6:13"
-          },
-          {
-            "number": 5,
-            "title": "Reversed Reflections",
-            "duration": "4:25"
-          },
-          {
-            "number": 6,
-            "title": "Until the End",
-            "duration": "5:50"
-          },
-          {
-            "number": 7,
-            "title": "Paranormal Mysteria",
-            "duration": "4:35"
-          },
-          {
-            "number": 8,
-            "title": "Time Warp",
-            "duration": "4:28"
-          },
-          {
-            "number": 9,
-            "title": "Disconnected Magnetic Corridors",
-            "duration": "5:10"
-          },
-          {
-            "number": 10,
-            "title": "Paled Empty Sphere",
-            "duration": "6:13"
-          },
-          {
-            "number": 11,
-            "title": "Selfinflicted Overload",
-            "duration": "4:39"
-          }
-        ]
-      },
-      {
-        "id": "14398aca-c29f-48bb-8a50-248743b06a86",
-        "title": "The Final Chapter",
-        "year": "1997",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/9d/18/af/9d18af30-f047-cea2-b966-e4bfb5748866/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Inseminated Adoption",
-            "duration": "4:34"
-          },
-          {
-            "number": 2,
-            "title": "A Coming Race",
+            "title": "Exclamation Of A Necrofag",
             "duration": "5:08"
           },
           {
             "number": 3,
-            "title": "Dominion",
-            "duration": "3:33"
+            "title": "Osculum Obscenum",
+            "duration": "5:05"
           },
           {
             "number": 4,
-            "title": "Inquire Within",
-            "duration": "5:47"
+            "title": "Necronomicon",
+            "duration": "4:14"
           },
           {
             "number": 5,
-            "title": "Last Vanguard",
-            "duration": "3:25"
+            "title": "Black Metal",
+            "duration": "2:54"
           },
           {
             "number": 6,
-            "title": "Request Denied",
-            "duration": "4:52"
+            "title": "Inferior Devoties",
+            "duration": "4:42"
           },
           {
             "number": 7,
-            "title": "Through the Window of Time",
-            "duration": "3:30"
+            "title": "Infant Sacrifices",
+            "duration": "4:15"
           },
           {
             "number": 8,
-            "title": "Shamateur",
-            "duration": "5:18"
+            "title": "Attachment To The Ancestor",
+            "duration": "5:35"
           },
           {
             "number": 9,
-            "title": "Adjusting the Sun",
-            "duration": "4:43"
+            "title": "Althotas",
+            "duration": "4:22"
           },
           {
             "number": 10,
-            "title": "Lies",
-            "duration": "4:37"
+            "title": "Symbol Of Baphomet",
+            "duration": "2:58"
           },
           {
             "number": 11,
-            "title": "Evil Invaders",
-            "duration": "3:49"
+            "title": "Mental Emotions",
+            "duration": "3:15"
           },
           {
             "number": 12,
-            "title": "The Final Chapter",
-            "duration": "5:21"
+            "title": "God Is A Lie",
+            "duration": "3:00"
+          },
+          {
+            "number": 13,
+            "title": "Black Magic",
+            "duration": "3:24"
+          },
+          {
+            "number": 14,
+            "title": "Pleasure Of Molestation (Demo)",
+            "duration": "4:38"
+          },
+          {
+            "number": 15,
+            "title": "Exclamation Of A Necrofag (Demo)",
+            "duration": "5:11"
+          },
+          {
+            "number": 16,
+            "title": "Necronomicon (Demo)",
+            "duration": "4:14"
+          },
+          {
+            "number": 17,
+            "title": "Attachment To The Ancestor (Demo)",
+            "duration": "5:27"
           }
         ]
       },
@@ -19187,6 +17271,91 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         "type": "ep",
         "cover_url": "https://coverartarchive.org/release-group/735eaf72-3cfb-3869-b907-770ea57144a8/front-500",
         "label": "Catalog Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Apocalypse",
+            "duration": "5:56"
+          },
+          {
+            "number": 2,
+            "title": "Mind Corruption",
+            "duration": "3:51"
+          },
+          {
+            "number": 3,
+            "title": "Reincarnation",
+            "duration": "3:49"
+          },
+          {
+            "number": 4,
+            "title": "Reborn",
+            "duration": "3:08"
+          },
+          {
+            "number": 5,
+            "title": "Black Forest",
+            "duration": "4:24"
+          },
+          {
+            "number": 6,
+            "title": "Never to Return",
+            "duration": "4:08"
+          },
+          {
+            "number": 7,
+            "title": "Path to Babylon",
+            "duration": "3:43"
+          },
+          {
+            "number": 8,
+            "title": "Slaughtered",
+            "duration": "5:39"
+          },
+          {
+            "number": 9,
+            "title": "Orgy in Blood",
+            "duration": "3:20"
+          },
+          {
+            "number": 10,
+            "title": "The North Wind",
+            "duration": "3:45"
+          },
+          {
+            "number": 11,
+            "title": "T.E.M.P.T.",
+            "duration": "3:18"
+          },
+          {
+            "number": 12,
+            "title": "The Fourth Dimension",
+            "duration": "5:53"
+          },
+          {
+            "number": 13,
+            "title": "The Arrival of the Demons",
+            "duration": "1:51"
+          },
+          {
+            "number": 14,
+            "title": "Request Denied",
+            "duration": "4:43"
+          },
+          {
+            "number": 15,
+            "title": "Strange Ways",
+            "duration": "3:24"
+          }
+        ]
+      },
+      {
+        "id": "a54013f3-94aa-4e16-b3f3-d138357a4558",
+        "title": "The Fourth Dimension / Maximum Abduction",
+        "year": "1994",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/75/86/b4/7586b4b1-ece1-e3d2-27d0-fb8cc517df1c/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
@@ -19341,247 +17510,212 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "561016dd-f71b-4fe1-b5d7-f869ef54082d",
-        "title": "Inferior Devoties - EP",
-        "year": "1994",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/fc/62/60/fc626023-63f0-53c8-f795-f097bc656bb0/cover.jpg/600x600bb.jpg",
-        "label": "Nuclear Blast",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Inferior Devoties",
-            "duration": "4:46"
-          },
-          {
-            "number": 2,
-            "title": "Symbol of Baphomet",
-            "duration": "2:58"
-          },
-          {
-            "number": 3,
-            "title": "Mental Emotions",
-            "duration": "3:15"
-          },
-          {
-            "number": 4,
-            "title": "God Is a Lie",
-            "duration": "3:00"
-          },
-          {
-            "number": 5,
-            "title": "Black Magic",
-            "duration": "3:22"
-          }
-        ]
-      },
-      {
-        "id": "a54013f3-94aa-4e16-b3f3-d138357a4558",
-        "title": "The Fourth Dimension / Maximum Abduction",
-        "year": "1994",
+        "id": "ef49c9af-1dbb-4694-b161-c90e079f7692",
+        "title": "A Taste Of Extreme Divinity (Remaster 2025)",
+        "year": "2009",
         "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/75/86/b4/7586b4b1-ece1-e3d2-27d0-fb8cc517df1c/cover.jpg/600x600bb.jpg",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/8c/ae/e4/8caee416-929b-1cb9-e5e9-a61f32b736d7/cover.jpg/600x600bb.jpg",
         "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Apocalypse",
-            "duration": "5:56"
+            "title": "Valley of the Damned (Remaster 2025)",
+            "duration": "4:17"
           },
           {
             "number": 2,
-            "title": "Mind Corruption",
-            "duration": "3:51"
+            "title": "Hang Him High (Remaster 2025)",
+            "duration": "4:33"
           },
           {
             "number": 3,
-            "title": "Reincarnation",
-            "duration": "3:49"
+            "title": "Solar Empire (Remaster 2025)",
+            "duration": "5:15"
           },
           {
             "number": 4,
-            "title": "Reborn",
-            "duration": "3:08"
+            "title": "Weed out the Weak (Remaster 2025)",
+            "duration": "3:50"
           },
           {
             "number": 5,
-            "title": "Black Forest",
-            "duration": "4:24"
+            "title": "No Tomorrow (Remaster 2025)",
+            "duration": "4:16"
           },
           {
             "number": 6,
-            "title": "Never to Return",
-            "duration": "4:08"
+            "title": "Global Domination (Remaster 2025)",
+            "duration": "5:14"
           },
           {
             "number": 7,
-            "title": "Path to Babylon",
-            "duration": "3:43"
+            "title": "Taste The Extreme Divinity (Remaster 2025)",
+            "duration": "3:36"
           },
           {
             "number": 8,
-            "title": "Slaughtered",
-            "duration": "5:39"
+            "title": "Alive (Remaster 2025)",
+            "duration": "4:21"
           },
           {
             "number": 9,
-            "title": "Orgy in Blood",
-            "duration": "3:20"
+            "title": "The Quest (Remaster 2025)",
+            "duration": "6:02"
           },
           {
             "number": 10,
-            "title": "The North Wind",
-            "duration": "3:45"
+            "title": "Tamed (Filled with Fear) [Remaster 2025]",
+            "duration": "4:37"
           },
           {
             "number": 11,
-            "title": "T.E.M.P.T.",
-            "duration": "3:18"
+            "title": "Sky Is Falling Down (Remaster 2025)",
+            "duration": "4:32"
           },
           {
             "number": 12,
-            "title": "The Fourth Dimension",
-            "duration": "5:53"
-          },
-          {
-            "number": 13,
-            "title": "The Arrival of the Demons",
-            "duration": "1:51"
-          },
-          {
-            "number": 14,
-            "title": "Request Denied",
-            "duration": "4:43"
-          },
-          {
-            "number": 15,
-            "title": "Strange Ways",
-            "duration": "3:24"
+            "title": "The Sinner (Bonus Track) [Remaster 2025]",
+            "duration": "5:36"
           }
         ]
       },
       {
-        "id": "ef823a69-065f-4849-89e2-f10b82cef6af",
-        "title": "Pleasure Of Molestation - EP",
-        "year": "1993",
-        "type": "ep",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/58/b9/ba/58b9ba7e-36d7-6e5b-bae5-ab35e2c48d58/cover.jpg/600x600bb.jpg",
+        "id": "4370530a-d3a8-4e77-8674-5303bcae7f55",
+        "title": "Virus",
+        "year": "2005",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/92/90/77/929077a7-d2d5-cc30-8cd9-1f9c28f399cf/cover.jpg/600x600bb.jpg",
         "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Pleasure Of Molestation (Demo)",
-            "duration": "4:38"
+            "title": "XVI (Remaster 2025)",
+            "duration": "0:15"
           },
           {
             "number": 2,
-            "title": "Exclamation Of A Necrofag (Demo)",
-            "duration": "5:11"
+            "title": "Warpath (Remaster 2025)",
+            "duration": "4:23"
           },
           {
             "number": 3,
-            "title": "Necronomicon (Demo)",
-            "duration": "4:14"
+            "title": "Scrutinized (Remaster 2025)",
+            "duration": "4:24"
           },
           {
             "number": 4,
-            "title": "Attachment To The Ancestor (Demo)",
-            "duration": "5:27"
+            "title": "Fearless (Remaster 2025)",
+            "duration": "4:21"
+          },
+          {
+            "number": 5,
+            "title": "Craving for Another Killing (Remaster 2025)",
+            "duration": "3:50"
+          },
+          {
+            "number": 6,
+            "title": "Let the Knife Do The Talking (Remaster 2025)",
+            "duration": "4:17"
+          },
+          {
+            "number": 7,
+            "title": "A Thousand Lies (Remaster 2025)",
+            "duration": "4:50"
+          },
+          {
+            "number": 8,
+            "title": "Incised Before I've Ceased (Remaster 2025)",
+            "duration": "4:28"
+          },
+          {
+            "number": 9,
+            "title": "Blooddrenched (Remaster 2025)",
+            "duration": "3:43"
+          },
+          {
+            "number": 10,
+            "title": "Compulsive Psychosis (Remaster 2025)",
+            "duration": "4:14"
+          },
+          {
+            "number": 11,
+            "title": "Living to Die (Remaster 2025)",
+            "duration": "5:34"
+          },
+          {
+            "number": 12,
+            "title": "Watch Out (Remaster 2025, Bonus Track)",
+            "duration": "3:35"
           }
         ]
       },
       {
-        "id": "64790025-c7b9-4750-8256-496319b3ad89",
-        "title": "Osculum Obscenum",
-        "year": "1993",
+        "id": "14398aca-c29f-48bb-8a50-248743b06a86",
+        "title": "The Final Chapter",
+        "year": "1997",
         "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/df/fc/6d/dffc6d8b-ea38-9cd9-711d-dd5fb8629ef6/cover.jpg/600x600bb.jpg",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/9d/18/af/9d18af30-f047-cea2-b966-e4bfb5748866/cover.jpg/600x600bb.jpg",
         "label": "Nuclear Blast",
         "tracks": [
           {
             "number": 1,
-            "title": "Pleasure of Molestation",
-            "duration": "6:01"
+            "title": "Inseminated Adoption",
+            "duration": "4:34"
           },
           {
             "number": 2,
-            "title": "Exclamation Of A Necrofag",
+            "title": "A Coming Race",
             "duration": "5:08"
           },
           {
             "number": 3,
-            "title": "Osculum Obscenum",
-            "duration": "5:05"
+            "title": "Dominion",
+            "duration": "3:33"
           },
           {
             "number": 4,
-            "title": "Necronomicon",
-            "duration": "4:14"
+            "title": "Inquire Within",
+            "duration": "5:47"
           },
           {
             "number": 5,
-            "title": "Black Metal",
-            "duration": "2:54"
+            "title": "Last Vanguard",
+            "duration": "3:25"
           },
           {
             "number": 6,
-            "title": "Inferior Devoties",
-            "duration": "4:42"
+            "title": "Request Denied",
+            "duration": "4:52"
           },
           {
             "number": 7,
-            "title": "Infant Sacrifices",
-            "duration": "4:15"
+            "title": "Through the Window of Time",
+            "duration": "3:30"
           },
           {
             "number": 8,
-            "title": "Attachment To The Ancestor",
-            "duration": "5:35"
+            "title": "Shamateur",
+            "duration": "5:18"
           },
           {
             "number": 9,
-            "title": "Althotas",
-            "duration": "4:22"
+            "title": "Adjusting the Sun",
+            "duration": "4:43"
           },
           {
             "number": 10,
-            "title": "Symbol Of Baphomet",
-            "duration": "2:58"
+            "title": "Lies",
+            "duration": "4:37"
           },
           {
             "number": 11,
-            "title": "Mental Emotions",
-            "duration": "3:15"
+            "title": "Evil Invaders",
+            "duration": "3:49"
           },
           {
             "number": 12,
-            "title": "God Is A Lie",
-            "duration": "3:00"
-          },
-          {
-            "number": 13,
-            "title": "Black Magic",
-            "duration": "3:24"
-          },
-          {
-            "number": 14,
-            "title": "Pleasure Of Molestation (Demo)",
-            "duration": "4:38"
-          },
-          {
-            "number": 15,
-            "title": "Exclamation Of A Necrofag (Demo)",
-            "duration": "5:11"
-          },
-          {
-            "number": 16,
-            "title": "Necronomicon (Demo)",
-            "duration": "4:14"
-          },
-          {
-            "number": 17,
-            "title": "Attachment To The Ancestor (Demo)",
-            "duration": "5:27"
+            "title": "The Final Chapter",
+            "duration": "5:21"
           }
         ]
       },
@@ -19654,6 +17788,501 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "duration": "5:16"
           }
         ]
+      },
+      {
+        "id": "e62f4e76-3c2c-499e-ab89-da5cf73f537a",
+        "title": "Worship",
+        "year": "2021",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/63/e7/a1/63e7a164-6760-396a-b1cc-0b1240115de4/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Worship",
+            "duration": "4:42"
+          },
+          {
+            "number": 2,
+            "title": "Chemical Whore",
+            "duration": "5:19"
+          },
+          {
+            "number": 3,
+            "title": "Greedy Bastards",
+            "duration": "4:03"
+          },
+          {
+            "number": 4,
+            "title": "Dead World",
+            "duration": "4:09"
+          },
+          {
+            "number": 5,
+            "title": "We're the Walking Dead",
+            "duration": "5:19"
+          },
+          {
+            "number": 6,
+            "title": "Brotherhood of the Serpent",
+            "duration": "4:23"
+          },
+          {
+            "number": 7,
+            "title": "Children of the Gray",
+            "duration": "5:16"
+          },
+          {
+            "number": 8,
+            "title": "Another Day",
+            "duration": "3:11"
+          },
+          {
+            "number": 9,
+            "title": "They Will Arrive",
+            "duration": "4:25"
+          },
+          {
+            "number": 10,
+            "title": "Bug in the Net",
+            "duration": "4:51"
+          },
+          {
+            "number": 11,
+            "title": "Gods of the Underground",
+            "duration": "4:48"
+          }
+        ]
+      },
+      {
+        "id": "5268044c-8eed-4277-9f3a-f8e498705a39",
+        "title": "Catch 22 - V2.0.08 (Remixed & Remastered)",
+        "year": "2008",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/aa/9b/e6/aa9be6d5-8258-523a-556d-66e09c083424/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Don't Judge Me (Remixed & Remastered)",
+            "duration": "2:32"
+          },
+          {
+            "number": 2,
+            "title": "Destroyed (Remixed & Remastered)",
+            "duration": "4:04"
+          },
+          {
+            "number": 3,
+            "title": "Edge of Madness (Remixed & Remastered)",
+            "duration": "5:03"
+          },
+          {
+            "number": 4,
+            "title": "A Public Puppet (Remixed & Remastered)",
+            "duration": "3:46"
+          },
+          {
+            "number": 5,
+            "title": "Uncontrolled (Remixed & Remastered)",
+            "duration": "4:43"
+          },
+          {
+            "number": 6,
+            "title": "Turn the Page (Remixed & Remastered)",
+            "duration": "4:06"
+          },
+          {
+            "number": 7,
+            "title": "Hatred (Remixed & Remastered)",
+            "duration": "4:46"
+          },
+          {
+            "number": 8,
+            "title": "Another Dead End (For Another Dead Man) [Remixed & Remastered]",
+            "duration": "3:42"
+          },
+          {
+            "number": 9,
+            "title": "Seeds of the Chosen One (Remixed & Remastered)",
+            "duration": "5:13"
+          },
+          {
+            "number": 10,
+            "title": "All Turns Black (Remixed & Remastered)",
+            "duration": "4:25"
+          },
+          {
+            "number": 11,
+            "title": "Nowhere to Run (Remixed & Remastered)",
+            "duration": "3:19"
+          }
+        ]
+      },
+      {
+        "id": "24bd1e75-8470-43c9-8cea-9c2c66f00168",
+        "title": "Hypocrisy",
+        "year": "1999",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/c8/87/05/c88705fc-b34a-8661-d110-fa1eb62052e9/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Fractured Millenium",
+            "duration": "5:18"
+          },
+          {
+            "number": 2,
+            "title": "Apocalyptic Hybrid",
+            "duration": "4:04"
+          },
+          {
+            "number": 3,
+            "title": "Fusion Programmed Minds",
+            "duration": "5:18"
+          },
+          {
+            "number": 4,
+            "title": "Elastic Inverted Vision",
+            "duration": "6:13"
+          },
+          {
+            "number": 5,
+            "title": "Reversed Reflections",
+            "duration": "4:25"
+          },
+          {
+            "number": 6,
+            "title": "Until the End",
+            "duration": "5:50"
+          },
+          {
+            "number": 7,
+            "title": "Paranormal Mysteria",
+            "duration": "4:35"
+          },
+          {
+            "number": 8,
+            "title": "Time Warp",
+            "duration": "4:28"
+          },
+          {
+            "number": 9,
+            "title": "Disconnected Magnetic Corridors",
+            "duration": "5:10"
+          },
+          {
+            "number": 10,
+            "title": "Paled Empty Sphere",
+            "duration": "6:13"
+          },
+          {
+            "number": 11,
+            "title": "Selfinflicted Overload",
+            "duration": "4:39"
+          }
+        ]
+      },
+      {
+        "id": "9dfab114-417f-4738-a78a-5874354e621c",
+        "title": "End of Disclosure (Remaster 2026)",
+        "year": "2013",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/2a/ad/cf/2aadcf4f-aba5-8596-f73d-89f620d4c6c9/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "End of Disclosure (Remaster 2026)",
+            "duration": "4:46"
+          },
+          {
+            "number": 2,
+            "title": "Tales of Thy Spineless (Remaster 2026)",
+            "duration": "4:36"
+          },
+          {
+            "number": 3,
+            "title": "The Eye (Remaster 2026)",
+            "duration": "5:41"
+          },
+          {
+            "number": 4,
+            "title": "United We Fall (Remaster 2026)",
+            "duration": "4:50"
+          },
+          {
+            "number": 5,
+            "title": "44 Double Zero (Remaster 2026)",
+            "duration": "4:27"
+          },
+          {
+            "number": 6,
+            "title": "Hell Is Where I Stay (Remaster 2026)",
+            "duration": "4:34"
+          },
+          {
+            "number": 7,
+            "title": "Soldier of Fortune (Remaster 2026)",
+            "duration": "4:51"
+          },
+          {
+            "number": 8,
+            "title": "When Death Calls (Remaster 2026)",
+            "duration": "3:54"
+          },
+          {
+            "number": 9,
+            "title": "The Return (Remaster 2026)",
+            "duration": "6:06"
+          },
+          {
+            "number": 10,
+            "title": "Living Dead (Remaster 2026)",
+            "duration": "3:51"
+          }
+        ]
+      },
+      {
+        "id": "ff1db184-455c-46fe-912b-2ceedc8dcfdf",
+        "title": "Catch 22",
+        "year": "2002",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/7f/a9/cc/7fa9cc52-5c50-8a56-bfd9-d398964f0185/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Don't Judge Me",
+            "duration": "2:26"
+          },
+          {
+            "number": 2,
+            "title": "Destroyed",
+            "duration": "3:56"
+          },
+          {
+            "number": 3,
+            "title": "Edge of Madness",
+            "duration": "4:56"
+          },
+          {
+            "number": 4,
+            "title": "A Public Puppet",
+            "duration": "3:40"
+          },
+          {
+            "number": 5,
+            "title": "Uncontrolled",
+            "duration": "4:41"
+          },
+          {
+            "number": 6,
+            "title": "Turn the Page",
+            "duration": "4:05"
+          },
+          {
+            "number": 7,
+            "title": "Hatred",
+            "duration": "4:45"
+          },
+          {
+            "number": 8,
+            "title": "Another Dead End (For Another Dead Man)",
+            "duration": "3:44"
+          },
+          {
+            "number": 9,
+            "title": "Seeds of the Choosen One",
+            "duration": "5:06"
+          },
+          {
+            "number": 10,
+            "title": "All Turns Black",
+            "duration": "4:23"
+          }
+        ]
+      },
+      {
+        "id": "26e2fe65-3ea5-4f9e-8256-496343262f1a",
+        "title": "Into The Abyss",
+        "year": "2000",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/e7/cf/0f/e7cf0f15-6496-5409-35ec-5d09953ec5ce/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Legions Descend (Remaster 2023)",
+            "duration": "3:53"
+          },
+          {
+            "number": 2,
+            "title": "Blinded (Remaster 2023)",
+            "duration": "4:17"
+          },
+          {
+            "number": 3,
+            "title": "Resurrected (Remaster 2023)",
+            "duration": "5:36"
+          },
+          {
+            "number": 4,
+            "title": "Unleash The Beast (Remaster 2023)",
+            "duration": "3:29"
+          },
+          {
+            "number": 5,
+            "title": "Digital Prophecy (Remaster 2023)",
+            "duration": "3:07"
+          },
+          {
+            "number": 6,
+            "title": "Fire In The Sky (Remaster 2023)",
+            "duration": "4:58"
+          },
+          {
+            "number": 7,
+            "title": "Total Eclipse (Remaster 2023)",
+            "duration": "3:09"
+          },
+          {
+            "number": 8,
+            "title": "Unfold The Sorrow (Remaster 2023)",
+            "duration": "4:27"
+          },
+          {
+            "number": 9,
+            "title": "Sodomized (Remaster 2023)",
+            "duration": "3:18"
+          },
+          {
+            "number": 10,
+            "title": "Deathrow (No Regrets) [Remaster 2023]",
+            "duration": "5:46"
+          }
+        ]
+      },
+      {
+        "id": "3e7521ea-970e-4e53-8a50-24872caafe83",
+        "title": "The Arrival",
+        "year": "2004",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/fc/6d/56/fc6d5632-6ae5-9dea-28fe-523f22084105/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Born Dead Buried Alive",
+            "duration": "4:10"
+          },
+          {
+            "number": 2,
+            "title": "Eraser",
+            "duration": "4:26"
+          },
+          {
+            "number": 3,
+            "title": "Still Born",
+            "duration": "3:24"
+          },
+          {
+            "number": 4,
+            "title": "Slave to the Parasites",
+            "duration": "5:02"
+          },
+          {
+            "number": 5,
+            "title": "New World",
+            "duration": "4:10"
+          },
+          {
+            "number": 6,
+            "title": "The Abyss",
+            "duration": "4:24"
+          },
+          {
+            "number": 7,
+            "title": "Dead Sky Dawning",
+            "duration": "4:27"
+          },
+          {
+            "number": 8,
+            "title": "Departure",
+            "duration": "5:18"
+          },
+          {
+            "number": 9,
+            "title": "War Within",
+            "duration": "4:52"
+          }
+        ]
+      },
+      {
+        "id": "561016dd-f71b-4fe1-b5d7-f869ef54082d",
+        "title": "Inferior Devoties - EP",
+        "year": "1994",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/fc/62/60/fc626023-63f0-53c8-f795-f097bc656bb0/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Inferior Devoties",
+            "duration": "4:46"
+          },
+          {
+            "number": 2,
+            "title": "Symbol of Baphomet",
+            "duration": "2:58"
+          },
+          {
+            "number": 3,
+            "title": "Mental Emotions",
+            "duration": "3:15"
+          },
+          {
+            "number": 4,
+            "title": "God Is a Lie",
+            "duration": "3:00"
+          },
+          {
+            "number": 5,
+            "title": "Black Magic",
+            "duration": "3:22"
+          }
+        ]
+      },
+      {
+        "id": "ef823a69-065f-4849-89e2-f10b82cef6af",
+        "title": "Pleasure Of Molestation - EP",
+        "year": "1993",
+        "type": "ep",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/58/b9/ba/58b9ba7e-36d7-6e5b-bae5-ab35e2c48d58/cover.jpg/600x600bb.jpg",
+        "label": "Nuclear Blast",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Pleasure Of Molestation (Demo)",
+            "duration": "4:38"
+          },
+          {
+            "number": 2,
+            "title": "Exclamation Of A Necrofag (Demo)",
+            "duration": "5:11"
+          },
+          {
+            "number": 3,
+            "title": "Necronomicon (Demo)",
+            "duration": "4:14"
+          },
+          {
+            "number": 4,
+            "title": "Attachment To The Ancestor (Demo)",
+            "duration": "5:27"
+          }
+        ]
       }
     ],
     "logo_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/community-avatar_1793849947211_1793849947237.jpg",
@@ -19716,21 +18345,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
       }
     ],
     "discography": [
-      {
-        "id": "0c9e8a05-f982-473a-a9d7-d72c81513de6",
-        "title": "Enslaver of the Continents",
-        "year": "2024",
-        "type": "single",
-        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1794344665875_1794344665891.jpg",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Enslaver of the Continents",
-            "duration": "4:12"
-          }
-        ]
-      },
       {
         "id": "41cd1513-405d-4527-bc06-9e9d5f3d62d8",
         "title": "Dehumanization Protocol",
@@ -19807,81 +18421,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "84984e44-2640-413f-88b9-50619fa1f384",
-        "title": "Protonemesis - Single",
-        "year": "2021",
-        "type": "single",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/23/58/d3/2358d36d-1ad6-c105-7769-44c2ed69e5a6/196292517484.jpg/600x600bb.jpg",
-        "label": "Unique Leader Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Protonemesis",
-            "duration": "4:09"
-          }
-        ]
-      },
-      {
-        "id": "9d376484-5401-421b-96fe-8f82b30dfc16",
-        "title": "Serial Urbicide",
-        "year": "2013",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/c4/98/90/c49890e7-d2cf-eb38-76aa-815ecba69809/AVR043.jpg/600x600bb.jpg",
-        "label": "Amputated Vein Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Evisceration Conceiving",
-            "duration": "1:11"
-          },
-          {
-            "number": 2,
-            "title": "Disemboweled Engorgement",
-            "duration": "4:01"
-          },
-          {
-            "number": 3,
-            "title": "Gutted Face",
-            "duration": "3:08"
-          },
-          {
-            "number": 4,
-            "title": "Serial Urbicide",
-            "duration": "3:59"
-          },
-          {
-            "number": 5,
-            "title": "Deconstructive Parasite",
-            "duration": "5:16"
-          },
-          {
-            "number": 6,
-            "title": "Survival",
-            "duration": "3:32"
-          },
-          {
-            "number": 7,
-            "title": "Devastation Squad",
-            "duration": "3:22"
-          },
-          {
-            "number": 8,
-            "title": "Carnivore Outraged",
-            "duration": "3:37"
-          },
-          {
-            "number": 9,
-            "title": "Bloodbath Religion",
-            "duration": "3:50"
-          },
-          {
-            "number": 10,
-            "title": "Human Holocaust",
-            "duration": "6:20"
-          }
-        ]
-      },
-      {
         "id": "0dc9774a-ed9d-44ed-a7e7-db5f424f518f",
         "title": "Butcher Basement",
         "year": "2010",
@@ -19953,6 +18492,96 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 13,
             "title": "Ophthalmic Eyeing",
             "duration": "2:45"
+          }
+        ]
+      },
+      {
+        "id": "9d376484-5401-421b-96fe-8f82b30dfc16",
+        "title": "Serial Urbicide",
+        "year": "2013",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/c4/98/90/c49890e7-d2cf-eb38-76aa-815ecba69809/AVR043.jpg/600x600bb.jpg",
+        "label": "Amputated Vein Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Evisceration Conceiving",
+            "duration": "1:11"
+          },
+          {
+            "number": 2,
+            "title": "Disemboweled Engorgement",
+            "duration": "4:01"
+          },
+          {
+            "number": 3,
+            "title": "Gutted Face",
+            "duration": "3:08"
+          },
+          {
+            "number": 4,
+            "title": "Serial Urbicide",
+            "duration": "3:59"
+          },
+          {
+            "number": 5,
+            "title": "Deconstructive Parasite",
+            "duration": "5:16"
+          },
+          {
+            "number": 6,
+            "title": "Survival",
+            "duration": "3:32"
+          },
+          {
+            "number": 7,
+            "title": "Devastation Squad",
+            "duration": "3:22"
+          },
+          {
+            "number": 8,
+            "title": "Carnivore Outraged",
+            "duration": "3:37"
+          },
+          {
+            "number": 9,
+            "title": "Bloodbath Religion",
+            "duration": "3:50"
+          },
+          {
+            "number": 10,
+            "title": "Human Holocaust",
+            "duration": "6:20"
+          }
+        ]
+      },
+      {
+        "id": "0c9e8a05-f982-473a-a9d7-d72c81513de6",
+        "title": "Enslaver of the Continents",
+        "year": "2024",
+        "type": "single",
+        "cover_url": "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/community-bands/5403162d-1947-43aa-b5f6-38a1bd2a1b80/release-art_1794344665875_1794344665891.jpg",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Enslaver of the Continents",
+            "duration": "4:12"
+          }
+        ]
+      },
+      {
+        "id": "84984e44-2640-413f-88b9-50619fa1f384",
+        "title": "Protonemesis - Single",
+        "year": "2021",
+        "type": "single",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/23/58/d3/2358d36d-1ad6-c105-7769-44c2ed69e5a6/196292517484.jpg/600x600bb.jpg",
+        "label": "Unique Leader Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Protonemesis",
+            "duration": "4:09"
           }
         ]
       }
@@ -20481,70 +19110,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
-        "id": "62994286-7f2e-43c9-8a50-248702788e29",
-        "title": "Sociopathic Constructs",
-        "year": "2019",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/10/c4/93/10c493ad-d03c-0b9d-333b-553560845016/Abnormality_-_Sociopathic_Constructs.jpg/600x600bb.jpg",
-        "label": "Metal Blade Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Monarch Alpha",
-            "duration": "3:42",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/86/e0/51/86e0510a-b33f-50df-6c8b-91286b7fa07c/mzaf_5774590130710340016.plus.aac.p.m4a"
-          },
-          {
-            "number": 2,
-            "title": "Penance",
-            "duration": "3:48",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/2b/82/d4/2b82d4ae-73e7-36c5-5180-5cc74f8b8002/mzaf_12626378814047097136.plus.aac.p.m4a"
-          },
-          {
-            "number": 3,
-            "title": "Kakistocracy",
-            "duration": "4:06",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/19/af/7b/19af7b38-e9f1-30f9-7aba-e30090732431/mzaf_17496781277144662717.plus.aac.p.m4a"
-          },
-          {
-            "number": 4,
-            "title": "Transmogrification of the Echoborgs",
-            "duration": "3:47",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/82/07/2a/82072a8e-4a2d-280a-c9c6-42480eaab18c/mzaf_4240092045576046353.plus.aac.p.m4a"
-          },
-          {
-            "number": 5,
-            "title": "A Catastrophic and Catalyzing Event",
-            "duration": "5:00",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/13/09/23/130923fd-544d-a676-94b0-22bc840fe63a/mzaf_12392098177609110334.plus.aac.p.m4a"
-          },
-          {
-            "number": 6,
-            "title": "Aeturnum",
-            "duration": "0:50",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/13/d6/db/13d6db95-41a3-9a99-d992-786737210279/mzaf_14738224698214262571.plus.aac.p.m4a"
-          },
-          {
-            "number": 7,
-            "title": "Dying Breed",
-            "duration": "3:54",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/5b/c0/fd/5bc0fd60-a8c7-e855-0d20-0b5525b8d8f0/mzaf_17113048002100112918.plus.aac.p.m4a"
-          },
-          {
-            "number": 8,
-            "title": "A Seething Perversion",
-            "duration": "4:06",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/c4/eb/8a/c4eb8acb-3f85-f2b3-3ef0-6d028c307765/mzaf_16354609615635155808.plus.aac.p.m4a"
-          },
-          {
-            "number": 9,
-            "title": "Curb Stomp",
-            "duration": "3:30",
-            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/c7/0b/c5/c70bc5be-4592-c7cc-ba86-2e89fc0b64df/mzaf_541290418782140024.plus.aac.p.m4a"
-          }
-        ]
-      },
-      {
         "id": "637ccd45-9734-4c29-8d8c-d93af81a545f",
         "title": "Mechanisms of Omniscience",
         "year": "2016",
@@ -20611,6 +19176,70 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "title": "Consuming Infinity",
             "duration": "5:44",
             "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/ab/d5/e7/abd5e7f2-b02b-0468-0a6f-f6dbf0fb275a/mzaf_11183896235494417632.plus.aac.p.m4a"
+          }
+        ]
+      },
+      {
+        "id": "62994286-7f2e-43c9-8a50-248702788e29",
+        "title": "Sociopathic Constructs",
+        "year": "2019",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/10/c4/93/10c493ad-d03c-0b9d-333b-553560845016/Abnormality_-_Sociopathic_Constructs.jpg/600x600bb.jpg",
+        "label": "Metal Blade Records",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Monarch Alpha",
+            "duration": "3:42",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/86/e0/51/86e0510a-b33f-50df-6c8b-91286b7fa07c/mzaf_5774590130710340016.plus.aac.p.m4a"
+          },
+          {
+            "number": 2,
+            "title": "Penance",
+            "duration": "3:48",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/2b/82/d4/2b82d4ae-73e7-36c5-5180-5cc74f8b8002/mzaf_12626378814047097136.plus.aac.p.m4a"
+          },
+          {
+            "number": 3,
+            "title": "Kakistocracy",
+            "duration": "4:06",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/19/af/7b/19af7b38-e9f1-30f9-7aba-e30090732431/mzaf_17496781277144662717.plus.aac.p.m4a"
+          },
+          {
+            "number": 4,
+            "title": "Transmogrification of the Echoborgs",
+            "duration": "3:47",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/82/07/2a/82072a8e-4a2d-280a-c9c6-42480eaab18c/mzaf_4240092045576046353.plus.aac.p.m4a"
+          },
+          {
+            "number": 5,
+            "title": "A Catastrophic and Catalyzing Event",
+            "duration": "5:00",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/13/09/23/130923fd-544d-a676-94b0-22bc840fe63a/mzaf_12392098177609110334.plus.aac.p.m4a"
+          },
+          {
+            "number": 6,
+            "title": "Aeturnum",
+            "duration": "0:50",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/13/d6/db/13d6db95-41a3-9a99-d992-786737210279/mzaf_14738224698214262571.plus.aac.p.m4a"
+          },
+          {
+            "number": 7,
+            "title": "Dying Breed",
+            "duration": "3:54",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/5b/c0/fd/5bc0fd60-a8c7-e855-0d20-0b5525b8d8f0/mzaf_17113048002100112918.plus.aac.p.m4a"
+          },
+          {
+            "number": 8,
+            "title": "A Seething Perversion",
+            "duration": "4:06",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/c4/eb/8a/c4eb8acb-3f85-f2b3-3ef0-6d028c307765/mzaf_16354609615635155808.plus.aac.p.m4a"
+          },
+          {
+            "number": 9,
+            "title": "Curb Stomp",
+            "duration": "3:30",
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview125/v4/c7/0b/c5/c70bc5be-4592-c7cc-ba86-2e89fc0b64df/mzaf_541290418782140024.plus.aac.p.m4a"
           }
         ]
       },
@@ -20864,56 +19493,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
-        "id": "48553ce9-71bd-4337-ac6a-5aec6392612c",
-        "title": "The Wolf and the King",
-        "year": "2024",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/5e/26/c8/5e26c819-7b7d-d09a-d117-6d5f50dd9dd9/822603002676.jpg/600x600bb.jpg",
-        "label": "Season of Mist",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "The God Devourer",
-            "duration": "5:09"
-          },
-          {
-            "number": 2,
-            "title": "Ash of Ages",
-            "duration": "5:27"
-          },
-          {
-            "number": 3,
-            "title": "Shadow Point",
-            "duration": "3:39"
-          },
-          {
-            "number": 4,
-            "title": "Inferior Pathways",
-            "duration": "4:28"
-          },
-          {
-            "number": 5,
-            "title": "Inner Portal",
-            "duration": "5:08"
-          },
-          {
-            "number": 6,
-            "title": "The Vessel and The Storm",
-            "duration": "5:14"
-          },
-          {
-            "number": 7,
-            "title": "Obscura",
-            "duration": "3:44"
-          },
-          {
-            "number": 8,
-            "title": "Fatalist",
-            "duration": "5:51"
-          }
-        ]
-      },
-      {
         "id": "56a438dc-3339-4524-866a-3607205635cd",
         "title": "The Infernal Pathway (Deluxe Edition)",
         "year": "2020",
@@ -20984,212 +19563,67 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "efb2e99e-b24f-49e7-a9ad-af77517eea6a",
-        "title": "Massive Cauldron of Chaos (Deluxe Edition)",
-        "year": "2014",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/93/1f/64/931f649e-df34-1cb4-0c44-d690a170c059/7072805003176_Cover.jpg/600x600bb.jpg",
-        "label": "1349",
+        "id": "3c5c3e68-aa90-413d-9567-fcb4a79192f4",
+        "title": "1349",
+        "year": "2001",
+        "type": "ep",
+        "cover_url": "https://coverartarchive.org/release-group/60a0d5a6-2bbd-38a7-88f7-2a6993f43a3e/front-500",
+        "label": "Catalog Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Cauldron",
-            "duration": "4:21"
+            "title": "Abyssos Antithesis",
+            "duration": "5:30"
           },
           {
             "number": 2,
-            "title": "Slaves",
-            "duration": "4:53"
+            "title": "Through Eyes of Stone",
+            "duration": "3:24"
           },
           {
             "number": 3,
-            "title": "Exorcism",
-            "duration": "5:35"
+            "title": "Tunnel of Set VIII",
+            "duration": "0:46"
           },
           {
             "number": 4,
-            "title": "Postmortem",
-            "duration": "4:35"
+            "title": "Enter Cold Void Dreaming",
+            "duration": "3:58"
           },
           {
             "number": 5,
-            "title": "Mengele's",
-            "duration": "5:58"
+            "title": "Towers Upon Towers",
+            "duration": "4:50"
           },
           {
             "number": 6,
-            "title": "Golem",
-            "duration": "1:39"
+            "title": "Tunnel of Set IX",
+            "duration": "1:05"
           },
           {
             "number": 7,
-            "title": "Chained",
-            "duration": "4:51"
+            "title": "Deeper Still",
+            "duration": "4:12"
           },
           {
             "number": 8,
-            "title": "Godslayer",
-            "duration": "6:04"
-          }
-        ]
-      },
-      {
-        "id": "c7b810b5-01dd-48a4-8a50-24878ebbbccf",
-        "title": "Revelations of the Black Flame",
-        "year": "2009",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/9f/81/47/9f814769-208a-99e2-663b-2fe77bed4853/5400863110291_cover.jpg/600x600bb.jpg",
-        "label": "Tanglade Ltd t/a Candlelight Records",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Invocation",
-            "duration": "6:13"
-          },
-          {
-            "number": 2,
-            "title": "Serpentine Sibilance",
-            "duration": "4:35"
-          },
-          {
-            "number": 3,
-            "title": "Horns",
-            "duration": "3:04"
-          },
-          {
-            "number": 4,
-            "title": "Maggot Fetus... Teeth Like Thorns",
-            "duration": "3:46"
-          },
-          {
-            "number": 5,
-            "title": "Misanthropy",
-            "duration": "3:33"
-          },
-          {
-            "number": 6,
-            "title": "Uncreation",
-            "duration": "6:59"
-          },
-          {
-            "number": 7,
-            "title": "Set the Controls For the Heart of the Sun",
-            "duration": "6:13"
-          },
-          {
-            "number": 8,
-            "title": "Solitude",
-            "duration": "3:38"
+            "title": "Striding the Chasm",
+            "duration": "6:10"
           },
           {
             "number": 9,
-            "title": "At the Gate...",
-            "duration": "6:52"
-          }
-        ]
-      },
-      {
-        "id": "a7760f81-81b2-4962-b47a-271293398fc5",
-        "title": "Hellfire",
-        "year": "2005",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/83/c0/63/83c06386-a614-466a-21ea-6bf09faed59f/5400863110284_cover.jpg/600x600bb.jpg",
-        "label": "Abstract Sounds / Tanglade Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "I Am Abomination",
-            "duration": "4:10"
+            "title": "Dødskamp (Album Edit)",
+            "duration": "5:00"
           },
           {
-            "number": 2,
-            "title": "Nathicana",
-            "duration": "4:39"
+            "number": 10,
+            "title": "Tunnel of Set X",
+            "duration": "0:52"
           },
           {
-            "number": 3,
-            "title": "Sculptor of Flesh",
-            "duration": "3:18"
-          },
-          {
-            "number": 4,
-            "title": "Celestial Deconstruction",
-            "duration": "7:45"
-          },
-          {
-            "number": 5,
-            "title": "To Rottendom",
-            "duration": "5:52"
-          },
-          {
-            "number": 6,
-            "title": "From the Deeps",
-            "duration": "6:25"
-          },
-          {
-            "number": 7,
-            "title": "Slaves To Slaughter",
-            "duration": "6:11"
-          },
-          {
-            "number": 8,
-            "title": "Hellfire",
-            "duration": "13:49"
-          }
-        ]
-      },
-      {
-        "id": "dfc8d1e2-1c4a-4961-8cea-9c2cb94482e0",
-        "title": "Beyond the Apocalypse",
-        "year": "2004",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/22/7f/c7/227fc71d-8c36-f6a5-a789-59f3bb1204ae/5400863110314_cover.jpg/600x600bb.jpg",
-        "label": "Abstract Sounds / Tanglade Music",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Chasing Dragons",
-            "duration": "6:31"
-          },
-          {
-            "number": 2,
-            "title": "Beyond the Apocalypse",
-            "duration": "4:01"
-          },
-          {
-            "number": 3,
-            "title": "Aiwass-Aeon",
-            "duration": "3:32"
-          },
-          {
-            "number": 4,
-            "title": "Nekronatalenheten",
-            "duration": "4:30"
-          },
-          {
-            "number": 5,
-            "title": "Perished In Pain",
-            "duration": "3:57"
-          },
-          {
-            "number": 6,
-            "title": "Singer of Strange Songs",
-            "duration": "7:30"
-          },
-          {
-            "number": 7,
-            "title": "Blood Is the Mortar",
-            "duration": "3:52"
-          },
-          {
-            "number": 8,
-            "title": "Internal Winter",
-            "duration": "7:41"
-          },
-          {
-            "number": 9,
-            "title": "The Blade",
-            "duration": "5:58"
+            "number": 11,
+            "title": "Stand Tall in Fire",
+            "duration": "8:09"
           }
         ]
       },
@@ -21254,67 +19688,262 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
         ]
       },
       {
-        "id": "3c5c3e68-aa90-413d-9567-fcb4a79192f4",
-        "title": "1349",
-        "year": "2001",
-        "type": "ep",
-        "cover_url": "https://coverartarchive.org/release-group/60a0d5a6-2bbd-38a7-88f7-2a6993f43a3e/front-500",
-        "label": "Catalog Records",
+        "id": "c7b810b5-01dd-48a4-8a50-24878ebbbccf",
+        "title": "Revelations of the Black Flame",
+        "year": "2009",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/9f/81/47/9f814769-208a-99e2-663b-2fe77bed4853/5400863110291_cover.jpg/600x600bb.jpg",
+        "label": "Tanglade Ltd t/a Candlelight Records",
         "tracks": [
           {
             "number": 1,
-            "title": "Abyssos Antithesis",
-            "duration": "5:30"
+            "title": "Invocation",
+            "duration": "6:13"
           },
           {
             "number": 2,
-            "title": "Through Eyes of Stone",
-            "duration": "3:24"
+            "title": "Serpentine Sibilance",
+            "duration": "4:35"
           },
           {
             "number": 3,
-            "title": "Tunnel of Set VIII",
-            "duration": "0:46"
+            "title": "Horns",
+            "duration": "3:04"
           },
           {
             "number": 4,
-            "title": "Enter Cold Void Dreaming",
-            "duration": "3:58"
+            "title": "Maggot Fetus... Teeth Like Thorns",
+            "duration": "3:46"
           },
           {
             "number": 5,
-            "title": "Towers Upon Towers",
-            "duration": "4:50"
+            "title": "Misanthropy",
+            "duration": "3:33"
           },
           {
             "number": 6,
-            "title": "Tunnel of Set IX",
-            "duration": "1:05"
+            "title": "Uncreation",
+            "duration": "6:59"
           },
           {
             "number": 7,
-            "title": "Deeper Still",
-            "duration": "4:12"
+            "title": "Set the Controls For the Heart of the Sun",
+            "duration": "6:13"
           },
           {
             "number": 8,
-            "title": "Striding the Chasm",
-            "duration": "6:10"
+            "title": "Solitude",
+            "duration": "3:38"
           },
           {
             "number": 9,
-            "title": "Dødskamp (Album Edit)",
-            "duration": "5:00"
+            "title": "At the Gate...",
+            "duration": "6:52"
+          }
+        ]
+      },
+      {
+        "id": "dfc8d1e2-1c4a-4961-8cea-9c2cb94482e0",
+        "title": "Beyond the Apocalypse",
+        "year": "2004",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/22/7f/c7/227fc71d-8c36-f6a5-a789-59f3bb1204ae/5400863110314_cover.jpg/600x600bb.jpg",
+        "label": "Abstract Sounds / Tanglade Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Chasing Dragons",
+            "duration": "6:31"
           },
           {
-            "number": 10,
-            "title": "Tunnel of Set X",
-            "duration": "0:52"
+            "number": 2,
+            "title": "Beyond the Apocalypse",
+            "duration": "4:01"
           },
           {
-            "number": 11,
-            "title": "Stand Tall in Fire",
-            "duration": "8:09"
+            "number": 3,
+            "title": "Aiwass-Aeon",
+            "duration": "3:32"
+          },
+          {
+            "number": 4,
+            "title": "Nekronatalenheten",
+            "duration": "4:30"
+          },
+          {
+            "number": 5,
+            "title": "Perished In Pain",
+            "duration": "3:57"
+          },
+          {
+            "number": 6,
+            "title": "Singer of Strange Songs",
+            "duration": "7:30"
+          },
+          {
+            "number": 7,
+            "title": "Blood Is the Mortar",
+            "duration": "3:52"
+          },
+          {
+            "number": 8,
+            "title": "Internal Winter",
+            "duration": "7:41"
+          },
+          {
+            "number": 9,
+            "title": "The Blade",
+            "duration": "5:58"
+          }
+        ]
+      },
+      {
+        "id": "48553ce9-71bd-4337-ac6a-5aec6392612c",
+        "title": "The Wolf and the King",
+        "year": "2024",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/5e/26/c8/5e26c819-7b7d-d09a-d117-6d5f50dd9dd9/822603002676.jpg/600x600bb.jpg",
+        "label": "Season of Mist",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "The God Devourer",
+            "duration": "5:09"
+          },
+          {
+            "number": 2,
+            "title": "Ash of Ages",
+            "duration": "5:27"
+          },
+          {
+            "number": 3,
+            "title": "Shadow Point",
+            "duration": "3:39"
+          },
+          {
+            "number": 4,
+            "title": "Inferior Pathways",
+            "duration": "4:28"
+          },
+          {
+            "number": 5,
+            "title": "Inner Portal",
+            "duration": "5:08"
+          },
+          {
+            "number": 6,
+            "title": "The Vessel and The Storm",
+            "duration": "5:14"
+          },
+          {
+            "number": 7,
+            "title": "Obscura",
+            "duration": "3:44"
+          },
+          {
+            "number": 8,
+            "title": "Fatalist",
+            "duration": "5:51"
+          }
+        ]
+      },
+      {
+        "id": "efb2e99e-b24f-49e7-a9ad-af77517eea6a",
+        "title": "Massive Cauldron of Chaos (Deluxe Edition)",
+        "year": "2014",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/93/1f/64/931f649e-df34-1cb4-0c44-d690a170c059/7072805003176_Cover.jpg/600x600bb.jpg",
+        "label": "1349",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Cauldron",
+            "duration": "4:21"
+          },
+          {
+            "number": 2,
+            "title": "Slaves",
+            "duration": "4:53"
+          },
+          {
+            "number": 3,
+            "title": "Exorcism",
+            "duration": "5:35"
+          },
+          {
+            "number": 4,
+            "title": "Postmortem",
+            "duration": "4:35"
+          },
+          {
+            "number": 5,
+            "title": "Mengele's",
+            "duration": "5:58"
+          },
+          {
+            "number": 6,
+            "title": "Golem",
+            "duration": "1:39"
+          },
+          {
+            "number": 7,
+            "title": "Chained",
+            "duration": "4:51"
+          },
+          {
+            "number": 8,
+            "title": "Godslayer",
+            "duration": "6:04"
+          }
+        ]
+      },
+      {
+        "id": "a7760f81-81b2-4962-b47a-271293398fc5",
+        "title": "Hellfire",
+        "year": "2005",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/83/c0/63/83c06386-a614-466a-21ea-6bf09faed59f/5400863110284_cover.jpg/600x600bb.jpg",
+        "label": "Abstract Sounds / Tanglade Music",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "I Am Abomination",
+            "duration": "4:10"
+          },
+          {
+            "number": 2,
+            "title": "Nathicana",
+            "duration": "4:39"
+          },
+          {
+            "number": 3,
+            "title": "Sculptor of Flesh",
+            "duration": "3:18"
+          },
+          {
+            "number": 4,
+            "title": "Celestial Deconstruction",
+            "duration": "7:45"
+          },
+          {
+            "number": 5,
+            "title": "To Rottendom",
+            "duration": "5:52"
+          },
+          {
+            "number": 6,
+            "title": "From the Deeps",
+            "duration": "6:25"
+          },
+          {
+            "number": 7,
+            "title": "Slaves To Slaughter",
+            "duration": "6:11"
+          },
+          {
+            "number": 8,
+            "title": "Hellfire",
+            "duration": "13:49"
           }
         ]
       }
@@ -21385,56 +20014,6 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
     ],
     "discography": [
       {
-        "id": "0e3b06d3-e777-4f37-8d8c-d93a8faef53f",
-        "title": "Dismal Landscapes of Voluptuous Pustular Cadaverosis",
-        "year": "2026",
-        "type": "album",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/ca/c5/af/cac5af2f-c32f-f075-818f-7c93614d8213/634855832112.png/600x600bb.jpg",
-        "label": "New Standard Elite",
-        "tracks": [
-          {
-            "number": 1,
-            "title": "Swamp Infested by Copulated Deceased",
-            "duration": "5:35"
-          },
-          {
-            "number": 2,
-            "title": "Defiled Human Autopsical Delicacies",
-            "duration": "5:01"
-          },
-          {
-            "number": 3,
-            "title": "Gushing Testicular Embludgeonment",
-            "duration": "3:56"
-          },
-          {
-            "number": 4,
-            "title": "Malformed Genital Phlebotomy",
-            "duration": "3:53"
-          },
-          {
-            "number": 5,
-            "title": "Trench of Gangrenous Putrefaction",
-            "duration": "4:19"
-          },
-          {
-            "number": 6,
-            "title": "Erupted Remains of Coerced Intestinovaginal Discharge",
-            "duration": "5:01"
-          },
-          {
-            "number": 7,
-            "title": "Exhumed Decollated Mutilation",
-            "duration": "4:31"
-          },
-          {
-            "number": 8,
-            "title": "Indulged Hemicorporectomy",
-            "duration": "5:12"
-          }
-        ]
-      },
-      {
         "id": "e0cebba1-e3b7-477e-8a50-24874505a4c5",
         "title": "Grotesque Monument of Paraperversive Transfixion",
         "year": "2018",
@@ -21486,6 +20065,56 @@ export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [
             "number": 9,
             "title": "Chamber of Excruciation",
             "duration": "4:30"
+          }
+        ]
+      },
+      {
+        "id": "0e3b06d3-e777-4f37-8d8c-d93a8faef53f",
+        "title": "Dismal Landscapes of Voluptuous Pustular Cadaverosis",
+        "year": "2026",
+        "type": "album",
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/ca/c5/af/cac5af2f-c32f-f075-818f-7c93614d8213/634855832112.png/600x600bb.jpg",
+        "label": "New Standard Elite",
+        "tracks": [
+          {
+            "number": 1,
+            "title": "Swamp Infested by Copulated Deceased",
+            "duration": "5:35"
+          },
+          {
+            "number": 2,
+            "title": "Defiled Human Autopsical Delicacies",
+            "duration": "5:01"
+          },
+          {
+            "number": 3,
+            "title": "Gushing Testicular Embludgeonment",
+            "duration": "3:56"
+          },
+          {
+            "number": 4,
+            "title": "Malformed Genital Phlebotomy",
+            "duration": "3:53"
+          },
+          {
+            "number": 5,
+            "title": "Trench of Gangrenous Putrefaction",
+            "duration": "4:19"
+          },
+          {
+            "number": 6,
+            "title": "Erupted Remains of Coerced Intestinovaginal Discharge",
+            "duration": "5:01"
+          },
+          {
+            "number": 7,
+            "title": "Exhumed Decollated Mutilation",
+            "duration": "4:31"
+          },
+          {
+            "number": 8,
+            "title": "Indulged Hemicorporectomy",
+            "duration": "5:12"
           }
         ]
       },

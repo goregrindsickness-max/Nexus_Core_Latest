@@ -123,6 +123,12 @@ self.addEventListener('message', function(event) {
     self.skipWaiting();
     return;
   }
+  if (event.data?.type === 'CLEAR_CACHES') {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+    );
+    return;
+  }
   if (event.data?.type === 'SET_APP_BADGE') {
     if ('setAppBadge' in navigator) {
       const count = event.data.count !== undefined ? event.data.count : 1;
@@ -156,30 +162,46 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
   if (!event.request.url.startsWith('http')) return;
 
-  // Never serve cached version.json, sw.js, or HTML navigation documents on iOS Safari
   try {
     const reqUrl = new URL(event.request.url);
     const isVersionOrSw =
       reqUrl.pathname === '/version.json' ||
       reqUrl.pathname === '/sw.js' ||
-      reqUrl.pathname === '/index.html';
+      reqUrl.pathname === '/index.html' ||
+      reqUrl.pathname === '/';
     const isNavigation =
       event.request.mode === 'navigate' ||
+      event.request.destination === 'document' ||
       (event.request.headers.get('accept') || '').includes('text/html');
 
+    // Always fetch navigation HTML, sw.js, and version.json network-first with no-store
+    // so stale index.html never references deleted hashed JS chunks after a deploy.
     if (isVersionOrSw || isNavigation) {
       event.respondWith(
-        fetch(event.request, { cache: 'no-store' }).catch(() => caches.match(event.request))
+        fetch(event.request, { cache: 'no-store' }).catch(async () => {
+          const cached = await caches.match(event.request);
+          return cached || Response.error();
+        })
       );
+      return;
+    }
+
+    // Never serve stale cached JS/CSS bundle chunks; let browser fetch directly from network
+    const isHashedBundleAsset =
+      reqUrl.pathname.startsWith('/assets/') ||
+      /\.(?:mjs|js|css|wasm)$/i.test(reqUrl.pathname);
+    if (isHashedBundleAsset) {
       return;
     }
   } catch (_) {}
 
   event.respondWith(
-    fetch(event.request).catch(() => {
-      return caches.match(event.request);
+    fetch(event.request).catch(async () => {
+      const cached = await caches.match(event.request);
+      return cached || Response.error();
     })
   );
 });

@@ -10,18 +10,19 @@ import { LegacyMetricsCarousel } from "./LegacyMetricsCarousel";
 import { Calendar, ShoppingCart, Tag, TrendingUp, Globe, Sparkles, ChevronUp, ChevronDown, Lock, Mic, Compass } from "lucide-react";
 import { getSupabase } from "../../supabase";
 import CloudSyncBadge from "../CloudSyncBadge";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 
-const DevBandDistroDeck = React.lazy(() => import("../portals/Band/DevBandDistroDeck"));
-const MerchandisePrintersView = React.lazy(() => import("../portals/Band/MerchandisePrintersView"));
-const PromoHubView = React.lazy(() => import("../portals/Band/PromoHubView"));
-const EventsWorkspace = React.lazy(() => import("../portals/Band/EventsWorkspace"));
-const SalesWorkspace = React.lazy(() => import("../portals/Band/SalesWorkspace"));
-const MerchWorkspaceWrapper = React.lazy(() => import("../portals/Band/MerchWorkspaceWrapper"));
-const FinanceWorkspace = React.lazy(() => import("../portals/Band/FinanceWorkspace"));
-const SettingsWorkspace = React.lazy(() => import("../SettingsWorkspace"));
-const StudioView = React.lazy(() => import("../views/StudioView"));
+const DevBandDistroDeck = lazyWithRetry(() => import("../portals/Band/DevBandDistroDeck"));
+const MerchandisePrintersView = lazyWithRetry(() => import("../portals/Band/MerchandisePrintersView"));
+const PromoHubView = lazyWithRetry(() => import("../portals/Band/PromoHubView"));
+const EventsWorkspace = lazyWithRetry(() => import("../portals/Band/EventsWorkspace"));
+const SalesWorkspace = lazyWithRetry(() => import("../portals/Band/SalesWorkspace"));
+const MerchWorkspaceWrapper = lazyWithRetry(() => import("../portals/Band/MerchWorkspaceWrapper"));
+const FinanceWorkspace = lazyWithRetry(() => import("../portals/Band/FinanceWorkspace"));
+const SettingsWorkspace = lazyWithRetry(() => import("../SettingsWorkspace"));
+const StudioView = lazyWithRetry(() => import("../views/StudioView"));
 
-export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; renderCashDrawerLedgerSection: any; renderDecoupledLiveInventorySection: any; renderDecoupledLiveTeamActivitySection: any; renderRecentSalesFeed: any; renderDecoupledFinanceCards: any; supabaseUrl?: string; supabaseKey?: string; }) {
+export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; renderCashDrawerLedgerSection: any; renderRecentSalesFeed: any; renderDecoupledFinanceCards: any; supabaseUrl?: string; supabaseKey?: string; }) {
   const { bands, setBands, activeBandId, setActiveBandId, currentLoadedBandId, setCurrentLoadedBandId, editingBand, setEditingBand, deletingBandId, setDeletingBandId, bandLineup, setBandLineup, crewMembers, setCrewMembers, bandLogoUrl, setBandLogoUrl, bandCoverUrl, setBandCoverUrl, selectedMicroGenres, setSelectedMicroGenres, bandJoinRequests, setBandJoinRequests } = useBandState();
   const { inventory, setInventory, editingItem, setEditingItem, stagedDistroItems, setStagedDistroItems, inventoryAudits, setInventoryAudits } = useInventoryState();
   const { offers, setOffers, blockedPromoters, setBlockedPromoters } = useOffersManagement();
@@ -744,14 +745,14 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
     fCondition,
     fIcon,
     avatar,
-    App
+    App,
+    filteredExpenses,
+    handleDeleteExpense,
   } = props;
   
   const {
     renderTourNotesCard,
     renderCashDrawerLedgerSection,
-    renderDecoupledLiveInventorySection,
-    renderDecoupledLiveTeamActivitySection,
     renderRecentSalesFeed,
     renderDecoupledFinanceCards,
     supabaseUrl,
@@ -871,18 +872,37 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
               {/* Persistent Band Workspace Sub-Header Row: Band Name + Mode Toggle + Live Cloud Sync */}
               <div className="w-full px-3 sm:px-6 py-[6px] bg-[#090b0e] border-t border-zinc-900/80 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 select-none shrink-0">
                 <div className="flex-1 min-w-0 overflow-hidden flex items-center gap-2 sm:gap-3">
-                  <div className="relative flex-1 min-w-0 max-w-2xl group overflow-hidden">
-                    <div className="overflow-hidden whitespace-nowrap">
-                      <span
-                        className={`inline-block text-[15px] sm:text-[18px] font-black tracking-tight uppercase select-text ${isTourManagerHeader ? 'text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.35)]' : 'text-[#39ff14]'}`}
-                        style={{
-                          display: 'inline-block',
-                          animation: headerDisplayTitle.length > 22 ? 'marquee 12s linear infinite' : 'none',
-                          paddingRight: headerDisplayTitle.length > 22 ? '2rem' : '0'
-                        }}
-                      >
-                        {isTourManagerHeader ? `TM: ${headerDisplayTitle}` : headerDisplayTitle}
-                      </span>
+                  <div
+                    className="relative flex-1 min-w-0 max-w-2xl group overflow-hidden"
+                    style={{
+                      maskImage:
+                        'linear-gradient(to right, transparent 0%, black 4%, black 94%, transparent 100%)',
+                      WebkitMaskImage:
+                        'linear-gradient(to right, transparent 0%, black 4%, black 94%, transparent 100%)',
+                    }}
+                  >
+                    <div className="overflow-hidden whitespace-nowrap py-0.5">
+                      <div className="animate-marquee inline-flex items-center">
+                        <span
+                          className={`inline-block text-[22px] sm:text-[26px] md:text-[28px] leading-none font-display font-black tracking-wide uppercase select-text pr-12 ${
+                            isTourManagerHeader
+                              ? 'text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                              : 'text-[#39ff14] drop-shadow-[0_0_10px_rgba(57,255,20,0.35)]'
+                          }`}
+                        >
+                          {isTourManagerHeader ? `TM: ${headerDisplayTitle}` : headerDisplayTitle}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block text-[22px] sm:text-[26px] md:text-[28px] leading-none font-display font-black tracking-wide uppercase select-none pr-12 ${
+                            isTourManagerHeader
+                              ? 'text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                              : 'text-[#39ff14] drop-shadow-[0_0_10px_rgba(57,255,20,0.35)]'
+                          }`}
+                        >
+                          {isTourManagerHeader ? `TM: ${headerDisplayTitle}` : headerDisplayTitle}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -1068,6 +1088,9 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                    {dashboardV2ActiveNav === 'EVENTS' && (
 <EventsWorkspace 
   activeBand={activeBand}
+  activeBandId={activeBandId}
+  pendingOpenShowsForm={pendingOpenShowsForm}
+  setPendingOpenShowsForm={setPendingOpenShowsForm}
   activeClearanceLevel={activeClearanceLevel}
               bandJoinRequests={bandJoinRequests}
               setBandJoinRequests={setBandJoinRequests}
@@ -1202,20 +1225,25 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                {dashboardV2ActiveNav === 'SALES' && (
 <SalesWorkspace 
   activeBand={activeBand}
+  activeBandId={activeBandId}
   addLog={addLog}
   bandCoverUrl={bandCoverUrl}
   commitInventoryMutation={commitInventoryMutation}
   dashboardV2ActiveNav={dashboardV2ActiveNav}
   filteredInventory={filteredInventory}
+  filteredSales={filteredSales}
   handleDataSubmit={handleDataSubmit}
-  inventory={inventory}
+  inventory={filteredInventory}
   loyaltyMembers={loyaltyMembers}
+  cashTransactions={props.cashTransactions || []}
+  setCashTransactions={props.setCashTransactions}
+  setSelectedSaleReceipt={props.setSelectedSaleReceipt}
+  setIsGlobalHoverPaused={setIsGlobalHoverPaused}
   renderCashDrawerLedgerSection={renderCashDrawerLedgerSection}
-  renderDecoupledLiveInventorySection={renderDecoupledLiveInventorySection}
-  renderDecoupledLiveTeamActivitySection={renderDecoupledLiveTeamActivitySection}
   renderLegacyMetricsCarousel={renderLegacyMetricsCarousel}
   renderRecentSalesFeed={renderRecentSalesFeed}
-  sales={sales}
+  sales={filteredSales || sales}
+  setSales={setSales}
   setInventory={setInventory}
   setLoyaltyMembers={setLoyaltyMembers}
   setShows={setShows}
@@ -1227,6 +1255,17 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   handleNewSaleClick={handleNewSaleClick}
   handleNewSalePointerDown={handleNewSalePointerDown}
   handleNewSalePointerUp={handleNewSalePointerUp}
+  handleNewSalePointerMove={props.handleNewSalePointerMove}
+  handleNewSalePointerCancel={props.handleNewSalePointerCancel}
+  onOpenTransferModal={(itemId?: string) => {
+    setTransferPreselectedId?.(itemId || null);
+    setIsTransferModalOpen?.(true);
+  }}
+  onOpenCashDrawer={() => setIsCashDrawerOpen?.(true)}
+  onSettleShow={(showId: string) => {
+    setAutoOpenSettlementShowId?.(showId);
+    setActiveTab?.('shows');
+  }}
   setActiveTab={setActiveTab}
   setDashboardV2ActiveNav={setDashboardV2ActiveNav}
   setEditingItem={setEditingItem}
@@ -1239,12 +1278,15 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                   <MerchWorkspaceWrapper
                     filteredInventory={filteredInventory}
                     setInventory={setInventory}
+                    commitInventoryMutation={commitInventoryMutation}
                     inventoryAudits={inventoryAudits}
                     setInventoryAudits={setInventoryAudits}
                     triggerNotification={triggerNotification}
                     addLog={addLog}
                     activeBandId={activeBandId}
                     activeBand={activeBand}
+                    bands={bands}
+                    shows={filteredShows}
                     onOpenTransferModal={(itemId) => {
                       setTransferPreselectedId(itemId || null);
                       setIsTransferModalOpen(true);
@@ -1287,21 +1329,38 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                )}
 
                {dashboardV2ActiveNav === 'FINANCE' && (
-<FinanceWorkspace 
-  activeBand={activeBand}
-  addLog={addLog}
-  dashboardV2ActiveNav={dashboardV2ActiveNav}
-  expenses={expenses}
-  inventory={inventory}
-  renderDecoupledFinanceCards={renderDecoupledFinanceCards}
-  sales={sales}
-  setExpenses={setExpenses}
-  setShows={setShows}
-  shows={shows}
-  triggerNotification={triggerNotification}
-  bandViewMode={bandViewMode}
-/>
-)}
+                 <FinanceWorkspace
+                   activeBand={activeBand}
+                   activeBandId={activeBand?.id || activeBandId}
+                   addLog={addLog}
+                   dashboardV2ActiveNav={dashboardV2ActiveNav}
+                   expenses={filteredExpenses ?? expenses}
+                   inventory={filteredInventory || []}
+                   renderDecoupledFinanceCards={renderDecoupledFinanceCards}
+                   sales={filteredSales || []}
+                   setExpenses={setExpenses}
+                   setShows={setShows}
+                   shows={filteredShows || []}
+                   triggerNotification={triggerNotification}
+                   bandViewMode={bandViewMode}
+                   bandLineup={bandLineup}
+                   crewMembers={crewMembers}
+                   todayRevenue={todayRevenue}
+                   tourTotalRevenue={tourTotalRevenue}
+                   dailySalesGoal={dailySalesGoal}
+                   totalSalesCount={totalSalesCount}
+                   expensePerShow={expensePerShow}
+                   dailyExpensesTotal={dailyExpensesTotal}
+                   runningExpensesTotal={runningExpensesTotal}
+                   topSellingItems={topSellingItems}
+                   handleAddExpense={handleAddExpense}
+                   handleDeleteExpense={handleDeleteExpense}
+                   handleSaveSalesGoal={handleSaveSalesGoal}
+                   setDashboardV2ActiveNav={setDashboardV2ActiveNav}
+                   setActiveTab={setActiveTab}
+                   isOnline={isOnline}
+                 />
+               )}
 
                {dashboardV2ActiveNav === 'SETTINGS' && (
                  <SettingsWorkspace

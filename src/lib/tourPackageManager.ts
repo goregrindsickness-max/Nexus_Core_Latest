@@ -180,7 +180,7 @@ export function isTourVisibleToPromoter(
   tour: Partial<TourPackageRecord> | null | undefined,
   options: PromoterTourFilterOptions
 ): boolean {
-  if (!tour || isCommunityTourPackage(tour)) return false;
+  if (!tour || isCommunityTourPackage(tour) || isLegacyMockSeedTour(tour)) return false;
   const status = normalizeTourStatus(tour.status);
   if (!options.includeInactive && (status === 'CANCELED' || status === 'ARCHIVED')) {
     return false;
@@ -209,7 +209,7 @@ export function isTourVisibleToBand(
   tour: Partial<TourPackageRecord> | null | undefined,
   options: BandTourFilterOptions
 ): boolean {
-  if (!tour || isCommunityTourPackage(tour)) return false;
+  if (!tour || isCommunityTourPackage(tour) || isLegacyMockSeedTour(tour)) return false;
   const status = normalizeTourStatus(tour.status);
   if (!options.includeInactive && (status === 'CANCELED' || status === 'ARCHIVED')) {
     return false;
@@ -318,6 +318,52 @@ export function isCommunityTourPackage(tour: Partial<TourPackageRecord>): boolea
   return false;
 }
 
+const LEGACY_MOCK_SEED_TOUR_IDS = new Set([
+  'tour-pkg-europe-summer',
+  'tour-pkg-fall-2026',
+]);
+
+const LEGACY_MOCK_SEED_STOP_IDS = new Set([
+  'pkg-eu1',
+]);
+
+/**
+ * Identifies retired built-in demo/seed tour packages (such as "European Festival & Club Siege 2026"
+ * and "West Coast Heavy Package 2026") so stale copies cached in localStorage or previously synced
+ * to cloud/shows tables are stripped and never re-rendered on Band or Promoter maps.
+ */
+export function isLegacyMockSeedTour(tour: Partial<TourPackageRecord> | null | undefined): boolean {
+  if (!tour) return false;
+  const id = (tour.id || '').toLowerCase().trim();
+  const title = (tour.title || '').toLowerCase().trim();
+
+  if (LEGACY_MOCK_SEED_TOUR_IDS.has(id)) {
+    return true;
+  }
+  if (
+    title === 'european festival & club siege 2026' ||
+    title.includes('european festival & club siege') ||
+    title === 'west coast heavy package 2026'
+  ) {
+    return true;
+  }
+  if (
+    Array.isArray(tour.stops) &&
+    tour.stops.length > 0 &&
+    tour.stops.every((s: any) => {
+      const stopId = typeof s?.id === 'string' ? s.id.toLowerCase().trim() : '';
+      return LEGACY_MOCK_SEED_STOP_IDS.has(stopId);
+    })
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isExcludedTourPackage(tour: Partial<TourPackageRecord> | null | undefined): boolean {
+  return !tour || isCommunityTourPackage(tour) || isLegacyMockSeedTour(tour);
+}
+
 export const DEFAULT_BACKLINE_CONFIG: SharedBacklineConfig = {
   drumKitNotes: 'Pearl Reference 5-piece Drum Kit provided by Headliner (22" Kick, 10"/12"/14" Toms, DW heavy-duty hardware). Support acts supply snare, cymbals, kick pedal, and throne.',
   drumProviderBandId: 'pkg-b1',
@@ -376,235 +422,12 @@ export const DEFAULT_SEED_VEHICLES: TourVehicle[] = [
   }
 ];
 
-// Built-in starter tours for seamless multi-tour workflow
-export const SEED_TOURS: TourPackageRecord[] = [
-  {
-    id: 'tour-pkg-fall-2026',
-    title: 'West Coast Heavy Package 2026',
-    headlinerClientName: 'Sanguisugabogg',
-    publicationStatus: 'embargoed_private',
-    embargoUntilDate: '2026-10-01T10:00',
-    status: 'ACTIVE',
-    lineup_band_ids: [],
-    bands: [
-      {
-        id: 'pkg-b1',
-        name: 'Sanguisugabogg',
-        role: 'headliner',
-        setMinutes: 60,
-        guarantee: 2200,
-        guaranteeType: 'percentage',
-        percentageSplit: 50,
-        contactName: 'Devin Swank',
-        contactPhone: '(555) 847-2931',
-        contactEmail: 'boggmgmt@gmail.com',
-        sharedGearNotes: 'Provides complete 8x10 Bass Cab & Pearl Drum shell kit. IEM rack in Trailer Rack A.',
-        membersCount: 4,
-        avatarColor: 'from-amber-600 to-yellow-950',
-        city: 'Columbus, OH'
-      },
-      {
-        id: 'pkg-b2',
-        name: '200 Stab Wounds',
-        role: 'direct_support',
-        setMinutes: 45,
-        guarantee: 1200,
-        guaranteeType: 'percentage',
-        percentageSplit: 30,
-        contactName: 'Steve Buhl',
-        contactPhone: '(555) 392-4419',
-        contactEmail: '200swmgmt@gmail.com',
-        sharedGearNotes: 'Shares bass cab & kick drum shells. Brings own dual 4x12 guitar cabs and pedalboards.',
-        membersCount: 4,
-        avatarColor: 'from-purple-600 to-indigo-950',
-        city: 'Cleveland, OH'
-      },
-      {
-        id: 'pkg-b3',
-        name: 'Cerebral Incubation',
-        role: 'opener',
-        setMinutes: 35,
-        guarantee: 700,
-        guaranteeType: 'percentage',
-        percentageSplit: 20,
-        contactName: 'Andrew Baird',
-        contactPhone: '(555) 620-4491',
-        contactEmail: 'cerebralmgmt@yahoo.com',
-        sharedGearNotes: 'Uses headliner drum kit shells (brings cymbals, snare, kick pedal).',
-        membersCount: 4,
-        avatarColor: 'from-rose-600 to-red-950',
-        city: 'Las Vegas, NV'
-      }
-    ],
-    stops: [
-      {
-        id: 'pkg-s1',
-        date: '2026-10-15',
-        venueName: 'The Belasco Theater',
-        city: 'Los Angeles',
-        state: 'CA',
-        capacity: 1500,
-        status: 'confirmed',
-        loadInTime: '15:00',
-        soundcheckTime: '16:30',
-        doorsTime: '19:00',
-        showStartTime: '19:45',
-        curfewTime: '23:30',
-        venueContactName: 'Marcus Vance (Production PM)',
-        venueContactPhone: '(213) 555-0182',
-        venueContactEmail: 'production@thebelasco.com',
-        grossDeal: 4500,
-        merchCutVenuePct: 15,
-        parkingNotes: 'Back alley loading dock accommodates 1 Tour Bus + 16ft Cargo Trailer. Shore power 50A available.',
-        hospitalityNotes: 'Catering buyouts $25/head for 12 crew/members. Hot vegan options requested.',
-        advancingDone: true
-      },
-      {
-        id: 'pkg-s2',
-        date: '2026-10-16',
-        venueName: 'The Catalyst',
-        city: 'Santa Cruz',
-        state: 'CA',
-        capacity: 800,
-        status: 'confirmed',
-        loadInTime: '15:30',
-        soundcheckTime: '17:00',
-        doorsTime: '19:30',
-        showStartTime: '20:00',
-        curfewTime: '00:00',
-        venueContactName: 'Sarah Jenkins',
-        venueContactPhone: '(831) 555-0142',
-        venueContactEmail: 'prod@catalystclub.com',
-        grossDeal: 3800,
-        merchCutVenuePct: 10,
-        parkingNotes: 'Rear lot parking pass issued upon load-in arrival.',
-        hospitalityNotes: 'Direct merch sales table in main hall atrium.',
-        advancingDone: true
-      },
-      {
-        id: 'pkg-s3',
-        date: '2026-10-17',
-        venueName: 'Great American Music Hall',
-        city: 'San Francisco',
-        state: 'CA',
-        capacity: 600,
-        status: 'advancing',
-        loadInTime: '16:00',
-        soundcheckTime: '17:30',
-        doorsTime: '19:30',
-        showStartTime: '20:15',
-        curfewTime: '23:45',
-        venueContactName: 'Dave Miller',
-        venueContactPhone: '(415) 555-0188',
-        venueContactEmail: 'sound@gamh.com',
-        grossDeal: 3500,
-        merchCutVenuePct: 10,
-        parkingNotes: "O'Farrell St loading zone reserved. Call TM upon 15 min ETA.",
-        hospitalityNotes: 'Historic venue with balcony. Sound dB limit 104dBA at FOH.',
-        advancingDone: true
-      }
-    ],
-    vehicles: DEFAULT_SEED_VEHICLES,
-    backlineConfig: DEFAULT_BACKLINE_CONFIG,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  },
-  {
-    id: 'tour-pkg-europe-summer',
-    title: 'European Festival & Club Siege 2026',
-    headlinerClientName: 'Virulent Excision',
-    publicationStatus: 'confirmed_routing',
-    embargoUntilDate: '2026-11-15T12:00',
-    status: 'ACTIVE',
-    lineup_band_ids: [],
-    bands: [
-      {
-        id: 'pkg-ve1',
-        name: 'Virulent Excision',
-        role: 'headliner',
-        setMinutes: 50,
-        guarantee: 3000,
-        guaranteeType: 'percentage',
-        percentageSplit: 60,
-        contactName: 'Tour Director',
-        contactPhone: '(555) 777-0100',
-        contactEmail: 'tour@virulentexcision.com',
-        sharedGearNotes: 'Full backline flyer pack + 230V stepdown transformers in Fly-Rig A.',
-        membersCount: 4,
-        avatarColor: 'from-emerald-600 to-green-950',
-        city: 'Chicago, IL'
-      },
-      {
-        id: 'pkg-ve2',
-        name: 'Defeated Sanity',
-        role: 'direct_support',
-        setMinutes: 45,
-        guarantee: 2000,
-        guaranteeType: 'percentage',
-        percentageSplit: 40,
-        contactName: 'Lille Gruber',
-        contactPhone: '+49 170 555 9182',
-        contactEmail: 'dsbooking@gmail.com',
-        sharedGearNotes: 'Provides European standard 4x12 cabs.',
-        membersCount: 4,
-        avatarColor: 'from-cyan-600 to-blue-950',
-        city: 'Berlin, DE'
-      }
-    ],
-    stops: [
-      {
-        id: 'pkg-eu1',
-        date: '2026-11-20',
-        venueName: 'Turock Essen',
-        city: 'Essen',
-        state: 'NRW',
-        capacity: 650,
-        status: 'confirmed',
-        loadInTime: '15:00',
-        soundcheckTime: '16:30',
-        doorsTime: '19:00',
-        showStartTime: '20:00',
-        curfewTime: '23:00',
-        venueContactName: 'Klaus Meier',
-        venueContactPhone: '+49 201 555 010',
-        venueContactEmail: 'booking@turock.de',
-        grossDeal: 4000,
-        merchCutVenuePct: 0,
-        parkingNotes: 'Direct venue parking pass for Sprinter Van.',
-        hospitalityNotes: 'Catering provided backstage (vegan + gluten free options included).',
-        advancingDone: true
-      }
-    ],
-    vehicles: [
-      {
-        id: 'veh-eu1',
-        name: 'Euro-Touring 9-Seater Sprinter',
-        type: 'sprinter',
-        licensePlate: 'B-EX-9920',
-        driverName: 'Hans Becker',
-        driverPhone: '+49 171 4920 182',
-        assignedBands: ['Virulent Excision', 'Defeated Sanity'],
-        capacityPax: 9,
-        cargoNotes: 'Extended cargo bay with fly-rigs and European 230V cabs.',
-        shorePowerReq: 'CEE 16A Blue 230V Plug',
-        status: 'active',
-        notes: 'Equipped with European toll transponders.'
-      }
-    ],
-    backlineConfig: {
-      ...DEFAULT_BACKLINE_CONFIG,
-      drumKitNotes: 'Turock House Kit (Tama Starclassic 22/10/12/16) used for backline. Bands bring own breakables.',
-      bassRigNotes: 'Ampeg SVT-CL 8x10 provided by venue.',
-      trailerNotes: 'All flight cases loaded in rear van compartment.'
-    },
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  }
-];
+// Built-in starter tours removed — real band/promoter tours load exclusively from saved workspace data
+export const SEED_TOURS: TourPackageRecord[] = [];
 
 class TourPackageManagerService {
   private memoryTours: TourPackageRecord[] = [];
-  private activeTourId: string = 'tour-pkg-fall-2026';
+  private activeTourId: string = '';
   private hasInitialized: boolean = false;
   private syncDebounceTimers: Map<string, any> = new Map();
 
@@ -683,47 +506,45 @@ class TourPackageManagerService {
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          this.memoryTours = parsed
-            .map(t => this.normalizeTour(t))
-            .filter(t => !isCommunityTourPackage(t));
+          const normalized = parsed.map(t => this.normalizeTour(t));
+          const hadLegacyMock = normalized.some(t => isLegacyMockSeedTour(t));
+          this.memoryTours = normalized.filter(t => !isExcludedTourPackage(t));
+          if (hadLegacyMock) {
+            this.saveToLocal();
+          }
         } else {
-          this.memoryTours = SEED_TOURS.map(t => this.normalizeTour(t));
-          this.saveToLocal();
+          this.memoryTours = [];
         }
       } else {
-        this.memoryTours = SEED_TOURS.map(t => this.normalizeTour(t));
-        this.saveToLocal();
+        this.memoryTours = [];
       }
-
-      if (this.memoryTours.length === 0) {
-        this.memoryTours = SEED_TOURS.map(t => this.normalizeTour(t));
-      }
-      this.saveToLocal();
 
       const activeId = localStorage.getItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID);
-      if (activeId && this.memoryTours.some(t => t.id === activeId) && !isCommunityTourPackage({ id: activeId })) {
+      if (activeId && this.memoryTours.some(t => t.id === activeId) && !isExcludedTourPackage({ id: activeId })) {
         this.activeTourId = activeId;
       } else if (this.memoryTours.length > 0) {
         this.activeTourId = this.memoryTours[0].id;
         try {
           localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID, this.activeTourId);
         } catch (_) {}
+      } else {
+        this.activeTourId = '';
+        try {
+          localStorage.removeItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID);
+        } catch (_) {}
       }
     } catch {
-      this.memoryTours = SEED_TOURS.map(t => this.normalizeTour(t));
-      this.saveToLocal();
+      this.memoryTours = [];
+      this.activeTourId = '';
     }
     this.hasInitialized = true;
   }
 
   public purgeCommunityTours() {
     const beforeCount = this.memoryTours.length;
-    this.memoryTours = this.memoryTours.filter(t => !isCommunityTourPackage(t));
-    if (this.memoryTours.length === 0) {
-      this.memoryTours = SEED_TOURS.map(t => this.normalizeTour(t));
-    }
+    this.memoryTours = this.memoryTours.filter(t => !isExcludedTourPackage(t));
     if (!this.memoryTours.some(t => t.id === this.activeTourId)) {
-      this.activeTourId = this.memoryTours[0].id;
+      this.activeTourId = this.memoryTours[0]?.id || '';
     }
     this.saveToLocal();
     if (this.memoryTours.length !== beforeCount) {
@@ -733,7 +554,7 @@ class TourPackageManagerService {
 
   public getAllTours(): TourPackageRecord[] {
     if (!this.hasInitialized) this.init();
-    return this.memoryTours.filter(t => !isCommunityTourPackage(t));
+    return this.memoryTours.filter(t => !isExcludedTourPackage(t));
   }
 
   public getToursForPromoter(options: PromoterTourFilterOptions): TourPackageRecord[] {
@@ -746,10 +567,11 @@ class TourPackageManagerService {
     return this.memoryTours.filter(t => isTourVisibleToBand(t, options));
   }
 
-  public getActiveTour(): TourPackageRecord {
+  public getActiveTour(): TourPackageRecord | null {
     if (!this.hasInitialized) this.init();
-    const tour = this.memoryTours.find(t => t.id === this.activeTourId);
-    return tour || this.memoryTours[0] || SEED_TOURS[0];
+    const validTours = this.memoryTours.filter(t => !isExcludedTourPackage(t));
+    const tour = validTours.find(t => t.id === this.activeTourId);
+    return tour || validTours[0] || null;
   }
 
   public setActiveTourId(id: string) {
@@ -939,24 +761,31 @@ class TourPackageManagerService {
       }
     } catch (_) {}
 
-    // 4. Reconcile with local memory tours (Cloud takes precedence over seed/stale local state)
+    // 4. Reconcile with local memory tours (Cloud takes precedence over stale local state)
     if (cloudTours.length > 0) {
-      let hasChanges = false;
+      const legacyCloudMockIds = cloudTours
+        .filter(t => isLegacyMockSeedTour(t))
+        .map(t => t.id);
+      if (legacyCloudMockIds.length > 0) {
+        legacyCloudMockIds.forEach(mockId => {
+          this.deleteFromCloud(mockId).catch(() => {});
+        });
+      }
+
       const mergedMap = new Map<string, TourPackageRecord>();
-      
+
       // Seed initial from memory
       for (const local of this.memoryTours) {
-        if (!isCommunityTourPackage(local)) {
+        if (!isExcludedTourPackage(local)) {
           mergedMap.set(local.id, local);
         }
       }
 
       for (const cloud of cloudTours) {
-        if (isCommunityTourPackage(cloud)) continue;
+        if (isExcludedTourPackage(cloud)) continue;
         const local = mergedMap.get(cloud.id);
         if (!local) {
           mergedMap.set(cloud.id, cloud);
-          hasChanges = true;
         } else {
           // Cloud always takes precedence if cloud has more or equal fresh info
           const cloudTime = new Date(cloud.updatedAt || 0).getTime();
@@ -964,20 +793,20 @@ class TourPackageManagerService {
 
           if (cloudTime >= localTime || cloud.stops.length > local.stops.length) {
             mergedMap.set(cloud.id, cloud);
-            hasChanges = true;
           }
         }
       }
 
-      this.memoryTours = Array.from(mergedMap.values()).filter(t => !isCommunityTourPackage(t));
-      if (this.memoryTours.length === 0) {
-        this.memoryTours = SEED_TOURS.map(t => this.normalizeTour(t));
+      this.memoryTours = Array.from(mergedMap.values()).filter(t => !isExcludedTourPackage(t));
+      if (!this.memoryTours.some(t => t.id === this.activeTourId)) {
+        this.activeTourId = this.memoryTours[0]?.id || '';
       }
       this.saveToLocal();
       this.notifyChanges();
       return this.memoryTours;
     } else if (this.memoryTours.length > 0) {
-      this.memoryTours = this.memoryTours.filter(t => !isCommunityTourPackage(t));
+      this.memoryTours = this.memoryTours.filter(t => !isExcludedTourPackage(t));
+      this.saveToLocal();
       for (const local of this.memoryTours) {
         this.syncToCloud(local);
       }
@@ -990,9 +819,9 @@ class TourPackageManagerService {
   public incorporateShowsFromDb(showsData: any[], targetToursList: TourPackageRecord[] = this.memoryTours) {
     if (!Array.isArray(showsData) || showsData.length === 0) return;
 
-    // Purge any community tours from targetToursList immediately
+    // Purge any community or legacy mock seed tours from targetToursList immediately
     for (let i = targetToursList.length - 1; i >= 0; i--) {
-      if (isCommunityTourPackage(targetToursList[i])) {
+      if (isExcludedTourPackage(targetToursList[i])) {
         targetToursList.splice(i, 1);
       }
     }
@@ -1069,8 +898,11 @@ class TourPackageManagerService {
         }
       }
 
-      // Check if this tour belongs to a community show / external list
-      if (tourId && isCommunityTourPackage({ id: tourId, title: tourTitle, headlinerClientName: s.headliner })) {
+      // Check if this tour belongs to a community show / external list or retired mock seed tour
+      if (
+        (tourId && isExcludedTourPackage({ id: tourId, title: tourTitle, headlinerClientName: s.headliner })) ||
+        (typeof stopId === 'string' && LEGACY_MOCK_SEED_STOP_IDS.has(stopId.toLowerCase().trim()))
+      ) {
         continue;
       }
 
@@ -1135,7 +967,7 @@ class TourPackageManagerService {
       let tour = targetToursList.find(t => t.id === tourId);
       const meta = tourMetaMap.get(tourId);
 
-      if (isCommunityTourPackage({ id: tourId, title: meta?.tourTitle, headlinerClientName: meta?.headliner })) {
+      if (isExcludedTourPackage({ id: tourId, title: meta?.tourTitle, headlinerClientName: meta?.headliner })) {
         return;
       }
 
@@ -1211,20 +1043,20 @@ class TourPackageManagerService {
       }
     });
 
-    // Purge any community tours from targetToursList and memoryTours
+    // Purge any community or legacy mock seed tours from targetToursList and memoryTours
     for (let i = targetToursList.length - 1; i >= 0; i--) {
-      if (isCommunityTourPackage(targetToursList[i])) {
+      if (isExcludedTourPackage(targetToursList[i])) {
         targetToursList.splice(i, 1);
       }
     }
-    this.memoryTours = this.memoryTours.filter(t => !isCommunityTourPackage(t));
+    this.memoryTours = this.memoryTours.filter(t => !isExcludedTourPackage(t));
 
     this.saveToLocal();
     this.notifyChanges();
   }
 
   private async syncToCloud(tour: TourPackageRecord) {
-    if (isCommunityTourPackage(tour)) return;
+    if (isExcludedTourPackage(tour)) return;
 
     const isPublished = tour.publicationStatus === 'public_announced';
     const isEmbargoed = tour.publicationStatus === 'embargoed_private';

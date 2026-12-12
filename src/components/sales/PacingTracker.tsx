@@ -1,6 +1,7 @@
 import React from 'react';
 import { Info, Trash } from 'lucide-react';
 import { TicketTier, EventLineup, StorefrontTicketItem } from '../../types';
+import { useLocalePreferences, formatCurrency } from '../../utils/localePreferences';
 
 interface PacingTrackerProps {
   ticketingEventId: string;
@@ -48,6 +49,9 @@ export default function PacingTracker({
   playLocalBeep
 }: PacingTrackerProps) {
 
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeLineup = lineups.find(l => l.id === ticketingEventId);
+  const activeCurrency = (activeLineup as any)?.settlement_currency || (activeLineup as any)?.currency || localePrefs.currency || 'USD';
   const [expandedTiers, setExpandedTiers] = React.useState<Record<string, boolean>>({});
   const [storefrontItems, setStorefrontItems] = React.useState<StorefrontTicketItem[]>([]);
 
@@ -121,7 +125,7 @@ export default function PacingTracker({
         <div className="bg-green-950/5 border border-green-900/20 p-3 sm:p-4 rounded-2xl text-center font-mono">
           <span className="text-[10px] text-green-500 font-bold uppercase block mb-1">Estimated Direct Revenue</span>
           <span className="text-sm sm:text-base text-green-400 font-black block mt-0.5">
-            ${estDirectRevenue.toLocaleString()} USD
+            {formatCurrency(estDirectRevenue, activeCurrency)}
           </span>
         </div>
       </div>
@@ -172,10 +176,10 @@ export default function PacingTracker({
                       </span>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] bg-green-950/50 text-green-400 border border-green-900/30 px-1.5 py-0.5 rounded font-mono font-bold">
-                          ${tier.price}
+                          {formatCurrency(tier.price, activeCurrency)}
                         </span>
                         <span className="text-[10px] text-zinc-400 font-mono truncate">
-                          Rev: <strong className="text-zinc-300">${(tier.sold * tier.price).toLocaleString()}</strong>
+                          Rev: <strong className="text-zinc-300">{formatCurrency(tier.sold * tier.price, activeCurrency)}</strong>
                         </span>
                       </div>
                     </div>

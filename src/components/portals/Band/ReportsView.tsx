@@ -7,25 +7,54 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip } from 'recharts';
-import { Sale, Show, InventoryItem } from '../../../types';
+import { BandExpense, Sale, Show, InventoryItem, ShowSettlementRecord } from '../../../types';
 import ExportReportsSetup from './ExportReportsSetup';
 import BookingAdvisorAnalytics from './BookingAdvisorAnalytics';
 import InfoTip from '../../InfoTip';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  groupAmountsByCurrency,
+  formatMultiCurrencyTotals,
+  isZeroDecimalCurrency,
+} from '../../../utils/localePreferences';
+import {
+  convertCurrencyAmount,
+  computeConvertedTotal,
+  getLiveTodayDate,
+  filterRecordsByTimeframe,
+  deriveTeamSplitMembers,
+  getTeamSplitsStorageKey,
+  computeLocationYieldFromShows,
+  computePromoterSplitsVarianceFromSettlements,
+  computeStockVelocityRunway,
+} from '../../../utils/financeHelpers';
+import {
+  readCachedBandExpenses,
+  writeCachedBandExpenses,
+  upsertBandExpense,
+  deleteBandExpense,
+} from '../../../services/financeService';
+import { buildCsvString, triggerSafeFileDownload } from '../../../utils/financeExport';
 
 interface Expense {
   id: string;
+  band_id?: string;
   category: string;
   description: string;
   amount: number;
   date: string;
+  currency?: string;
 }
 
 interface TeamMember {
   id: string;
   name: string;
   role: string;
-  commissionRate: number; // e.g., 10 for 10%
+  commissionRate: number;
+  isFund?: boolean;
 }
 
 interface ReportsViewProps {
@@ -33,8 +62,15 @@ interface ReportsViewProps {
   shows: Show[];
   setShows?: React.Dispatch<React.SetStateAction<Show[]>>;
   inventory: InventoryItem[];
-  expenses?: { id: string; description: string; category?: string; amount: number; date?: string }[];
+  expenses?: { id: string; band_id?: string; description: string; category?: string; amount: number; date?: string; currency?: string }[];
   setExpenses?: React.Dispatch<React.SetStateAction<any[]>>;
+  activeBandId?: string;
+  bandLineup?: any[];
+  crewMembers?: any[];
+  settlements?: ShowSettlementRecord[];
+  handleAddExpenseProp?: (description: string, amount: number, category?: string) => void;
+  handleDeleteExpenseProp?: (id: string, name?: string) => void;
+  isOnline?: boolean;
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
@@ -50,6 +86,13 @@ export default function ReportsView({
   inventory = [],
   expenses: expensesProp,
   setExpenses: setExpensesProp,
+  activeBandId,
+  bandLineup = [],
+  crewMembers = [],
+  settlements = [],
+  handleAddExpenseProp,
+  handleDeleteExpenseProp,
+  isOnline = true,
   onBack,
   triggerNotification,
   addLog,
@@ -57,13 +100,20 @@ export default function ReportsView({
   isEmbeddedInline = false,
   bandViewMode = 'full'
 }: ReportsViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const resolvedBandKey = activeBandId || bandName;
+
   // Timeline Selection Filter State
   const [timeframe, setTimeframe] = useState<'7days' | '30days' | 'full'>('full');
 
-  // View state toggling between Dashboard Analytics and the high-fidelity Export configuration screen
+  // View state toggling between Dashboard Analytics and the Export configuration screen
   const [viewMode, setViewMode] = useState<'analytics' | 'export'>('analytics');
 
-  // Scroll to top of the page on viewMode changes in ReportsView
+  // Two-tap confirm delete guard for expenses
+  const [confirmDeleteExpenseId, setConfirmDeleteExpenseId] = useState<string | null>(null);
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
     const scrollableDivs = document.querySelectorAll('.overflow-y-auto, .overflow-auto');
@@ -112,48 +162,62 @@ export default function ReportsView({
     });
   };
 
-  // Local Road Expenses list state fallback
-  const [localExpenses, setLocalExpenses] = useState<Expense[]>(() => {
-    const saved = localStorage.getItem(`expenses_tour_${bandName}`);
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { /* fallback */ }
-    }
-    return [
-      { id: 'exp-1', category: 'Gas/Travel', description: 'Gas refill (van)', amount: 55.00, date: new Date().toISOString().split('T')[0] },
-      { id: 'exp-2', category: 'Lodging', description: 'Hotel room booking', amount: 160.00, date: new Date().toISOString().split('T')[0] },
-      { id: 'exp-3', category: 'Meals/Food', description: 'Catering / Dinners', amount: 30.00, date: new Date().toISOString().split('T')[0] },
-      { id: 'exp-4', category: 'Equipment/Supplies', description: 'Guitar strings & picks', amount: 18.00, date: new Date().toISOString().split('T')[0] },
-    ];
-  });
+  // Band-scoped local road expenses fallback (clean empty array when none exist)
+  const [localExpenses, setLocalExpenses] = useState<Expense[]>(() =>
+    readCachedBandExpenses(resolvedBandKey).map((e) => ({
+      id: e.id,
+      band_id: e.band_id,
+      category: e.category || 'Gas/Travel',
+      description: e.description || e.category || 'Expense',
+      amount: Number(e.amount) || 0,
+      date: e.date || new Date().toISOString().split('T')[0],
+      currency: e.currency || activeCurrency,
+    }))
+  );
+
+  useEffect(() => {
+    if (expensesProp !== undefined) return;
+    setLocalExpenses(
+      readCachedBandExpenses(resolvedBandKey).map((e) => ({
+        id: e.id,
+        band_id: e.band_id,
+        category: e.category || 'Gas/Travel',
+        description: e.description || e.category || 'Expense',
+        amount: Number(e.amount) || 0,
+        date: e.date || new Date().toISOString().split('T')[0],
+        currency: e.currency || activeCurrency,
+      }))
+    );
+  }, [resolvedBandKey, expensesProp, activeCurrency]);
 
   const hasCentralExpenses = expensesProp !== undefined && setExpensesProp !== undefined;
 
-  // Unify expenses structure (backwards-compatible & fully supportive of descriptions vs categories)
   const expenses: Expense[] = useMemo(() => {
     if (hasCentralExpenses) {
       return (expensesProp || []).map(e => ({
         id: e.id,
+        band_id: e.band_id,
         category: e.category || 'Gas/Travel',
-        description: e.description || e.category || 'Unnamed Expense',
+        description: e.description || e.category || 'Expense',
         amount: e.amount || 0,
-        date: e.date || new Date().toISOString().split('T')[0]
+        date: e.date || new Date().toISOString().split('T')[0],
+        currency: e.currency || activeCurrency,
       }));
     }
     return localExpenses;
-  }, [hasCentralExpenses, expensesProp, localExpenses]);
+  }, [hasCentralExpenses, expensesProp, localExpenses, activeCurrency]);
 
-  // Sync update delegator
   const setExpenses = (updater: any) => {
     if (hasCentralExpenses && setExpensesProp) {
       setExpensesProp((prev: any[]) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
-        localStorage.setItem('nexus_core_expenses', JSON.stringify(next));
+        writeCachedBandExpenses(resolvedBandKey, next as BandExpense[]);
         return next;
       });
     } else {
       setLocalExpenses((prev: any[]) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
-        localStorage.setItem(`expenses_tour_${bandName}`, JSON.stringify(next));
+        writeCachedBandExpenses(resolvedBandKey, next as BandExpense[]);
         return next;
       });
     }
@@ -178,23 +242,44 @@ export default function ReportsView({
       triggerNotification('Please enter a valid expense description and positive amount.');
       return;
     }
-    const newExp = {
-      id: `exp-${Date.now()}`,
-      category: newExpenseCategory,
-      description: label,
-      amount: parsedAmount,
-      date: new Date().toISOString().split('T')[0]
-    };
-    setExpenses((prev: any[]) => [newExp, ...prev]);
-    addLog(`Recorded road expense: "${label}" (${newExpenseCategory}) for -$${parsedAmount.toFixed(2)}`);
-    triggerNotification(`Added expense: ${label}`);
+    if (handleAddExpenseProp) {
+      handleAddExpenseProp(label, parsedAmount, newExpenseCategory);
+    } else {
+      const newExp: BandExpense = {
+        id: `exp-${Date.now()}`,
+        band_id: activeBandId,
+        category: newExpenseCategory,
+        description: label,
+        amount: parsedAmount,
+        date: new Date().toISOString().split('T')[0],
+        currency: activeCurrency,
+      };
+      setExpenses((prev: any[]) => [newExp, ...prev]);
+      if (activeBandId) {
+        upsertBandExpense(newExp, isOnline).catch(() => {});
+      }
+      addLog(`Recorded road expense: "${label}" (${newExpenseCategory}) for -${formatCurrency(parsedAmount, activeCurrency)}`);
+      triggerNotification(`Added expense: ${label}`);
+    }
     setNewExpenseDesc('');
     setNewExpenseAmount('');
     setShowAddExpense(false);
   };
 
   const handleDeleteExpense = (id: string, name: string) => {
+    if (confirmDeleteExpenseId !== id) {
+      setConfirmDeleteExpenseId(id);
+      return;
+    }
+    setConfirmDeleteExpenseId(null);
+    if (handleDeleteExpenseProp) {
+      handleDeleteExpenseProp(id, name);
+      return;
+    }
     setExpenses((prev: any[]) => prev.filter((e: any) => e.id !== id));
+    if (activeBandId) {
+      deleteBandExpense(id, activeBandId, isOnline).catch(() => {});
+    }
     addLog(`Removed road expense: ${name}`);
     triggerNotification(`Removed expense: ${name}`);
   };
@@ -232,12 +317,26 @@ export default function ReportsView({
     return list;
   }, [expenses, selectedFilterCategory, expenseSearchQuery, expenseSortKey]);
 
-  // Team Members State for Split commissions
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([
-    { id: 'team-1', name: 'Sarah', role: 'Merch Rep / Agent', commissionRate: 10 },
-    { id: 'team-2', name: 'Alex', role: 'Tour Manager', commissionRate: 5 },
-    { id: 'team-3', name: 'Band Fund', role: 'General Split', commissionRate: 85 },
-  ]);
+  // Real Band-Scoped Team Members State for Split commissions
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() =>
+    deriveTeamSplitMembers({
+      bandId: resolvedBandKey,
+      bandName,
+      bandLineup,
+      crewMembers,
+    })
+  );
+
+  useEffect(() => {
+    setTeamMembers(
+      deriveTeamSplitMembers({
+        bandId: resolvedBandKey,
+        bandName,
+        bandLineup,
+        crewMembers,
+      })
+    );
+  }, [resolvedBandKey, bandName, bandLineup, crewMembers]);
 
   // State to edit commissions
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
@@ -249,54 +348,67 @@ export default function ReportsView({
       triggerNotification('Rate must be a percentage between 0 and 100');
       return;
     }
-    setTeamMembers(prev => prev.map(m => m.id === id ? { ...m, commissionRate: rate } : m));
+    setTeamMembers(prev => {
+      const updated = prev.map(m => m.id === id ? { ...m, commissionRate: rate } : m);
+      try {
+        localStorage.setItem(
+          getTeamSplitsStorageKey(resolvedBandKey),
+          JSON.stringify(updated.map(m => ({ id: m.id, commissionRate: m.commissionRate })))
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return updated;
+    });
     setEditingTeamId(null);
     triggerNotification('Commission rate updated');
     addLog(`Updated team split for member. New rate setting: ${rate}%`);
   };
 
-  // Safe timeframe date parsing anchor "Today is May 24, 2026"
-  const TODAY = useMemo(() => new Date('2026-05-24T21:41:10Z'), []);
+  // Live clock anchor
+  const TODAY = useMemo(() => getLiveTodayDate(), []);
 
   // Filter lists based on timeframe
-  const filteredSales = useMemo(() => {
-    if (timeframe === 'full') return sales;
-    const daysLimit = timeframe === '7days' ? 7 : 30;
-    const cutoffDate = new Date(TODAY.getTime() - daysLimit * 24 * 60 * 60 * 1000);
-    return sales.filter(s => {
-      const saleDate = new Date(s.created_at);
-      return saleDate >= cutoffDate && saleDate <= TODAY;
-    });
-  }, [sales, timeframe, TODAY]);
+  const filteredSales = useMemo(
+    () => filterRecordsByTimeframe(sales, (s) => s.created_at, timeframe, TODAY),
+    [sales, timeframe, TODAY]
+  );
 
-  const filteredShows = useMemo(() => {
-    if (timeframe === 'full') return shows;
-    const daysLimit = timeframe === '7days' ? 7 : 30;
-    const cutoffDate = new Date(TODAY.getTime() - daysLimit * 24 * 60 * 60 * 1000);
-    return shows.filter(s => {
-      const showDate = new Date(s.date);
-      return showDate >= cutoffDate && showDate <= TODAY;
-    });
-  }, [shows, timeframe, TODAY]);
+  const filteredShows = useMemo(
+    () => filterRecordsByTimeframe(shows, (s) => s.date || s.show_date || s.created_at, timeframe, TODAY),
+    [shows, timeframe, TODAY]
+  );
 
-  // Compute stats for current period
+  // Compute stats for current period (FX-normalized to activeCurrency while preserving native buckets)
   const totalItemsSold = useMemo(() => {
     return filteredSales.reduce((sum, s) => sum + (s.quantity || 1), 0);
   }, [filteredSales]);
 
-  const totalRevenue = useMemo(() => {
-    return filteredSales.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0);
-  }, [filteredSales]);
+  const revenueSummary = useMemo(
+    () =>
+      computeConvertedTotal(
+        filteredSales.map((s) => ({
+          amount: s.amount * (s.quantity || 1),
+          currency: s.currency || activeCurrency,
+        })),
+        activeCurrency
+      ),
+    [filteredSales, activeCurrency]
+  );
+
+  const totalRevenue = revenueSummary.convertedTotal;
+  const revenueByCurrency = revenueSummary.buckets;
+  const primaryReportCurrency =
+    revenueByCurrency.length === 1 ? revenueByCurrency[0].currency : activeCurrency;
 
   const averageTransactionValue = useMemo(() => {
     const count = filteredSales.length;
     return count > 0 ? totalRevenue / count : 0;
   }, [filteredSales, totalRevenue]);
 
-  // Compare to previous period stats to compute authentic percentages
+  // Compare to previous period stats
   const previousPeriodSales = useMemo(() => {
     if (timeframe === 'full') {
-      // Comparison baseline is sales before the past 30 days
       const thirtyDaysAgo = new Date(TODAY.getTime() - 30 * 24 * 60 * 60 * 1000);
       return sales.filter(s => new Date(s.created_at) < thirtyDaysAgo);
     }
@@ -309,9 +421,17 @@ export default function ReportsView({
     });
   }, [sales, timeframe, TODAY]);
 
-  const prevRevenue = useMemo(() => {
-    return previousPeriodSales.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0);
-  }, [previousPeriodSales]);
+  const prevRevenue = useMemo(
+    () =>
+      computeConvertedTotal(
+        previousPeriodSales.map((s) => ({
+          amount: s.amount * (s.quantity || 1),
+          currency: s.currency || activeCurrency,
+        })),
+        activeCurrency
+      ).convertedTotal,
+    [previousPeriodSales, activeCurrency]
+  );
 
   const prevItemsSold = useMemo(() => {
     return previousPeriodSales.reduce((sum, s) => sum + (s.quantity || 1), 0);
@@ -322,7 +442,6 @@ export default function ReportsView({
     return count > 0 ? prevRevenue / count : 0;
   }, [previousPeriodSales, prevRevenue]);
 
-  // Margin percentages (only computed when baseline historical data exists)
   const revenueGrowthPercent = useMemo<number | null>(() => {
     if (prevRevenue <= 0 || totalRevenue <= 0) return null;
     return ((totalRevenue - prevRevenue) / prevRevenue) * 100;
@@ -338,10 +457,38 @@ export default function ReportsView({
     return ((averageTransactionValue - prevAvgValue) / prevAvgValue) * 100;
   }, [averageTransactionValue, prevAvgValue]);
 
-  // Road expenses totals
-  const totalExpensesAmount = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + e.amount, 0);
-  }, [expenses]);
+  // Road expenses totals (converted + grouped by currency)
+  const expenseSummary = useMemo(
+    () =>
+      computeConvertedTotal(
+        expenses.map((e) => ({
+          amount: Number(e.amount) || 0,
+          currency: e.currency || activeCurrency,
+        })),
+        activeCurrency
+      ),
+    [expenses, activeCurrency]
+  );
+
+  const totalExpensesAmount = expenseSummary.convertedTotal;
+  const expensesByCurrency = expenseSummary.buckets;
+
+  const netProfitByCurrency = useMemo(() => {
+    const map = new Map<string, { currency: string; total: number; count: number }>();
+    revenueByCurrency.forEach(b => {
+      map.set(b.currency, { currency: b.currency, total: b.total, count: b.count });
+    });
+    expensesByCurrency.forEach(b => {
+      const existing = map.get(b.currency);
+      if (existing) {
+        existing.total -= b.total;
+        existing.count += b.count;
+      } else {
+        map.set(b.currency, { currency: b.currency, total: -b.total, count: b.count });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+  }, [revenueByCurrency, expensesByCurrency]);
 
   const netProfitAmount = useMemo(() => {
     return totalRevenue - totalExpensesAmount;
@@ -349,8 +496,7 @@ export default function ReportsView({
 
   const netProfitGrowthPercent = useMemo<number | null>(() => {
     if (prevRevenue <= 0) return null;
-    const prevProfit = prevRevenue;
-    return ((netProfitAmount - prevProfit) / Math.abs(prevProfit)) * 100;
+    return ((netProfitAmount - prevRevenue) / Math.abs(prevRevenue)) * 100;
   }, [netProfitAmount, prevRevenue]);
 
   const profitMarginPercent = useMemo<number | null>(() => {
@@ -416,7 +562,11 @@ export default function ReportsView({
       if (!categories[cat]) {
         categories[cat] = { amount: 0, quantity: 0 };
       }
-      const itemPrice = sale.amount * (sale.quantity || 1);
+      const itemPrice = convertCurrencyAmount(
+        sale.amount * (sale.quantity || 1),
+        sale.currency || activeCurrency,
+        activeCurrency
+      );
       categories[cat].amount += itemPrice;
       categories[cat].quantity += (sale.quantity || 1);
       classifiedAmount += itemPrice;
@@ -433,30 +583,36 @@ export default function ReportsView({
       .sort((a, b) => b.amount - a.amount);
 
     return result;
-  }, [filteredSales, inventory]);
+  }, [filteredSales, inventory, activeCurrency]);
 
   // Group Sales by Show Stop Date mapping using timestamps
   const showStats = useMemo(() => {
     return filteredShows.map(show => {
-      // Find sales happening on the day of this show
+      const showCurrency = show.settlement_currency || show.currency || activeCurrency;
       const salesOnDate = sales.filter(s => {
-        const sDate = s.created_at.split('T')[0];
+        if (s.show_id && s.show_id === show.id) return true;
+        const sDate = (s.created_at || '').split('T')[0];
         return sDate === show.date;
       });
 
-      const merchRevenue = salesOnDate.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0);
+      const merchRevenue = salesOnDate.reduce(
+        (sum, s) =>
+          sum + convertCurrencyAmount(s.amount * (s.quantity || 1), s.currency || activeCurrency, showCurrency),
+        0
+      );
       const itemsSold = salesOnDate.reduce((sum, s) => sum + (s.quantity || 1), 0);
 
       const computedTotal = Math.max(merchRevenue, show.guarantee_amount || show.revenue || 0);
 
       return {
         ...show,
+        showCurrency,
         merchRevenue: parseFloat(merchRevenue.toFixed(2)),
         itemsSold,
         computedTotal: parseFloat(computedTotal.toFixed(2))
       };
     });
-  }, [filteredShows, sales]);
+  }, [filteredShows, sales, activeCurrency]);
 
   // Top performers ranked
   const topPerformers = useMemo(() => {
@@ -470,10 +626,18 @@ export default function ReportsView({
 
     filteredSales.forEach(sale => {
       if (!productsSales[sale.item_name]) {
-        productsSales[sale.item_name] = { qty: 0, revenue: 0, item_type: sale.item_type };
+        productsSales[sale.item_name] = {
+          qty: 0,
+          revenue: 0,
+          item_type: sale.item_type,
+        };
       }
       productsSales[sale.item_name].qty += (sale.quantity || 1);
-      productsSales[sale.item_name].revenue += (sale.amount * (sale.quantity || 1));
+      productsSales[sale.item_name].revenue += convertCurrencyAmount(
+        sale.amount * (sale.quantity || 1),
+        sale.currency || activeCurrency,
+        activeCurrency
+      );
     });
 
     const totalSoldQty = Object.values(productsSales).reduce((sum, p) => sum + p.qty, 0);
@@ -484,16 +648,32 @@ export default function ReportsView({
         type: stats.item_type,
         sold: stats.qty,
         revenue: parseFloat(stats.revenue.toFixed(2)),
+        currency: activeCurrency,
         percent: Math.round((stats.qty / (totalSoldQty || 1)) * 100),
         color: stats.item_type.toLowerCase().includes('cd') ? '#00d195' : '#a855f7'
       }))
       .sort((a, b) => b.sold - a.sold);
-  }, [filteredSales]);
+  }, [filteredSales, activeCurrency]);
+
+  // Live Location Yield Matrix, Promoter Splits Audit, and Stock Velocity Runway
+  const locationYieldNodes = useMemo(
+    () => computeLocationYieldFromShows(filteredShows, filteredSales, activeCurrency),
+    [filteredShows, filteredSales, activeCurrency]
+  );
+
+  const promoterSplitAudit = useMemo(
+    () => computePromoterSplitsVarianceFromSettlements(filteredShows, settlements, activeCurrency),
+    [filteredShows, settlements, activeCurrency]
+  );
+
+  const stockVelocityItems = useMemo(
+    () => computeStockVelocityRunway(inventory, filteredSales, timeframe),
+    [inventory, filteredSales, timeframe]
+  );
 
   // Stock inventory depletion rate alert helper
   const stockDepletionRates = useMemo(() => {
     return inventory.map(item => {
-      // items sold in filtered period
       const soldCount = filteredSales
         .filter(s => s.item_name === item?.name)
         .reduce((sum, s) => sum + (s.quantity || 1), 0);
@@ -501,7 +681,6 @@ export default function ReportsView({
       const days = timeframe === '7days' ? 7 : timeframe === '30days' ? 30 : 60;
       const dailyVelocity = soldCount / days;
 
-      // safety status
       let warningBadge = 'Healthy';
       if (item.table_stock <= 10) warningBadge = 'Critical';
       else if (item.table_stock <= 25) warningBadge = 'Warning';
@@ -518,12 +697,10 @@ export default function ReportsView({
 
   // Dynamic SVG sparkline coordinates builder
   const sparklineD = useMemo(() => {
-    // Generate a beautiful wiggle wave SVG line based on historical dates
     if (filteredSales.length < 3) {
-      return "M 10 32 L 35 25 L 60 41 L 85 15 L 110 22 L 135 11 L 160 18"; // static elegant vibe wave
+      return "M 10 32 L 35 25 L 60 41 L 85 15 L 110 22 L 135 11 L 160 18";
     }
 
-    // Bucket sales into 7 points of historical reference
     const steps = 7;
     const points: number[] = new Array(steps).fill(0);
     const minTime = Math.min(...filteredSales.map(s => Date.parse(s.created_at)));
@@ -532,7 +709,11 @@ export default function ReportsView({
 
     filteredSales.forEach(s => {
       const idx = Math.min(steps - 1, Math.floor((Date.parse(s.created_at) - minTime) / interval));
-      points[idx] += (s.amount * (s.quantity || 1));
+      points[idx] += convertCurrencyAmount(
+        s.amount * (s.quantity || 1),
+        s.currency || activeCurrency,
+        activeCurrency
+      );
     });
 
     const maxVal = Math.max(...points, 20);
@@ -546,26 +727,27 @@ export default function ReportsView({
     });
 
     return `M ${coords.join(' L ')}`;
-  }, [filteredSales]);
+  }, [filteredSales, activeCurrency]);
 
-  // Sales Trend Data (Bar & Line chart data)
+  // Sales Trend Data (FX-normalized to activeCurrency)
   const salesTrendData = useMemo(() => {
-    const dailyMap: Record<string, number> = {};
     const salesSrc = timeframe === 'full' ? sales : filteredSales;
-    
-    // Create an array mapping to keep track of actual Date for sorting
-    const rawEntries: { dateStr: string, dateObj: Date, _label: string, revenue: number }[] = [];
-    
+    const rawEntries: { dateStr: string; dateObj: Date; _label: string; revenue: number }[] = [];
+
     salesSrc.forEach(s => {
       const ptDate = new Date(s.created_at);
-      const shortDate = ptDate.toLocaleDateString('en-US', { month: 'short', day: '2-digit' }).replace(' ', ' ');
-      
+      const shortDate = ptDate.toLocaleDateString(undefined, { month: 'short', day: '2-digit' });
+
       let entry = rawEntries.find(e => e._label === shortDate);
       if (!entry) {
         entry = { dateStr: s.created_at.split('T')[0], dateObj: ptDate, _label: shortDate, revenue: 0 };
         rawEntries.push(entry);
       }
-      entry.revenue += (s.amount * (s.quantity || 1));
+      entry.revenue += convertCurrencyAmount(
+        s.amount * (s.quantity || 1),
+        s.currency || activeCurrency,
+        activeCurrency
+      );
     });
 
     if (rawEntries.length === 0) {
@@ -573,84 +755,91 @@ export default function ReportsView({
     }
 
     rawEntries.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
-    
+
     return rawEntries.map(e => ({
       date: e._label,
       revenue: parseFloat(e.revenue.toFixed(2))
     }));
-  }, [timeframe, sales, filteredSales]);
+  }, [timeframe, sales, filteredSales, activeCurrency]);
 
   const exportSalesTrend = () => {
-    const headers = ['Date', 'Revenue ($)'];
-    const rows = salesTrendData.map(s => [s.date, s.revenue]);
+    const headers = ['Date', 'Revenue', 'Currency'];
+    const rows = salesTrendData.map(s => [s.date, s.revenue, activeCurrency]);
     triggerCsvDownload('sales_trend_history.csv', headers, rows);
   };
 
-  // SECTION SEPARATE CSV GENERATOR BUTTON ACTIONS
+  // Safe Blob CSV downloader (with Web Share / Clipboard fallback for mobile WebViews)
   const triggerCsvDownload = (filename: string, headers: string[], rows: any[][]) => {
-    try {
-      const csvContent = "data:text/csv;charset=utf-8," 
-        + [headers.join(','), ...rows.map(e => e.map(val => `"${String(val).replace(/"/g, '""')}"`).join(','))].join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute("download", filename);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      triggerNotification(`${filename} exported successfully.`);
-      addLog(`User exported financial reports spreadsheet layout package: ${filename}`);
-    } catch (e) {
-      triggerNotification('Download failed, unsupported sandbox environment.');
-    }
+    const csvContent = buildCsvString(headers, rows);
+    void triggerSafeFileDownload({
+      content: csvContent,
+      filename,
+      mimeType: 'text/csv;charset=utf-8;',
+      plainTextFallback: csvContent,
+      triggerNotification,
+    });
+    addLog(`User exported financial reports spreadsheet layout package: ${filename}`);
   };
 
   const exportFullReportsCSV = () => {
-    const headers = ['Type', 'Identifier', 'Date/Category', 'Metric/Value', 'Details'];
-    const rows = [
-      ['METRIC', 'Total Revenue', 'Filtered Period', totalRevenue.toFixed(2), `${filteredSales.length} transactions`],
-      ['METRIC', 'Total Expenses', 'Road Total', totalExpensesAmount.toFixed(2), `${expenses.length} custom categories`],
-      ['METRIC', 'Net Profit', 'Balance', netProfitAmount.toFixed(2), `${profitMarginPercent.toFixed(1)}% margins`],
-      ['METRIC', 'Items Sold', 'Merchandise Volume', totalItemsSold, 'units sold during interval'],
-      ['METRIC', 'Avg Transaction Value', 'Volume Size', averageTransactionValue.toFixed(2), 'per checkout'],
+    const headers = ['Type', 'Identifier', 'Date/Category', 'Metric/Value', 'Currency', 'Details'];
+    const rows: any[][] = [
+      ...(revenueByCurrency.length > 0
+        ? revenueByCurrency.map(b => ['METRIC', `Total Revenue (${b.currency})`, 'Filtered Period', b.total.toFixed(2), b.currency, `${b.count} transactions`])
+        : [['METRIC', 'Total Revenue', 'Filtered Period', '0.00', activeCurrency, '0 transactions']]),
+      ...(expensesByCurrency.length > 0
+        ? expensesByCurrency.map(b => ['METRIC', `Total Expenses (${b.currency})`, 'Road Total', b.total.toFixed(2), b.currency, `${b.count} entries`])
+        : [['METRIC', 'Total Expenses', 'Road Total', '0.00', activeCurrency, '0 entries']]),
+      ['METRIC', 'Net Profit', 'Balance', netProfitAmount.toFixed(2), activeCurrency, profitMarginPercent !== null ? `${profitMarginPercent.toFixed(1)}% margins` : 'N/A'],
+      ['METRIC', 'Items Sold', 'Merchandise Volume', totalItemsSold, '', 'units sold during interval'],
+      ['METRIC', 'Avg Transaction Value', 'Volume Size', averageTransactionValue.toFixed(2), activeCurrency, 'per checkout'],
     ];
 
     expenses.forEach(e => {
-      rows.push(['EXPENSE', e.category, 'Road Ledger', e.amount.toString(), 'On-the-road travel expense']);
+      rows.push(['EXPENSE', e.category, 'Road Ledger', e.amount.toString(), e.currency || activeCurrency, e.description || 'On-the-road travel expense']);
     });
 
     topSellersList.forEach(item => {
-      rows.push(['MERCH_SELLER', item?.name, item.type, item.revenue.toString(), `${item.sold} units (representing ${item.percent}%)`]);
+      rows.push(['MERCH_SELLER', item?.name, item.type, item.revenue.toString(), item.currency || activeCurrency, `${item.sold} units (representing ${item.percent}%)`]);
     });
 
     showStats.forEach(show => {
-      rows.push(['SHOW_STOP', show.name, show.date, show.computedTotal.toString(), `${show.itemsSold} items sold. Place: ${show.city || 'Denison'}`]);
+      rows.push(['SHOW_STOP', show.name, show.date, show.computedTotal.toString(), show.showCurrency, `${show.itemsSold} items sold. Place: ${show.city || 'Location TBA'}`]);
     });
 
     triggerCsvDownload(`${bandName.replace(/\s+/g, '_')}_Tour_Financial_Report.csv`, headers, rows);
   };
 
   const exportPerformanceHighlights = () => {
-    const headers = ['Show Venue Name', 'Date', 'City Coordinate', 'Merch Revenue ($)', 'Units Sold'];
-    const rows = showStats.map(s => [s.name, s.date, s.city || 'Denison', s.merchRevenue, s.itemsSold]);
+    const headers = ['Show Venue Name', 'Date', 'City Coordinate', 'Merch Revenue', 'Currency', 'Units Sold'];
+    const rows = showStats.map(s => [s.name, s.date, s.city || 'Location TBA', s.merchRevenue, s.showCurrency, s.itemsSold]);
     triggerCsvDownload('performance_highlights_split.csv', headers, rows);
   };
 
   const exportTopSellers = () => {
-    const headers = ['Merchandise Item Name', 'Type/Size', 'Units Sold', 'Revenue ($)', 'Percent Area'];
-    const rows = topSellersList.map(s => [s.name, s.type, s.sold, s.revenue, `${s.percent}%`]);
+    const headers = ['Merchandise Item Name', 'Type/Size', 'Units Sold', 'Revenue', 'Currency', 'Percent Area'];
+    const rows = topSellersList.map(s => [s.name, s.type, s.sold, s.revenue, s.currency || activeCurrency, `${s.percent}%`]);
     triggerCsvDownload('top_sellers_depletion_velocity.csv', headers, rows);
   };
 
   const exportExpensesOnly = () => {
-    const headers = ['Expense Category', 'Value/Amount ($)', 'Percentage contribution'];
-    const rows = expenses.map(e => [e.category, e.amount, `${((e.amount / totalExpensesAmount) * 100).toFixed(1)}%`]);
+    const headers = ['Expense Category', 'Description', 'Amount', 'Currency', 'Percentage contribution'];
+    const rows = expenses.map(e => {
+      const converted = convertCurrencyAmount(e.amount, e.currency || activeCurrency, activeCurrency);
+      return [
+        e.category,
+        e.description,
+        e.amount,
+        e.currency || activeCurrency,
+        totalExpensesAmount > 0 ? `${((converted / totalExpensesAmount) * 100).toFixed(1)}%` : '0.0%',
+      ];
+    });
     triggerCsvDownload('custom_expenses_records.csv', headers, rows);
   };
 
   const exportShowsBreakdown = () => {
-    const headers = ['Show Stop Name', 'Show Type', 'Date Scheduled', 'Active Merch ($)', 'Guarantee/Estimated Revenue ($)', 'Total Value stop'];
-    const rows = showStats.map(s => [s.name, s.show_type || 'tour stop', s.date, s.merchRevenue, s.guarantee_amount || s.revenue || 0, s.computedTotal]);
+    const headers = ['Show Stop Name', 'Show Type', 'Date Scheduled', 'Active Merch', 'Guarantee/Estimated Revenue', 'Total Value Stop', 'Currency'];
+    const rows = showStats.map(s => [s.name, s.show_type || 'tour stop', s.date, s.merchRevenue, s.guarantee_amount || s.revenue || 0, s.computedTotal, s.showCurrency]);
     triggerCsvDownload('sales_by_show_ledger.csv', headers, rows);
   };
 
@@ -660,6 +849,8 @@ export default function ReportsView({
         sales={sales}
         shows={shows}
         inventory={inventory}
+        expenses={expenses}
+        activeBandId={resolvedBandKey}
         onBack={() => setViewMode('analytics')}
         triggerNotification={triggerNotification}
         addLog={addLog}
@@ -669,7 +860,7 @@ export default function ReportsView({
   }
 
   return (
-    <div className={isEmbeddedInline ? "bg-black py-0 pb-0 flex flex-col font-sans select-none text-white relative w-full" : "min-h-screen bg-[#0c0e12] overflow-y-auto pb-12 flex flex-col font-sans select-none text-white relative"}>
+    <div className={isEmbeddedInline ? "bg-[#090a0f] py-0 pb-0 flex flex-col font-sans select-none text-white relative w-full" : "min-h-screen bg-[#090a0f] overflow-y-auto pb-28 flex flex-col font-sans select-none text-white relative"}>
       
       {/* HEADER BAR */}
       {!isEmbeddedInline && (
@@ -776,9 +967,11 @@ export default function ReportsView({
             <span className="text-[10px] font-mono text-[#00ffcc] font-bold uppercase tracking-widest">
               Total Revenue
             </span>
-            <div className="flex items-baseline gap-1">
+            <div className="flex items-baseline gap-1 flex-wrap">
               <span className="text-3xl font-bold font-display text-white leading-none">
-                ${totalRevenue.toFixed(0)}
+                {revenueByCurrency.length > 1
+                  ? formatMultiCurrencyTotals(revenueByCurrency, activeCurrency)
+                  : formatCurrency(totalRevenue, primaryReportCurrency)}
               </span>
               {revenueGrowthPercent !== null && (
                 <span className={`text-[10px] font-mono flex items-center shrink-0 ${revenueGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -787,17 +980,22 @@ export default function ReportsView({
                 </span>
               )}
             </div>
+            {revenueByCurrency.length > 1 && (
+              <span className="text-[9px] text-zinc-400 font-mono block">
+                FX Est. ({activeCurrency}): {formatCurrency(totalRevenue, activeCurrency)}
+              </span>
+            )}
             {prevRevenue > 0 && (
               <span className="text-[9px] text-zinc-500 font-mono block">
-                vs ${prevRevenue.toFixed(2)} last period
+                vs {formatCurrency(prevRevenue, activeCurrency)} last period
               </span>
             )}
           </div>
           
           {/* Svg Trend Sparkline Sparking (only when real sales exist) */}
           {totalRevenue > 0 && filteredSales.length > 0 && (
-            <div className="opacity-80">
-              <svg width="110" height="42" className="overflow-visible">
+            <div className="opacity-80 shrink-0">
+              <svg width="110" height="42" viewBox="0 0 170 42" className="overflow-visible">
                 <path 
                   d={sparklineD} 
                   fill="none" 
@@ -821,9 +1019,11 @@ export default function ReportsView({
               <span className="text-[9px] font-mono text-zinc-400 font-bold uppercase tracking-widest flex items-center gap-1">
                 Net Profit
               </span>
-              <div className="flex items-baseline gap-1 mt-1">
+              <div className="flex items-baseline gap-1 mt-1 flex-wrap">
                 <span className={`text-lg font-bold font-display ${netProfitAmount >= 0 ? 'text-[#00ffcc]' : 'text-rose-400'}`}>
-                  ${netProfitAmount.toFixed(0)}
+                  {netProfitByCurrency.length > 1
+                    ? formatMultiCurrencyTotals(netProfitByCurrency, activeCurrency)
+                    : formatCurrency(netProfitAmount, netProfitByCurrency[0]?.currency || activeCurrency)}
                 </span>
                 {netProfitGrowthPercent !== null && (
                   <span className={`text-[8px] font-mono font-semibold leading-none whitespace-nowrap ${netProfitGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -831,6 +1031,11 @@ export default function ReportsView({
                   </span>
                 )}
               </div>
+              {netProfitByCurrency.length > 1 && (
+                <span className="text-[8.5px] font-mono text-zinc-500 block mt-0.5">
+                  Est. {formatCurrency(netProfitAmount, activeCurrency)}
+                </span>
+              )}
             </div>
             {profitMarginPercent !== null && (
               <span className={`text-[9px] font-mono block mt-2 px-1.5 py-0.5 rounded-md whitespace-nowrap self-start ${netProfitAmount >= 0 ? 'text-[#00ffcc] bg-[#00ffcc]/10' : 'text-rose-400 bg-rose-500/10'}`}>
@@ -873,7 +1078,7 @@ export default function ReportsView({
             </span>
             <div className="flex items-baseline gap-1">
               <span className="text-xl font-bold font-display text-white leading-none">
-                ${averageTransactionValue.toFixed(2)}
+                {formatCurrency(averageTransactionValue, activeCurrency)}
               </span>
               {avgGrowthPercent !== null && (
                 <span className={`text-[10px] font-mono inline ${avgGrowthPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -884,8 +1089,8 @@ export default function ReportsView({
           </div>
           
           {averageTransactionValue > 0 && filteredSales.length > 0 && (
-            <div className="opacity-40">
-              <svg width="80" height="24" className="overflow-visible">
+            <div className="opacity-40 shrink-0">
+              <svg width="80" height="24" viewBox="0 0 85 24" className="overflow-visible">
                 <path 
                   d="M 5 18 L 24 16 L 43 19 L 62 8 L 81 12" 
                   fill="none" 
@@ -906,8 +1111,9 @@ export default function ReportsView({
         {/* ==================== CLUSTER I: SALES HISTORY & METRICS (Full Command) ==================== */}
         {bandViewMode === 'full' && (
           <>
-            <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/40 via-black to-black border-l-4 border-emerald-500 mt-6 mb-2 rounded-r-md select-none">
-              <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Sales History & Metrics</h3>
+            <div className="px-5 py-3 bg-[#0e1117] border-y border-zinc-800/80 mt-4 mb-1 flex items-center justify-between select-none">
+              <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Sales History &amp; Metrics</h3>
+              <span className="text-[9px] font-mono text-zinc-500 uppercase">{activeCurrency} Normalized</span>
             </div>
             <div className="flex flex-col">
               <V2ExpandableCard
@@ -917,7 +1123,7 @@ export default function ReportsView({
                 onToggle={() => toggleCollapsedSection('salesTrend')}
                 headerActions={<button 
                   onClick={exportSalesTrend}
-                  className="p-1 hover:bg-zinc-800 rounded-lg text-[#00ffcc] hover:text-[#00ffd0] transition-colors cursor-pointer"
+                  className="p-1.5 hover:bg-zinc-800 rounded-lg text-[#00ffcc] hover:text-[#00ffd0] transition-colors cursor-pointer"
                   title="Download CSV"
                 >
                   <Download className="w-4 h-4" />
@@ -942,7 +1148,7 @@ export default function ReportsView({
                               cursor={{ fill: 'transparent' }}
                               contentStyle={{ backgroundColor: '#111319', border: '1px solid #1c1f26', borderRadius: '8px', color: '#00ffcc', fontSize: '12px', fontWeight: 'bold' }}
                               itemStyle={{ color: '#00ffcc' }}
-                              formatter={(value: any) => [`$${value}`, 'Revenue']}
+                              formatter={(value: any) => [formatCurrency(Number(value) || 0, activeCurrency), 'Revenue']}
                               labelStyle={{ display: 'none' }}
                             />
                             <Bar dataKey="revenue" fill="#00c8a0" radius={[8, 8, 0, 0]} maxBarSize={40} />
@@ -960,7 +1166,7 @@ export default function ReportsView({
                                 fill: "#00ffcc",
                                 fontSize: 11,
                                 fontWeight: 'bold',
-                                formatter: (value: number) => `$${value.toFixed(2)}`,
+                                formatter: (value: number) => formatCurrency(value, activeCurrency),
                                 dy: -8
                               }}
                             />
@@ -990,7 +1196,7 @@ export default function ReportsView({
                                 </span>
                               </div>
                               <span className="font-mono font-bold text-purple-400">
-                                ${item.revenue.toFixed(2)}
+                                {formatCurrency(item.revenue, item.currency || primaryReportCurrency)}
                               </span>
                             </div>
                             
@@ -1053,8 +1259,8 @@ export default function ReportsView({
                           <span className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-widest leading-none">
                             Total
                           </span>
-                          <span className="text-base font-extrabold text-[#00ffcc] tracking-tight mt-1 font-display">
-                            ${totalRevenue.toFixed(2)}
+                          <span className="text-base font-extrabold text-[#00ffcc] tracking-tight mt-1 font-display text-center px-2">
+                            {formatCurrency(totalRevenue, activeCurrency)}
                           </span>
                         </div>
                       </div>
@@ -1072,7 +1278,7 @@ export default function ReportsView({
                                   {item?.name}
                                 </span>
                                 <span className="text-[9px] font-mono text-zinc-500">
-                                  {item.percent}% • ${item.amount.toFixed(0)}
+                                  {item.percent}% • {formatCurrency(item.amount, activeCurrency)}
                                 </span>
                               </div>
                             </div>
@@ -1091,8 +1297,9 @@ export default function ReportsView({
 
         
         {/* ==================== CLUSTER II: LEDGER & EXPENSE AUDITING ==================== */}
-        <div className="px-5 py-4 bg-gradient-to-r from-zinc-800/50 via-[#0d0d0d] to-black border-l-4 border-zinc-500 mt-6 mb-2 rounded-r-md select-none">
-          <h3 className="text-xs font-display font-black text-zinc-300 uppercase tracking-widest">Ledger & Expense Auditing</h3>
+        <div className="px-5 py-3 bg-[#0e1117] border-y border-zinc-800/80 mt-4 mb-1 flex items-center justify-between select-none">
+          <h3 className="text-xs font-display font-black text-zinc-300 uppercase tracking-widest">Ledger &amp; Expense Auditing</h3>
+          <span className="text-[9px] font-mono text-zinc-500 uppercase">Band Scoped</span>
         </div>
         <div className="flex flex-col">
           <V2ExpandableCard
@@ -1118,20 +1325,26 @@ export default function ReportsView({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="bg-[#1e1012] border border-red-500/10 rounded-xl p-3">
                       <span className="text-[9px] font-mono text-zinc-500 block uppercase font-bold tracking-wider leading-none">Total Road Cost</span>
-                      <span className="text-base sm:text-lg font-bold font-display text-red-400 block mt-1.5">${totalExpensesAmount.toFixed(2)}</span>
+                      <span className="text-base sm:text-lg font-bold font-display text-red-400 block mt-1.5">
+                        {expensesByCurrency.length > 1
+                          ? formatMultiCurrencyTotals(expensesByCurrency, activeCurrency)
+                          : formatCurrency(totalExpensesAmount, expensesByCurrency[0]?.currency || activeCurrency)}
+                      </span>
                     </div>
 
                     <div className={`${netProfitAmount >= 0 ? 'bg-[#0b1b13] border-[#00d195]/10' : 'bg-red-950/10 border-red-900/10'} border rounded-xl p-3`}>
                       <span className="text-[9px] font-mono text-zinc-500 block uppercase font-bold tracking-wider leading-none">Net Tour Profit</span>
                       <span className={`text-base sm:text-lg font-bold font-display ${netProfitAmount >= 0 ? 'text-[#00ffcc]' : 'text-red-400'} block mt-1.5`}>
-                        ${netProfitAmount.toFixed(2)}
+                        {netProfitByCurrency.length > 1
+                          ? formatMultiCurrencyTotals(netProfitByCurrency, activeCurrency)
+                          : formatCurrency(netProfitAmount, netProfitByCurrency[0]?.currency || activeCurrency)}
                       </span>
                     </div>
 
                     <div className="bg-zinc-900/40 border border-zinc-850 rounded-xl p-3">
                       <span className="text-[9px] font-mono text-zinc-500 block uppercase font-bold tracking-wider leading-none">Avg Record Cost</span>
                       <span className="text-base sm:text-lg font-bold font-display text-zinc-300 block mt-1.5">
-                        ${expenses.length > 0 ? (totalExpensesAmount / expenses.length).toFixed(2) : '0.00'}
+                        {formatCurrency(expenses.length > 0 ? totalExpensesAmount / expenses.length : 0, expensesByCurrency[0]?.currency || activeCurrency)}
                       </span>
                     </div>
 
@@ -1154,19 +1367,19 @@ export default function ReportsView({
                         {(() => {
                           const cats = ['Gas/Travel', 'Lodging', 'Meals/Food', 'Equipment/Supplies', 'Promotion/PR', 'Venue/Booking', 'Miscellaneous'];
                           const colors = ['bg-amber-400', 'bg-blue-400', 'bg-emerald-400', 'bg-purple-400', 'bg-pink-400', 'bg-cyan-400', 'bg-zinc-500'];
-                          let totalUsed = 0;
                           
                           return cats.map((cat, idx) => {
-                            const catAmt = expenses.filter(e => e.category === cat).reduce((sum, e) => sum + e.amount, 0);
+                            const catAmt = expenses
+                              .filter(e => e.category === cat)
+                              .reduce((sum, e) => sum + convertCurrencyAmount(e.amount, e.currency || activeCurrency, activeCurrency), 0);
                             if (catAmt <= 0) return null;
-                            const percent = (catAmt / totalExpensesAmount) * 100;
-                            totalUsed += percent;
+                            const percent = (catAmt / (totalExpensesAmount || 1)) * 100;
                             return (
                               <div 
                                 key={`${cat}-${idx}`} 
                                 className={`${colors[idx]} h-full first:rounded-l-full last:rounded-r-full transition-all duration-500`}
                                 style={{ width: `${percent}%` }}
-                                title={`${cat}: $${catAmt.toFixed(2)} (${percent.toFixed(1)}%)`}
+                                title={`${cat}: ${formatCurrency(catAmt, activeCurrency)} (${percent.toFixed(1)}%)`}
                               />
                             );
                           });
@@ -1186,13 +1399,15 @@ export default function ReportsView({
                             { name: 'Miscellaneous', colorBadge: 'bg-zinc-500' }
                           ];
                           return cats.map((c, cIdx) => {
-                            const catAmt = expenses.filter(e => e.category === c.name).reduce((sum, e) => sum + e.amount, 0);
+                            const catAmt = expenses
+                              .filter(e => e.category === c.name)
+                              .reduce((sum, e) => sum + convertCurrencyAmount(e.amount, e.currency || activeCurrency, activeCurrency), 0);
                             if (catAmt <= 0) return null;
                             return (
                               <div key={`${c.name}-${cIdx}`} className="flex items-center gap-1">
                                 <span className={`w-2 h-2 rounded-full ${c.colorBadge}`} />
                                 <span className="text-zinc-300 font-bold">{c.name}:</span>
-                                <span className="text-zinc-400">${catAmt.toFixed(0)}</span>
+                                <span className="text-zinc-400">{formatCurrency(catAmt, activeCurrency)}</span>
                               </div>
                             );
                           });
@@ -1207,7 +1422,11 @@ export default function ReportsView({
                     <div className="flex flex-wrap gap-1.5 justify-start">
                       {['All', 'Gas/Travel', 'Lodging', 'Meals/Food', 'Equipment/Supplies', 'Promotion/PR', 'Venue/Booking', 'Miscellaneous'].map((cat, idx) => {
                         const count = cat === 'All' ? expenses.length : expenses.filter(e => e.category === cat).length;
-                        const sum = cat === 'All' ? totalExpensesAmount : expenses.filter(e => e.category === cat).reduce((s, e) => s + e.amount, 0);
+                        const sum = cat === 'All'
+                          ? totalExpensesAmount
+                          : expenses
+                              .filter(e => e.category === cat)
+                              .reduce((s, e) => s + convertCurrencyAmount(e.amount, e.currency || activeCurrency, activeCurrency), 0);
                         const isActive = selectedFilterCategory === cat;
                         
                         return (
@@ -1221,11 +1440,11 @@ export default function ReportsView({
                                 : 'bg-[#151722]/50 border-zinc-850/60 text-zinc-400 hover:text-zinc-300 hover:bg-zinc-850/40'
                             }`}
                           >
-                            <span>{cat === 'All' ? '🌐 ALL' : cat}</span>
+                            <span>{cat === 'All' ? 'ALL' : cat}</span>
                             <span className={`text-[8px] px-1 rounded-md ${isActive ? 'bg-red-500/20 text-red-300' : 'bg-zinc-900 border border-zinc-800 text-zinc-500'}`}>
                               {count}
                             </span>
-                            {sum > 0 && <span className="text-[8px] text-zinc-500 font-normal">(${sum.toFixed(0)})</span>}
+                            {sum > 0 && <span className="text-[8px] text-zinc-500 font-normal">({formatCurrency(sum, activeCurrency)})</span>}
                           </button>
                         );
                       })}
@@ -1261,10 +1480,10 @@ export default function ReportsView({
                         onChange={e => setExpenseSortKey(e.target.value as any)}
                         className="flex-1 bg-[#151722]/60 border border-zinc-850/80 hover:border-zinc-800 focus:border-red-500/30 text-xs text-zinc-200 rounded-xl px-3 py-2.5 outline-none font-mono cursor-pointer transition-all"
                       >
-                        <option value="date_desc">📅 Date: Newest First</option>
-                        <option value="date_asc">📅 Date: Oldest First</option>
-                        <option value="amount_desc">💰 Amount: High to Low</option>
-                        <option value="amount_asc">💰 Amount: Low to High</option>
+                        <option value="date_desc">Date: Newest First</option>
+                        <option value="date_asc">Date: Oldest First</option>
+                        <option value="amount_desc">Amount: High to Low</option>
+                        <option value="amount_asc">Amount: Low to High</option>
                       </select>
                     </div>
                   </div>
@@ -1303,13 +1522,13 @@ export default function ReportsView({
                                 onChange={e => setNewExpenseCategory(e.target.value)}
                                 className="w-full bg-[#111319] border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:ring-1 focus:ring-red-500/50 cursor-pointer font-mono"
                               >
-                                <option value="Gas/Travel">⛽ Gas/Travel</option>
-                                <option value="Lodging">🏨 Lodging</option>
-                                <option value="Meals/Food">🍔 Meals/Food</option>
-                                <option value="Equipment/Supplies">🎸 Equipment/Supplies</option>
-                                <option value="Promotion/PR">📢 Promotion/PR</option>
-                                <option value="Venue/Booking">🎟️ Venue/Booking Fees</option>
-                                <option value="Miscellaneous">📦 Miscellaneous</option>
+                                <option value="Gas/Travel">Gas/Travel</option>
+                                <option value="Lodging">Lodging</option>
+                                <option value="Meals/Food">Meals/Food</option>
+                                <option value="Equipment/Supplies">Equipment/Supplies</option>
+                                <option value="Promotion/PR">Promotion/PR</option>
+                                <option value="Venue/Booking">Venue/Booking Fees</option>
+                                <option value="Miscellaneous">Miscellaneous</option>
                               </select>
                             </div>
 
@@ -1319,7 +1538,7 @@ export default function ReportsView({
                                 type="text"
                                 value={newExpenseDesc}
                                 onChange={e => setNewExpenseDesc(e.target.value)}
-                                placeholder="e.g., Shell Gas refuel Seattle, Holiday Inn night 1"
+                                placeholder="e.g., Van fuel stop, hotel room night 1"
                                 className="w-full bg-[#111319] border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:ring-1 focus:ring-red-500/50 font-mono"
                                 required
                               />
@@ -1328,13 +1547,13 @@ export default function ReportsView({
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                             <div>
-                              <label className="block text-[9px] font-mono text-zinc-500 uppercase tracking-widest mb-1.5 font-bold">Cost Label ($ Amount)</label>
+                              <label className="block text-[9px] font-mono text-zinc-500 uppercase tracking-widest mb-1.5 font-bold">Cost Label ({currencySymbol} {activeCurrency})</label>
                               <input 
                                 type="number"
-                                step="0.01"
+                                step={isZeroDecimalCurrency(activeCurrency) ? '1' : '0.01'}
                                 value={newExpenseAmount}
                                 onChange={e => setNewExpenseAmount(e.target.value)}
-                                placeholder="0.00"
+                                placeholder={isZeroDecimalCurrency(activeCurrency) ? '0' : '0.00'}
                                 className="w-full bg-[#111319] border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:ring-1 focus:ring-red-500/50 text-right font-mono"
                                 required
                               />
@@ -1369,46 +1588,72 @@ export default function ReportsView({
                         {filteredAndSortedExpenses.map((exp, idx) => {
                           const categoryStyle = (() => {
                             switch(exp.category) {
-                              case 'Gas/Travel': return { icon: '⛽', color: 'bg-amber-500/10 text-amber-400 border-amber-500/20' };
-                              case 'Lodging': return { icon: '🏨', color: 'bg-blue-500/10 text-blue-400 border-blue-500/20' };
-                              case 'Meals/Food': return { icon: '🍔', color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' };
-                              case 'Equipment/Supplies': return { icon: '🎸', color: 'bg-purple-500/10 text-purple-400 border-purple-500/20' };
-                              case 'Promotion/PR': return { icon: '📢', color: 'bg-pink-500/10 text-pink-400 border-pink-500/20' };
-                              case 'Venue/Booking': return { icon: '🎟️', color: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' };
-                              default: return { icon: '📦', color: 'bg-zinc-500/10 text-zinc-400 border-zinc-500/20' };
+                              case 'Gas/Travel': return { color: 'bg-amber-500/10 text-amber-400 border-amber-500/20' };
+                              case 'Lodging': return { color: 'bg-blue-500/10 text-blue-400 border-blue-500/20' };
+                              case 'Meals/Food': return { color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' };
+                              case 'Equipment/Supplies': return { color: 'bg-purple-500/10 text-purple-400 border-purple-500/20' };
+                              case 'Promotion/PR': return { color: 'bg-pink-500/10 text-pink-400 border-pink-500/20' };
+                              case 'Venue/Booking': return { color: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' };
+                              default: return { color: 'bg-zinc-500/10 text-zinc-400 border-zinc-500/20' };
                             }
                           })();
+                          const isConfirming = confirmDeleteExpenseId === exp.id;
+                          const convertedExpAmt = convertCurrencyAmount(
+                            exp.amount,
+                            exp.currency || activeCurrency,
+                            activeCurrency
+                          );
 
                           return (
                             <div key={`${exp.id}-${idx}`} className="bg-[#151722]/40 rounded-xl p-3 border border-zinc-850 hover:border-zinc-800 transition-all group relative flex flex-col justify-between text-left space-y-2">
                               <div className="flex justify-between items-start gap-4">
-                                <div className="space-y-1">
-                                  <div className="flex items-center gap-2">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span className={`text-[8.5px] font-mono px-2 py-0.5 rounded-full border ${categoryStyle.color}`}>
-                                      {categoryStyle.icon} {exp.category}
+                                      {exp.category}
                                     </span>
                                     {exp.date && (
-                                      <span className="text-[10px] text-zinc-550 font-mono tracking-wide">
-                                        📅 {exp.date}
+                                      <span className="text-[10px] text-zinc-500 font-mono tracking-wide">
+                                        {exp.date}
                                       </span>
                                     )}
                                   </div>
-                                  <h4 className="text-sm font-bold text-zinc-200 mt-1">
+                                  <h4 className="text-sm font-bold text-zinc-200 mt-1 break-words">
                                     {exp.description}
                                   </h4>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-sm font-black text-rose-450">
-                                    -${exp.amount.toFixed(2)}
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="font-mono text-sm font-black text-rose-400">
+                                    -{formatCurrency(exp.amount, exp.currency || activeCurrency)}
                                   </span>
-                                  
-                                  <button 
-                                    onClick={() => handleDeleteExpense(exp.id, exp.description)}
-                                    className="p-1.5 text-zinc-500 hover:text-red-500 hover:bg-red-500/5 rounded-lg active:scale-95 transition-all opacity-0 group-hover:opacity-100 cursor-pointer"
-                                    title="Delete records"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {isConfirming ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteExpense(exp.id, exp.description)}
+                                        className="min-h-[44px] px-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[10px] font-mono font-bold uppercase cursor-pointer"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteExpenseId(null)}
+                                        className="min-h-[44px] px-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-[10px] font-mono uppercase cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button 
+                                      type="button"
+                                      onClick={() => handleDeleteExpense(exp.id, exp.description)}
+                                      className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg active:scale-95 transition-all cursor-pointer"
+                                      title="Delete record"
+                                      aria-label={`Delete ${exp.description}`}
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
 
@@ -1416,7 +1661,7 @@ export default function ReportsView({
                               <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
                                 <div 
                                   className="h-full bg-red-400 rounded-full transition-all duration-300"
-                                  style={{ width: `${Math.min(100, (exp.amount / (totalExpensesAmount || 1)) * 100)}%` }}
+                                  style={{ width: `${Math.min(100, (convertedExpAmt / (totalExpensesAmount || 1)) * 100)}%` }}
                                 />
                               </div>
                             </div>
@@ -1450,13 +1695,13 @@ export default function ReportsView({
                             {show.name}
                           </span>
                           <span className="text-[9px] font-mono text-zinc-500 block truncate">
-                            {new Date(show.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} • {show.city || 'Denison'}
+                            {new Date(show.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} • {show.city || 'Location TBA'}
                           </span>
                         </div>
 
                         <div className="text-right whitespace-nowrap">
                           <span className="text-xs font-mono font-bold text-emerald-400 block">
-                            ${show.computedTotal.toFixed(2)}
+                            {formatCurrency(show.computedTotal, show.showCurrency)}
                           </span>
                           <span className="text-[9px] text-zinc-500 font-mono block">
                             {show.itemsSold} items
@@ -1578,8 +1823,9 @@ export default function ReportsView({
         {bandViewMode === 'full' && (
           <>
             {/* ==================== CLUSTER III: COMMISSIONS & SPLITS ==================== */}
-            <div className="px-5 py-4 bg-gradient-to-r from-amber-950/40 via-black to-black border-l-4 border-amber-500 mt-6 mb-2 rounded-r-md select-none">
-              <h3 className="text-xs font-display font-black text-amber-400 uppercase tracking-widest">Commissions & Splits</h3>
+            <div className="px-5 py-3 bg-[#0e1117] border-y border-zinc-800/80 mt-4 mb-1 flex items-center justify-between select-none">
+              <h3 className="text-xs font-display font-black text-amber-400 uppercase tracking-widest">Commissions &amp; Splits</h3>
+              <span className="text-[9px] font-mono text-zinc-500 uppercase">{teamMembers.length} Recipients</span>
             </div>
             <div className="flex flex-col">
               <V2ExpandableCard
@@ -1589,32 +1835,28 @@ export default function ReportsView({
                 onToggle={() => toggleCollapsedSection('team')}
               >
                 <div className="p-4 space-y-4">
-                      
-                      {/* Status announcement badge */}
-                      <div className="p-3 bg-emerald-950/20 border border-emerald-500/20 rounded-xl flex items-start gap-2.5">
-                        <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                        <p className="text-[10px] text-zinc-400 leading-normal font-mono">
-                          <strong className="text-emerald-400">Database Mapping Sync Active:</strong> <code className="text-[#00ffcc] font-black bg-zinc-900 px-1 py-0.5 rounded text-[9px]">team_member_id</code> column added and fully mapped to the checkout registry.
-                        </p>
-                      </div>
-
                       <div className="space-y-3 pt-1">
                         <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
-                          Commission & Split Payouts
+                          Commission &amp; Split Payouts ({activeCurrency})
                         </span>
 
                         {teamMembers.map((member, idx) => {
                           const computedCommission = (totalRevenue * member.commissionRate) / 100;
                           const isEditing = editingTeamId === member.id;
 
-                          const directSales = filteredSales.filter(s => {
-                            if (s.team_member_id === member.id) return true;
-                            if (!s.team_member_id) {
-                              if (member.id === 'team-2' && s.id === 'sale_02') return true;
-                            }
-                            return false;
-                          });
-                          const directTotal = directSales.reduce((acc, s) => acc + s.amount, 0);
+                          const directSales = filteredSales.filter(
+                            (s) => s.team_member_id && s.team_member_id === member.id
+                          );
+                          const directTotal = directSales.reduce(
+                            (acc, s) =>
+                              acc +
+                              convertCurrencyAmount(
+                                s.amount * (s.quantity || 1),
+                                s.currency || activeCurrency,
+                                activeCurrency
+                              ),
+                            0
+                          );
                           const directCount = directSales.length;
 
                           return (
@@ -1644,7 +1886,7 @@ export default function ReportsView({
                                       />
                                       <button
                                         onClick={() => handleUpdateCommission(member.id)}
-                                        className="px-1.5 py-0.5 bg-amber-500 text-black text-[9px] font-mono font-bold rounded"
+                                        className="px-1.5 py-0.5 bg-amber-500 text-black text-[9px] font-mono font-bold rounded cursor-pointer"
                                       >
                                         Save
                                       </button>
@@ -1659,13 +1901,13 @@ export default function ReportsView({
                                         {member.commissionRate}% cut
                                       </span>
                                       <span className="font-mono font-bold text-[#00ffcc] block">
-                                        ${computedCommission.toFixed(2)}
+                                        {formatCurrency(computedCommission, activeCurrency)}
                                       </span>
                                     </div>
                                   )}
                                   
                                   <div className="text-[9.5px] font-mono text-zinc-400 bg-zinc-905 px-1.5 py-0.5 rounded border border-zinc-900">
-                                    Direct: <span className="text-white font-bold">{directCount} txn</span> (${directTotal.toFixed(2)} gen)
+                                    Direct: <span className="text-white font-bold">{directCount} txn</span> ({formatCurrency(directTotal, activeCurrency)} gen)
                                   </div>
                                 </div>
                               </div>
@@ -1673,7 +1915,7 @@ export default function ReportsView({
                               <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
                                 <div 
                                   className="h-full bg-amber-500 rounded-full"
-                                  style={{ width: `${member.commissionRate}%` }}
+                                  style={{ width: `${Math.min(100, member.commissionRate)}%` }}
                                 />
                               </div>
                             </div>
@@ -1687,8 +1929,9 @@ export default function ReportsView({
 
             
             {/* ==================== CLUSTER IV: PREDICTIVE MODELS ==================== */}
-            <div className="px-5 py-4 bg-gradient-to-r from-emerald-950/40 via-black to-black border-l-4 border-emerald-500 mt-6 mb-2 rounded-r-md select-none">
-              <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Predictive Models</h3>
+            <div className="px-5 py-3 bg-[#0e1117] border-y border-zinc-800/80 mt-4 mb-1 flex items-center justify-between select-none">
+              <h3 className="text-xs font-display font-black text-emerald-400 uppercase tracking-widest">Predictive &amp; Operational Models</h3>
+              <span className="text-[9px] font-mono text-zinc-500 uppercase">Live Telemetry</span>
             </div>
             <div className="flex flex-col">
               <V2ExpandableCard
@@ -1720,31 +1963,39 @@ export default function ReportsView({
               >
                 <div className="p-5 bg-zinc-950/20 space-y-4">
                       <div className="space-y-3">
-                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Follower Proximity Analysis</span>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          {[
-                            { city: 'AUSTIN, TX', yieldVal: 4.50 },
-                            { city: 'DALLAS, TX', yieldVal: 3.80 },
-                            { city: 'HOUSTON, TX', yieldVal: 2.15 }
-                          ].map((node, index) => (
-                            <div 
-                              key={`${node.city}-${index}`} 
-                              className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 hover:border-zinc-800 transition-all flex flex-col justify-between text-left h-24"
-                              onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="text-[9px] font-mono font-bold text-zinc-400 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-850">NODE 0{index + 1}</span>
-                                <span className="text-[8px] text-zinc-500 uppercase tracking-wider font-mono">YIELD CAP</span>
+                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Market Revenue Breakdown</span>
+                        {locationYieldNodes.length === 0 ? (
+                          <div className="py-6 text-center text-zinc-500 font-mono text-xs bg-zinc-950/40 border border-dashed border-zinc-800 rounded-xl">
+                            No shows scheduled in this timeframe to compute market yields.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            {locationYieldNodes.map((node, index) => (
+                              <div 
+                                key={`${node.city}-${index}`} 
+                                className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 hover:border-zinc-800 transition-all flex flex-col justify-between text-left min-h-[96px]"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[9px] font-mono font-bold text-zinc-400 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-850">
+                                    {node.showCount} {node.showCount === 1 ? 'SHOW' : 'SHOWS'}
+                                  </span>
+                                  <span className="text-[8px] text-zinc-500 uppercase tracking-wider font-mono">AVG/SHOW</span>
+                                </div>
+                                <div className="mt-2">
+                                  <span className="text-[11px] font-bold text-white font-mono block leading-tight truncate">{node.city}</span>
+                                  <span className="text-xs font-mono font-bold text-[#00ffcc] block mt-1">
+                                    {formatCurrency(node.yieldPerShow, node.currency)} / SHOW
+                                  </span>
+                                  {node.yieldPerHead !== null && (
+                                    <span className="text-[9px] font-mono text-zinc-500 block mt-0.5">
+                                      {formatCurrency(node.yieldPerHead, node.currency)} / head
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                              <div>
-                                <span className="text-[11px] font-bold text-white font-mono block leading-tight">{node.city}</span>
-                                <span className="text-xs font-mono font-bold text-[#00ffcc] block mt-1">
-                                  ${node.yieldVal.toFixed(2)} / NODE
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
               </V2ExpandableCard>
@@ -1756,24 +2007,67 @@ export default function ReportsView({
                 onToggle={() => toggleCollapsedSection('promoterSplit')}
               >
                 <div className="p-5 bg-zinc-950/20 space-y-4">
-                      <div className="space-y-3" onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}>
-                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Active Contract Verification</span>
-                        
-                        <div className="p-4 bg-emerald-950/20 text-emerald-400 rounded-xl border border-emerald-900/40 flex items-center gap-3">
-                          <Check className="w-5 h-5 shrink-0 bg-emerald-500/10 p-1 rounded-full" />
-                          <div className="text-left">
-                            <span className="font-mono text-[10px] font-black block uppercase tracking-wider">[ ✓ SETTLEMENT DATA VALIDATED ]</span>
-                            <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">All flat-rate performance guarantees and gross merch tallies perfectly match recorded house-fee deductions.</p>
-                          </div>
-                        </div>
+                      <div className="space-y-3">
+                        <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Settlement &amp; Variance Audit</span>
 
-                        <div className="p-4 bg-red-950/20 text-red-500 rounded-xl border border-red-900/40 flex items-center gap-3">
-                          <AlertTriangle className="w-5 h-5 shrink-0 bg-red-500/10 p-1 rounded-full animate-pulse" />
-                          <div className="text-left">
-                            <span className="font-mono text-[10px] font-black block uppercase tracking-wider text-red-400">[ WARNING // UNACCOUNTED LOGISTICAL VARIANCE DETECTED ]</span>
-                            <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">Discrepancy in Dallas: Gross merchandise cuts show an unexpected variance vs contracted house fee of 15%.</p>
+                        {promoterSplitAudit.settledCount === 0 ? (
+                          <div className="py-6 text-center text-zinc-500 font-mono text-xs bg-zinc-950/40 border border-dashed border-zinc-800 rounded-xl">
+                            No closed show settlements found. Complete a show settlement to verify venue cuts and guarantees.
                           </div>
-                        </div>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-900 text-left">
+                                <span className="text-[8px] font-mono text-zinc-500 uppercase block">Guarantees</span>
+                                <span className="text-xs font-mono font-bold text-white block mt-0.5">
+                                  {formatCurrency(promoterSplitAudit.totalGuarantees, promoterSplitAudit.currency)}
+                                </span>
+                              </div>
+                              <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-900 text-left">
+                                <span className="text-[8px] font-mono text-zinc-500 uppercase block">Venue Cuts</span>
+                                <span className="text-xs font-mono font-bold text-amber-400 block mt-0.5">
+                                  {formatCurrency(promoterSplitAudit.totalVenueCut, promoterSplitAudit.currency)}
+                                </span>
+                              </div>
+                              <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-900 text-left">
+                                <span className="text-[8px] font-mono text-zinc-500 uppercase block">Band Net</span>
+                                <span className="text-xs font-mono font-bold text-[#00ffcc] block mt-0.5">
+                                  {formatCurrency(promoterSplitAudit.totalNetPayout, promoterSplitAudit.currency)}
+                                </span>
+                              </div>
+                            </div>
+
+                            {promoterSplitAudit.validatedCount > 0 && (
+                              <div className="p-4 bg-emerald-950/20 text-emerald-400 rounded-xl border border-emerald-900/40 flex items-center gap-3">
+                                <Check className="w-5 h-5 shrink-0 bg-emerald-500/10 p-1 rounded-full" />
+                                <div className="text-left">
+                                  <span className="font-mono text-[10px] font-black block uppercase tracking-wider">
+                                    {promoterSplitAudit.validatedCount} {promoterSplitAudit.validatedCount === 1 ? 'Settlement' : 'Settlements'} Validated
+                                  </span>
+                                  <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">
+                                    Recorded guarantees and house-fee deductions reconcile without discrepancy.
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
+                            {promoterSplitAudit.varianceCount > 0 && (
+                              <div className="p-4 bg-red-950/20 text-red-400 rounded-xl border border-red-900/40 flex items-center gap-3">
+                                <AlertTriangle className="w-5 h-5 shrink-0 bg-red-500/10 p-1 rounded-full" />
+                                <div className="text-left">
+                                  <span className="font-mono text-[10px] font-black block uppercase tracking-wider">
+                                    {promoterSplitAudit.varianceCount} {promoterSplitAudit.varianceCount === 1 ? 'Variance' : 'Variances'} Detected
+                                  </span>
+                                  <p className="text-[9.5px] text-zinc-400 font-mono mt-0.5">
+                                    {promoterSplitAudit.flaggedShows
+                                      .map((f) => `${f.label} (${formatCurrency(f.varianceAmount, f.currency)})`)
+                                      .join(' • ')}
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
               </V2ExpandableCard>
@@ -1788,24 +2082,47 @@ export default function ReportsView({
                   </span>}
               >
                 <div className="p-5 bg-zinc-950/20 space-y-4">
-                      <div className="space-y-4" onMouseEnter={() => console.log('[REPORTS_SANDBOX_CALCULATION_RUNNING]')}>
+                      <div className="space-y-3">
                         <span className="block text-[8.5px] text-zinc-500 font-mono uppercase tracking-widest text-left font-bold">Predictive Stock Replenishment Timeline</span>
                         
-                        <div className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 space-y-3">
-                          <div className="flex justify-between items-center text-[10px] font-mono leading-none">
-                            <span className="text-zinc-200 font-bold">Classic Logo Tee (Black) - Medium</span>
-                            <span className="text-[#ff9900] font-extrabold uppercase">2 Days of Runway Remaining</span>
+                        {stockVelocityItems.length === 0 ? (
+                          <div className="py-6 text-center text-zinc-500 font-mono text-xs bg-zinc-950/40 border border-dashed border-zinc-800 rounded-xl">
+                            No inventory items configured for this band yet.
                           </div>
-                          
-                          <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-900">
-                            <div className="h-full bg-gradient-to-r from-red-500 via-[#ff9900] to-emerald-400 rounded-full" style={{ width: '15%' }} />
-                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {stockVelocityItems.slice(0, 4).map((vItem, idx) => (
+                              <div key={`${vItem.id}-${idx}`} className="bg-[#151722]/50 rounded-xl p-4 border border-zinc-850 space-y-2.5">
+                                <div className="flex justify-between items-center text-[10px] font-mono leading-none gap-2">
+                                  <span className="text-zinc-200 font-bold truncate">{vItem.name}</span>
+                                  <span className={`font-extrabold uppercase shrink-0 ${
+                                    vItem.status === 'Critical'
+                                      ? 'text-rose-400'
+                                      : vItem.status === 'Warning'
+                                      ? 'text-[#ff9900]'
+                                      : 'text-emerald-400'
+                                  }`}>
+                                    {vItem.daysRunway !== null
+                                      ? `${vItem.daysRunway} Days Runway`
+                                      : `${vItem.totalStock} Units On Hand`}
+                                  </span>
+                                </div>
 
-                          <div className="bg-[#ff9900]/10 text-[#ff9900] border border-[#ff9900]/20 p-3.5 rounded-xl text-[9.5px] flex items-center gap-2.5 uppercase tracking-wide font-mono font-bold leading-relaxed">
-                            <AlertCircle className="w-4 h-4 shrink-0 text-[#ff9900]" />
-                            <span>[ CRITICAL STOCK VELOCITY ALERT // REORDER NODE DEPLOYMENT RECOMMENDED ]</span>
+                                <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-900">
+                                  <div
+                                    className="h-full bg-gradient-to-r from-red-500 via-[#ff9900] to-emerald-400 rounded-full transition-all"
+                                    style={{ width: `${vItem.runwayFillPct}%` }}
+                                  />
+                                </div>
+
+                                <div className="flex justify-between items-center text-[9px] font-mono text-zinc-500">
+                                  <span>{vItem.dailyVelocity} units/day • Table {vItem.tableStock} / Van {vItem.vanStock}</span>
+                                  <span className="uppercase font-bold text-zinc-400">{vItem.status}</span>
+                                </div>
+                              </div>
+                            ))}
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
               </V2ExpandableCard>
@@ -1818,37 +2135,43 @@ export default function ReportsView({
               >
                 <div className="p-4 space-y-3">
                       <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
-                        Catalog Velocity & Reorder Alerts
+                        Catalog Velocity &amp; Reorder Alerts
                       </span>
 
                       <div className="space-y-2">
-                        {stockDepletionRates.slice(0, 4).map((item, idx) => (
-                          <div 
-                            key={item.id || idx}
-                            className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-900/80 flex items-center justify-between"
-                          >
-                            <div>
-                              <span className="text-xs font-bold text-white block">
-                                {item?.name}
-                              </span>
-                              <span className="text-[9px] font-mono text-zinc-500 block">
-                                Sold rate: {item.dailyVelocity} units/day • Table Stock: <span className="text-white font-bold">{item.table_stock}</span> / Van: {item.van_stock}
-                              </span>
-                            </div>
-
-                            <div>
-                              <span className={`text-[9px] font-mono uppercase font-bold px-2 py-0.5 rounded-full ${
-                                item.warningBadge === 'Critical' 
-                                  ? 'bg-red-500/10 text-red-500 border border-red-500/20' 
-                                  : item.warningBadge === 'Warning'
-                                  ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
-                                  : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                              }`}>
-                                {item.warningBadge}
-                              </span>
-                            </div>
+                        {stockDepletionRates.length === 0 ? (
+                          <div className="text-center py-6 text-zinc-500 font-mono text-xs">
+                            No inventory stock items found for this band.
                           </div>
-                        ))}
+                        ) : (
+                          stockDepletionRates.slice(0, 4).map((item, idx) => (
+                            <div 
+                              key={item.id || idx}
+                              className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-900/80 flex items-center justify-between"
+                            >
+                              <div>
+                                <span className="text-xs font-bold text-white block">
+                                  {item?.name}
+                                </span>
+                                <span className="text-[9px] font-mono text-zinc-500 block">
+                                  Sold rate: {item.dailyVelocity} units/day • Table Stock: <span className="text-white font-bold">{item.table_stock}</span> / Van: {item.van_stock}
+                                </span>
+                              </div>
+
+                              <div>
+                                <span className={`text-[9px] font-mono uppercase font-bold px-2 py-0.5 rounded-full ${
+                                  item.warningBadge === 'Critical' 
+                                    ? 'bg-red-500/10 text-red-500 border border-red-500/20' 
+                                    : item.warningBadge === 'Warning'
+                                    ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
+                                    : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                }`}>
+                                  {item.warningBadge}
+                                </span>
+                              </div>
+                            </div>
+                          ))
+                        )}
                       </div>
                     </div>
               </V2ExpandableCard>

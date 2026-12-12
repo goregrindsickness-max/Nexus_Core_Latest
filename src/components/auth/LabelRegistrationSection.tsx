@@ -3,6 +3,7 @@ import { RefreshCw, CreditCard } from 'lucide-react';
 import { GENRE_CLUSTERS } from './authConstants';
 import { getSupabase } from '../../supabase';
 import { authFetch } from '../../utils/apiConfig';
+import { getCountryTaxConfig, normalizeCountryCode } from '../../constants/location';
 
 export interface LabelRegistrationSectionProps {
   labelSectionAOpen: boolean;
@@ -640,34 +641,38 @@ export const LabelRegistrationSection: React.FC<LabelRegistrationSectionProps> =
         </div>
         {labelSectionCOpen && (
           <div className="p-4 space-y-4 bg-black/30">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5 text-left">
-                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Legal Entity Type</label>
-                <select 
-                  value={labelLegalEntityType}
-                  onChange={(e) => setLabelLegalEntityType(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-orange-400 focus:border-orange-500 outline-none"
-                >
-                  <option value="LLC">LLC</option>
-                  <option value="CORPORATION">CORPORATION</option>
-                  <option value="PARTNERSHIP">PARTNERSHIP</option>
-                  <option value="SOLE_PROPRIETORSHIP">SOLE PROPRIETORSHIP</option>
-                </select>
-              </div>
+            {(() => {
+              const taxCfg = getCountryTaxConfig(labelShippingCountry || 'US');
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.entityTypeLabel}</label>
+                    <select 
+                      value={labelLegalEntityType}
+                      onChange={(e) => setLabelLegalEntityType(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-orange-400 focus:border-orange-500 outline-none"
+                    >
+                      {taxCfg.entityOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="space-y-1.5 text-left">
-                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Tax Registration (EIN / Corporate Tax ID)</label>
-                <input 
-                  type="text" 
-                  autoComplete="new-password"
-                  data-lpignore="true"
-                  placeholder="EIN / TAX REGISTRATION"
-                  value={labelTaxRegistrationNumber}
-                  onChange={(e) => setLabelTaxRegistrationNumber(e.target.value)}
-                  className="w-full bg-zinc-950 border border-orange-500/30 focus:border-orange-500 text-orange-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700 uppercase"
-                />
-              </div>
-            </div>
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.taxIdLabel}</label>
+                    <input 
+                      type="text" 
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      placeholder={taxCfg.taxIdPlaceholder}
+                      value={labelTaxRegistrationNumber}
+                      onChange={(e) => setLabelTaxRegistrationNumber(e.target.value)}
+                      className="w-full bg-zinc-950 border border-orange-500/30 focus:border-orange-500 text-orange-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700 uppercase"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5 text-left">
@@ -684,12 +689,12 @@ export const LabelRegistrationSection: React.FC<LabelRegistrationSectionProps> =
               </div>
 
               <div className="space-y-1.5 text-left">
-                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Shipping Country</label>
+                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Shipping Country (ISO-2)</label>
                 <input 
                   type="text" 
                   autoComplete="new-password"
                   data-lpignore="true"
-                  placeholder="e.g. US, DE, UK"
+                  placeholder="e.g. US, DE, GB, CA"
                   value={labelShippingCountry}
                   onChange={(e) => setLabelShippingCountry(e.target.value)}
                   className="w-full bg-zinc-950 border border-orange-500/30 focus:border-orange-500 text-orange-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700 uppercase"
@@ -710,7 +715,7 @@ export const LabelRegistrationSection: React.FC<LabelRegistrationSectionProps> =
                         entityType: 'label',
                         entityName: labelCompanyName || 'Record Label',
                         email: labelArOperationsEmail || labelBookingEmail || undefined,
-                        country: labelShippingCountry || 'US',
+                        country: normalizeCountryCode(labelShippingCountry, 'US'),
                         businessType: 'company',
                         returnUrl: `${window.location.origin}/?stripe_connect=return&entity_type=label`,
                         refreshUrl: `${window.location.origin}/?stripe_connect=refresh&entity_type=label`,

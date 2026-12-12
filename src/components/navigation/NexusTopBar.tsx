@@ -1,11 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  Shield, Sparkles, ChevronDown, ChevronUp, CheckCircle2, CloudOff, 
+  Shield, Sparkles, ChevronDown, ChevronUp, ChevronRight, CheckCircle2, CloudOff, 
   Bell, Repeat, User, Plus, ArrowRight, Settings, X, Lock, Home, Radio,
   Volume2, Layers, Wifi, Zap, Activity, Compass, Music, Briefcase
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces, Band, UserProfile } from '../../types';
+import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces, Band, UserProfile, Show, InventoryItem, Sale, Offer } from '../../types';
+import { useLocalePreferences } from '../../utils/localePreferences';
+import { buildTopBarTickerItems, TopBarTickerItem } from '../../utils/topBarTickerHelpers';
 import { 
   resolveEffectiveAvatar, 
   resolveCreativeName, 
@@ -35,6 +37,7 @@ import { UnifiedPortalSwitcher } from './UnifiedPortalSwitcher';
 export interface NexusTopBarProps {
   activeTab: string;
   setActiveTab: (tab: any) => void;
+  dashboardV2ActiveNav?: string;
   setDashboardV2ActiveNav?: (nav: any) => void;
   triggerNotification?: (msg: string) => void;
   pendingSyncCount?: number;
@@ -62,11 +65,21 @@ export interface NexusTopBarProps {
   setIsOfflineSimActive?: (active: boolean) => void;
   isOnline?: boolean;
   onOpenSettingsDrawer?: () => void;
+  shows?: Show[];
+  currentOrNextShow?: Show | null;
+  countdownString?: string;
+  hasSettleReminder?: boolean;
+  firstShowToSettle?: Show | null;
+  inventory?: InventoryItem[];
+  sales?: Sale[];
+  offers?: Offer[];
+  bandJoinRequests?: any[];
 }
 
 export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   activeTab,
   setActiveTab,
+  dashboardV2ActiveNav,
   setDashboardV2ActiveNav,
   triggerNotification,
   pendingSyncCount = 0,
@@ -93,8 +106,18 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   isOfflineSimActive = false,
   setIsOfflineSimActive,
   isOnline = true,
-  onOpenSettingsDrawer
+  onOpenSettingsDrawer,
+  shows = [],
+  currentOrNextShow = null,
+  countdownString = '',
+  hasSettleReminder = false,
+  firstShowToSettle = null,
+  inventory = [],
+  sales = [],
+  offers = [],
+  bandJoinRequests = [],
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [internalRoleMenuOpen, setInternalRoleMenuOpen] = useState(false);
   const roleMenuOpen = externalV2RoleMenuOpen !== undefined ? externalV2RoleMenuOpen : internalRoleMenuOpen;
   const setRoleMenuOpen = externalSetV2RoleMenuOpen || setInternalRoleMenuOpen;
@@ -113,31 +136,107 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
     return () => window.removeEventListener('nexus_entities_updated', refresh);
   }, [userProfile?.id]);
 
-  // Live ticker updates
+  // Live actionable ticker updates
   const [tickerIndex, setTickerIndex] = useState(0);
+  const [isTickerPaused, setIsTickerPaused] = useState(false);
   const unreadNotificationsCount = (notifications || []).filter((n: any) => !n.is_read).length;
 
   useEffect(() => {
     syncGlobalUnreadBadge();
   }, [unreadNotificationsCount]);
 
-  const isTourManager = userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager';
-
-  const tickerMessages = [
-    `⚡ NEXUS CORE: Live Sync Gateway Active [${isOnline ? 'ONLINE' : 'OFFLINE FAILOVER'}]`,
-    isTourManager 
-      ? `🧭 TOUR MANAGER: ${activeBand?.name || 'Tour Operations'} • LEVEL ${activeClearanceLevel} ACCESS`
-      : `🎸 ARTIST: ${activeBand?.name || 'Artist Workspace'} • LEVEL ${activeClearanceLevel} ACCESS`,
-    pendingSyncCount > 0 ? `⚠️ PENDING SYNC: [${pendingSyncCount}] Offline mutations in queue` : `✨ LEDGER: All tour records & sales synchronized`,
-    `📡 SCENE RADAR: Underground heavy network broadcast connected`
-  ];
+  const tickerItems = useMemo<TopBarTickerItem[]>(
+    () =>
+      buildTopBarTickerItems({
+        bandName: activeBand?.name,
+        isOnline: isOnline && !isOfflineSimActive,
+        pendingSyncCount,
+        shows,
+        currentOrNextShow,
+        countdownString,
+        hasSettleReminder,
+        firstShowToSettle,
+        inventory,
+        sales,
+        offers,
+        notifications,
+        bandJoinRequests,
+        preferredCurrency: localePrefs.currency || 'USD',
+      }),
+    [
+      activeBand?.name,
+      isOnline,
+      isOfflineSimActive,
+      pendingSyncCount,
+      shows,
+      currentOrNextShow,
+      countdownString,
+      hasSettleReminder,
+      firstShowToSettle,
+      inventory,
+      sales,
+      offers,
+      notifications,
+      bandJoinRequests,
+      localePrefs.currency,
+    ]
+  );
 
   useEffect(() => {
+    if (tickerIndex >= tickerItems.length) {
+      setTickerIndex(0);
+    }
+  }, [tickerItems.length, tickerIndex]);
+
+  useEffect(() => {
+    if (tickerItems.length <= 1 || isTickerPaused) return;
     const timer = setInterval(() => {
-      setTickerIndex(prev => (prev + 1) % tickerMessages.length);
+      setTickerIndex((prev) => (prev + 1) % tickerItems.length);
     }, 6000);
     return () => clearInterval(timer);
-  }, [tickerMessages.length]);
+  }, [tickerItems.length, isTickerPaused]);
+
+  const activeTickerItem = tickerItems[tickerIndex] || tickerItems[0];
+
+  const handleTickerAction = (item: TopBarTickerItem) => {
+    switch (item.action) {
+      case 'open_events':
+        setActiveTab('home-v2');
+        setDashboardV2ActiveNav?.('EVENTS');
+        break;
+      case 'open_sales':
+        setActiveTab('home-v2');
+        setDashboardV2ActiveNav?.('SALES');
+        break;
+      case 'open_merch':
+        setActiveTab('home-v2');
+        setDashboardV2ActiveNav?.('MERCH');
+        break;
+      case 'open_finance':
+        setActiveTab('home-v2');
+        setDashboardV2ActiveNav?.('FINANCE');
+        break;
+      case 'open_settings':
+        if (onOpenSettingsDrawer) {
+          onOpenSettingsDrawer();
+        } else {
+          setActiveTab('home-v2');
+          setDashboardV2ActiveNav?.('SETTINGS');
+        }
+        break;
+      case 'open_notifications':
+        setIsNotificationDrawerOpen?.(true);
+        break;
+      case 'sync_queue':
+        if (isOnline && !isOfflineSimActive && processOfflineQueue) {
+          void processOfflineQueue();
+          triggerNotification?.('Syncing queued offline updates…');
+        } else {
+          triggerNotification?.('Device is offline — changes will auto-sync when reconnected.');
+        }
+        break;
+    }
+  };
 
   return (
     <header className="w-full flex flex-col border-b border-[#1b1e25] bg-black sticky top-0 z-40 select-none pt-[env(safe-area-inset-top)]">
@@ -226,12 +325,26 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
             )}
           </button>
 
-          {/* Settings Drawer Button */}
-          {onOpenSettingsDrawer && (
+          {/* Band & Portal Settings Button */}
+          {(onOpenSettingsDrawer || setDashboardV2ActiveNav) && (
             <button
-              onClick={onOpenSettingsDrawer}
-              className="p-1.5 sm:p-2 rounded-full hover:bg-zinc-850 text-zinc-400 hover:text-[#00ffcc] transition-all cursor-pointer focus:outline-none active:scale-95 flex items-center justify-center shrink-0"
-              title="System Settings & Custom Gateway"
+              type="button"
+              onClick={() => {
+                if (onOpenSettingsDrawer) {
+                  onOpenSettingsDrawer();
+                } else {
+                  setActiveTab('home-v2');
+                  setDashboardV2ActiveNav?.('SETTINGS');
+                }
+              }}
+              className={`p-1.5 sm:p-2 rounded-full transition-all cursor-pointer focus:outline-none active:scale-95 flex items-center justify-center shrink-0 ${
+                activeTab === 'home-v2' && dashboardV2ActiveNav === 'SETTINGS'
+                  ? 'bg-[#39ff14]/15 text-[#39ff14] ring-1 ring-[#39ff14]/50 shadow-[0_0_10px_rgba(57,255,20,0.35)]'
+                  : 'hover:bg-zinc-850 text-zinc-400 hover:text-[#39ff14]'
+              }`}
+              title="Band & Portal Settings"
+              aria-label="Band & Portal Settings"
+              aria-pressed={activeTab === 'home-v2' && dashboardV2ActiveNav === 'SETTINGS'}
             >
               <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
@@ -621,18 +734,24 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                     {/* Bottom Actions */}
                     <div className="mt-3 pt-3 border-t border-zinc-800/80 space-y-1.5">
                       <button 
+                        type="button"
                         onClick={() => {
                           setRoleMenuOpen(false);
                           if (onOpenSettingsDrawer) {
                             onOpenSettingsDrawer();
                           } else {
-                            setActiveTab('plans');
+                            setActiveTab('home-v2');
+                            setDashboardV2ActiveNav?.('SETTINGS');
                           }
                         }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-zinc-300 hover:text-white hover:bg-zinc-900/60 rounded-xl transition-colors text-left cursor-pointer"
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-xl transition-colors text-left cursor-pointer ${
+                          activeTab === 'home-v2' && dashboardV2ActiveNav === 'SETTINGS'
+                            ? 'text-[#39ff14] bg-[#39ff14]/10 border border-[#39ff14]/30'
+                            : 'text-zinc-300 hover:text-white hover:bg-zinc-900/60'
+                        }`}
                       >
-                        <Settings className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>System Settings & Gateway</span>
+                        <Settings className={`w-3.5 h-3.5 ${activeTab === 'home-v2' && dashboardV2ActiveNav === 'SETTINGS' ? 'text-[#39ff14]' : 'text-zinc-500'}`} />
+                        <span>Band & Workspace Settings</span>
                       </button>
                       
                       <button 
@@ -676,19 +795,80 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
         triggerNotification={triggerNotification}
       />
 
-      {/* 2. Live Scene Radar Marquee Ticker */}
-      <div className="bg-[#090b10] border-t border-b border-zinc-900/80 px-3 py-1 flex items-center gap-2 text-[10px] font-mono text-zinc-400 overflow-hidden">
-        <div className="flex items-center gap-1 shrink-0 text-[#00ffcc] font-bold">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#00ffcc] animate-ping inline-block" />
-          <span className="tracking-widest uppercase text-[8px]">TICKER</span>
-        </div>
-        <div className="flex-1 overflow-hidden">
-          <MarqueeText 
-            text={tickerMessages[tickerIndex]} 
-            className="text-zinc-300 font-mono tracking-wide"
-          />
-        </div>
-      </div>
+      {/* 2. Live Operational Briefing Ticker (click to jump directly to relevant workspace) */}
+      {activeTickerItem && (() => {
+        const toneStyles =
+          activeTickerItem.tone === 'urgent'
+            ? {
+                dot: 'bg-rose-400',
+                badge: 'bg-rose-500/15 border-rose-500/45 text-rose-300',
+                text: 'text-rose-100',
+              }
+            : activeTickerItem.tone === 'warning'
+              ? {
+                  dot: 'bg-amber-400',
+                  badge: 'bg-amber-500/15 border-amber-500/45 text-amber-300',
+                  text: 'text-amber-100',
+                }
+              : activeTickerItem.tone === 'info'
+                ? {
+                    dot: 'bg-violet-400',
+                    badge: 'bg-violet-500/15 border-violet-500/45 text-violet-200',
+                    text: 'text-zinc-200',
+                  }
+                : {
+                    dot: 'bg-[#00ffcc]',
+                    badge: 'bg-emerald-500/15 border-emerald-500/40 text-[#00ffcc]',
+                    text: 'text-zinc-200',
+                  };
+
+        return (
+          <div
+            onMouseEnter={() => setIsTickerPaused(true)}
+            onMouseLeave={() => setIsTickerPaused(false)}
+            className="bg-[#090b10] border-t border-b border-zinc-900/90 px-3 py-1.5 flex items-center gap-2 text-[10px] font-mono overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => handleTickerAction(activeTickerItem)}
+              className="flex-1 min-w-0 flex items-center gap-2 text-left hover:opacity-90 transition-opacity cursor-pointer"
+              title="Open this update"
+            >
+              <span
+                className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border text-[8.5px] font-mono font-bold uppercase tracking-wider shrink-0 whitespace-nowrap ${toneStyles.badge}`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${toneStyles.dot}`} />
+                {activeTickerItem.tag}
+              </span>
+              <div className="flex-1 min-w-0 overflow-hidden">
+                <MarqueeText
+                  key={activeTickerItem.id}
+                  text={activeTickerItem.text}
+                  className={`${toneStyles.text} font-mono tracking-wide`}
+                />
+              </div>
+            </button>
+
+            {tickerItems.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTickerIndex((prev) => (prev + 1) % tickerItems.length);
+                }}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-zinc-800 hover:border-zinc-700 bg-zinc-950 text-[9px] font-mono tabular-nums text-zinc-400 hover:text-white shrink-0 transition-colors cursor-pointer"
+                title="Next live update"
+                aria-label="Next live update"
+              >
+                <span>
+                  {tickerIndex + 1}/{tickerItems.length}
+                </span>
+                <ChevronRight className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
     </header>
   );
 };

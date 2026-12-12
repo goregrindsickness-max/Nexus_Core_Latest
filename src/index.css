@@ -1417,3 +1417,42 @@ div#root:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-t
     animation: none !important;
   }
 }
+
+/* Clean A4 & US Letter print styling for Stage Plot & Input Patch Sheet */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .nexus-stage-plot-print-root,
+  .nexus-stage-plot-print-root * {
+    visibility: visible !important;
+  }
+  .nexus-stage-plot-print-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #090a0f !important;
+    padding: 0.4in !important;
+    box-shadow: none !important;
+  }
+  .nexus-paper-a4 {
+    page: a4-stage-plot;
+  }
+  .nexus-paper-letter {
+    page: letter-stage-plot;
+  }
+}
+
+@page a4-stage-plot {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@page letter-stage-plot {
+  size: letter portrait;
+  margin: 0.45in;
+}
+

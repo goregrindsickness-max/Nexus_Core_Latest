@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { TrendingUp, DollarSign, Package } from 'lucide-react';
+import { formatCurrency, useLocalePreferences } from '../../utils/localePreferences';
 
-export function LegacyMetricsCarousel({ todayRevenue, topSellerName, totalItemsSold, totalInventoryValue }: any) {
+export function LegacyMetricsCarousel({ todayRevenue, topSellerName, totalItemsSold, totalInventoryValue, currency }: any) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const displayCurrency = currency || localePrefs.currency;
   const [currentMetricIndex, setCurrentMetricIndex] = useState(0);
   const [isMetricCarouselPaused, setIsMetricCarouselPaused] = useState(false);
 
@@ -10,7 +13,7 @@ export function LegacyMetricsCarousel({ todayRevenue, topSellerName, totalItemsS
     {
       id: "revenue",
       title: "Today's Revenue",
-      value: `$${todayRevenue.toFixed(2)}`,
+      value: formatCurrency(Number(todayRevenue) || 0, displayCurrency),
       color: "#00d195",
       textColor: "text-[#00ffcc]",
       bgClass: "from-emerald-950/15 via-zinc-900/10 to-emerald-900/15",
@@ -43,7 +46,7 @@ export function LegacyMetricsCarousel({ todayRevenue, topSellerName, totalItemsS
     {
       id: "totalvalue",
       title: "Inventory Value",
-      value: `$${totalInventoryValue.toFixed(2)}`,
+      value: formatCurrency(Number(totalInventoryValue) || 0, displayCurrency),
       color: "#f59e0b",
       textColor: "text-[#f59e0b]",
       bgClass: "from-amber-950/15 via-zinc-900/10 to-amber-950/15",

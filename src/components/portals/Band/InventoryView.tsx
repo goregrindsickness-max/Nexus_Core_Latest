@@ -36,21 +36,33 @@ import {
   Unlink,
   Database,
   Check,
-  ShoppingBag
+  ShoppingBag,
+  Package
 } from 'lucide-react';
 import { InventoryItem, InventoryAudit, StagedDistroItem } from '../../../types';
 import { getSupabase, sanitizeInventoryItemForDb, executeWithSchemaResilience, generateUUID, resolveInventoryImageUrl } from '../../../supabase';
 import { motion, AnimatePresence } from 'motion/react';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol, isZeroDecimalCurrency, groupAmountsByCurrency, formatMultiCurrencyTotals, formatTimeWithPreference } from '../../../utils/localePreferences';
+
+const computeInventoryStatus = (tableStock: number, lowThreshold?: number): 'Critical' | 'Warning' | 'Healthy' => {
+  const low = Math.max(1, Number(lowThreshold) || 10);
+  const warn = Math.max(low + 5, Math.round(low * 1.5));
+  if (tableStock <= low) return 'Critical';
+  if (tableStock <= warn) return 'Warning';
+  return 'Healthy';
+};
 
 interface InventoryViewProps {
   inventory: InventoryItem[];
   setInventory: React.Dispatch<React.SetStateAction<InventoryItem[]>>;
+  commitInventoryMutation?: (itemsData: InventoryItem | InventoryItem[]) => void;
   inventoryAudits?: InventoryAudit[];
   setInventoryAudits?: React.Dispatch<React.SetStateAction<InventoryAudit[]>>;
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
   activeBandId?: string;
+  activeBand?: any;
   onAddNew?: () => void;
   onEditItem?: (item: InventoryItem) => void;
   onOpenTransferModal?: (itemId?: string) => void;
@@ -65,12 +77,14 @@ interface InventoryViewProps {
 export default function InventoryView({
   inventory,
   setInventory,
+  commitInventoryMutation,
   inventoryAudits = [],
   setInventoryAudits,
   onBack,
   triggerNotification,
   addLog,
   activeBandId,
+  activeBand,
   onAddNew,
   onEditItem,
   onOpenTransferModal,
@@ -81,16 +95,27 @@ export default function InventoryView({
   activeClearanceLevel = 5,
   bandViewMode = 'full',
 }: InventoryViewProps) {
+  const resolvedBandId = activeBandId || activeBand?.id;
+  const { preferences: localePrefs } = useLocalePreferences(activeBand);
+  const defaultCurrency = localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(defaultCurrency);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list' | 'audit'>('grid');
   const [sortBy, setSortBy] = useState<'name-asc' | 'name-desc' | 'price-asc' | 'price-desc' | 'stock-asc' | 'stock-desc'>('name-asc');
   const [showFilters, setShowFilters] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | 'Healthy' | 'Warning' | 'Critical'>('all');
 
+  const scopedAudits = useMemo(() => {
+    if (!resolvedBandId) return inventoryAudits || [];
+    return (inventoryAudits || []).filter(a => a?.band_id === resolvedBandId);
+  }, [inventoryAudits, resolvedBandId]);
+
   const handleCopyToMerchShop = (item: InventoryItem, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const exists = (stagedDistroItems || []).some((i: any) => i.inventory_id === item.id);
+      const exists = (stagedDistroItems || []).some(
+        (i: StagedDistroItem) => i.inventory_id === item.id && (!resolvedBandId || i.band_id === resolvedBandId)
+      );
       if (exists) {
         triggerNotification(`⚠️ "${item?.name}" is already in the Public Merch storefront!`);
         return;
@@ -99,11 +124,13 @@ export default function InventoryView({
       const newItem: StagedDistroItem = {
         id: `distro_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         inventory_id: item.id,
+        band_id: resolvedBandId || item.band_id,
+        currency: item.currency || defaultCurrency,
         name: item?.name,
         original_item_type: item.item_type || 'Merch',
-        storefront_price: item.price || 35.00,
+        storefront_price: item.price ?? 0,
         public_description: `Official tour merch variant: ${item?.name}. Premium tailored grade. Available for public order now!`,
-        product_image_url: resolveInventoryImageUrl(item),
+        product_image_url: resolveInventoryImageUrl(item, ''),
         image_path: item.image_path || undefined,
         visibility_status: true
       };
@@ -129,7 +156,7 @@ export default function InventoryView({
         name: 'Apex Screenprinting & Stitch',
         company_name: 'Apex Merch Co.',
         email: 'orders@apexprints.com',
-        phone: '+1-800-555-0199',
+        phone: '',
         notes: 'Premium heavy tees, tour apparel, custom embroidery, and fast turnaround hoodies.',
         rating: 4.9,
         price_range: 'moderate',
@@ -147,7 +174,7 @@ export default function InventoryView({
         name: 'Classic Merch Press Ltd.',
         company_name: 'Classic Merch Ltd.',
         email: 'sales@classicmerchpress.co.uk',
-        phone: '+44-20-7946-0192',
+        phone: '',
         notes: 'Europe & UK tours support. CD duplication, vinyl pressings, caps, sew-on patches, and stickers.',
         rating: 4.7,
         price_range: 'premium',
@@ -164,7 +191,7 @@ export default function InventoryView({
         name: 'Black Harbor Print Co.',
         company_name: 'Black Harbor Printing',
         email: 'sales@blackharborprint.com',
-        phone: '+1-216-555-0144',
+        phone: '',
         notes: 'Excellent wholesale budgets, amazing tour packages, screen printing, and custom canvas tour flags.',
         rating: 4.8,
         price_range: 'budget',
@@ -181,7 +208,7 @@ export default function InventoryView({
         name: 'Sticker Ninja',
         company_name: 'Sticker Ninja Corp',
         email: 'support@stickerninja.com',
-        phone: '+1-503-555-0182',
+        phone: '',
         notes: 'Specialists in high quality die-cut tour stickers, high-gloss holographic stickers, and patches.',
         rating: 4.9,
         price_range: 'budget',
@@ -425,11 +452,16 @@ export default function InventoryView({
     notes: ''
   });
 
-  // Dynamic calculations
+  // Dynamic calculations using unified thresholds
   const stats = useMemo(() => {
     const totalValue = inventory.reduce((sum, item) => sum + ((item.table_stock || 0) + (item.van_stock || 0)) * (item.price || 0), 0);
-    const lowStockCount = inventory.filter(item => (item.table_stock || 0) <= 25 && (item.table_stock || 0) > 18).length;
-    const criticalCount = inventory.filter(item => (item.table_stock || 0) <= 18).length;
+    const valueByCurrency = groupAmountsByCurrency(
+      inventory,
+      (item) => ((item.table_stock || 0) + (item.van_stock || 0)) * (item.price || 0),
+      (item) => item.currency || defaultCurrency
+    );
+    const lowStockCount = inventory.filter(item => computeInventoryStatus(item.table_stock || 0, item.low_threshold) === 'Warning').length;
+    const criticalCount = inventory.filter(item => computeInventoryStatus(item.table_stock || 0, item.low_threshold) === 'Critical').length;
     const totalItemsCount = inventory.length;
 
     // Find top item based on total stock value or name
@@ -445,55 +477,49 @@ export default function InventoryView({
 
     return {
       totalValue,
+      valueByCurrency,
       lowStockCount,
       criticalCount,
       totalItemsCount,
       topItem
     };
-  }, [inventory]);
+  }, [inventory, defaultCurrency]);
 
-  // Handle stock step update
+  // Handle stock step update atomically via commitInventoryMutation
   const handleStockStep = async (itemId: string, info: 'inc' | 'dec') => {
-    // Optimistically update local state first
-    setInventory(prev => prev.map(item => {
-      if (item.id === itemId) {
-        const diff = info === 'inc' ? 1 : -1;
-        const newTableStock = Math.max(0, item.table_stock + diff);
-        
-        let newStatus: 'Critical' | 'Warning' | 'Healthy' = 'Healthy';
-        if (newTableStock <= 18) {
-          newStatus = 'Critical';
-        } else if (newTableStock <= 25) {
-          newStatus = 'Warning';
-        }
+    const target = inventory.find(item => item.id === itemId);
+    if (!target) return;
 
-        addLog(`Adjusted Table Stock of "${item?.name}" from ${item.table_stock} to ${newTableStock}. Status of item is now ${newStatus}.`);
-        
-        // Asynchronously update Supabase
-        const supabase = getSupabase();
-        if (supabase) {
-          (async () => {
-             try {
-               const { error } = await supabase.from('inventory').update({
-                  table_stock: newTableStock,
-                  status: newStatus
-               }).eq('id', item.id);
-               if (error) throw error;
-             } catch (e: any) {
-               console.error('Failed to update stock in DB:', e);
-               triggerNotification('Database connection error during stock update');
-             }
-          })();
-        }
-        
-        return {
-          ...item,
+    const diff = info === 'inc' ? 1 : -1;
+    const newTableStock = Math.max(0, (target.table_stock || 0) + diff);
+    const newStatus = computeInventoryStatus(newTableStock, target.low_threshold);
+    const updatedItem: InventoryItem = {
+      ...target,
+      table_stock: newTableStock,
+      status: newStatus,
+    };
+
+    addLog(`Adjusted Table Stock of "${target?.name}" from ${target.table_stock} to ${newTableStock}. Status of item is now ${newStatus}.`);
+
+    if (commitInventoryMutation) {
+      commitInventoryMutation([updatedItem]);
+      return;
+    }
+
+    setInventory(prev => prev.map(item => (item.id === itemId ? updatedItem : item)));
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        const { error } = await supabase.from('inventory').update({
           table_stock: newTableStock,
           status: newStatus
-        };
+        }).eq('id', itemId);
+        if (error) throw error;
+      } catch (e: any) {
+        console.error('Failed to update stock in DB:', e);
+        triggerNotification('Database connection error during stock update');
       }
-      return item;
-    }));
+    }
   };
 
   // Filter & Sort community printers database
@@ -658,9 +684,9 @@ export default function InventoryView({
       );
     }
 
-    // Status filter
+    // Status filter (using unified threshold computation)
     if (statusFilter !== 'all') {
-      result = result.filter(item => item.status === statusFilter);
+      result = result.filter(item => computeInventoryStatus(item.table_stock || 0, item.low_threshold) === statusFilter);
     }
 
     // Sorting
@@ -696,43 +722,46 @@ export default function InventoryView({
 
     const initialTableStock = Math.max(0, Number(newItemForm.table_stock) || 0);
     const initialVanStock = Math.max(0, Number(newItemForm.van_stock) || 0);
-    const totalInitStock = initialTableStock + initialVanStock;
     const defaultThreshold = 10;
 
     const brandNew: InventoryItem = {
-       id: generateUUID(),
-       name: newItemForm.name,
-       item_type: newItemForm.item_type,
-       price: Number(newItemForm.price) || 10,
-       table_stock: initialTableStock,
-       van_stock: initialVanStock,
-       low_threshold: defaultThreshold,
-       status: totalInitStock <= defaultThreshold ? 'Critical' : totalInitStock <= defaultThreshold * 2 ? 'Warning' : 'Healthy',
-       border_color: newItemForm.border_color,
-       image_url: '',
-       band_id: activeBandId
-     };
+      id: generateUUID(),
+      name: newItemForm.name,
+      item_type: newItemForm.item_type,
+      price: Math.max(0, Number(newItemForm.price) || 0),
+      currency: defaultCurrency,
+      table_stock: initialTableStock,
+      van_stock: initialVanStock,
+      low_threshold: defaultThreshold,
+      status: computeInventoryStatus(initialTableStock, defaultThreshold),
+      border_color: newItemForm.border_color,
+      image_url: '',
+      band_id: resolvedBandId
+    };
 
-    setInventory(prev => [...prev, brandNew]);
-    addLog(`Added brand new merchandise asset to catalog: ${brandNew.name} ($${brandNew.price})`);
-    
-    // Write to Supabase with background try/catch
-    const supabase = getSupabase();
-    if (supabase) {
-       (async() => {
+    addLog(`Added brand new merchandise asset to catalog: ${brandNew.name} (${formatCurrency(brandNew.price, defaultCurrency)})`);
+
+    if (commitInventoryMutation) {
+      commitInventoryMutation([brandNew]);
+    } else {
+      setInventory(prev => [...prev, brandNew]);
+      const supabase = getSupabase();
+      if (supabase) {
+        (async () => {
           try {
-             const dbItem = sanitizeInventoryItemForDb(brandNew);
-             const { error } = await executeWithSchemaResilience(async (payload) => {
-                return await supabase.from('inventory').insert([payload]);
-             }, dbItem);
-             if (error) {
-                console.error("Insertion error:", error);
-                triggerNotification('Warning: Database connection issue. Item saved locally.');
-             }
-          } catch(err) {
-             console.error(err);
+            const dbItem = sanitizeInventoryItemForDb(brandNew);
+            const { error } = await executeWithSchemaResilience(async (payload) => {
+              return await supabase.from('inventory').insert([payload]);
+            }, dbItem);
+            if (error) {
+              console.error("Insertion error:", error);
+              triggerNotification('Warning: Database connection issue. Item saved locally.');
+            }
+          } catch (err) {
+            console.error(err);
           }
-       })();
+        })();
+      }
     }
 
     triggerNotification(`Created merchandise: ${brandNew.name}`);
@@ -741,7 +770,7 @@ export default function InventoryView({
       name: '',
       item_type: 'Multiple',
       price: 15.0,
-      table_stock: 50,
+      table_stock: 0,
       van_stock: 100,
       border_color: '#3b82f6'
     });
@@ -758,8 +787,13 @@ export default function InventoryView({
       return;
     }
 
-    const itemToUpdate = inventory.find(i => i.id === auditForm.item_id);
-    if (!itemToUpdate) return;
+    const itemToUpdate = inventory.find(
+      i => i.id === auditForm.item_id && (!resolvedBandId || i.band_id === resolvedBandId)
+    );
+    if (!itemToUpdate) {
+      triggerNotification('Selected item is not in the active band catalog.');
+      return;
+    }
 
     if (auditForm.stock_type === 'table_stock' && itemToUpdate.table_stock < auditForm.quantity_lost) {
       triggerNotification('Cannot deduct more than available table stock.');
@@ -772,20 +806,36 @@ export default function InventoryView({
 
     const newTable = auditForm.stock_type === 'table_stock' ? itemToUpdate.table_stock - auditForm.quantity_lost : itemToUpdate.table_stock;
     const newVan = auditForm.stock_type === 'van_stock' ? itemToUpdate.van_stock - auditForm.quantity_lost : itemToUpdate.van_stock;
-    
-    const lowThreshold = Math.max(1, Number((itemToUpdate as any).low_threshold) || 10);
-    const warnThreshold = Math.max(lowThreshold + 5, Math.round(lowThreshold * 1.5));
-    let newStatus: 'Critical' | 'Warning' | 'Healthy' = 'Healthy';
-    if (newTable <= lowThreshold) newStatus = 'Critical';
-    else if (newTable <= warnThreshold) newStatus = 'Warning';
+    const newStatus = computeInventoryStatus(newTable, itemToUpdate.low_threshold);
 
-    // Deduct stock locally
-    setInventory(prev => prev.map(item => {
-      if (item.id === itemToUpdate.id) {
-        return { ...item, table_stock: newTable, van_stock: newVan, status: newStatus };
-      }
-      return item;
-    }));
+    // Keep variants array synchronized when stock is deducted via audit
+    let updatedVariants = itemToUpdate.variants;
+    if (Array.isArray(itemToUpdate.variants) && itemToUpdate.variants.length > 0) {
+      let remainingToDeduct = auditForm.quantity_lost;
+      updatedVariants = itemToUpdate.variants.map((v: any) => {
+        if (remainingToDeduct <= 0) return v;
+        if (auditForm.stock_type === 'table_stock') {
+          const curT = Math.max(0, Number(v.table_stock ?? 0) || 0);
+          const take = Math.min(curT, remainingToDeduct);
+          remainingToDeduct -= take;
+          return { ...v, table_stock: curT - take };
+        } else {
+          const curV = Math.max(0, Number(v.van_stock ?? v.stock ?? 0) || 0);
+          const take = Math.min(curV, remainingToDeduct);
+          remainingToDeduct -= take;
+          const nextV = curV - take;
+          return { ...v, van_stock: nextV, stock: String(nextV) };
+        }
+      });
+    }
+
+    const updatedItem: InventoryItem = {
+      ...itemToUpdate,
+      table_stock: newTable,
+      van_stock: newVan,
+      status: newStatus,
+      variants: updatedVariants,
+    };
 
     const newAudit: InventoryAudit = {
       id: generateUUID(),
@@ -795,37 +845,51 @@ export default function InventoryView({
       quantity_change: -Math.abs(auditForm.quantity_lost),
       reason: auditForm.reason,
       notes: auditForm.notes,
-      band_id: activeBandId || itemToUpdate.band_id
+      band_id: resolvedBandId || itemToUpdate.band_id
     };
 
     if (setInventoryAudits) {
       setInventoryAudits(prev => [newAudit, ...prev]);
     }
 
+    if (commitInventoryMutation) {
+      commitInventoryMutation([updatedItem]);
+    } else {
+      setInventory(prev => prev.map(item => (item.id === itemToUpdate.id ? updatedItem : item)));
+      const supabase = getSupabase();
+      if (supabase) {
+        (async () => {
+          try {
+            await supabase.from('inventory').update({
+              table_stock: newTable,
+              van_stock: newVan,
+              status: newStatus,
+              variants: updatedVariants
+            }).eq('id', itemToUpdate.id);
+          } catch (err) {
+            console.error("Audit inventory update error:", err);
+          }
+        })();
+      }
+    }
+
     const supabase = getSupabase();
     if (supabase) {
-       (async() => {
-          try {
-             await supabase.from('inventory').update({ 
-               table_stock: newTable, 
-               van_stock: newVan, 
-               status: newStatus 
-             }).eq('id', itemToUpdate.id);
-             
-             // Keep band_id intact so RLS policies validate band ownership
-             const { error: auditErr } = await executeWithSchemaResilience(
-               async (payload) => supabase.from('inventory_audits').insert([payload]),
-               newAudit
-             );
-             if (auditErr) {
-               console.error("Audit write DB error:", auditErr);
-               triggerNotification('Warning: Database connection issue. Audit saved locally.');
-             }
-          } catch(err) {
-             console.error("Audit write DB error:", err);
-             triggerNotification('Warning: Database connection issue. Audit saved locally.');
+      (async () => {
+        try {
+          const { error: auditErr } = await executeWithSchemaResilience(
+            async (payload) => supabase.from('inventory_audits').insert([payload]),
+            newAudit
+          );
+          if (auditErr) {
+            console.error("Audit write DB error:", auditErr);
+            triggerNotification('Warning: Database connection issue. Audit saved locally.');
           }
-       })();
+        } catch (err) {
+          console.error("Audit write DB error:", err);
+          triggerNotification('Warning: Database connection issue. Audit saved locally.');
+        }
+      })();
     }
 
     addLog(`Audit Logged: Reduced ${itemToUpdate.name} by ${auditForm.quantity_lost} (${auditForm.reason}).`);
@@ -837,40 +901,21 @@ export default function InventoryView({
   return (
     <div className="w-full flex flex-col text-[#f3f4f6] relative z-10">
       
-      {/* HEADER SECTION METADATA */}
-      <div className="relative border-b border-[#1b1e25] pb-4 pt-4 flex flex-col items-center justify-center text-center bg-[#0c0e12]/90 backdrop-blur-md sticky top-0 z-40 gap-3">
-        
-        {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col items-center"
-          >
-            <h1 
-              className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
-              style={{
-                textShadow: '0 0 12px rgba(139, 92, 246, 0.4), 0 0 25px rgba(109, 40, 217, 0.35), 0 0 50px rgba(167, 139, 250, 0.2)',
-                letterSpacing: '0.1em',
-                fontWeight: 950,
-                fontSize: '38px',
-                lineHeight: '1.1',
-                marginLeft: '0px',
-                marginTop: '0px'
-              }}
-            >
-              Inventory<br />Manager
-            </h1>
-          </motion.div>
-          {bandViewMode === 'full' && (
-            <p 
-              className="text-[10px] text-zinc-400 font-mono tracking-wide max-w-[320px] mx-auto leading-relaxed text-center"
-              style={{ marginTop: '-4px', fontSize: '10px' }}
-            >
-              Your frontline merchandise counting house. Lock down physical stock controls, trace complete audit histories, execute immediate van-to-table transfers to ensure you are always fully stocked, and deploy precise low-stock alerts before a sell-out.
-            </p>
-          )}
-        </div>
+      {/* COMPACT MOBILE-FRIENDLY HEADER */}
+      <div className="relative border-b border-[#1b1e25] px-4 py-3 flex flex-col items-center justify-center text-center bg-[#0c0e12]/90 backdrop-blur-md sticky top-0 z-40 gap-1">
+        <h1 
+          className="text-xl sm:text-3xl font-display font-black tracking-wider text-white uppercase text-center leading-tight"
+          style={{
+            textShadow: '0 0 12px rgba(139, 92, 246, 0.4), 0 0 25px rgba(109, 40, 217, 0.3)',
+          }}
+        >
+          Inventory Manager
+        </h1>
+        {bandViewMode === 'full' && (
+          <p className="text-[11px] text-zinc-400 font-mono tracking-wide text-center">
+            Van-to-table stock, size matrices &amp; storefront sync
+          </p>
+        )}
       </div>
 
       {/* STATS TILES ROW - RESPONSIVE GRID (NO CLIPPING ON NARROW MOBILE) */}
@@ -880,20 +925,19 @@ export default function InventoryView({
           <div className="bg-[#121c16]/70 border border-[#00d195]/30 rounded-xl p-3 flex flex-col justify-between relative group hover:border-[#00d195]/60 transition-all min-w-0">
             <div>
               <span className="text-[9.5px] sm:text-[10px] font-mono text-emerald-400 font-bold uppercase tracking-widest flex items-center gap-1 whitespace-nowrap">
-                <span className="text-emerald-400 text-xs font-bold">$</span> TOTAL VALUE
+                <span className="text-emerald-400 text-xs font-bold">{currencySymbol}</span> TOTAL VALUE
               </span>
-              <div className="flex items-baseline mt-1 gap-2 whitespace-nowrap">
-                <span className="text-[20px] sm:text-[22px] font-bold font-display text-white tracking-tight whitespace-nowrap">
-                  ${stats.totalValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+              <div className="flex items-baseline mt-1 gap-2">
+                <span className="text-[18px] sm:text-[20px] font-bold font-display text-white tracking-tight break-words">
+                  {Object.keys(stats.valueByCurrency).length > 0
+                    ? formatMultiCurrencyTotals(stats.valueByCurrency)
+                    : formatCurrency(0, defaultCurrency, { maximumFractionDigits: 0 })}
                 </span>
               </div>
             </div>
-            {stats.totalValue > 0 && (
-              <span className="text-[9px] text-[#00ffcc] font-mono flex items-center justify-center gap-1 mt-2 bg-[#00ffcc]/10 self-start px-1.5 py-0.5 rounded whitespace-nowrap shadow-[0_0_8px_rgba(0,255,204,0.08)]">
-                <TrendingUp className="w-3 h-3 text-[#00ffcc]" />
-                +12% vs last month
-              </span>
-            )}
+            <span className="text-[9px] text-emerald-400/75 font-mono mt-2 block truncate">
+              {stats.totalItemsCount > 0 ? 'Van + Table retail value' : 'No active stock'}
+            </span>
           </div>
 
           {/* LOW STOCK CARD */}
@@ -1081,10 +1125,11 @@ export default function InventoryView({
         )}
       </AnimatePresence>
 
-      {/* CORE CONTROL ACTION BUTTONS */}
-      <div className="px-5 py-3 space-y-2">
-        <div className={`grid ${bandViewMode === 'full' ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+      {/* CORE CONTROL ACTION BUTTONS: COMPACT 2x2 PRIMARY GRID + REORDER PILL */}
+      <div className="px-4 sm:px-5 py-2.5 space-y-2">
+        <div className="grid grid-cols-2 gap-2">
           <button 
+            type="button"
             onClick={() => {
               if (onAddNew) onAddNew();
               else {
@@ -1092,60 +1137,64 @@ export default function InventoryView({
                 setShowAuditInline(false);
               }
             }}
-            className="w-full bg-[#00ffd2]/10 border border-[#00ffd2]/30 hover:bg-[#00ffd2]/20 hover:border-[#00ffd2]/60 hover:shadow-[0_0_18px_rgba(0,253,210,0.25)] active:scale-95 transition-all text-[#00ffd2] font-semibold rounded-xl py-2 flex flex-col items-center justify-center gap-1 cursor-pointer flash-glow-cyan"
+            className="w-full bg-[#00ffd2]/10 border border-[#00ffd2]/30 hover:bg-[#00ffd2]/20 hover:border-[#00ffd2]/60 hover:shadow-[0_0_18px_rgba(0,253,210,0.2)] active:scale-95 transition-all text-[#00ffd2] font-semibold rounded-xl py-2.5 px-3 flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-5 h-5" />
-            <span className="text-[10px] uppercase tracking-wider font-bold">Add Item</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="text-[11px] uppercase tracking-wider font-bold truncate">Add Item</span>
           </button>
 
           {bandViewMode === 'full' && (
             <button 
+              type="button"
               onClick={() => {
                 if (onOpenTransferModal) {
                   onOpenTransferModal();
                 }
               }}
-              className="w-full bg-amber-500/10 border border-amber-500/30 text-amber-500 hover:bg-amber-500/25 hover:border-amber-500/60 hover:shadow-[0_0_18px_rgba(245,158,11,0.25)] active:scale-95 transition-all font-semibold rounded-xl py-2 flex flex-col items-center justify-center gap-1 cursor-pointer flash-glow-amber"
+              className="w-full bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 hover:border-amber-500/60 active:scale-95 transition-all font-semibold rounded-xl py-2.5 px-3 flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <TrendingUp className="w-5 h-5" />
-              <span className="text-[10px] uppercase tracking-wider font-bold">Van Transfer</span>
+              <TrendingUp className="w-4 h-4 shrink-0" />
+              <span className="text-[11px] uppercase tracking-wider font-bold truncate">Van Transfer</span>
             </button>
           )}
+
+          {bandViewMode === 'full' && (
+            <button 
+              type="button"
+              onClick={() => { setShowAuditInline(!showAuditInline); setShowAddNewInline(false); }}
+              className="w-full bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 hover:border-red-500/50 active:scale-95 transition-all font-semibold rounded-xl py-2.5 px-3 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="text-[11px] uppercase tracking-wider font-bold truncate">Stock Audit</span>
+            </button>
+          )}
+
+          <button 
+            type="button"
+            onClick={() => {
+              if (onGoToPublicStore) {
+                onGoToPublicStore();
+              }
+            }}
+            className="w-full bg-purple-500/10 border border-purple-500/30 text-purple-300 hover:bg-purple-500/20 hover:border-purple-500/50 active:scale-95 transition-all font-semibold rounded-xl py-2.5 px-3 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ShoppingBag className="w-4 h-4 text-purple-400 shrink-0" />
+            <span className="text-[11px] uppercase tracking-wider font-bold truncate">Public Storefront</span>
+          </button>
         </div>
 
         {bandViewMode === 'full' && (
-          <>
-            <button 
-              onClick={() => { setShowAuditInline(!showAuditInline); setShowAddNewInline(false); }}
-              className="w-full bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500/20 active:scale-95 transition-all font-semibold rounded-xl py-2 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <AlertTriangle className="w-4 h-4" />
-              <span className="text-[11px] uppercase tracking-wider font-mono font-bold">Log Inventory Discrepancy (Audit)</span>
-            </button>
-
+          <div className="flex justify-center">
             <button 
               type="button"
               onClick={() => onNavigateToPrinters ? onNavigateToPrinters() : setIsPrintersModalOpen(true)}
-              className="w-full bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc]/17 hover:shadow-[0_0_12px_rgba(0,255,204,0.15)] active:scale-95 transition-all font-semibold rounded-xl py-2.5 flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc]/17 active:scale-95 transition-all font-semibold rounded-full py-1.5 px-4 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Printer className="w-4 h-4" />
-              <span className="text-[11px] uppercase tracking-wider font-mono font-bold">Need to re-stock? click here!</span>
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span className="text-[10.5px] uppercase tracking-wider font-mono font-bold">Reorder / Print Suppliers</span>
             </button>
-          </>
+          </div>
         )}
-
-        <button 
-          type="button"
-          onClick={() => {
-            if (onGoToPublicStore) {
-              onGoToPublicStore();
-            }
-          }}
-          className="w-full bg-purple-500/10 border border-purple-500/30 text-purple-400 hover:bg-purple-500/17 hover:border-purple-500/50 active:scale-95 transition-all font-semibold rounded-xl py-2.5 flex items-center justify-center gap-2 cursor-pointer transition-all duration-300"
-        >
-          <ShoppingBag className="w-4 h-4 text-purple-400 animate-pulse" />
-          <span className="text-[11px] uppercase tracking-wider font-mono font-bold">GO TO YOUR PUBLIC STOREFRONT</span>
-        </button>
       </div>
 
       {/* INLINE ACTION PANEL: ADD NEW MERCHANDISE */}
@@ -1190,10 +1239,11 @@ export default function InventoryView({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-mono text-zinc-400 uppercase tracking-wider mb-1">Selling Price ($)</label>
+                  <label className="block text-[10px] font-mono text-zinc-400 uppercase tracking-wider mb-1">Selling Price ({currencySymbol})</label>
                   <input 
                     type="number" 
-                    step="0.01"
+                    step={isZeroDecimalCurrency(defaultCurrency) ? '1' : '0.01'}
+                    min="0"
                     value={newItemForm.price}
                     onChange={(e) => setNewItemForm(prev => ({ ...prev, price: parseFloat(e.target.value) || 0 }))}
                     className="w-full bg-[#13161d] border border-zinc-700 rounded-lg p-2 text-xs text-white focus:outline-none"
@@ -1348,13 +1398,13 @@ export default function InventoryView({
       <div className="px-5 pb-12 mt-2">
         {viewMode === 'audit' ? (
           <div className="space-y-2">
-            {inventoryAudits.length === 0 ? (
+            {scopedAudits.length === 0 ? (
               <div className="py-12 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/10 flex flex-col items-center justify-center space-y-2">
                 <AlertTriangle className="w-8 h-8 text-zinc-600" />
                 <p className="text-zinc-500 font-mono text-[11px] uppercase tracking-wider">No audits logged yet</p>
               </div>
             ) : (
-              inventoryAudits.map((audit, idx) => (
+              scopedAudits.map((audit, idx) => (
                 <div key={`${audit.id}-${idx}`} className="bg-[#1f1515] border border-red-500/20 rounded-xl p-3 flex flex-col gap-2 relative">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-mono font-bold text-white max-w-[60%] truncate">{audit.item_name}</span>
@@ -1367,7 +1417,7 @@ export default function InventoryView({
                       Reason: {audit.reason}
                     </span>
                     <span className="text-[9px] font-mono text-zinc-600">
-                      {new Date(audit.created_at).toLocaleDateString()} {new Date(audit.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {new Date(audit.created_at).toLocaleDateString()} {formatTimeWithPreference(new Date(audit.created_at), localePrefs.timeFormat)}
                     </span>
                   </div>
                   {audit.notes && (
@@ -1392,15 +1442,15 @@ export default function InventoryView({
           /* GRID VIEW - BENTO DOUBLE-BORDERED PANEL ARTWORKS */
           <div className="grid grid-cols-2 gap-3.5">
             {filteredAndSortedInventory.map((item, idx) => {
-              // Custom health status tint
+              const effectiveStatus = computeInventoryStatus(item.table_stock || 0, item.low_threshold);
               let healthStateColor = 'bg-emerald-400';
-              if (item.status === 'Warning') healthStateColor = 'bg-amber-400 animate-pulse';
-              if (item.status === 'Critical') healthStateColor = 'bg-red-400 animate-pulse';
+              if (effectiveStatus === 'Warning') healthStateColor = 'bg-amber-400 animate-pulse';
+              if (effectiveStatus === 'Critical') healthStateColor = 'bg-red-400 animate-pulse';
 
-              // Visual highlight border
+              const resolvedImg = resolveInventoryImageUrl(item, '');
               const colorTint = item.border_color || '#3b82f6';
-              const isWarningActive = statusFilter === 'Warning' && item.status === 'Warning';
-              const isCriticalActive = statusFilter === 'Critical' && item.status === 'Critical';
+              const isWarningActive = statusFilter === 'Warning' && effectiveStatus === 'Warning';
+              const isCriticalActive = statusFilter === 'Critical' && effectiveStatus === 'Critical';
               const isHighlighted = isWarningActive || isCriticalActive;
 
               return (
@@ -1412,30 +1462,36 @@ export default function InventoryView({
                   }`}
                   style={{ 
                     border: isHighlighted
-                      ? `2px solid ${item.status === 'Warning' ? '#f59e0b' : '#ef4444'}`
+                      ? `2px solid ${effectiveStatus === 'Warning' ? '#f59e0b' : '#ef4444'}`
                       : `1.5px solid ${colorTint}44`,
                     boxShadow: isHighlighted
-                      ? `0 0 25px ${item.status === 'Warning' ? 'rgba(245,158,11,0.5)' : 'rgba(239,68,68,0.5)'}`
+                      ? `0 0 25px ${effectiveStatus === 'Warning' ? 'rgba(245,158,11,0.5)' : 'rgba(239,68,68,0.5)'}`
                       : `0 4px 20px -5px ${colorTint}15`,
                     borderColor: isHighlighted
-                      ? (item.status === 'Warning' ? '#f59e0b' : '#ef4444')
+                      ? (effectiveStatus === 'Warning' ? '#f59e0b' : '#ef4444')
                       : undefined
                   }}
                 >
                   {/* Subtle neon drop line */}
                   <div 
                     className="absolute top-0 inset-x-0 h-1 pointer-events-none" 
-                    style={{ backgroundColor: isHighlighted ? (item.status === 'Warning' ? '#f59e0b' : '#ef4444') : colorTint }}
+                    style={{ backgroundColor: isHighlighted ? (effectiveStatus === 'Warning' ? '#f59e0b' : '#ef4444') : colorTint }}
                   />
 
                   {/* Artwork / Image block */}
                   <div className="w-full h-32 relative bg-zinc-900 overflow-hidden select-none">
-                    <img 
-                      src={resolveInventoryImageUrl(item)} 
-                      alt={item?.name} 
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                    />
+                    {resolvedImg ? (
+                      <img 
+                        src={resolvedImg} 
+                        alt={item?.name} 
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-zinc-950 text-zinc-700">
+                        <Package className="w-8 h-8" />
+                      </div>
+                    )}
                     
                     {/* Gradient shading */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent" />
@@ -1445,7 +1501,7 @@ export default function InventoryView({
 
                     {/* Price tag in turquoise text layered in the grid */}
                     <span className="absolute bottom-2 left-2 text-md font-sans font-black text-[#00ffcc] tracking-tight bg-black/60 px-1.5 py-0.5 rounded backdrop-blur-xs">
-                      ${(item.price || 0).toFixed(2)}
+                      {formatCurrency(item.price || 0, item.currency || defaultCurrency)}
                     </span>
                   </div>
 
@@ -1495,44 +1551,49 @@ export default function InventoryView({
               );   })}
           </div>
         ) : (
-          /* LIST VIEW - DETAILED COMPACT ROWS */
+          /* LIST VIEW - DETAILED COMPACT ROWS (STACKS CLEANLY ON NARROW MOBILE) */
           <div className="space-y-2">
             {filteredAndSortedInventory.map((item, idx) => {
-              // Custom status color badge
+              const effectiveStatus = computeInventoryStatus(item.table_stock || 0, item.low_threshold);
               let healthBadgeStyle = 'border-emerald-500/30 text-emerald-400 bg-emerald-500/5';
-              if (item.status === 'Warning') healthBadgeStyle = 'border-amber-500/30 text-amber-400 bg-amber-500/5';
-              if (item.status === 'Critical') healthBadgeStyle = 'border-red-500/30 text-red-400 bg-red-500/5';
+              if (effectiveStatus === 'Warning') healthBadgeStyle = 'border-amber-500/30 text-amber-400 bg-amber-500/5';
+              if (effectiveStatus === 'Critical') healthBadgeStyle = 'border-red-500/30 text-red-400 bg-red-500/5';
 
-              const isWarningActive = statusFilter === 'Warning' && item.status === 'Warning';
-              const isCriticalActive = statusFilter === 'Critical' && item.status === 'Critical';
+              const resolvedImg = resolveInventoryImageUrl(item, '');
+              const isWarningActive = statusFilter === 'Warning' && effectiveStatus === 'Warning';
+              const isCriticalActive = statusFilter === 'Critical' && effectiveStatus === 'Critical';
               const isHighlighted = isWarningActive || isCriticalActive;
 
               return (
                 <div 
                   key={`${item.id}-${idx}`}
                   onClick={() => onEditItem?.(item)}
-                  className={`bg-[#13161d] border rounded-xl p-3 flex items-center justify-between transition-all cursor-pointer ${
+                  className={`bg-[#13161d] border rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-all cursor-pointer ${
                     isHighlighted 
                     ? 'ring-2 ring-offset-2 ring-offset-black animate-pulse' 
                     : 'border-[#252830] hover:border-zinc-700/80'
                   }`}
                   style={{
                     borderColor: isHighlighted
-                      ? (item.status === 'Warning' ? '#f59e0b' : '#ef4444')
+                      ? (effectiveStatus === 'Warning' ? '#f59e0b' : '#ef4444')
                       : undefined,
                     boxShadow: isHighlighted
-                      ? `0 0 20px ${item.status === 'Warning' ? 'rgba(245,158,11,0.4)' : 'rgba(239,68,68,0.4)'}`
+                      ? `0 0 20px ${effectiveStatus === 'Warning' ? 'rgba(245,158,11,0.4)' : 'rgba(239,68,68,0.4)'}`
                       : undefined
                   }}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-lg overflow-hidden bg-zinc-800 shrink-0 border border-zinc-800">
-                      <img 
-                        src={resolveInventoryImageUrl(item)} 
-                        alt={item?.name} 
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover shrink-0 mix-blend-color-dodge opacity-80"
-                      />
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-10 h-10 rounded-lg overflow-hidden bg-zinc-800 shrink-0 border border-zinc-800 flex items-center justify-center">
+                      {resolvedImg ? (
+                        <img 
+                          src={resolvedImg} 
+                          alt={item?.name} 
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <Package className="w-5 h-5 text-zinc-600" />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <h4 className="text-xs font-semibold text-white truncate leading-tight font-sans tracking-tight">
@@ -1545,43 +1606,46 @@ export default function InventoryView({
                       </h4>
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-[9px] font-mono text-zinc-500 bg-zinc-900 px-1 py-0.5 rounded uppercase leading-none">{item.item_type}</span>
-                        <span className="text-xs font-mono font-bold text-[#00ffcc]">${(item.price || 0).toFixed(2)}</span>
+                        <span className="text-xs font-mono font-bold text-[#00ffcc]">{formatCurrency(item.price || 0, item.currency || defaultCurrency)}</span>
+                        <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border sm:hidden ${healthBadgeStyle}`}>
+                          {effectiveStatus}
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 pl-2">
-                    <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${healthBadgeStyle}`}>
-                      {item.status}
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2.5 sm:pl-2">
+                    <span className={`hidden sm:inline-block text-[9px] font-mono px-1.5 py-0.5 rounded border ${healthBadgeStyle}`}>
+                      {effectiveStatus}
                     </span>
 
-                    <div className="flex flex-col items-end border border-zinc-800 rounded p-1.5 bg-zinc-950/40 min-w-[110px]">
-                      <span className="text-[10px] font-mono font-bold text-white pb-0.5 leading-none text-right">
-                        Table Stock: {item.table_stock}
+                    <div className="flex sm:flex-col items-center sm:items-end gap-3 sm:gap-0 border border-zinc-800 rounded px-2 py-1.5 bg-zinc-950/40 sm:min-w-[110px]">
+                      <span className="text-[10px] font-mono font-bold text-white leading-none text-right">
+                        Table: {item.table_stock}
                       </span>
-                      <span className="text-[10px] font-mono text-zinc-400 leading-none text-right mt-1">
-                        Van Stock: {item.van_stock}
+                      <span className="text-[10px] font-mono text-zinc-400 leading-none text-right sm:mt-1">
+                        Van: {item.van_stock}
                       </span>
                     </div>
 
-                    <div className="flex flex-col gap-1.5">
+                    <div className="flex sm:flex-col gap-1.5 flex-1 sm:flex-initial justify-end">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenTransferModal?.(item.id);
                         }}
-                        className="py-1 px-2.5 bg-orange-600 hover:bg-orange-500 text-white text-[9px] font-mono font-black uppercase rounded-lg transition-all cursor-pointer select-none text-center"
+                        className="py-1.5 sm:py-1 px-2.5 bg-orange-600 hover:bg-orange-500 text-white text-[9px] font-mono font-black uppercase rounded-lg transition-all cursor-pointer select-none text-center"
                       >
-                        Add item to merch table
+                        To Table
                       </button>
 
                       <button
                         type="button"
                         onClick={(e) => handleCopyToMerchShop(item, e)}
-                        className="py-1 px-2.5 bg-zinc-900 hover:bg-[#39ff14]/15 border border-zinc-850 hover:border-[#39ff14]/40 text-[#39ff14] text-[8.5px] font-mono font-black uppercase rounded-lg transition-all cursor-pointer select-none text-center"
+                        className="py-1.5 sm:py-1 px-2.5 bg-zinc-900 hover:bg-[#39ff14]/15 border border-zinc-850 hover:border-[#39ff14]/40 text-[#39ff14] text-[8.5px] font-mono font-black uppercase rounded-lg transition-all cursor-pointer select-none text-center"
                       >
-                        🚀 Copy to Shop
+                        🚀 Storefront
                       </button>
                     </div>
                   </div>

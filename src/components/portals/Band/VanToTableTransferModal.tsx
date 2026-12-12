@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, ChevronLeft, ChevronRight, Search, Plus, Minus, Check, ArrowRight, Package } from 'lucide-react';
 import { InventoryItem } from '../../../types';
@@ -30,8 +30,22 @@ export default function VanToTableTransferModal({
   const [selectedVariant, setSelectedVariant] = useState<{ name: string; table: number; van: number } | null>(null);
   const [showQtyScreen, setShowQtyScreen] = useState(false);
   const [transferQty, setTransferQty] = useState<number>(5);
+  const inventoryRef = useRef<InventoryItem[]>(inventory);
+  inventoryRef.current = inventory;
 
-  // Reset local states on modal close/open change
+  // Derived variants for an item (only use real persisted variants; never auto-fabricate fake splits)
+  const getVariants = (item: InventoryItem) => {
+    if (Array.isArray(item.variants) && item.variants.length > 0) {
+      return item.variants.map((v: any) => ({
+        name: v.size || v.name || 'Base',
+        table: Number(v.table_stock ?? 0) || 0,
+        van: Number(v.van_stock ?? v.stock ?? 0) || 0
+      }));
+    }
+    return [];
+  };
+
+  // Reset local states on modal close/open change only (never reset mid-transfer on background sync)
   useEffect(() => {
     if (!isOpen) {
       setSearchQuery('');
@@ -40,9 +54,8 @@ export default function VanToTableTransferModal({
       setShowQtyScreen(false);
       setTransferQty(1);
     } else if (isOpen && preselectedItemId) {
-      const found = inventory.find(item => item.id === preselectedItemId);
+      const found = inventoryRef.current.find(item => item.id === preselectedItemId);
       if (found) {
-        // Automatically select this item
         const variants = getVariants(found);
         setSelectedItem(found);
         if (variants.length > 0) {
@@ -55,48 +68,7 @@ export default function VanToTableTransferModal({
         }
       }
     }
-  }, [isOpen, preselectedItemId, inventory]);
-
-  // Derived variants for an item
-  const getVariants = (item: InventoryItem) => {
-    if (item.variants && item.variants.length > 0) {
-      return item.variants.map((v: any) => ({
-        name: v.size || v.name || 'Base',
-        table: Number(v.table_stock ?? 0) || 0,
-        van: Number(v.van_stock ?? v.stock ?? 0) || 0
-      }));
-    }
-
-    // Determine variants if it is apparel or specified as Multiple
-    const nameLower = item?.name.toLowerCase();
-    const isApparel = nameLower.includes('tee') || 
-                      nameLower.includes('shirt') || 
-                      nameLower.includes('hoodie') ||
-                      nameLower.includes('head') ||
-                      nameLower.includes('longsleeve') || 
-                      item.item_type === 'Multiple';
-                      
-    const isAccessory = nameLower.includes('patch') || nameLower.includes('hat');
-
-    if (isApparel) {
-      const vSplit = Math.floor(item.van_stock / 4);
-      const tSplit = Math.floor(item.table_stock / 4);
-      return [
-        { name: 'Small', table: tSplit, van: vSplit },
-        { name: 'Medium', table: tSplit + (item.table_stock % 4), van: vSplit + (item.van_stock % 4) },
-        { name: 'Large', table: tSplit, van: vSplit },
-        { name: 'XL', table: tSplit, van: vSplit },
-      ];
-    } else if (isAccessory) {
-      const vSplit = Math.floor(item.van_stock / 2);
-      const tSplit = Math.floor(item.table_stock / 2);
-      return [
-        { name: 'Col A', table: tSplit, van: vSplit },
-        { name: 'Col B', table: tSplit + (item.table_stock % 2), van: vSplit + (item.van_stock % 2) },
-      ];
-    }
-    return [];
-  };
+  }, [isOpen, preselectedItemId]);
 
   const handleItemSelect = (item: InventoryItem) => {
     const variants = getVariants(item);
@@ -131,49 +103,60 @@ export default function VanToTableTransferModal({
     }
 
     let updatedVariants = inv.variants;
-    if (selectedVariant) {
-      if (Array.isArray(inv.variants) && inv.variants.length > 0) {
-        updatedVariants = inv.variants.map((v: any) => {
-          const vName = String(v.size || v.name || 'Base');
-          if (vName.toLowerCase() === selectedVariant.name.toLowerCase()) {
-            const curTable = Number(v.table_stock ?? 0) || 0;
-            const curVan = Number(v.van_stock ?? v.stock ?? 0) || 0;
-            const nextVarTable = curTable + transferQty;
-            const nextVarVan = Math.max(0, curVan - transferQty);
-            return {
-              ...v,
-              table_stock: nextVarTable,
-              van_stock: nextVarVan,
-              stock: String(nextVarVan),
-            };
-          }
-          return v;
-        });
-      } else {
-        const derived = getVariants(inv);
-        if (derived.length > 0) {
-          updatedVariants = derived.map((d) => {
-            const isMatch = d.name.toLowerCase() === selectedVariant.name.toLowerCase();
-            const nextVarTable = isMatch ? d.table + transferQty : d.table;
-            const nextVarVan = isMatch ? Math.max(0, d.van - transferQty) : d.van;
-            return {
-              size: d.name,
-              table_stock: nextVarTable,
-              van_stock: nextVarVan,
-              stock: String(nextVarVan),
-            } as any;
-          });
+    if (selectedVariant && Array.isArray(inv.variants) && inv.variants.length > 0) {
+      updatedVariants = inv.variants.map((v: any) => {
+        const vName = String(v.size || v.name || 'Base');
+        if (vName.toLowerCase() === selectedVariant.name.toLowerCase()) {
+          const curTable = Number(v.table_stock ?? 0) || 0;
+          const curVan = Number(v.van_stock ?? v.stock ?? 0) || 0;
+          const nextVarTable = curTable + transferQty;
+          const nextVarVan = Math.max(0, curVan - transferQty);
+          return {
+            ...v,
+            table_stock: nextVarTable,
+            van_stock: nextVarVan,
+            stock: String(nextVarVan),
+          };
         }
-      }
+        return v;
+      });
     }
 
     return {
       ...inv,
+      band_id: inv.band_id,
       table_stock: nextTable,
       van_stock: nextVan,
       status: nextStatus,
       variants: updatedVariants,
     };
+  };
+
+  const handleInitializeStandardSizes = () => {
+    if (!selectedItem) return;
+    const totalVan = Math.max(0, Number(selectedItem.van_stock) || 0);
+    const totalTable = Math.max(0, Number(selectedItem.table_stock) || 0);
+    const vSplit = Math.floor(totalVan / 4);
+    const tSplit = Math.floor(totalTable / 4);
+    const initializedVariants = [
+      { id: 'size_s', size: 'Small', table_stock: tSplit, van_stock: vSplit, stock: String(vSplit) },
+      { id: 'size_m', size: 'Medium', table_stock: tSplit + (totalTable % 4), van_stock: vSplit + (totalVan % 4), stock: String(vSplit + (totalVan % 4)) },
+      { id: 'size_l', size: 'Large', table_stock: tSplit, van_stock: vSplit, stock: String(vSplit) },
+      { id: 'size_xl', size: 'XL', table_stock: tSplit, van_stock: vSplit, stock: String(vSplit) },
+    ];
+    const updatedItem: InventoryItem = {
+      ...selectedItem,
+      variants: initializedVariants as any,
+    };
+    if (commitInventoryMutation) {
+      commitInventoryMutation([updatedItem]);
+    } else {
+      setInventory(prev => prev.map(inv => (inv.id === updatedItem.id ? updatedItem : inv)));
+    }
+    setSelectedItem(updatedItem);
+    setSelectedVariant(null);
+    setShowQtyScreen(false);
+    triggerNotification(`Initialized S / M / L / XL variants for ${selectedItem.name}.`);
   };
 
   const handleConfirmTransfer = () => {
@@ -314,8 +297,8 @@ export default function VanToTableTransferModal({
             <div className="space-y-4">
               <div className="flex items-center gap-3 p-3 bg-zinc-950/50 rounded-xl border border-zinc-900">
                 <div className="w-12 h-12 rounded-lg overflow-hidden border border-zinc-800 bg-zinc-900 flex-none">
-                  {resolveInventoryImageUrl(selectedItem) ? (
-                    <img src={resolveInventoryImageUrl(selectedItem)} alt={selectedItem.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                  {resolveInventoryImageUrl(selectedItem, '') ? (
+                    <img src={resolveInventoryImageUrl(selectedItem, '')} alt={selectedItem.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-zinc-600"><Package className="w-6 h-6" /></div>
                   )}
@@ -435,14 +418,24 @@ export default function VanToTableTransferModal({
                 <Check className="w-4 h-4 text-black font-black stroke-[3.5]" />
                 <span>Confirm Live Transfer</span>
               </button>
+
+              {(!Array.isArray(selectedItem.variants) || selectedItem.variants.length === 0) && (
+                <button
+                  type="button"
+                  onClick={handleInitializeStandardSizes}
+                  className="w-full py-2 px-3 rounded-xl border border-zinc-800 bg-zinc-950 hover:border-[#00ffcc]/40 text-zinc-400 hover:text-[#00ffcc] font-mono text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  Initialize S / M / L / XL Sizes
+                </button>
+              )}
             </div>
           ) : selectedItem ? (
             /* SCREEN 2: CHOOSE VARIANT SIZE */
             <div className="space-y-4">
               <div className="flex items-center gap-3 p-2 bg-zinc-950/30 rounded-xl border border-zinc-900/40 mb-3">
                 <div className="w-10 h-10 rounded-lg overflow-hidden border border-zinc-850 bg-zinc-900 flex-none">
-                  {resolveInventoryImageUrl(selectedItem) ? (
-                    <img src={resolveInventoryImageUrl(selectedItem)} alt={selectedItem.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                  {resolveInventoryImageUrl(selectedItem, '') ? (
+                    <img src={resolveInventoryImageUrl(selectedItem, '')} alt={selectedItem.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-zinc-650"><Package className="w-5 h-5" /></div>
                   )}
@@ -493,8 +486,8 @@ export default function VanToTableTransferModal({
                       className="bg-[#181a21]/90 hover:bg-[#1d212b]/80 border border-zinc-850 hover:border-zinc-700 rounded-xl p-3 flex items-center gap-3 cursor-pointer transition-all group relative select-none"
                     >
                       <div className="w-11 h-11 bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800 flex-none group-hover:border-zinc-650 transition-colors">
-                        {resolveInventoryImageUrl(item) ? (
-                          <img src={resolveInventoryImageUrl(item)} alt={item?.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        {resolveInventoryImageUrl(item, '') ? (
+                          <img src={resolveInventoryImageUrl(item, '')} alt={item?.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-zinc-750"><Package className="w-5 h-5" /></div>
                         )}

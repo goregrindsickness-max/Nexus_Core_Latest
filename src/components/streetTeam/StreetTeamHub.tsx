@@ -22,6 +22,16 @@ import {
 import { authFetch, getApiEndpoint } from '../../utils/apiConfig';
 import { compressImageViaCanvas, MAX_UPLOAD_SIZE_BYTES } from '../../lib/uploadGuard';
 import { getSupabase } from '../../supabase';
+import {
+  SUPPORTED_CURRENCIES,
+  formatMinorCurrency,
+  formatTimeWithPreference,
+  isZeroDecimalCurrency,
+  normalizeCurrencyCode,
+  toStripeMinorUnits,
+  useLocalePreferences,
+} from '../../utils/localePreferences';
+import { COUNTRIES, normalizeCountryCode } from '../../constants/location';
 
 export type StreetTeamCheckpointKey = 'pickup' | 'hourly_progress' | 'completion';
 
@@ -44,10 +54,12 @@ export interface StreetTeamGig {
   title: string;
   city: string;
   state_province?: string | null;
+  country?: string | null;
   target_zone: string;
   pickup_address: string;
   flyer_count: number;
   payout_amount_cents: number;
+  currency?: string | null;
   perks_description?: string | null;
   status: 'awaiting_funding' | 'open' | 'claimed' | 'submitted' | 'approved' | 'disputed' | 'cancelled';
   runner_user_id?: string | null;
@@ -68,6 +80,8 @@ export interface StreetTeamGigPrefill {
   title?: string;
   city?: string;
   stateProvince?: string;
+  country?: string;
+  currency?: string;
   pickupAddress?: string;
   targetZone?: string;
 }
@@ -143,8 +157,8 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
   },
 };
 
-function formatDollars(cents: number): string {
-  return `$${(Number(cents || 0) / 100).toFixed(2)}`;
+function formatGigMoney(minorUnits: number, currency?: string | null): string {
+  return formatMinorCurrency(Number(minorUnits || 0), normalizeCurrencyCode(currency, 'USD'));
 }
 
 function computeRunnerNetCents(grossCents: number): number {
@@ -216,6 +230,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
   onClearPrefill,
   onNotify,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [activeTab, setActiveTab] = useState<'open' | 'my_runs' | 'post_review'>(() =>
     mode === 'promoter' ? 'post_review' : 'open'
   );
@@ -242,12 +257,26 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
   const [title, setTitle] = useState<string>('');
   const [city, setCity] = useState<string>(defaultCity || '');
   const [stateProvince, setStateProvince] = useState<string>('');
+  const [country, setCountry] = useState<string>(() => normalizeCountryCode(localePrefs.country, ''));
+  const [gigCurrency, setGigCurrency] = useState<string>(() => normalizeCurrencyCode(localePrefs.currency, 'USD'));
   const [targetZone, setTargetZone] = useState<string>('');
   const [pickupAddress, setPickupAddress] = useState<string>('');
   const [flyerCount, setFlyerCount] = useState<string>('');
   const [payoutAmount, setPayoutAmount] = useState<string>('');
   const [perksDescription, setPerksDescription] = useState<string>('');
   const [postingGig, setPostingGig] = useState<boolean>(false);
+
+  const formatCapturedTimestamp = useCallback(
+    (iso?: string | null) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      const datePart = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      const timePart = formatTimeWithPreference(d, localePrefs.timeFormat, localePrefs.timezone);
+      return `${datePart} ${timePart}`;
+    },
+    [localePrefs.timeFormat, localePrefs.timezone]
+  );
 
   useEffect(() => {
     if (prefillGig) {
@@ -257,11 +286,13 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
       if (prefillGig.title) setTitle(prefillGig.title);
       if (prefillGig.city) setCity(prefillGig.city);
       if (prefillGig.stateProvince) setStateProvince(prefillGig.stateProvince);
+      if (prefillGig.country) setCountry(normalizeCountryCode(prefillGig.country, ''));
+      if (prefillGig.currency) setGigCurrency(normalizeCurrencyCode(prefillGig.currency, localePrefs.currency));
       if (prefillGig.pickupAddress) setPickupAddress(prefillGig.pickupAddress);
       if (prefillGig.targetZone) setTargetZone(prefillGig.targetZone);
       onClearPrefill?.();
     }
-  }, [prefillGig, onClearPrefill]);
+  }, [prefillGig, onClearPrefill, localePrefs.currency]);
 
   useEffect(() => {
     if (typeof defaultShowPostForm === 'boolean') {
@@ -322,16 +353,23 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
     if (!stateProvince.trim() && (matched.state_province || matched.state)) {
       setStateProvince(String(matched.state_province || matched.state));
     }
+    if (!country.trim() && matched.country) {
+      setCountry(normalizeCountryCode(matched.country, ''));
+    }
+    if (matched.settlement_currency || matched.currency) {
+      setGigCurrency(normalizeCurrencyCode(matched.settlement_currency || matched.currency, localePrefs.currency));
+    }
     if (!pickupAddress.trim() && matched.venue) {
       setPickupAddress(`${matched.venue} Box Office`);
     }
   };
 
+  const zeroDecimalGig = isZeroDecimalCurrency(gigCurrency);
   const grossPreviewCents = useMemo(() => {
     const val = Number(payoutAmount);
     if (!Number.isFinite(val) || val <= 0) return 0;
-    return Math.round(val * 100);
-  }, [payoutAmount]);
+    return toStripeMinorUnits(val, gigCurrency);
+  }, [payoutAmount, gigCurrency]);
 
   const feePreviewCents = Math.round(grossPreviewCents * 0.0777);
   const netPreviewCents = Math.max(0, grossPreviewCents - feePreviewCents);
@@ -349,6 +387,8 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
           title: title.trim(),
           city: city.trim(),
           stateProvince: stateProvince.trim(),
+          country: country ? normalizeCountryCode(country, '') : '',
+          currency: normalizeCurrencyCode(gigCurrency, 'USD'),
           targetZone: targetZone.trim(),
           pickupAddress: pickupAddress.trim(),
           flyerCount: Number(flyerCount),
@@ -495,7 +535,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
       if (!res.ok) {
         throw new Error(data?.error || 'Failed to release payout.');
       }
-      notify(`Payout released (${formatDollars(computeRunnerNetCents(gig.payout_amount_cents))} net) to runner.`);
+      notify(`Payout released (${formatGigMoney(computeRunnerNetCents(gig.payout_amount_cents), gig.currency)} net) to runner.`);
       await fetchGigs();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to approve gig.');
@@ -580,7 +620,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                       </span>
                     </div>
                     <div className="text-zinc-500">
-                      {new Date(proof.captured_at).toLocaleString()}
+                      {formatCapturedTimestamp(proof.captured_at)}
                     </div>
                     {proof.notes && (
                       <div className="text-zinc-300 italic truncate" title={proof.notes}>
@@ -709,7 +749,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                   setCityFilter(e.target.value);
                   if (e.target.value.trim()) setShowAllCities(false);
                 }}
-                placeholder="Filter by city (e.g. Austin, Chicago, Portland)..."
+                placeholder="Filter by city (e.g. Berlin, Tokyo, Austin, London)..."
                 className="w-full pl-9 pr-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
               />
             </div>
@@ -740,8 +780,8 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
               </div>
               <p className="text-xs text-zinc-500 max-w-md mx-auto">
                 {showAllCities
-                  ? 'No funded street team gigs are currently open across all cities.'
-                  : `No open runs in "${cityFilter || 'this city'}". Toggle "Show All Cities" to browse nationwide runs.`}
+                  ? 'No funded street team gigs are currently open across all regions.'
+                  : `No open runs in "${cityFilter || 'this city'}". Toggle "Show All Cities" to browse all regions.`}
               </p>
             </div>
           ) : (
@@ -760,6 +800,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                           <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
                             {gig.poster_name} • {gig.city}
                             {gig.state_province ? `, ${gig.state_province}` : ''}
+                            {gig.country ? ` (${normalizeCountryCode(gig.country, gig.country)})` : ''}
                           </div>
                           <h4 className="text-sm font-mono font-black text-white mt-0.5">
                             {gig.title}
@@ -767,7 +808,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                         </div>
                         <div className="text-right shrink-0">
                           <div className="text-base font-mono font-black text-[#00ffcc]">
-                            {formatDollars(netCents)}
+                            {formatGigMoney(netCents, gig.currency)}
                           </div>
                           <div className="text-[10px] font-mono text-zinc-500">
                             Net Payout (92.23%)
@@ -802,7 +843,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
                       <span className="text-[10px] font-mono text-zinc-500">
-                        Gross {formatDollars(gig.payout_amount_cents)} • 3 Photo Checkpoints
+                        Gross {formatGigMoney(gig.payout_amount_cents, gig.currency)} • 3 Photo Checkpoints
                       </span>
                       <button
                         type="button"
@@ -891,7 +932,8 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                           </span>
                           <span className="text-[11px] font-mono text-zinc-400">
                             {gig.city}
-                            {gig.state_province ? `, ${gig.state_province}` : ''} • {gig.flyer_count} flyers
+                            {gig.state_province ? `, ${gig.state_province}` : ''}
+                            {gig.country ? ` (${normalizeCountryCode(gig.country, gig.country)})` : ''} • {gig.flyer_count} flyers
                           </span>
                         </div>
                         <h4 className="text-base font-mono font-black text-white mt-1">
@@ -904,7 +946,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                       </div>
                       <div className="text-left sm:text-right shrink-0">
                         <div className="text-lg font-mono font-black text-[#00ffcc]">
-                          {formatDollars(computeRunnerNetCents(gig.payout_amount_cents))}
+                          {formatGigMoney(computeRunnerNetCents(gig.payout_amount_cents), gig.currency)}
                         </div>
                         <div className="text-[10px] font-mono text-zinc-500 uppercase">
                           Net Runner Payout
@@ -950,7 +992,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                                     GPS: {existing.lat.toFixed(5)}, {existing.lng.toFixed(5)}
                                   </div>
                                   <div className="text-[10px] font-mono text-zinc-500">
-                                    {new Date(existing.captured_at).toLocaleString()}
+                                    {formatCapturedTimestamp(existing.captured_at)}
                                   </div>
                                 </div>
                               )}
@@ -1095,7 +1137,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
                       <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
                         City *
@@ -1105,21 +1147,38 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                         required
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
-                        placeholder="Austin"
+                        placeholder="e.g. Berlin, Tokyo, Austin"
                         className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
                       />
                     </div>
                     <div>
                       <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                        State / Province
+                        State / Region (Optional)
                       </label>
                       <input
                         type="text"
                         value={stateProvince}
                         onChange={(e) => setStateProvince(e.target.value)}
-                        placeholder="TX"
+                        placeholder="Region / Province"
                         className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
+                        Country (Optional)
+                      </label>
+                      <select
+                        value={country}
+                        onChange={(e) => setCountry(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
+                      >
+                        <option value="">Any / Global</option>
+                        {COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
 
@@ -1132,7 +1191,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                       required
                       value={targetZone}
                       onChange={(e) => setTargetZone(e.target.value)}
-                      placeholder="Red River District, Guitar Centers & Vinyl Shops"
+                      placeholder="Record shops, rehearsal spaces & live music venues"
                       className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
                     />
                   </div>
@@ -1167,21 +1226,39 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Payout Budget (USD) *
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      min={5}
-                      max={10000}
-                      step="1"
-                      value={payoutAmount}
-                      onChange={(e) => setPayoutAmount(e.target.value)}
-                      placeholder="60"
-                      className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-[#00ffcc]"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
+                        Payout Currency *
+                      </label>
+                      <select
+                        value={gigCurrency}
+                        onChange={(e) => setGigCurrency(normalizeCurrencyCode(e.target.value, 'USD'))}
+                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#00ffcc]"
+                      >
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
+                        Payout Budget ({gigCurrency}) *
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min={zeroDecimalGig ? 500 : 5}
+                        max={zeroDecimalGig ? 1500000 : 10000}
+                        step={zeroDecimalGig ? '100' : '1'}
+                        value={payoutAmount}
+                        onChange={(e) => setPayoutAmount(e.target.value)}
+                        placeholder={zeroDecimalGig ? '8000' : '60'}
+                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-[#00ffcc]"
+                      />
+                    </div>
                   </div>
 
                   <div className="md:col-span-2">
@@ -1202,11 +1279,11 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                 <div className="bg-[#09090b] border border-zinc-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
                   <div className="space-y-0.5">
                     <div className="text-zinc-400">
-                      Protected Payout Lock: <strong className="text-white">{formatDollars(grossPreviewCents)}</strong>
+                      Protected Payout Lock: <strong className="text-white">{formatGigMoney(grossPreviewCents, gigCurrency)}</strong>
                     </div>
                     <div className="text-[11px] text-zinc-500">
-                      Platform Fee (7.77%): {formatDollars(feePreviewCents)} • Runner Net Payout (92.23%):{' '}
-                      <span className="text-[#00ffcc] font-bold">{formatDollars(netPreviewCents)}</span>
+                      Platform Fee (7.77%): {formatGigMoney(feePreviewCents, gigCurrency)} • Runner Net Payout (92.23%):{' '}
+                      <span className="text-[#00ffcc] font-bold">{formatGigMoney(netPreviewCents, gigCurrency)}</span>
                     </div>
                   </div>
                   <button
@@ -1254,7 +1331,8 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                           </span>
                           <span className="text-[11px] font-mono text-zinc-400">
                             {gig.city}
-                            {gig.state_province ? `, ${gig.state_province}` : ''} • {gig.flyer_count} flyers
+                            {gig.state_province ? `, ${gig.state_province}` : ''}
+                            {gig.country ? ` (${normalizeCountryCode(gig.country, gig.country)})` : ''} • {gig.flyer_count} flyers
                           </span>
                         </div>
                         <h5 className="text-sm font-mono font-black text-white">{gig.title}</h5>
@@ -1268,10 +1346,10 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
 
                       <div className="text-left sm:text-right shrink-0">
                         <div className="text-base font-mono font-black text-white">
-                          {formatDollars(gig.payout_amount_cents)}
+                          {formatGigMoney(gig.payout_amount_cents, gig.currency)}
                         </div>
                         <div className="text-[10px] font-mono text-[#00ffcc]">
-                          Runner Net: {formatDollars(netCents)}
+                          Runner Net: {formatGigMoney(netCents, gig.currency)}
                         </div>
                       </div>
                     </div>
@@ -1379,7 +1457,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
                 </span>
               </div>
               <div className="text-zinc-400">
-                Captured {new Date(lightboxProof.proof.captured_at).toLocaleString()}
+                Captured {formatCapturedTimestamp(lightboxProof.proof.captured_at)}
               </div>
               <a
                 href={`https://www.openstreetmap.org/?mlat=${lightboxProof.proof.lat}&mlon=${lightboxProof.proof.lng}#map=16/${lightboxProof.proof.lat}/${lightboxProof.proof.lng}`}

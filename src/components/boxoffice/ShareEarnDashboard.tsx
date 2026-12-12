@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Share2, Copy, Check, DollarSign, MousePointerClick, Ticket, RefreshCw } from 'lucide-react';
 import { authFetch } from '../../utils/apiConfig';
+import { formatMinorCurrency, useLocalePreferences } from '../../utils/localePreferences';
 
 interface ShareEarnProgram {
   showId: string;
@@ -15,6 +16,7 @@ interface ShareEarnProgram {
   clicksCount: number;
   ticketsSoldCount: number;
   totalEarnedCents: number;
+  currency?: string | null;
   referralPath: string;
 }
 
@@ -27,6 +29,7 @@ export const ShareEarnDashboard: React.FC<ShareEarnDashboardProps> = ({
   onNotify,
   onOpenPayoutHub,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [loading, setLoading] = useState(true);
   const [handle, setHandle] = useState('');
   const [programs, setPrograms] = useState<ShareEarnProgram[]>([]);
@@ -116,7 +119,7 @@ export const ShareEarnDashboard: React.FC<ShareEarnDashboardProps> = ({
               <DollarSign className="w-3 h-3" /> Earned
             </div>
             <div className="text-lg font-black font-mono tabular-nums text-[#00ffcc] mt-0.5">
-              ${(totals.totalEarnedCents / 100).toFixed(2)}
+              {formatMinorCurrency(totals.totalEarnedCents, localePrefs.currency)}
             </div>
           </div>
         </div>
@@ -187,7 +190,7 @@ export const ShareEarnDashboard: React.FC<ShareEarnDashboardProps> = ({
                   <div className="text-right">
                     <span className="text-zinc-500">Earned: </span>
                     <span className="text-[#00ffcc] font-bold">
-                      ${(program.totalEarnedCents / 100).toFixed(2)}
+                      {formatMinorCurrency(program.totalEarnedCents, program.currency || localePrefs.currency)}
                     </span>
                   </div>
                 </div>

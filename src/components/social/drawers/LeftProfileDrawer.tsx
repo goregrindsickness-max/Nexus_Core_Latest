@@ -1,5 +1,5 @@
 import { MASTER_GENRES } from "../../../constants/genres";
-import { US_STATES, COUNTRIES } from "../../../constants/location";
+import { US_STATES, COUNTRIES, isUnitedStatesCountry, normalizeCountryCode } from "../../../constants/location";
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Barcode from 'react-barcode';
@@ -365,7 +365,7 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
   const currentCity = locationParts[0] || '';
   const currentState = locationParts[1] || '';
   const [profileCountry, setProfileCountry] = React.useState(() => {
-    return props.selectedUserProfile?.country || props.userProfile?.country || 'USA';
+    return normalizeCountryCode(props.selectedUserProfile?.country || props.userProfile?.country, 'US');
   });
 
   const [isConnectingPayment, setIsConnectingPayment] = React.useState<string | null>(null);
@@ -1412,7 +1412,8 @@ if (!leftDrawerOpen) return null;
                                   <label className="text-[10px] uppercase font-bold text-zinc-400">{portalRole === 'band' ? 'Homebase / Location' : ((portalRole as any) === 'label' ? 'Distribution HQ' : 'Headquarters')}</label>
                                   <input 
                                     type="text" 
-                                    value={portalRole === 'band' ? (activeBand?.homebase || activeBand?.city || profileLocation || 'Denison, TX, USA') : labelHeadquarters} 
+                                    value={portalRole === 'band' ? (activeBand?.homebase || activeBand?.city || profileLocation || '') : labelHeadquarters} 
+                                    placeholder="Not set"
                                     disabled
                                     className="w-full mt-1 bg-zinc-950/50 border border-zinc-850/50 rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
                                   />
@@ -1884,9 +1885,9 @@ if (!leftDrawerOpen) return null;
                             <div>
                               <label className="text-[10px] uppercase font-bold text-zinc-400">Country</label>
                               <select
-                                value={profileCountry}
+                                value={normalizeCountryCode(profileCountry, 'US')}
                                 onChange={(e) => {
-                                  const newCountry = e.target.value;
+                                  const newCountry = normalizeCountryCode(e.target.value, 'US');
                                   setProfileCountry(newCountry);
                                   if (setUserProfile) { setUserProfile((prev: any) => prev ? { ...prev, country: newCountry } : null); }
                                   if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, country: newCountry } : null); }
@@ -1902,8 +1903,8 @@ if (!leftDrawerOpen) return null;
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                              <label className="text-[10px] uppercase font-bold text-zinc-400">State / Province</label>
-                              {(!profileCountry || profileCountry === 'USA' || profileCountry === 'US') ? (
+                              <label className="text-[10px] uppercase font-bold text-zinc-400">State / Province / Region</label>
+                              {isUnitedStatesCountry(profileCountry || 'US') ? (
                                 <select
                                   value={currentState}
                                   onChange={(e) => {
@@ -1931,24 +1932,27 @@ if (!leftDrawerOpen) return null;
                                     if (setUserProfile) { setUserProfile((prev: any) => prev ? { ...prev, state_province: newState, city_state: newLoc, location_code: newLoc } : null); }
                                     if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, state_province: newState, city_state: newLoc, location: newLoc } : null); }
                                   }}
-                                  placeholder="Region / Province"
+                                  placeholder="Region / Province (Opt.)"
                                   className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none"
                                 />
                               )}
                             </div>
 
                             <div>
-                              <label className="text-[10px] uppercase font-bold text-zinc-400">ZIP Code</label>
+                              <label className="text-[10px] uppercase font-bold text-zinc-400">Postal / ZIP Code</label>
                               <input 
                                 type="text" 
                                 value={profileZip} 
                                 onChange={(e) => {
-                                  const val = e.target.value.replace(/\D/g, '').slice(0, 5);
+                                  const isUs = isUnitedStatesCountry(profileCountry || 'US');
+                                  const val = isUs
+                                    ? e.target.value.replace(/\D/g, '').slice(0, 5)
+                                    : e.target.value.replace(/[^a-zA-Z0-9\s-]/g, '').slice(0, 12);
                                   setProfileZip(val);
                                   if (setUserProfile) { setUserProfile((prev: any) => prev ? { ...prev, zip_code: val } : null); }
                                   if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, zip_code: val } : null); }
-                                  if (val.length === 5) {
-                                    const resolved = resolveZipCode(val);
+                                  if (isUs && val.length === 5) {
+                                    const resolved = resolveZipCode(val, profileCountry);
                                     if (resolved && resolved !== val) {
                                       setProfileLocation(resolved);
                                       if (setUserProfile) { setUserProfile((prev: any) => prev ? { ...prev, zip_code: val, city_state: resolved, location_code: resolved } : null); }
@@ -1956,7 +1960,7 @@ if (!leftDrawerOpen) return null;
                                     }
                                   }
                                 }}
-                                placeholder="e.g. 48201"
+                                placeholder={isUnitedStatesCountry(profileCountry || 'US') ? 'e.g. 48201' : 'e.g. SW1A 1AA / 10115'}
                                 className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white font-mono focus:border-rose-500 focus:outline-none" 
                               />
                             </div>
@@ -4099,9 +4103,35 @@ if (!leftDrawerOpen) return null;
                   setCropperOpen(false);
                   setCropperImageSrc('');
                   try {
+                    const activeRoleLower = String(portalRole || userProfile?.active_workspace || 'industry_pro').toLowerCase();
+                    const isBandRole = activeRoleLower === 'band';
+                    const isPromoterRole = activeRoleLower === 'promoter';
+                    const isCreativeRole = activeRoleLower === 'creative';
+                    const isLabelRole = activeRoleLower === 'label';
+                    const isPersonalRole = !isBandRole && !isPromoterRole && !isCreativeRole && !isLabelRole;
+
                     const userProfileId = userProfile?.id || 'profile_anonymous';
                     const bucket = cropperType === 'avatar' ? 'avatars' : 'bannersv2';
-                    const token = cropperType === 'avatar' ? 'profile-avatar' : 'profile-banner';
+                    const token =
+                      cropperType === 'avatar'
+                        ? isBandRole
+                          ? 'band-logo'
+                          : isPromoterRole
+                          ? 'promoter-avatar'
+                          : isCreativeRole
+                          ? 'creative-avatar'
+                          : isLabelRole
+                          ? 'label-avatar'
+                          : 'profile-avatar'
+                        : isBandRole
+                        ? 'band-cover'
+                        : isPromoterRole
+                        ? 'promoter-banner'
+                        : isCreativeRole
+                        ? 'creative-banner'
+                        : isLabelRole
+                        ? 'label-banner'
+                        : 'profile-banner';
                     
                     // Attempt the storage upload strictly
                     const publicUrl = await uploadBase64ToStorage(croppedBase64, bucket, userProfileId, token);
@@ -4113,69 +4143,117 @@ if (!leftDrawerOpen) return null;
                     if (cropperType === 'avatar') {
                       if (setProfileAvatarUrl) setProfileAvatarUrl(publicUrl);
                       if (typeof window !== 'undefined') {
-                        localStorage.setItem('nexus_user_avatar', publicUrl);
-                        localStorage.setItem('nexus_avatar', publicUrl);
-                        localStorage.setItem('nexus_promoter_logo', publicUrl);
-                        localStorage.setItem('nexus_creative_avatar', publicUrl);
-                        localStorage.setItem('nexus_label_avatar', publicUrl);
-                        localStorage.setItem('nexus_band_logo', publicUrl);
+                        if (isPersonalRole) {
+                          localStorage.setItem('nexus_user_avatar', publicUrl);
+                          localStorage.setItem('nexus_avatar', publicUrl);
+                        } else if (isPromoterRole) {
+                          localStorage.setItem('nexus_promoter_logo', publicUrl);
+                        } else if (isCreativeRole) {
+                          localStorage.setItem('nexus_creative_avatar', publicUrl);
+                        } else if (isLabelRole) {
+                          localStorage.setItem('nexus_label_avatar', publicUrl);
+                        } else if (isBandRole) {
+                          localStorage.setItem('nexus_band_logo', publicUrl);
+                        }
                       }
                     } else {
                       if (setProfileCoverUrl) setProfileCoverUrl(publicUrl);
                       if (typeof window !== 'undefined') {
-                        localStorage.setItem('nexus_user_banner', publicUrl);
-                        localStorage.setItem('nexus_banner', publicUrl);
-                        localStorage.setItem('nexus_promoter_cover', publicUrl);
-                        localStorage.setItem('nexus_creative_banner', publicUrl);
-                        localStorage.setItem('nexus_label_banner', publicUrl);
-                        localStorage.setItem('nexus_band_cover', publicUrl);
+                        if (isPersonalRole) {
+                          localStorage.setItem('nexus_user_banner', publicUrl);
+                          localStorage.setItem('nexus_banner', publicUrl);
+                        } else if (isPromoterRole) {
+                          localStorage.setItem('nexus_promoter_cover', publicUrl);
+                        } else if (isCreativeRole) {
+                          localStorage.setItem('nexus_creative_banner', publicUrl);
+                        } else if (isLabelRole) {
+                          localStorage.setItem('nexus_label_banner', publicUrl);
+                        } else if (isBandRole) {
+                          localStorage.setItem('nexus_band_cover', publicUrl);
+                        }
                       }
                     }
 
                     if (setUserProfile) {
                       setUserProfile((prev: any) => {
-                        const updated = prev ? {
-                          ...prev,
-                          ...(cropperType === 'avatar'
-                            ? {
-                                avatar: publicUrl,
-                                avatar_url: publicUrl,
+                        if (!prev) return prev;
+                        let rolePatch: Record<string, any> = {};
+                        if (cropperType === 'avatar') {
+                          if (isPersonalRole) {
+                            rolePatch = {
+                              avatar: publicUrl,
+                              avatar_url: publicUrl,
+                              profile_avatar: publicUrl,
+                              personal_avatar_url: publicUrl,
+                            };
+                          } else if (isPromoterRole) {
+                            rolePatch = {
+                              promoter_logo: publicUrl,
+                              promoter_metadata: {
+                                ...(prev.promoter_metadata || {}),
                                 logo_url: publicUrl,
-                                promoter_logo: publicUrl,
-                                promoter_metadata: {
-                                  ...(prev.promoter_metadata || {}),
-                                  logo_url: publicUrl,
-                                  avatar_url: publicUrl
-                                },
-                                creative_avatar: publicUrl,
-                                creative_metadata: {
-                                  ...(prev.creative_metadata || {}),
-                                  avatar_url: publicUrl,
-                                  image: publicUrl
-                                },
-                                label_avatar: publicUrl,
-                                band_logo: publicUrl
-                              }
-                            : {
-                                banner: publicUrl,
+                                avatar_url: publicUrl,
+                              },
+                            };
+                          } else if (isCreativeRole) {
+                            rolePatch = {
+                              creative_avatar: publicUrl,
+                              creative_metadata: {
+                                ...(prev.creative_metadata || {}),
+                                avatar_url: publicUrl,
+                                image: publicUrl,
+                              },
+                            };
+                          } else if (isLabelRole) {
+                            rolePatch = {
+                              label_avatar: publicUrl,
+                              label_metadata: {
+                                ...(prev.label_metadata || {}),
+                                logo_url: publicUrl,
+                                avatar_url: publicUrl,
+                              },
+                            };
+                          } else if (isBandRole) {
+                            rolePatch = {
+                              band_logo: publicUrl,
+                            };
+                          }
+                        } else {
+                          if (isPersonalRole) {
+                            rolePatch = {
+                              banner: publicUrl,
+                              banner_url: publicUrl,
+                              cover_url: publicUrl,
+                            };
+                          } else if (isPromoterRole) {
+                            rolePatch = {
+                              promoter_cover_image: publicUrl,
+                              promoter_metadata: {
+                                ...(prev.promoter_metadata || {}),
                                 banner_url: publicUrl,
                                 cover_url: publicUrl,
-                                promoter_cover_image: publicUrl,
-                                promoter_metadata: {
-                                  ...(prev.promoter_metadata || {}),
-                                  banner_url: publicUrl,
-                                  cover_url: publicUrl
-                                },
-                                creative_banner: publicUrl,
-                                creative_metadata: {
-                                  ...(prev.creative_metadata || {}),
-                                  banner_url: publicUrl
-                                },
-                                label_banner: publicUrl,
-                                band_cover: publicUrl
-                              })
-                        } : prev;
-                        if (typeof window !== 'undefined' && updated) {
+                              },
+                            };
+                          } else if (isCreativeRole) {
+                            rolePatch = {
+                              creative_banner: publicUrl,
+                              creative_metadata: {
+                                ...(prev.creative_metadata || {}),
+                                banner_url: publicUrl,
+                              },
+                            };
+                          } else if (isLabelRole) {
+                            rolePatch = {
+                              label_banner: publicUrl,
+                            };
+                          } else if (isBandRole) {
+                            rolePatch = {
+                              band_cover: publicUrl,
+                            };
+                          }
+                        }
+                        const updated = { ...prev, ...rolePatch };
+                        if (typeof window !== 'undefined') {
                           try {
                             localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
                           } catch (_) {}
@@ -4193,34 +4271,56 @@ if (!leftDrawerOpen) return null;
                           await autoArchiveProfileAssets(sbClient, userProfile.id, null, publicUrl, userProfile.name);
                         }
 
-                        const columnToUpdate = cropperType === 'avatar' 
-                          ? { 
-                              avatar_url: publicUrl,
-                              ...(userProfile.promoter_metadata ? {
+                        if (isPersonalRole) {
+                          const columnToUpdate = cropperType === 'avatar'
+                            ? { avatar_url: publicUrl }
+                            : { banner_url: publicUrl };
+                          await executeSanitizedProfileUpsert(sbClient, {
+                            id: userProfile.id,
+                            ...columnToUpdate
+                          });
+                        } else if (isPromoterRole) {
+                          const columnToUpdate = cropperType === 'avatar'
+                            ? {
+                                promoter_logo: publicUrl,
                                 promoter_metadata: {
-                                  ...userProfile.promoter_metadata,
+                                  ...(userProfile.promoter_metadata || {}),
                                   logo_url: publicUrl,
-                                  avatar_url: publicUrl
+                                  avatar_url: publicUrl,
                                 }
-                              } : {})
-                            } 
-                          : { 
-                              banner_url: publicUrl,
-                              ...(userProfile.promoter_metadata ? {
+                              }
+                            : {
+                                promoter_cover_image: publicUrl,
                                 promoter_metadata: {
-                                  ...userProfile.promoter_metadata,
+                                  ...(userProfile.promoter_metadata || {}),
                                   banner_url: publicUrl,
-                                  cover_url: publicUrl
+                                  cover_url: publicUrl,
                                 }
-                              } : {})
-                            };
-                        await executeSanitizedProfileUpsert(sbClient, {
-                          id: userProfile.id,
-                          ...columnToUpdate
-                        });
-
-                        // If portal is band or user is linked to band, sync to bands table too
-                        if (portalRole === 'band' || (userProfile as any)?.band_id || (props as any)?.activeBand?.id) {
+                              };
+                          await executeSanitizedProfileUpsert(sbClient, {
+                            id: userProfile.id,
+                            ...columnToUpdate
+                          });
+                        } else if (isCreativeRole) {
+                          const columnToUpdate = cropperType === 'avatar'
+                            ? {
+                                creative_metadata: {
+                                  ...(userProfile.creative_metadata || {}),
+                                  avatar_url: publicUrl,
+                                  image: publicUrl,
+                                }
+                              }
+                            : {
+                                creative_metadata: {
+                                  ...(userProfile.creative_metadata || {}),
+                                  banner_url: publicUrl,
+                                }
+                              };
+                          await executeSanitizedProfileUpsert(sbClient, {
+                            id: userProfile.id,
+                            ...columnToUpdate
+                          });
+                        } else if (isBandRole) {
                           const targetBandId = (props as any)?.activeBand?.id || (userProfile as any)?.band_id || userProfile.id;
                           if (targetBandId) {
                             const bandImageField = cropperType === 'avatar'

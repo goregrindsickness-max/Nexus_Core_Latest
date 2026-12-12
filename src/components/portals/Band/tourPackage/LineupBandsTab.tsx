@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Crown, Plus, ArrowUp, ArrowDown, Trash2, Save, CheckCircle2, RefreshCw, Edit3, X, Phone, Mail, MapPin, Users, Clock, DollarSign, Truck } from 'lucide-react';
 import { TourPackageBand, TourVehicle } from '../../../../lib/tourPackageManager';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol, formatTimeWithPreference } from '../../../../utils/localePreferences';
 
 interface LineupBandsTabProps {
   bands: TourPackageBand[];
@@ -33,6 +34,9 @@ export const LineupBandsTab: React.FC<LineupBandsTabProps> = ({
   hasUnsavedChanges,
   lastSavedAt
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const [editingBand, setEditingBand] = useState<TourPackageBand | null>(null);
 
   // Editing form states
@@ -103,7 +107,7 @@ export const LineupBandsTab: React.FC<LineupBandsTabProps> = ({
             Current Client / Headliner: <strong className="text-amber-300 font-bold">{clientBandName}</strong>
             {lastSavedAt && (
               <span className="text-zinc-500 ml-2">
-                • Saved: {lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                • Saved: {formatTimeWithPreference(lastSavedAt, localePrefs.timeFormat)}
               </span>
             )}
           </div>
@@ -259,7 +263,7 @@ export const LineupBandsTab: React.FC<LineupBandsTabProps> = ({
                   <div className="flex justify-between border-b border-zinc-900 pb-1">
                     <span className="text-zinc-500">Nightly Deal:</span>
                     <span className="text-emerald-400 font-bold">
-                      ${band.guarantee.toLocaleString()} {band.percentageSplit ? `(${band.percentageSplit}% deal)` : ''}
+                      {formatCurrency(band.guarantee, activeCurrency, { maximumFractionDigits: 0 })} {band.percentageSplit ? `(${band.percentageSplit}% deal)` : ''}
                     </span>
                   </div>
                   <div className="flex justify-between border-b border-zinc-900 pb-1">
@@ -388,7 +392,7 @@ export const LineupBandsTab: React.FC<LineupBandsTabProps> = ({
 
                 <div>
                   <label className="text-[9px] font-mono text-zinc-400 uppercase font-bold block mb-1">
-                    Nightly Guarantee ($)
+                    Nightly Guarantee ({currencySymbol})
                   </label>
                   <input
                     type="number"
@@ -436,7 +440,7 @@ export const LineupBandsTab: React.FC<LineupBandsTabProps> = ({
                     type="text"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    placeholder="e.g. Columbus, OH"
+                    placeholder="e.g. Berlin, DE or Columbus, OH"
                     className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-white font-mono text-xs focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -478,7 +482,7 @@ export const LineupBandsTab: React.FC<LineupBandsTabProps> = ({
                     type="text"
                     value={contactPhone}
                     onChange={(e) => setContactPhone(e.target.value)}
-                    placeholder="(555) 847-2931"
+                    placeholder="+1 555 847 2931"
                     className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-white font-mono text-xs focus:outline-none focus:border-amber-500"
                   />
                 </div>

@@ -38,6 +38,13 @@ import { getSupabase, uploadBase64ToStorage } from '../../../supabase';
 import { authFetch } from '../../../utils/apiConfig';
 import { fetchPayoutLedgerFromServer, disburseLedgerOnServer } from '../../../services/payoutRoutingService';
 import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
+import { COUNTRIES, isUnitedStatesCountry, normalizeCountryCode } from '../../../constants/location';
+import {
   fetchLabelWorkspaceSnapshot,
   persistLabelWorkspaceSnapshot,
   saveLabelProfileSettingsToSupabase,
@@ -126,6 +133,14 @@ export default function LabelDashboardViewV2({
     const saved = localStorage.getItem('activeClearanceLevel');
     return saved ? parseInt(saved, 10) : 5;
   });
+
+  const localePrefs = useLocalePreferences();
+  const labelCurrency = normalizeCurrencyCode((userProfile as any).currency || localePrefs.currency);
+  const labelCurrencySymbol = getCurrencySymbol(labelCurrency);
+  const isUsTaxJurisdiction = isUnitedStatesCountry(
+    userProfile.label_shipping_country || userProfile.country || ''
+  );
+  const formatLabelMoney = (val: number) => formatCurrency(val, labelCurrency);
 
   const effectiveLabelId = userProfile.label_id || userProfile.id || 'default';
   const rawLabelName = (userProfile.label_company_name || (userProfile as any).label_name || '').trim();
@@ -677,7 +692,7 @@ export default function LabelDashboardViewV2({
       const updated = { ...prev };
       selectedOrderIds.forEach(id => {
         if (!updated[id]) {
-          updated[id] = `USPS-NX-${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+          updated[id] = `SHIP-NX-${Math.floor(1000000000 + Math.random() * 9000000000)}`;
         }
       });
       return updated;
@@ -704,7 +719,14 @@ export default function LabelDashboardViewV2({
   const [shippingMethods, setShippingMethods] = useState({
     mediaMail: true,
     groundAdvantage: true,
-    dhlExpress: false
+    dhlExpress: false,
+    domesticPost: true,
+    royalMail: false,
+    deutschePost: false,
+    canadaPost: false,
+    australiaPost: false,
+    japanPost: false,
+    customCarrier: false,
   });
 
   const [promoCollapsed, setPromoCollapsed] = useState(true);
@@ -981,9 +1003,16 @@ export default function LabelDashboardViewV2({
             if (typeof ss.freeShippingThreshold === 'number') setFreeShippingThreshold(ss.freeShippingThreshold);
             if (ss.carriers) {
               setShippingMethods({
-                mediaMail: ss.carriers.uspsMediaMail,
-                groundAdvantage: ss.carriers.uspsGroundAdvantage,
-                dhlExpress: ss.carriers.dhlExpressWorldwide,
+                mediaMail: ss.carriers.uspsMediaMail ?? true,
+                groundAdvantage: ss.carriers.uspsGroundAdvantage ?? true,
+                dhlExpress: ss.carriers.dhlExpressWorldwide ?? false,
+                domesticPost: ss.carriers.domesticPost ?? true,
+                royalMail: ss.carriers.royalMail ?? false,
+                deutschePost: ss.carriers.deutschePost ?? false,
+                canadaPost: ss.carriers.canadaPost ?? false,
+                australiaPost: ss.carriers.australiaPost ?? false,
+                japanPost: ss.carriers.japanPost ?? false,
+                customCarrier: ss.carriers.customCarrier ?? false,
               });
             }
             if (ss.accentColor) setStorefrontAccentColor(ss.accentColor);
@@ -1037,6 +1066,13 @@ export default function LabelDashboardViewV2({
           uspsMediaMail: shippingMethods.mediaMail,
           uspsGroundAdvantage: shippingMethods.groundAdvantage,
           dhlExpressWorldwide: shippingMethods.dhlExpress,
+          domesticPost: shippingMethods.domesticPost,
+          royalMail: shippingMethods.royalMail,
+          deutschePost: shippingMethods.deutschePost,
+          canadaPost: shippingMethods.canadaPost,
+          australiaPost: shippingMethods.australiaPost,
+          japanPost: shippingMethods.japanPost,
+          customCarrier: shippingMethods.customCarrier,
         },
         accentColor: storefrontAccentColor,
         fontPreset: storefrontFontPreset,
@@ -1220,8 +1256,8 @@ export default function LabelDashboardViewV2({
     setIsPosCheckoutOpen(false);
     showLocalToast(
       method === 'cash'
-        ? `CASH SALE LOGGED ($${total.toFixed(2)}). INVENTORY & LEDGER UPDATED.`
-        : `STRIPE POS SALE RECORDED ($${total.toFixed(2)}). INVENTORY & LEDGER UPDATED.`
+        ? `CASH SALE LOGGED (${formatLabelMoney(total)}). INVENTORY & LEDGER UPDATED.`
+        : `STRIPE POS SALE RECORDED (${formatLabelMoney(total)}). INVENTORY & LEDGER UPDATED.`
     );
   };
 
@@ -1282,7 +1318,7 @@ export default function LabelDashboardViewV2({
         timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
         operator: userProfile?.name || 'Label Admin',
         type: 'INTAKE',
-        message: `Received ${entry.qty}x "${trimmedTitle}" @ $${entry.cost.toFixed(2)}/unit`,
+        message: `Received ${entry.qty}x "${trimmedTitle}" @ ${formatLabelMoney(entry.cost)}/unit`,
       },
       ...prev,
     ]);
@@ -1469,8 +1505,8 @@ export default function LabelDashboardViewV2({
       setNewTxnGross('');
       showLocalToast(
         bandObj
-          ? `LOGGED EXPENSE ${newId} ($${amount.toFixed(2)}) — ADDED TO ${bandObj.name.toUpperCase()} RECOUPABLE BALANCE`
-          : `LOGGED LABEL EXPENSE ${newId} (-$${amount.toFixed(2)} USD)`
+          ? `LOGGED EXPENSE ${newId} (${formatLabelMoney(amount)}) — ADDED TO ${bandObj.name.toUpperCase()} RECOUPABLE BALANCE`
+          : `LOGGED LABEL EXPENSE ${newId} (-${formatLabelMoney(amount)} ${labelCurrency})`
       );
       return;
     }
@@ -1521,8 +1557,8 @@ export default function LabelDashboardViewV2({
     setNewTxnGross('');
     showLocalToast(
       bandObj && recoupApplied > 0
-        ? `LOGGED ${newId} ($${amount.toFixed(2)}) — $${recoupApplied.toFixed(2)} RECOUPED, $${netPayableCut.toFixed(2)} TO PAYOUTS`
-        : `LOGGED ${newId} (+$${amount.toFixed(2)} USD) TO LABEL LEDGER`
+        ? `LOGGED ${newId} (${formatLabelMoney(amount)}) — ${formatLabelMoney(recoupApplied)} RECOUPED, ${formatLabelMoney(netPayableCut)} TO PAYOUTS`
+        : `LOGGED ${newId} (+${formatLabelMoney(amount)} ${labelCurrency}) TO LABEL LEDGER`
     );
   };
 
@@ -1562,7 +1598,7 @@ export default function LabelDashboardViewV2({
       const splitApplied = isExpense
         ? (matchedBand ? '100% Recoupable Advance' : 'General Overhead')
         : `${txn.splitPct}% Artist / ${100 - txn.splitPct}% Label${
-            txn.recoupApplied && txn.recoupApplied > 0 ? ` ($${txn.recoupApplied.toFixed(2)} recouped)` : ''
+            txn.recoupApplied && txn.recoupApplied > 0 ? ` (${formatLabelMoney(txn.recoupApplied)} recouped)` : ''
           }`;
       const recoupBalance =
         txn.recoupmentBalanceAfter !== undefined
@@ -2764,7 +2800,7 @@ export default function LabelDashboardViewV2({
                     >
                       <div className="text-[9px] text-zinc-500 uppercase tracking-widest">Net Ledger</div>
                       <div className={`text-base font-black tabular-nums mt-0.5 truncate ${vaultBalance < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                        {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {vaultBalance < 0 ? '-' : ''}{formatLabelMoney(Math.abs(vaultBalance))}
                       </div>
                     </button>
                   </div>
@@ -2922,7 +2958,7 @@ export default function LabelDashboardViewV2({
                     >
                       <div className="text-[9.5px] text-zinc-500 uppercase tracking-widest">Net Ledger</div>
                       <div className={`text-xl font-black tabular-nums mt-0.5 truncate ${vaultBalance < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                        {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {vaultBalance < 0 ? '-' : ''}{formatLabelMoney(Math.abs(vaultBalance))}
                       </div>
                     </button>
                   </div>
@@ -3297,7 +3333,7 @@ export default function LabelDashboardViewV2({
                     const bandYtdPayout = transactions
                       .filter((t) => t.bandId === band.id)
                       .reduce((sum, t) => sum + (t.gross ?? 0) * ((t.splitPct ?? band.revenue_split) / 100), 0);
-                    const ytd1099Pct = Math.min(100, Math.round((bandYtdPayout / 600) * 100));
+                    const ytd1099Pct = Math.min(100, Math.round((bandYtdPayout / 2000) * 100));
 
                     const bandReleasesCount = Array.isArray(catalogReleases[band.id])
                       ? catalogReleases[band.id].length
@@ -3425,7 +3461,7 @@ export default function LabelDashboardViewV2({
                           <div className="px-3.5 py-2 text-right">
                             <div className="text-[8.5px] text-zinc-500 uppercase tracking-widest">Pending Payout</div>
                             <div className="text-xs font-black text-emerald-400 tabular-nums mt-0.5 truncate">
-                              ${band.pending_ledger.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              {formatLabelMoney(band.pending_ledger)}
                             </div>
                           </div>
                         </div>
@@ -3502,7 +3538,7 @@ export default function LabelDashboardViewV2({
                               </div>
                               <div className="text-right">
                                 <div className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold">PENDING</div>
-                                <div className="text-emerald-400 font-black mt-0.5 tabular-nums whitespace-nowrap">${band.pending_ledger.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+                                <div className="text-emerald-400 font-black mt-0.5 tabular-nums whitespace-nowrap">{formatLabelMoney(band.pending_ledger)}</div>
                               </div>
                             </div>
                           )}
@@ -3563,7 +3599,7 @@ export default function LabelDashboardViewV2({
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
                                 <div>
                                   <div className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold">UNSETTLED PAYOUT</div>
-                                  <div className="text-emerald-400 font-black tracking-wider mt-0.5 text-sm tabular-nums">${band.pending_ledger.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+                                  <div className="text-emerald-400 font-black tracking-wider mt-0.5 text-sm tabular-nums">{formatLabelMoney(band.pending_ledger)}</div>
                                 </div>
                                 <div>
                                   <div className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold">ROYALTY SPLITS</div>
@@ -3587,8 +3623,8 @@ export default function LabelDashboardViewV2({
                                       <span className="text-zinc-400 font-bold whitespace-nowrap">ADVANCE RECOUPMENT</span>
                                       <span className="text-[#FF9900] font-black tabular-nums whitespace-nowrap">
                                         {totalAdvance > 0
-                                          ? `$${recouped.toLocaleString('en-US', { minimumFractionDigits: 2 })} / $${totalAdvance.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-                                          : '$0.00 ADVANCE'}
+                                          ? `${formatLabelMoney(recouped)} / ${formatLabelMoney(totalAdvance)}`
+                                          : `${formatLabelMoney(0)} ADVANCE`}
                                       </span>
                                     </div>
                                     <div className="h-2 bg-zinc-900 rounded-sm overflow-hidden flex border border-zinc-800">
@@ -3607,39 +3643,56 @@ export default function LabelDashboardViewV2({
                                     </div>
                                     <div className="flex items-center justify-between text-[8.5px] text-zinc-500 tabular-nums">
                                       <span>{totalAdvance > 0 ? `${recoupPct}% Recouped` : 'Fully Recouped'}</span>
-                                      <span>Unrecouped: ${unrecouped.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                                      <span>Unrecouped: {formatLabelMoney(unrecouped)}</span>
                                     </div>
                                   </div>
 
-                                  {/* Segmented 1099-NEC Threshold Bar */}
-                                  <div className="bg-black border border-zinc-800 rounded-xl p-3 space-y-1.5">
-                                    <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider">
-                                      <span className="text-zinc-400 font-bold whitespace-nowrap">1099-NEC THRESHOLD</span>
-                                      <span className={`font-black tabular-nums whitespace-nowrap ${bandYtdPayout >= 600 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                                        ${bandYtdPayout.toLocaleString('en-US', { minimumFractionDigits: 2 })} / $600.00
-                                      </span>
+                                  {isUsTaxJurisdiction ? (
+                                    <div className="bg-black border border-zinc-800 rounded-xl p-3 space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider">
+                                        <span className="text-zinc-400 font-bold whitespace-nowrap">2026 1099-NEC THRESHOLD</span>
+                                        <span className={`font-black tabular-nums whitespace-nowrap ${bandYtdPayout >= 2000 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                                          {formatCurrency(bandYtdPayout, 'USD')} / {formatCurrency(2000, 'USD')}
+                                        </span>
+                                      </div>
+                                      <div className="h-2 bg-zinc-900 rounded-sm overflow-hidden flex border border-zinc-800">
+                                        {Array.from({ length: 10 }).map((_, segIdx) => (
+                                          <div
+                                            key={`tax-seg-${band.id}-${segIdx}`}
+                                            className={`flex-1 border-r border-black last:border-r-0 ${
+                                              segIdx < Math.round(ytd1099Pct / 10)
+                                                ? bandYtdPayout >= 2000
+                                                  ? 'bg-rose-500'
+                                                  : ytd1099Pct >= 75
+                                                  ? 'bg-amber-400'
+                                                  : 'bg-emerald-500'
+                                                : 'bg-transparent'
+                                            }`}
+                                          />
+                                        ))}
+                                      </div>
+                                      <div className="flex items-center justify-between text-[8.5px] text-zinc-500 tabular-nums">
+                                        <span>{ytd1099Pct}% of 2026 IRS $2,000 Limit</span>
+                                        <span>{(catalogReleases[band.id] || []).length} Releases Logged</span>
+                                      </div>
                                     </div>
-                                    <div className="h-2 bg-zinc-900 rounded-sm overflow-hidden flex border border-zinc-800">
-                                      {Array.from({ length: 10 }).map((_, segIdx) => (
-                                        <div
-                                          key={`tax-seg-${band.id}-${segIdx}`}
-                                          className={`flex-1 border-r border-black last:border-r-0 ${
-                                            segIdx < Math.round(ytd1099Pct / 10)
-                                              ? bandYtdPayout >= 600
-                                                ? 'bg-rose-500'
-                                                : ytd1099Pct >= 75
-                                                ? 'bg-amber-400'
-                                                : 'bg-emerald-500'
-                                              : 'bg-transparent'
-                                          }`}
-                                        />
-                                      ))}
+                                  ) : (
+                                    <div className="bg-black border border-zinc-800 rounded-xl p-3 space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider">
+                                        <span className="text-zinc-400 font-bold whitespace-nowrap">YTD ROYALTY PAYOUTS</span>
+                                        <span className="font-black tabular-nums whitespace-nowrap text-emerald-400">
+                                          {formatLabelMoney(bandYtdPayout)}
+                                        </span>
+                                      </div>
+                                      <div className="text-[8.5px] text-zinc-500 leading-relaxed pt-1">
+                                        Tax ID / VAT records tracked per local jurisdiction.
+                                      </div>
+                                      <div className="flex items-center justify-between text-[8.5px] text-zinc-500 tabular-nums">
+                                        <span>Currency: {labelCurrency}</span>
+                                        <span>{(catalogReleases[band.id] || []).length} Releases Logged</span>
+                                      </div>
                                     </div>
-                                    <div className="flex items-center justify-between text-[8.5px] text-zinc-500 tabular-nums">
-                                      <span>{ytd1099Pct}% of IRS $600 Limit</span>
-                                      <span>{(catalogReleases[band.id] || []).length} Releases Logged</span>
-                                    </div>
-                                  </div>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -4553,7 +4606,7 @@ export default function LabelDashboardViewV2({
                     NET LEDGER
                   </span>
                   <span className={`text-sm sm:text-lg font-mono font-black tabular-nums mt-0.5 truncate ${vaultBalance < 0 ? 'text-rose-400' : 'text-[#10b981]'}`}>
-                    {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {vaultBalance < 0 ? '-' : ''}{formatLabelMoney(Math.abs(vaultBalance))}
                   </span>
                 </div>
                 <div className="bg-[#050505] border border-[#f97316]/60 rounded-xl px-2.5 py-2.5 sm:p-3.5 flex flex-col justify-center text-center">
@@ -4561,7 +4614,7 @@ export default function LabelDashboardViewV2({
                     RECOUPABLE ADVANCES
                   </span>
                   <span className="text-sm sm:text-lg font-mono font-black text-[#fb923c] tabular-nums mt-0.5 truncate">
-                    ${totalRecoupableAdvances.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatLabelMoney(totalRecoupableAdvances)}
                   </span>
                 </div>
                 <div className="bg-[#050505] border border-[#f97316]/60 rounded-xl px-2.5 py-2.5 sm:p-3.5 flex flex-col justify-center text-center">
@@ -4569,7 +4622,7 @@ export default function LabelDashboardViewV2({
                     PENDING PAYOUTS
                   </span>
                   <span className="text-sm sm:text-lg font-mono font-black text-[#10b981] tabular-nums mt-0.5 truncate">
-                    ${totalPendingPayouts.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatLabelMoney(totalPendingPayouts)}
                   </span>
                 </div>
               </div>
@@ -4581,7 +4634,9 @@ export default function LabelDashboardViewV2({
                     Financial Ledger &amp; Split Settlements
                   </h2>
                   <p className="text-[10px] font-mono text-zinc-500 tracking-wider uppercase mt-0.5 truncate">
-                    Split calculations • Realtime Payout Audits • 2026 1099-NEC Compliance
+                    {isUsTaxJurisdiction
+                      ? 'Split calculations • Realtime Payout Audits • 2026 1099-NEC Compliance'
+                      : 'Split calculations • Realtime Payout Audits • Tax ID & VAT Compliance'}
                   </p>
                 </div>
                 <button
@@ -4607,8 +4662,8 @@ export default function LabelDashboardViewV2({
                       SETTLED &amp; CLEARING LEDGER BALANCE
                     </div>
                     <div className={`text-4xl sm:text-5xl font-black font-sans tracking-tight tabular-nums select-all ${vaultBalance < 0 ? 'text-rose-400' : 'text-[#10b981]'}`}>
-                      {vaultBalance < 0 ? '-' : ''}${Math.abs(vaultBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                      <span className={`text-xs font-mono tracking-widest font-black inline-block ml-1 ${vaultBalance < 0 ? 'text-rose-600' : 'text-[#10b981]/80'}`}>USD</span>
+                      {vaultBalance < 0 ? '-' : ''}{formatLabelMoney(Math.abs(vaultBalance))}{' '}
+                      <span className={`text-xs font-mono tracking-widest font-black inline-block ml-1 ${vaultBalance < 0 ? 'text-rose-600' : 'text-[#10b981]/80'}`}>{labelCurrency}</span>
                     </div>
                     <button
                       type="button"
@@ -4624,13 +4679,13 @@ export default function LabelDashboardViewV2({
                             return;
                           }
                           const count = res.disbursedCount || 0;
-                          const totalUsd = ((res.totalDisbursedCents || 0) / 100).toFixed(2);
+                          const totalDisbursed = (res.totalDisbursedCents || 0) / 100;
                           if (count > 0) {
                             setLabelRosterData(prev => prev.map(band => ({
                               ...band,
                               pending_ledger: 0
                             })));
-                            showLocalToast(`DISBURSED $${totalUsd} ACROSS ${count} ROSTER PAYOUT(S) VIA STRIPE CONNECT`);
+                            showLocalToast(`DISBURSED ${formatLabelMoney(totalDisbursed)} ACROSS ${count} ROSTER PAYOUT(S) VIA STRIPE CONNECT`);
                           } else if (res.skipped && res.skipped.length > 0) {
                             showLocalToast(res.skipped[0].reason);
                           } else {
@@ -4691,7 +4746,7 @@ export default function LabelDashboardViewV2({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1.5">
                       <label className="text-[8.5px] text-zinc-400 uppercase font-bold font-mono tracking-wider block">
-                        {newTxnType === 'expense' ? 'Expense Amount ($)' : 'Gross Income ($)'}
+                        {newTxnType === 'expense' ? `Expense Amount (${labelCurrencySymbol})` : `Gross Income (${labelCurrencySymbol})`}
                       </label>
                       <input
                         type="number"
@@ -4820,7 +4875,7 @@ export default function LabelDashboardViewV2({
                                 </div>
                               </td>
                               <td className={`py-3.5 font-black tabular-nums whitespace-nowrap ${isExpense ? 'text-rose-400' : 'text-[#10b981]'}`}>
-                                {isExpense ? '-' : '+'}${amountVal.toFixed(2)}
+                                {isExpense ? '-' : '+'}{formatLabelMoney(amountVal)}
                               </td>
                               <td className="py-3.5 text-right tabular-nums">
                                 {isExpense ? (
@@ -4830,7 +4885,7 @@ export default function LabelDashboardViewV2({
                                     </div>
                                     {txn.recoupmentBalanceAfter !== undefined && txn.bandId !== 'general' && (
                                       <div className="text-[8.5px] text-zinc-500 mt-0.5 whitespace-nowrap">
-                                        BALANCE: ${Number(txn.recoupmentBalanceAfter).toFixed(2)}
+                                        BALANCE: {formatLabelMoney(Number(txn.recoupmentBalanceAfter))}
                                       </div>
                                     )}
                                     <div className="mt-1">
@@ -4842,11 +4897,11 @@ export default function LabelDashboardViewV2({
                                 ) : (
                                   <>
                                     <div className="text-zinc-300 font-bold whitespace-nowrap">
-                                      ARTIST ({artistPct}%): <span className="text-[#10b981] font-black">${artistPayout.toFixed(2)}</span>
+                                      ARTIST ({artistPct}%): <span className="text-[#10b981] font-black">{formatLabelMoney(artistPayout)}</span>
                                     </div>
                                     <div className="text-[8.5px] text-zinc-500 mt-0.5 whitespace-nowrap">
-                                      LABEL ({labelPct}%): ${labelPayout.toFixed(2)}
-                                      {recoupApplied > 0 ? ` · RECOUPED $${recoupApplied.toFixed(2)}` : ''}
+                                      LABEL ({labelPct}%): {formatLabelMoney(labelPayout)}
+                                      {recoupApplied > 0 ? ` · RECOUPED ${formatLabelMoney(recoupApplied)}` : ''}
                                     </div>
                                     <div className="mt-1">
                                       {isSettled ? (
@@ -4867,22 +4922,30 @@ export default function LabelDashboardViewV2({
                   )}
                 </div>
 
-                {/* RECOUPMENT & 2026 1099-NEC COMPLIANCE AUDIT MONITORING PANEL */}
+                {/* RECOUPMENT & TAX COMPLIANCE AUDIT MONITORING PANEL */}
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                     <div className="flex items-center gap-1.5 text-[#f97316]">
                       <Shield className="w-3.5 h-3.5" />
-                      <h3 className="text-xs font-black tracking-widest uppercase font-mono">Advance Recoupment &amp; 1099-NEC Monitor</h3>
+                      <h3 className="text-xs font-black tracking-widest uppercase font-mono">
+                        {isUsTaxJurisdiction ? 'Advance Recoupment & 1099-NEC Monitor' : 'Advance Recoupment & Tax ID Monitor'}
+                      </h3>
                     </div>
                     <span className="text-[8.5px] font-mono text-zinc-300 uppercase bg-[#050505] border border-zinc-800 px-2.5 py-1 rounded font-bold whitespace-nowrap">
-                      2026 IRS $2,000 Threshold &amp; Recoupment Ledger
+                      {isUsTaxJurisdiction
+                        ? '2026 IRS $2,000 Threshold & Recoupment Ledger'
+                        : 'Tax ID / VAT Compliance & Recoupment Ledger'}
                     </span>
                   </div>
 
                   {labelRosterData.length === 0 ? (
                     <div className="py-8 px-4 text-center border border-dashed border-zinc-800 rounded-2xl bg-[#050505]">
                       <p className="text-xs font-mono text-zinc-400 uppercase tracking-widest">No roster artists signed yet.</p>
-                      <p className="text-[10px] font-mono text-zinc-600 mt-1">Onboard bands in ROSTER to track advance recoupment, YTD payouts, and 1099-NEC EIN compliance.</p>
+                      <p className="text-[10px] font-mono text-zinc-600 mt-1">
+                        {isUsTaxJurisdiction
+                          ? 'Onboard bands in ROSTER to track advance recoupment, YTD payouts, and 1099-NEC Tax ID compliance.'
+                          : 'Onboard bands in ROSTER to track advance recoupment, YTD payouts, and Tax ID / VAT compliance.'}
+                      </p>
                     </div>
                   ) : (
                   <div className="space-y-4">
@@ -4905,7 +4968,7 @@ export default function LabelDashboardViewV2({
                       const ytd1099Pct = Math.min(100, Math.round((cumulativeArtistPayout / 2000) * 100));
 
                       const taxProfile = bandTaxProfiles[band.id] || { company_ein: "", taxIdCaptured: false };
-                      const isOverExceedLimit = cumulativeArtistPayout >= 2000;
+                      const isOverExceedLimit = isUsTaxJurisdiction && cumulativeArtistPayout >= 2000;
                       const isEditingThisEin = editingEinBandId === band.id;
                       const bandImprint = band.imprint?.trim();
                       const isSubImprint = Boolean(bandImprint) && bandImprint!.toLowerCase() !== labelDisplayName.toLowerCase();
@@ -4923,7 +4986,7 @@ export default function LabelDashboardViewV2({
                                 )}
                               </div>
                               <div className="text-[9px] font-mono text-zinc-500 uppercase flex flex-wrap gap-x-3 gap-y-1 mt-1">
-                                <span>EIN: <span className="font-bold text-zinc-300">{taxProfile.taxIdCaptured ? taxProfile.company_ein : "NOT ON FILE"}</span></span>
+                                <span>TAX ID / VAT / EIN: <span className="font-bold text-zinc-300">{taxProfile.taxIdCaptured ? taxProfile.company_ein : "NOT ON FILE"}</span></span>
                                 <span className="text-zinc-700">·</span>
                                 <span className="truncate">nexus-core.app/{band.handle}</span>
                               </div>
@@ -4932,7 +4995,7 @@ export default function LabelDashboardViewV2({
                             <div className="flex items-center gap-3 shrink-0 font-mono">
                               <div className="text-left sm:text-right">
                                 <div className="text-[8.5px] text-zinc-500 uppercase tracking-wider">YTD Payout</div>
-                                <div className="text-[#10b981] font-black text-sm tabular-nums whitespace-nowrap">${cumulativeArtistPayout.toFixed(2)}</div>
+                                <div className="text-[#10b981] font-black text-sm tabular-nums whitespace-nowrap">{formatLabelMoney(cumulativeArtistPayout)}</div>
                               </div>
 
                               <div className="min-w-[160px]">
@@ -4942,7 +5005,7 @@ export default function LabelDashboardViewV2({
                                       type="text"
                                       value={einDraftInput}
                                       onChange={(e) => setEinDraftInput(e.target.value)}
-                                      placeholder="XX-XXXXXXX"
+                                      placeholder="Tax ID / VAT / EIN"
                                       className="w-full bg-black border border-[#f97316] text-white px-2.5 py-1.5 rounded-lg text-[10px] font-mono focus:outline-none"
                                     />
                                     <div className="flex gap-1.5">
@@ -4951,7 +5014,7 @@ export default function LabelDashboardViewV2({
                                         onClick={() => {
                                           const cleaned = einDraftInput.trim();
                                           if (!cleaned) {
-                                            showLocalToast('Enter a valid EIN or Tax ID first.');
+                                            showLocalToast('Enter a valid Tax ID / VAT / EIN first.');
                                             return;
                                           }
                                           setBandTaxProfiles(prev => ({
@@ -4960,11 +5023,11 @@ export default function LabelDashboardViewV2({
                                           }));
                                           setEditingEinBandId(null);
                                           setEinDraftInput('');
-                                          showLocalToast(`SAVED 1099 TAX EIN FOR ${band.name}`);
+                                          showLocalToast(`SAVED TAX ID FOR ${band.name}`);
                                         }}
                                         className="flex-1 py-1 bg-[#f97316] text-black font-black text-[9px] rounded uppercase cursor-pointer whitespace-nowrap"
                                       >
-                                        SAVE EIN
+                                        SAVE TAX ID
                                       </button>
                                       <button
                                         type="button"
@@ -4986,7 +5049,7 @@ export default function LabelDashboardViewV2({
                                   ) : (
                                     <div className="space-y-1.5">
                                       <span className="px-2.5 py-1 rounded-lg bg-rose-950/30 text-rose-400 border border-rose-500/25 font-black block text-center uppercase text-[9px] tracking-wider whitespace-nowrap">
-                                        MISSING EIN
+                                        MISSING TAX ID
                                       </span>
                                       <button
                                         type="button"
@@ -4996,14 +5059,18 @@ export default function LabelDashboardViewV2({
                                         }}
                                         className="w-full text-center py-1.5 px-2 bg-[#f97316]/15 border border-[#f97316]/40 hover:border-[#f97316] text-[#f97316] hover:bg-[#f97316] hover:text-black rounded-lg text-[8.5px] font-bold block uppercase cursor-pointer whitespace-nowrap transition-colors"
                                       >
-                                        ENTER TAX EIN
+                                        ENTER TAX ID
                                       </button>
                                     </div>
                                   )
                                 ) : (
                                   <div className="space-y-1.5">
                                     <span className="px-2.5 py-1 rounded-lg bg-zinc-900/60 text-zinc-300 border border-zinc-800 font-bold block text-center uppercase text-[9px] tracking-wider whitespace-nowrap">
-                                      {taxProfile.taxIdCaptured ? 'EIN ON FILE' : 'UNDER $2,000'}
+                                      {taxProfile.taxIdCaptured
+                                        ? 'TAX ID ON FILE'
+                                        : isUsTaxJurisdiction
+                                        ? 'UNDER $2,000'
+                                        : 'OPTIONAL TAX ID'}
                                     </span>
                                     {!taxProfile.taxIdCaptured && (
                                       <button
@@ -5014,7 +5081,7 @@ export default function LabelDashboardViewV2({
                                         }}
                                         className="w-full text-center py-1 px-2 bg-black border border-zinc-800 hover:border-[#f97316]/60 text-zinc-400 hover:text-[#f97316] rounded text-[8.5px] font-bold uppercase cursor-pointer whitespace-nowrap"
                                       >
-                                        + ADD EIN
+                                        + ADD TAX ID
                                       </button>
                                     )}
                                   </div>
@@ -5023,15 +5090,15 @@ export default function LabelDashboardViewV2({
                             </div>
                           </div>
 
-                          {/* Segmented Recoupment & 2026 1099 Threshold Bars */}
+                          {/* Segmented Recoupment & Jurisdiction Tax Compliance Bars */}
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-900 font-mono">
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
                                 <span className="text-zinc-500 font-bold whitespace-nowrap">ADVANCE RECOUPMENT</span>
                                 <span className="text-[#fb923c] font-black tabular-nums whitespace-nowrap">
                                   {totalAdvance > 0
-                                    ? `$${recouped.toLocaleString('en-US', { minimumFractionDigits: 2 })} / $${totalAdvance.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-                                    : '$0.00 ADVANCE'}
+                                    ? `${formatLabelMoney(recouped)} / ${formatLabelMoney(totalAdvance)}`
+                                    : `${formatLabelMoney(0)} ADVANCE`}
                                 </span>
                               </div>
                               <div className="h-2 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
@@ -5050,30 +5117,44 @@ export default function LabelDashboardViewV2({
                               </div>
                             </div>
 
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
-                                <span className="text-zinc-500 font-bold whitespace-nowrap">2026 1099-NEC THRESHOLD</span>
-                                <span className={`font-black tabular-nums whitespace-nowrap ${isOverExceedLimit ? 'text-rose-400' : 'text-[#10b981]'}`}>
-                                  ${cumulativeArtistPayout.toFixed(2)} / $2,000.00
-                                </span>
+                            {isUsTaxJurisdiction ? (
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
+                                  <span className="text-zinc-500 font-bold whitespace-nowrap">2026 1099-NEC THRESHOLD</span>
+                                  <span className={`font-black tabular-nums whitespace-nowrap ${isOverExceedLimit ? 'text-rose-400' : 'text-[#10b981]'}`}>
+                                    {formatCurrency(cumulativeArtistPayout, 'USD')} / {formatCurrency(2000, 'USD')}
+                                  </span>
+                                </div>
+                                <div className="h-2 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
+                                  {Array.from({ length: 10 }).map((_, segIdx) => (
+                                    <div
+                                      key={`fin-1099-${band.id}-${segIdx}`}
+                                      className={`flex-1 border-r border-black last:border-r-0 ${
+                                        segIdx < Math.round(ytd1099Pct / 10)
+                                          ? isOverExceedLimit
+                                            ? 'bg-rose-500'
+                                            : ytd1099Pct >= 75
+                                            ? 'bg-[#fb923c]'
+                                            : 'bg-[#10b981]'
+                                          : 'bg-zinc-900'
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
                               </div>
-                              <div className="h-2 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
-                                {Array.from({ length: 10 }).map((_, segIdx) => (
-                                  <div
-                                    key={`fin-1099-${band.id}-${segIdx}`}
-                                    className={`flex-1 border-r border-black last:border-r-0 ${
-                                      segIdx < Math.round(ytd1099Pct / 10)
-                                        ? isOverExceedLimit
-                                          ? 'bg-rose-500'
-                                          : ytd1099Pct >= 75
-                                          ? 'bg-[#fb923c]'
-                                          : 'bg-[#10b981]'
-                                        : 'bg-zinc-900'
-                                    }`}
-                                  />
-                                ))}
+                            ) : (
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
+                                  <span className="text-zinc-500 font-bold whitespace-nowrap">TAX ID / VAT COMPLIANCE</span>
+                                  <span className={`font-black tabular-nums whitespace-nowrap ${taxProfile.taxIdCaptured ? 'text-[#10b981]' : 'text-zinc-400'}`}>
+                                    {taxProfile.taxIdCaptured ? 'VERIFIED ON FILE' : 'LOCAL RULES APPLY'}
+                                  </span>
+                                </div>
+                                <div className="text-[8.5px] text-zinc-500 leading-relaxed">
+                                  Non-US jurisdiction detected — US IRS 1099-NEC threshold tracking is disabled.
+                                </div>
                               </div>
-                            </div>
+                            )}
                           </div>
 
                           {/* Per-Band Official Royalty Statement Action */}
@@ -5097,11 +5178,13 @@ export default function LabelDashboardViewV2({
               </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Compact Signed Band Recoupment & 2026 1099-NEC Summary in Simple View */}
+                  {/* Compact Signed Band Recoupment & Tax Summary in Simple View */}
                   {labelRosterData.length > 0 && (
                     <div className="space-y-3">
                       <div className="text-[10px] font-mono font-black uppercase tracking-widest text-[#f97316]">
-                        Roster Advance Recoupment &amp; 2026 1099-NEC Progress
+                        {isUsTaxJurisdiction
+                          ? 'Roster Advance Recoupment & 2026 1099-NEC Progress'
+                          : 'Roster Advance Recoupment & YTD Payout Progress'}
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {labelRosterData.map((band, idx) => {
@@ -5122,14 +5205,14 @@ export default function LabelDashboardViewV2({
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-black text-white uppercase truncate">{band.name}</span>
                                 <span className="text-[10px] font-black text-[#10b981] tabular-nums whitespace-nowrap">
-                                  Pending ${band.pending_ledger.toFixed(2)}
+                                  Pending {formatLabelMoney(band.pending_ledger)}
                                 </span>
                               </div>
                               <div className="space-y-1">
                                 <div className="flex justify-between text-[9px] text-zinc-400">
                                   <span>RECOUPMENT</span>
                                   <span className="tabular-nums text-[#fb923c] font-bold">
-                                    {totalAdvance > 0 ? `$${recouped.toFixed(0)} / $${totalAdvance.toFixed(0)}` : 'NO ADVANCE'}
+                                    {totalAdvance > 0 ? `${formatLabelMoney(recouped)} / ${formatLabelMoney(totalAdvance)}` : 'NO ADVANCE'}
                                   </span>
                                 </div>
                                 <div className="h-1.5 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
@@ -5143,22 +5226,29 @@ export default function LabelDashboardViewV2({
                                   ))}
                                 </div>
                               </div>
-                              <div className="space-y-1">
+                              {isUsTaxJurisdiction ? (
+                                <div className="space-y-1">
+                                  <div className="flex justify-between text-[9px] text-zinc-400">
+                                    <span>2026 1099-NEC YTD</span>
+                                    <span className="tabular-nums text-zinc-200 font-bold">{formatCurrency(ytd, 'USD')} / {formatCurrency(2000, 'USD')}</span>
+                                  </div>
+                                  <div className="h-1.5 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
+                                    {Array.from({ length: 10 }).map((_, sIdx) => (
+                                      <div
+                                        key={`sf-1099-${band.id}-${sIdx}`}
+                                        className={`flex-1 border-r border-black last:border-r-0 ${
+                                          sIdx < Math.round(ytdPct / 10) ? (ytd >= 2000 ? 'bg-rose-500' : 'bg-[#10b981]') : 'bg-zinc-900'
+                                        }`}
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : (
                                 <div className="flex justify-between text-[9px] text-zinc-400">
-                                  <span>2026 1099-NEC YTD</span>
-                                  <span className="tabular-nums text-zinc-200 font-bold">${ytd.toFixed(2)} / $2,000</span>
+                                  <span>YTD PAYOUTS</span>
+                                  <span className="tabular-nums text-zinc-200 font-bold">{formatLabelMoney(ytd)}</span>
                                 </div>
-                                <div className="h-1.5 bg-black rounded-sm overflow-hidden flex border border-zinc-800">
-                                  {Array.from({ length: 10 }).map((_, sIdx) => (
-                                    <div
-                                      key={`sf-1099-${band.id}-${sIdx}`}
-                                      className={`flex-1 border-r border-black last:border-r-0 ${
-                                        sIdx < Math.round(ytdPct / 10) ? (ytd >= 2000 ? 'bg-rose-500' : 'bg-[#10b981]') : 'bg-zinc-900'
-                                      }`}
-                                    />
-                                  ))}
-                                </div>
-                              </div>
+                              )}
                               <div className="pt-1.5 border-t border-zinc-900 flex items-center justify-end">
                                 <button
                                   type="button"
@@ -5182,7 +5272,7 @@ export default function LabelDashboardViewV2({
                         {transactions.length} LEDGER {transactions.length === 1 ? 'ENTRY' : 'ENTRIES'} RECORDED
                       </div>
                       <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
-                        Switch to FULL COMMAND to inspect line-by-line payout streams, CSV export, EIN entry, and global telemetry.
+                        Switch to FULL COMMAND to inspect line-by-line payout streams, CSV export, Tax ID / VAT entry, and global telemetry.
                       </p>
                     </div>
                     <button
@@ -5408,7 +5498,7 @@ export default function LabelDashboardViewV2({
                               <span className="text-[9px] text-zinc-500 font-mono uppercase">{entry.count} TRANSACTION(S)</span>
                             </div>
                             <span className="text-sm font-mono font-black text-emerald-400">
-                              ${entry.gross.toFixed(2)}
+                              {formatLabelMoney(entry.gross)}
                             </span>
                           </div>
                         ))
@@ -5756,7 +5846,7 @@ export default function LabelDashboardViewV2({
                       </div>
                       <div className="text-lg font-black font-mono text-[#10b981] tracking-widest uppercase items-center flex gap-3 tabular-nums">
                         <span>NET TOTAL:</span>
-                        <span>${(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0) * (1 + posTaxRate/100)).toFixed(2)}</span>
+                        <span>{formatLabelMoney(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0) * (1 + posTaxRate/100))}</span>
                       </div>
                     </div>
                     <button
@@ -5793,7 +5883,7 @@ export default function LabelDashboardViewV2({
                                   <div className="text-[10px] font-sans text-zinc-500 tracking-widest uppercase mt-1">VARIANT: {item.variant}</div>
                                 </div>
                                 <div className="shrink-0 text-right">
-                                  <div className="text-base font-mono font-black text-[#f97316] tabular-nums">${((item.price ?? 0) * item.qty).toFixed(2)}</div>
+                                  <div className="text-base font-mono font-black text-[#f97316] tabular-nums">{formatLabelMoney((item.price ?? 0) * item.qty)}</div>
                                   <div className="text-[11px] font-sans font-bold text-zinc-500 uppercase mt-1 tracking-wider flex items-center justify-end gap-3 tabular-nums">
                                     <button type="button" onClick={() => { if (navigator.vibrate) navigator.vibrate(50); setPosCart(prev => prev.map(i => i.id === item.id && i.variant === item.variant ? {...i, qty: Math.max(1, i.qty - 1)} : i).filter(i => i.qty > 0)) }} className="hover:text-white w-6 h-6 flex items-center justify-center bg-zinc-900 rounded-md hover:bg-zinc-800 text-sm cursor-pointer">-</button>
                                     <span className="w-8 text-center">{item.qty} QTY</span>
@@ -5809,24 +5899,28 @@ export default function LabelDashboardViewV2({
                             <div className="space-y-3 bg-zinc-950 p-4 rounded-xl border border-zinc-900">
                               <div className="flex items-center justify-between text-sm font-sans text-zinc-400 font-bold tracking-widest uppercase tabular-nums">
                                 <span>GROSS BASE:</span>
-                                <span>${posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0).toFixed(2)}</span>
+                                <span>{formatLabelMoney(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0))}</span>
                               </div>
                               <div className="flex items-center justify-between gap-4">
-                                <span className="text-sm font-sans text-zinc-400 font-bold tracking-widest uppercase shrink-0">TAX RATE:</span>
+                                <span className="text-sm font-sans text-zinc-400 font-bold tracking-widest uppercase shrink-0">TAX / VAT RATE:</span>
                                 <select
                                   value={posTaxRate}
                                   onChange={(e) => setPosTaxRate(Number(e.target.value))}
                                   className="bg-[#1A1A1A] border border-zinc-800 rounded px-2 py-1.5 text-xs font-sans font-bold tracking-wide uppercase text-zinc-300 focus:outline-none focus:border-[#f97316]"
                                 >
                                   <option value="0">0.00% (TAX EXEMPT)</option>
-                                  <option value="6.5">6.50% (STATE SALES TAX)</option>
-                                  <option value="8.25">8.25% (COUNTY SALES TAX)</option>
+                                  <option value="5">5.00% (REDUCED VAT / GST)</option>
+                                  <option value="6.5">6.50% (REGIONAL SALES TAX)</option>
+                                  <option value="8.25">8.25% (LOCAL SALES TAX)</option>
+                                  <option value="10">10.00% (GST / CONSUMPTION TAX)</option>
+                                  <option value="19">19.00% (STANDARD EU VAT)</option>
+                                  <option value="20">20.00% (STANDARD UK / EU VAT)</option>
                                 </select>
                               </div>
                               <div className="flex items-center justify-between pt-4 border-t border-[#1A1A1A] mt-4 tabular-nums">
                                 <span className="text-lg font-sans text-[#10b981] font-black tracking-widest uppercase">NET TOTAL:</span>
                                 <span className="text-3xl font-mono text-[#10b981] font-black tracking-widest">
-                                  ${(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0) * (1 + posTaxRate/100)).toFixed(2)}
+                                  {formatLabelMoney(posCart.reduce((sum, item) => sum + ((item.price ?? 0) * item.qty), 0) * (1 + posTaxRate/100))}
                                 </span>
                               </div>
                             </div>
@@ -5921,7 +6015,7 @@ export default function LabelDashboardViewV2({
                     </div>
 
                     <div className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider text-left border-t border-zinc-900/60 pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <span>BATCH FULFILLMENT GENERATES PRINT-READY USPS POSTAGE LABELS AND PUSHES TRACKING IDS TO BUYERS.</span>
+                      <span>BATCH FULFILLMENT GENERATES PRINT-READY SHIPPING LABELS AND PUSHES CARRIER TRACKING IDS TO BUYERS.</span>
                       {selectedOrderIds.length > 0 && (
                         <button
                           type="button"
@@ -6075,7 +6169,7 @@ export default function LabelDashboardViewV2({
                                         if (!orderTracking[order.id]) {
                                           setOrderTracking(prev => ({
                                             ...prev,
-                                            [order.id]: `USPS-NX-${Math.floor(1000000000 + Math.random() * 9000000000)}`
+                                            [order.id]: `SHIP-NX-${Math.floor(1000000000 + Math.random() * 9000000000)}`
                                           }));
                                         }
                                         showLocalToast(`ORDER ${order.id} MARKED SHIPPED`);
@@ -6154,7 +6248,7 @@ export default function LabelDashboardViewV2({
                     </div>
 
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-mono font-bold text-zinc-400 tracking-widest uppercase">REQUIRE ZIP CODE ON CHECKOUT START</span>
+                      <span className="text-[10px] font-mono font-bold text-zinc-400 tracking-widest uppercase">REQUIRE POSTAL / ZIP CODE ON CHECKOUT START</span>
                       <label className="relative inline-flex items-center cursor-pointer">
                         <input type="checkbox" className="sr-only peer" checked={storefrontConfig.requireZipcode} onChange={(e) => setStorefrontConfig(prev => ({ ...prev, requireZipcode: e.target.checked }))} />
                         <div className="w-9 h-5 bg-zinc-900 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#f97316]"></div>
@@ -6227,7 +6321,7 @@ export default function LabelDashboardViewV2({
                              {promoCodes.map((p, i) => (
                                <div key={`notif-item-${i}`} className="flex items-center justify-between bg-[#0a0a0c] border border-zinc-800 rounded-lg px-3.5 py-2.5">
                                  <span className="text-[11px] font-mono text-zinc-300 font-bold tracking-wide">
-                                   {p.code} <span className="text-zinc-600 px-1">•</span> {p.discountType === 'free_shipping' ? 'FREE SHIPPING' : p.discountType === 'fixed' ? `$${p.value} OFF` : `${p.value}% OFF`}
+                                   {p.code} <span className="text-zinc-600 px-1">•</span> {p.discountType === 'free_shipping' ? 'FREE SHIPPING' : p.discountType === 'fixed' ? `${formatLabelMoney(p.value)} OFF` : `${p.value}% OFF`}
                                  </span>
                                  <div className="flex items-center gap-3">
                                    <span className="text-[9px] font-mono bg-[#10b981]/10 text-[#10b981] px-2 py-0.5 rounded uppercase tracking-widest font-bold border border-[#10b981]/30">
@@ -6261,7 +6355,7 @@ export default function LabelDashboardViewV2({
                                      className="bg-black text-zinc-300 text-[10px] font-mono px-1.5 py-2 outline-none border-r border-zinc-800 focus:border-[#f97316]"
                                    >
                                      <option value="percentage">% OFF</option>
-                                     <option value="fixed">$ OFF</option>
+                                     <option value="fixed">{labelCurrencySymbol} OFF</option>
                                      <option value="free_shipping">FREE SHIP</option>
                                    </select>
                                    {newPromoType !== 'free_shipping' && (
@@ -6365,7 +6459,7 @@ export default function LabelDashboardViewV2({
                              <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-3 flex items-start gap-2.5">
                                <Info className="w-3.5 h-3.5 text-[#f97316] shrink-0 mt-0.5" />
                                <p className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest leading-relaxed">
-                                 SALES TAX RULES COMPUTE AUTOMATICALLY ACCORDING TO DESTINATION ZIP CODES AND STATE NEXUS BOUNDARIES.
+                                 SALES TAX / VAT / GST RULES COMPUTE AUTOMATICALLY ACCORDING TO DESTINATION POSTAL CODES AND LOCAL TAX JURISDICTIONS.
                                </p>
                              </div>
                            </div>
@@ -6395,7 +6489,7 @@ export default function LabelDashboardViewV2({
                          <div className="flex items-center gap-3">
                            {shippingCollapsed ? (
                              <span className="text-[10px] font-mono text-[#fb923c] bg-[#f97316]/10 px-2 py-0.5 rounded border border-[#f97316]/25 tabular-nums">
-                               Flat: ${flatShippingRate} • Free over ${freeShippingThreshold}
+                               Flat: {formatLabelMoney(flatShippingRate)} • Free over {formatLabelMoney(freeShippingThreshold)}
                              </span>
                            ) : (
                              <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">
@@ -6411,7 +6505,7 @@ export default function LabelDashboardViewV2({
                            <div className="space-y-4">
                              <div className="grid grid-cols-2 gap-3">
                                <div>
-                                 <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">FLAT RATE SHIPPING ($)</label>
+                                 <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">FLAT RATE SHIPPING ({labelCurrencySymbol})</label>
                                  <input
                                    type="number"
                                    value={flatShippingRate}
@@ -6420,7 +6514,7 @@ export default function LabelDashboardViewV2({
                                  />
                                </div>
                                <div>
-                                 <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">FREE SHIPPING MIN. ($)</label>
+                                 <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2 font-bold">FREE SHIPPING MIN. ({labelCurrencySymbol})</label>
                                  <input
                                    type="number"
                                    value={freeShippingThreshold}
@@ -6433,42 +6527,31 @@ export default function LabelDashboardViewV2({
                              <div>
                                <label className="text-[9.5px] uppercase font-mono tracking-widest text-zinc-500 block mb-2.5 font-bold">SUPPORTED CARRIERS</label>
                                <div className="space-y-2">
-                                 <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
-                                    <span className="text-[10.5px] font-mono text-zinc-300 uppercase font-bold tracking-wide">USPS MEDIA MAIL (VINYL/CDS/TAPES)</span>
-                                    <label className="relative inline-flex items-center cursor-pointer">
-                                      <input
-                                        type="checkbox"
-                                        className="sr-only peer"
-                                        checked={shippingMethods.mediaMail}
-                                        onChange={(e) => setShippingMethods(prev => ({ ...prev, mediaMail: e.target.checked }))}
-                                      />
-                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
-                                    </label>
-                                 </div>
-                                 <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
-                                    <span className="text-[10.5px] font-mono text-zinc-300 uppercase font-bold tracking-wide">USPS GROUND ADVANTAGE</span>
-                                    <label className="relative inline-flex items-center cursor-pointer">
-                                      <input
-                                        type="checkbox"
-                                        className="sr-only peer"
-                                        checked={shippingMethods.groundAdvantage}
-                                        onChange={(e) => setShippingMethods(prev => ({ ...prev, groundAdvantage: e.target.checked }))}
-                                      />
-                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
-                                    </label>
-                                 </div>
-                                 <div className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
-                                    <span className="text-[10.5px] font-mono text-zinc-400 uppercase font-bold tracking-wide">DHL EXPRESS WORLDWIDE</span>
-                                    <label className="relative inline-flex items-center cursor-pointer">
-                                      <input
-                                        type="checkbox"
-                                        className="sr-only peer"
-                                        checked={shippingMethods.dhlExpress}
-                                        onChange={(e) => setShippingMethods(prev => ({ ...prev, dhlExpress: e.target.checked }))}
-                                      />
-                                      <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
-                                    </label>
-                                 </div>
+                                 {[
+                                   { key: 'domesticPost', label: 'DOMESTIC POST / STANDARD PARCEL' },
+                                   { key: 'mediaMail', label: 'USPS MEDIA MAIL (US VINYL/CDS/TAPES)' },
+                                   { key: 'groundAdvantage', label: 'USPS GROUND ADVANTAGE (US)' },
+                                   { key: 'royalMail', label: 'ROYAL MAIL (UK)' },
+                                   { key: 'deutschePost', label: 'DEUTSCHE POST / DHL PAKET (EU)' },
+                                   { key: 'canadaPost', label: 'CANADA POST (CA)' },
+                                   { key: 'australiaPost', label: 'AUSTRALIA POST (AU)' },
+                                   { key: 'japanPost', label: 'JAPAN POST (JP)' },
+                                   { key: 'dhlExpress', label: 'DHL EXPRESS WORLDWIDE' },
+                                   { key: 'customCarrier', label: 'CUSTOM CARRIER / LOCAL COURIER' },
+                                 ].map((carrier) => (
+                                   <div key={carrier.key} className="bg-[#0a0a0c] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between">
+                                     <span className="text-[10.5px] font-mono text-zinc-300 uppercase font-bold tracking-wide">{carrier.label}</span>
+                                     <label className="relative inline-flex items-center cursor-pointer">
+                                       <input
+                                         type="checkbox"
+                                         className="sr-only peer"
+                                         checked={Boolean((shippingMethods as any)[carrier.key])}
+                                         onChange={(e) => setShippingMethods(prev => ({ ...prev, [carrier.key]: e.target.checked }))}
+                                       />
+                                       <div className="w-9 h-4.5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-[#f97316]"></div>
+                                     </label>
+                                   </div>
+                                 ))}
                                </div>
                              </div>
                            </div>
@@ -6630,7 +6713,7 @@ export default function LabelDashboardViewV2({
                             </div>
                             <div className="min-w-0">
                               <div className="text-[11px] font-sans font-bold text-white tracking-wide uppercase leading-tight truncate">{item.title}</div>
-                              <div className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest mt-0.5 truncate tabular-nums">{bandName} • {item.type} • ${(item.price ?? 0).toFixed(2)}</div>
+                              <div className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest mt-0.5 truncate tabular-nums">{bandName} • {item.type} • {formatLabelMoney(item.price ?? 0)}</div>
                             </div>
                           </div>
 
@@ -6816,9 +6899,9 @@ export default function LabelDashboardViewV2({
                   </span>
                 </div>
                 <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-3.5">
-                  <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500 block">RETAIL VALUE ($)</span>
+                  <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500 block">RETAIL VALUE ({labelCurrency})</span>
                   <span className="text-lg sm:text-xl font-black font-mono text-[#10b981] tabular-nums mt-1 block">
-                    ${totalRetailValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatLabelMoney(totalRetailValue)}
                   </span>
                 </div>
                 <div className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-3.5">
@@ -6897,7 +6980,7 @@ export default function LabelDashboardViewV2({
                         <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent pointer-events-none" />
 
                         <span className="absolute bottom-2 left-2 text-sm font-mono font-black text-[#10b981] tracking-tight bg-black/80 px-2 py-0.5 rounded border border-zinc-800 tabular-nums">
-                          ${(item.price || 0).toFixed(2)}
+                          {formatLabelMoney(item.price || 0)}
                         </span>
                       </div>
 
@@ -7395,20 +7478,20 @@ export default function LabelDashboardViewV2({
                       onChange={(e) => setSpecsDraft(prev => ({ ...prev, label_legal_entity_type: e.target.value }))}
                       className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                     >
-                      {['SOLE_PROPRIETORSHIP', 'LLC', 'C_CORP', 'S_CORP', 'PARTNERSHIP'].map((t, tIdx) => (
+                      {['SOLE_PROPRIETORSHIP', 'LLC', 'C_CORP', 'S_CORP', 'LTD', 'GMBH', 'BV', 'SAS_SARL', 'PTY_LTD', 'KK', 'PARTNERSHIP', 'NON_PROFIT', 'OTHER'].map((t, tIdx) => (
                         <option key={`${t}-${tIdx}`} value={t} className="bg-black text-xs">{t.replace(/_/g, ' ')}</option>
                       ))}
                     </select>
                   </div>
 
                   <div className="space-y-1 text-left">
-                    <label className="text-[9px] uppercase font-mono tracking-widest text-[#f97316] font-bold">Tax Compliance ID / EIN</label>
+                    <label className="text-[9px] uppercase font-mono tracking-widest text-[#f97316] font-bold">Tax ID / VAT / EIN</label>
                     <input
                       type="text"
                       className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                       value={specsDraft.label_tax_registration_number || ''}
                       onChange={(e) => setSpecsDraft(prev => ({ ...prev, label_tax_registration_number: e.target.value }))}
-                      placeholder="e.g. 12-3456789"
+                      placeholder="e.g. VAT / GST / EIN / Business Tax ID"
                     />
                   </div>
 
@@ -7426,29 +7509,28 @@ export default function LabelDashboardViewV2({
                   </div>
 
                   <div className="space-y-1 text-left">
-                    <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Shipping Origin Zip / Postal Code</label>
+                    <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Shipping Origin Postal / ZIP Code</label>
                     <input
                       type="text"
                       className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                       value={specsDraft.label_shipping_postal_code || ''}
                       onChange={(e) => setSpecsDraft(prev => ({ ...prev, label_shipping_postal_code: e.target.value }))}
-                      placeholder="e.g. 90210"
+                      placeholder="e.g. SW1A 1AA, 10115, or 78701"
                     />
                   </div>
 
                   <div className="space-y-1 text-left">
-                    <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Fulfillment Shipping Region</label>
+                    <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Fulfillment Shipping Country / Region</label>
                     <select
-                      value={specsDraft.label_shipping_country || 'US'}
+                      value={specsDraft.label_shipping_country === 'GLOBAL' || specsDraft.label_shipping_country === 'EU' ? specsDraft.label_shipping_country : normalizeCountryCode(specsDraft.label_shipping_country || userProfile.country || '', 'US')}
                       onChange={(e) => setSpecsDraft(prev => ({ ...prev, label_shipping_country: e.target.value }))}
                       className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                     >
-                      <option value="US" className="bg-black">United States (US)</option>
-                      <option value="UK" className="bg-black">United Kingdom (UK)</option>
+                      <option value="GLOBAL" className="bg-black">Global / Worldwide</option>
                       <option value="EU" className="bg-black">European Union (EU)</option>
-                      <option value="CA" className="bg-black">Canada (CA)</option>
-                      <option value="AU" className="bg-black">Australia (AU)</option>
-                      <option value="GLOBAL" className="bg-black">Global (GLOBAL)</option>
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code} className="bg-black">{c.name} ({c.code})</option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -8302,6 +8384,7 @@ export default function LabelDashboardViewV2({
       labelLegalEntity={userProfile.label_legal_entity_type}
       labelHeadquarters={userProfile.label_headquarters}
       labelEin={userProfile.label_tax_registration_number}
+      currency={labelCurrency}
       transactions={transactions}
       showLocalToast={showLocalToast}
       onClose={() => setStatementBand(null)}

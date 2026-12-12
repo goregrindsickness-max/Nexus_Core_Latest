@@ -1,25 +1,56 @@
-import React, { ErrorInfo, ReactNode } from 'react';
+import React, { ErrorInfo } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import {
+  canAttemptChunkReload,
+  isChunkLoadError,
+  recoverFromChunkLoadError,
+} from '../utils/lazyWithRetry';
 
 export class ErrorBoundary extends React.Component<any, any> {
   constructor(props: any) {
     super(props);
     this.state = {
       hasError: false,
-      error: null
+      error: null,
+      isRecoveringChunk: false,
     };
   }
 
   public static getDerivedStateFromError(error: Error) {
-    return { hasError: true, error };
+    return {
+      hasError: true,
+      error,
+      isRecoveringChunk: isChunkLoadError(error) && canAttemptChunkReload(),
+    };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error:', error, errorInfo);
+    if (isChunkLoadError(error)) {
+      recoverFromChunkLoadError(error)
+        .then((reloaded) => {
+          if (!reloaded) {
+            this.setState({ isRecoveringChunk: false });
+          }
+        })
+        .catch(() => {
+          this.setState({ isRecoveringChunk: false });
+        });
+    }
   }
 
   public render() {
     if (this.state.hasError) {
+      if (this.state.isRecoveringChunk) {
+        return (
+          <div className="bg-[#090a0f] border border-cyan-500/35 rounded-xl p-4 flex flex-col items-center justify-center h-full min-h-[120px] text-center shrink-0">
+            <div className="w-5 h-5 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mb-2" />
+            <div className="text-[10px] font-mono font-bold text-cyan-300 uppercase tracking-widest leading-tight">
+              REFRESHING LATEST BUILD…
+            </div>
+          </div>
+        );
+      }
       if (this.props.fallback) {
         return this.props.fallback;
       }

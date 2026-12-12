@@ -682,7 +682,7 @@ export default function TourNotesView({
                           </span>
                           <span className="text-[9px] font-mono text-zinc-500 flex items-center gap-1">
                             <Clock className="w-3 h-3 text-zinc-650" />
-                            {new Date(note.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                            {new Date(note.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                           </span>
                         </div>
 

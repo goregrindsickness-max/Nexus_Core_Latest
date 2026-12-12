@@ -1,6 +1,6 @@
 import React from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { COUNTRIES, US_STATES } from '../../constants/location';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, isStateRequiredCountry, normalizeCountryCode } from '../../constants/location';
 import { MASTER_GENRES } from '../../constants/genres';
 
 export interface FanRegistrationSectionProps {
@@ -147,7 +147,7 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
           <div>
             <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">Country</label>
             <select
-              value={country || 'USA'}
+              value={normalizeCountryCode(country, 'US')}
               onChange={(e) => setCountry(e.target.value)}
               className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-sm font-sans text-emerald-500 focus:border-emerald-500/80 transition-all outline-none font-mono"
             >
@@ -158,9 +158,9 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
           </div>
         </div>
         <div>
-          {(!country || country.trim().toUpperCase() === 'USA' || country.trim().toUpperCase() === 'US') ? (
+          {isUnitedStatesCountry(country || 'US') ? (
             <div>
-              <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">State</label>
+              <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">State / Province / Region</label>
               <select
                 value={stateProvince}
                 onChange={(e) => setStateProvince(e.target.value)}
@@ -174,12 +174,14 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
             </div>
           ) : (
             <div>
-              <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">Province / Region</label>
+              <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">
+                State / Province / Region {!isStateRequiredCountry(country) ? '(Optional)' : ''}
+              </label>
               <input
                 type="text"
-                placeholder="PROVINCE / REGION..."
+                placeholder={isStateRequiredCountry(country) ? 'Province / State...' : 'Region / County / Province (Optional)'}
                 value={stateProvince}
-                onChange={(e) => setStateProvince(e.target.value.toUpperCase())}
+                onChange={(e) => setStateProvince(e.target.value)}
                 autoComplete="off"
                 data-lpignore="true"
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-sm font-sans text-emerald-500 placeholder-zinc-700 focus:border-emerald-500/80 transition-all outline-none"
@@ -189,16 +191,16 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
         </div>
         <input
           type="tel"
-          placeholder="Mobile Phone"
+          placeholder="Mobile Phone (+1 / +44 / +49...)"
           value={phone}
-          onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
+          onChange={(e) => setPhone(e.target.value.replace(/(?!^\+)[^\d]/g, ''))}
           autoComplete="off"
           data-lpignore="true"
           className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-sm font-sans text-emerald-500 placeholder-zinc-700 focus:border-emerald-500/80 transition-all outline-none"
         />
         <input
           type="text"
-          placeholder="ZIP Code (e.g. 75020) [Private/Shipping]"
+          placeholder="Postal / ZIP Code (e.g. 10115 / SW1A 1AA / 75020) [Private/Shipping]"
           value={zipCode}
           onChange={(e) => setZipCode(e.target.value)}
           autoComplete="off"

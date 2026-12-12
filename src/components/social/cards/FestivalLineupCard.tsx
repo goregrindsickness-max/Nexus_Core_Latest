@@ -23,6 +23,7 @@ import {
   hydrateLineupItemWithBandMetadata,
   openTaggedBandOrEntityProfile,
 } from '../../../services/networkEntitiesService';
+import { useLocalePreferences, formatClockTime } from '../../../utils/localePreferences';
 
 export interface FestivalLineupCardProps {
   editionId?: string;
@@ -66,6 +67,7 @@ export const FestivalLineupCard: React.FC<FestivalLineupCardProps> = ({
   triggerNotification,
   compact = false,
 }) => {
+  const localePrefs = useLocalePreferences();
   const [selectedDay, setSelectedDay] = useState<number | 'all'>('all');
   const [viewMode, setViewMode] = useState<'poster' | 'schedule'>('poster');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -112,7 +114,7 @@ export const FestivalLineupCard: React.FC<FestivalLineupCardProps> = ({
       startDate: edition?.start_date || festivalData?.startDate || '2027-07-16',
       endDate: edition?.end_date || festivalData?.endDate || '2027-07-18',
       venueName: edition?.venue_name || festivalData?.venueName || 'Main Festival Grounds',
-      city: edition?.city || festivalData?.city || entity?.location || 'Chicago',
+      city: edition?.city || festivalData?.city || entity?.location || 'Location TBA',
       state: edition?.state || festivalData?.state || '',
       ticketUrl:
         edition?.ticket_url ||
@@ -162,8 +164,8 @@ export const FestivalLineupCard: React.FC<FestivalLineupCardProps> = ({
       const s = new Date(start + 'T12:00:00');
       const e = new Date(end + 'T12:00:00');
       if (isNaN(s.getTime())) return start;
-      const startStr = s.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const endStr = e.toLocaleDateString('en-US', {
+      const startStr = s.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const endStr = e.toLocaleDateString(undefined, {
         month: s.getMonth() === e.getMonth() ? undefined : 'short',
         day: 'numeric',
         year: 'numeric',
@@ -462,7 +464,7 @@ export const FestivalLineupCard: React.FC<FestivalLineupCardProps> = ({
                   <div className="flex items-center gap-2 shrink-0">
                     {item.set_time && (
                       <span className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono font-bold text-amber-300 tabular-nums">
-                        {item.set_time}
+                        {formatClockTime(item.set_time, localePrefs.timeFormat)}
                       </span>
                     )}
                     <ChevronRight className="w-4 h-4 text-zinc-500 group-hover:text-white" />

@@ -269,6 +269,9 @@ export function AppNavigationBar({
                               } else if (item.tab === 'promo-hub') {
                                 setPromoHubSubTab('stories');
                                 setActiveTab('promo-hub');
+                              } else if (item.tab === 'settings') {
+                                setActiveTab('home-v2');
+                                setDashboardV2ActiveNav('SETTINGS');
                               } else {
                                 setActiveTab(item.tab as any);
                               }

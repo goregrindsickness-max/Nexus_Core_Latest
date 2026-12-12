@@ -7,6 +7,12 @@ import {
   getListingStatus,
   submitListingOffer,
 } from '../../../services/shopCommerceService';
+import {
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../../utils/localePreferences';
 
 export const MerchCountdownTimer: React.FC<{ expiresAt?: string; durationHours?: number }> = ({ expiresAt, durationHours }) => {
   const targetTime = React.useMemo(() => {
@@ -76,7 +82,12 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
   onAddToCart,
   setCartNotice,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   if (!post.merchData) return null;
+  const merchCurrency = normalizeCurrencyCode(
+    (post.merchData as any)?.currency || (post as any)?.currency || localePrefs.currency
+  );
+  const currencySymbol = getCurrencySymbol(merchCurrency);
 
   // Drop & Stock calculations
   const isTimedDrop = Boolean(post.merchData.isTimed && (post.merchData.expiresAt || post.merchData.durationHours));
@@ -328,10 +339,10 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                 {(post.isVipExclusive || unlockedVipPosts[post.id]) ? (
                   <>
                     <span className="text-amber-400 font-mono font-black text-xl sm:text-2xl">
-                      ${(post.merchData.price * 0.8).toFixed(2)}
+                      {formatCurrency(post.merchData.price * 0.8, merchCurrency)}
                     </span>
                     <span className="text-zinc-500 font-mono line-through text-xs sm:text-sm">
-                      ${post.merchData.price.toFixed(2)}
+                      {formatCurrency(post.merchData.price, merchCurrency)}
                     </span>
                     <span className="bg-amber-500/20 text-amber-300 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded">
                       VIP -20%
@@ -339,7 +350,7 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                   </>
                 ) : (
                   <span className="text-orange-500 font-mono font-black text-xl sm:text-2xl">
-                    ${post.merchData.price.toFixed(2)}
+                    {formatCurrency(post.merchData.price, merchCurrency)}
                   </span>
                 )}
               </div>
@@ -378,7 +389,7 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                     <Handshake className="w-3.5 h-3.5 text-purple-400" /> OFFER STATUS
                   </span>
                   <span className="text-[10px] text-purple-400 uppercase font-black">
-                    ${offerStatusMap[post.id].amount.toFixed(2)} SUBMITTED
+                    {formatCurrency(offerStatusMap[post.id].amount, merchCurrency)} SUBMITTED
                   </span>
                 </div>
                 <p className="text-zinc-300 text-[11px]">{offerStatusMap[post.id].message}</p>
@@ -386,7 +397,7 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                 {offerStatusMap[post.id].status === 'counter' && offerStatusMap[post.id].counterAmount && (
                   <div className="flex items-center justify-between pt-1 border-t border-purple-900/50">
                     <span className="text-emerald-400 font-bold text-[11px]">
-                      COUNTER OFFER: ${offerStatusMap[post.id].counterAmount?.toFixed(2)}
+                      COUNTER OFFER: {formatCurrency(offerStatusMap[post.id].counterAmount || 0, merchCurrency)}
                     </span>
                     <button
                       onClick={() => {
@@ -408,11 +419,11 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
               <div className="p-3 rounded-xl bg-zinc-950 border border-orange-500/40 space-y-2 mb-3">
                 <div className="flex items-center justify-between text-[10px] font-mono font-bold text-orange-400 uppercase">
                   <span>SUBMIT CUSTOM OFFER</span>
-                  <span>LIST PRICE: ${post.merchData.price}</span>
+                  <span>LIST PRICE: {formatCurrency(post.merchData.price, merchCurrency)}</span>
                 </div>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
-                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500 font-mono text-xs">$</span>
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500 font-mono text-xs">{currencySymbol}</span>
                     <input
                       type="number"
                       placeholder={(post.merchData.price * 0.85).toFixed(0)}
@@ -442,7 +453,7 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                           [post.id]: {
                             status: 'accepted',
                             amount: amt,
-                            message: `🎉 Offer of $${amt.toFixed(2)} accepted by ${post.authorName}! Ready for instant checkout.`
+                            message: `🎉 Offer of ${formatCurrency(amt, merchCurrency)} accepted by ${post.authorName}! Ready for instant checkout.`
                           }
                         }));
                       } else {
@@ -453,12 +464,12 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                             status: 'counter',
                             amount: amt,
                             counterAmount: counterP,
-                            message: `⌛ Vendor reviewed your $${amt.toFixed(2)} offer and countered with $${counterP.toFixed(2)}.`
+                            message: `⌛ Vendor reviewed your ${formatCurrency(amt, merchCurrency)} offer and countered with ${formatCurrency(counterP, merchCurrency)}.`
                           }
                         }));
                       }
                       setActiveNegotiationPostId(null);
-                      setCartNotice(`Offer of $${amt.toFixed(2)} submitted to ${post.authorName}!`);
+                      setCartNotice(`Offer of ${formatCurrency(amt, merchCurrency)} submitted to ${post.authorName}!`);
                       setTimeout(() => setCartNotice(null), 2500);
                     }}
                     className="px-3 py-1.5 bg-orange-500 hover:bg-orange-400 text-black font-mono font-bold text-xs uppercase rounded transition-colors cursor-pointer"

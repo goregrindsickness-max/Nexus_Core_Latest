@@ -1,5 +1,6 @@
 import { getSupabase } from '../supabase';
 import { executeWithSchemaResilience } from '../services/schemaResilienceService';
+import { isStateRequiredCountry, normalizeCountryCode } from '../constants/location';
 
 export interface PersonalShippingAddress {
   name: string;
@@ -7,6 +8,7 @@ export interface PersonalShippingAddress {
   city: string;
   state: string;
   zip: string;
+  country?: string;
   phone: string;
 }
 
@@ -59,6 +61,7 @@ function readCachedPersonalShipping(userId?: string | null): Partial<PersonalShi
         city: typeof parsed.city === 'string' ? parsed.city : '',
         state: typeof parsed.state === 'string' ? parsed.state : '',
         zip: typeof parsed.zip === 'string' ? parsed.zip : '',
+        country: typeof parsed.country === 'string' ? normalizeCountryCode(parsed.country) : '',
         phone: typeof parsed.phone === 'string' ? parsed.phone : '',
       };
     }
@@ -89,6 +92,10 @@ export function getInitialPersonalShipping(userProfile?: any): PersonalShippingA
   const city = String(userProfile?.shipping_city || cached.city || '').trim();
   const state = String(userProfile?.shipping_state || cached.state || '').trim();
   const zip = String(userProfile?.shipping_zip || userProfile?.shipping_postal_code || cached.zip || '').trim();
+  const country = normalizeCountryCode(
+    userProfile?.shipping_country || cached.country || userProfile?.country || 'US',
+    'US'
+  );
   const phone = String(userProfile?.phone || cached.phone || '').trim();
 
   return {
@@ -97,16 +104,19 @@ export function getInitialPersonalShipping(userProfile?: any): PersonalShippingA
     city,
     state,
     zip,
+    country,
     phone,
   };
 }
 
 export function hasCompletePersonalShipping(addr: Partial<PersonalShippingAddress>): boolean {
+  const countryCode = normalizeCountryCode(addr.country || 'US', 'US');
+  const needsState = isStateRequiredCountry(countryCode);
   return Boolean(
     addr.name?.trim() &&
     addr.street?.trim() &&
     addr.city?.trim() &&
-    addr.state?.trim() &&
+    (!needsState || addr.state?.trim()) &&
     addr.zip?.trim()
   );
 }
@@ -121,6 +131,8 @@ export function formatPersonalShippingOneLine(addr: Partial<PersonalShippingAddr
     .filter(Boolean)
     .join(', ');
   if (cityStateZip) parts.push(cityStateZip);
+  const countryCode = normalizeCountryCode(addr.country);
+  if (countryCode && countryCode !== 'OTHER') parts.push(countryCode);
   return parts.join(', ');
 }
 
@@ -138,7 +150,7 @@ export async function fetchPersonalShippingFromProfile(
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('full_name, shipping_street, shipping_city, shipping_state, shipping_zip, phone')
+      .select('full_name, shipping_street, shipping_city, shipping_state, shipping_zip, shipping_country, country, phone')
       .eq('id', userId)
       .maybeSingle();
 
@@ -149,6 +161,10 @@ export async function fetchPersonalShippingFromProfile(
         city: String(data.shipping_city || initial.city || '').trim(),
         state: String(data.shipping_state || initial.state || '').trim(),
         zip: String(data.shipping_zip || initial.zip || '').trim(),
+        country: normalizeCountryCode(
+          data.shipping_country || data.country || initial.country || 'US',
+          'US'
+        ),
         phone: String(data.phone || initial.phone || '').trim(),
       };
       writeCachedPersonalShipping(userId, hydrated);
@@ -169,12 +185,14 @@ export async function savePersonalShippingToProfile(
   shipping: PersonalShippingAddress
 ): Promise<boolean> {
   const userId = String(userProfile?.id || '').trim();
+  const cleanCountry = normalizeCountryCode(shipping.country || userProfile?.country || 'US', 'US');
   const clean: PersonalShippingAddress = {
     name: String(shipping.name || '').trim().slice(0, 120),
     street: String(shipping.street || '').trim().slice(0, 200),
     city: String(shipping.city || '').trim().slice(0, 100),
     state: String(shipping.state || '').trim().slice(0, 60),
     zip: String(shipping.zip || '').trim().slice(0, 30),
+    country: cleanCountry,
     phone: String(shipping.phone || '').trim().slice(0, 40),
   };
 
@@ -194,6 +212,7 @@ export async function savePersonalShippingToProfile(
           shipping_city: clean.city,
           shipping_state: clean.state,
           shipping_zip: clean.zip,
+          shipping_country: clean.country,
           ...(clean.phone ? { phone: clean.phone } : {}),
         };
         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
@@ -212,6 +231,7 @@ export async function savePersonalShippingToProfile(
       shipping_city: clean.city || null,
       shipping_state: clean.state || null,
       shipping_zip: clean.zip || null,
+      shipping_country: clean.country || null,
       ...(clean.phone ? { phone: clean.phone } : {}),
     };
     const res = await executeWithSchemaResilience(

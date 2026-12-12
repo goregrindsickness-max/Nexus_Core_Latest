@@ -1,6 +1,7 @@
 import React from 'react';
 import { Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { TicketTier, EventLineup } from '../../types';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../utils/localePreferences';
 
 interface BreakevenIntelligenceProps {
   ticketingEventId: string;
@@ -28,9 +29,13 @@ export default function BreakevenIntelligence({
   playLocalBeep
 }: BreakevenIntelligenceProps) {
 
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeLineup = lineups.find(l => l.id === ticketingEventId);
+  const activeCurrency = (activeLineup as any)?.settlement_currency || (activeLineup as any)?.currency || localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const activeTiers = ticketingEventId === 'demo-sandbox' 
     ? sandboxTiers 
-    : (lineups.find(l => l.id === ticketingEventId)?.ticket_tiers || []);
+    : (activeLineup?.ticket_tiers || []);
 
   const ticketRevenue = activeTiers.reduce((acc, curr) => acc + (curr.sold * curr.price), 0);
   const ratio = estExpenses > 0 ? (ticketRevenue / estExpenses) : 0;
@@ -65,7 +70,7 @@ export default function BreakevenIntelligence({
         </div>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 shrink-0 w-full md:w-auto mt-2">
           <div className="flex items-center gap-2 bg-black border border-zinc-850 px-3.5 py-1.5 rounded-xl font-mono" onClick={(e) => e.stopPropagation()}>
-            <span className="text-zinc-500 text-xs font-bold">EXPENSES $</span>
+            <span className="text-zinc-500 text-xs font-bold">EXPENSES {currencySymbol}</span>
             <input 
               type="number"
               value={estExpenses || ''}
@@ -100,8 +105,8 @@ export default function BreakevenIntelligence({
               </span>
               <p className="text-[10px] text-zinc-400 leading-normal">
                 {isBreakedEven 
-                  ? `Congratulations! Current ticketing receipts have fully offset total estimated production expenses by a net positive surplus of $${surplusAmount.toLocaleString()} USD!`
-                  : `Currently tracking short of the overall financial breakeven target. Requires another $${Math.abs(surplusAmount).toLocaleString()} USD in ticket invoices to cross the direct breakeven threshold.`
+                  ? `Congratulations! Current ticketing receipts have fully offset total estimated production expenses by a net positive surplus of ${formatCurrency(surplusAmount, activeCurrency)}!`
+                  : `Currently tracking short of the overall financial breakeven target. Requires another ${formatCurrency(Math.abs(surplusAmount), activeCurrency)} in ticket invoices to cross the direct breakeven threshold.`
                 }
               </p>
             </div>
@@ -139,11 +144,11 @@ export default function BreakevenIntelligence({
                 <div className="text-left space-y-1.5 flex-grow">
                   <div className="flex justify-between items-center text-[10px] text-zinc-400 border-b border-zinc-900 pb-1">
                     <span>Total Direct Revenue:</span>
-                    <strong className="text-white">${ticketRevenue.toLocaleString()}</strong>
+                    <strong className="text-white">{formatCurrency(ticketRevenue, activeCurrency)}</strong>
                   </div>
                   <div className="flex justify-between items-center text-[10px] text-zinc-400">
                     <span>Target Event Expenses:</span>
-                    <strong className="text-white">${estExpenses.toLocaleString()}</strong>
+                    <strong className="text-white">{formatCurrency(estExpenses, activeCurrency)}</strong>
                   </div>
                 </div>
               </div>
@@ -159,7 +164,7 @@ export default function BreakevenIntelligence({
               <div className="space-y-3 pt-1">
                 <div className="flex justify-between items-center text-xs font-mono">
                   <span className="text-zinc-400">Simulate Ticket Price:</span>
-                  <strong className="text-emerald-400">${breakevenTicketPrice || 25} USD</strong>
+                  <strong className="text-emerald-400">{formatCurrency(breakevenTicketPrice || 25, activeCurrency)}</strong>
                 </div>
                 
                 <input

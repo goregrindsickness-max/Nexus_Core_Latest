@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, Plus, X, ShieldCheck, CheckCircle2, Upload, FileText, Truck, Shirt, AlertCircle, Sparkles, Layers, Users } from 'lucide-react';
-import { COUNTRIES, US_STATES } from '../../constants/location';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../constants/location';
 import { MASTER_GENRES } from '../../constants/genres';
 import { uploadBase64ToStorage } from '../../supabase';
 import { authFetch } from '../../utils/apiConfig';
@@ -362,7 +362,7 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
                 <div className="space-y-1.5 text-left">
                   <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Country</label>
                   <select 
-                    value={bandCountry}
+                    value={normalizeCountryCode(bandCountry, 'US')}
                     onChange={(e) => setBandCountry(e.target.value)}
                     className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none"
                   >
@@ -373,9 +373,9 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
                 </div>
               </div>
 
-              {(bandCountry === 'USA' || bandCountry === 'US') && (
+              {isUnitedStatesCountry(bandCountry || 'US') ? (
                 <div className="space-y-1.5 text-left">
-                  <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State</label>
+                  <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State / Province / Region</label>
                   <select 
                     value={bandStateProvince}
                     onChange={(e) => setBandStateProvince(e.target.value)}
@@ -386,6 +386,17 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
                       <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
                     ))}
                   </select>
+                </div>
+              ) : (
+                <div className="space-y-1.5 text-left">
+                  <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State / Province / Region</label>
+                  <input 
+                    type="text"
+                    placeholder="e.g. Bavaria, Ontario, Greater London (Optional)"
+                    value={bandStateProvince}
+                    onChange={(e) => setBandStateProvince(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none placeholder-zinc-700"
+                  />
                 </div>
               )}
 
@@ -780,9 +791,9 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
                 <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Booking / Management Phone</label>
                 <input 
                   type="tel" 
-                  placeholder="+1 (555) 000-0000"
+                  placeholder="+1 / +44 / +49..."
                   value={bandPhone}
-                  onChange={(e) => setBandPhone(e.target.value)}
+                  onChange={(e) => setBandPhone(e.target.value.replace(/(?!^\+)[^\d\s\-()]/g, ''))}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none placeholder-zinc-700"
                 />
               </div>
@@ -803,39 +814,43 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
               <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Legal Entity Name (for tax/payouts)</label>
               <input 
                 type="text" 
-                placeholder="e.g. Heavy Riffs LLC"
+                placeholder={isUnitedStatesCountry(bandCountry || 'US') ? 'e.g. Heavy Riffs LLC' : 'e.g. Heavy Riffs Ltd / GmbH'}
                 value={bandLegalName}
                 onChange={(e) => setBandLegalName(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none placeholder-zinc-700"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5 text-left">
-                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Legal Entity Type</label>
-                <select 
-                  value={bandLegalType}
-                  onChange={(e) => setBandLegalType(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none"
-                >
-                  <option value="LLC">LLC</option>
-                  <option value="PARTNERSHIP">PARTNERSHIP</option>
-                  <option value="SOLE_PROPRIETORSHIP">SOLE PROPRIETORSHIP</option>
-                  <option value="CORPORATION">CORPORATION</option>
-                </select>
-              </div>
+            {(() => {
+              const taxCfg = getCountryTaxConfig(bandCountry || 'US');
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.entityTypeLabel}</label>
+                    <select 
+                      value={bandLegalType}
+                      onChange={(e) => setBandLegalType(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none"
+                    >
+                      {taxCfg.entityOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="space-y-1.5 text-left">
-                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Tax Identification Number (EIN / SSN)</label>
-                <input 
-                  type="text" 
-                  placeholder="XX-XXXXXXX"
-                  value={bandTaxId}
-                  onChange={(e) => setBandTaxId(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none placeholder-zinc-700"
-                />
-              </div>
-            </div>
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.taxIdLabel}</label>
+                    <input 
+                      type="text" 
+                      placeholder={taxCfg.taxIdPlaceholder}
+                      value={bandTaxId}
+                      onChange={(e) => setBandTaxId(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-emerald-400 focus:border-emerald-500 outline-none placeholder-zinc-700"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -871,7 +886,7 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
                         entityType: 'band',
                         entityName: bandName || 'Band Profile',
                         email: bandPrimaryEmail || undefined,
-                        country: bandCountry || 'US',
+                        country: normalizeCountryCode(bandCountry, 'US'),
                         returnUrl: `${window.location.origin}/?stripe_connect=return&entity_type=band`,
                         refreshUrl: `${window.location.origin}/?stripe_connect=refresh&entity_type=band`,
                       }),

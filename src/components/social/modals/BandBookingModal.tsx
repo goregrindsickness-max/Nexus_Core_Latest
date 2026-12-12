@@ -28,6 +28,13 @@ import {
 } from 'lucide-react';
 import { getSupabase, generateUUID } from '../../../supabase';
 import { pushManager } from '../../../lib/pushNotifications';
+import {
+  useLocalePreferences,
+  SUPPORTED_CURRENCIES,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
+import { COUNTRIES, normalizeCountryCode } from '../../../constants/location';
 
 export interface BandBookingModalProps {
   isOpen: boolean;
@@ -87,10 +94,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
   triggerNotification,
   onSuccess
 }) => {
+  const { prefs: localePrefs } = useLocalePreferences();
   const [activeTab, setActiveTab] = useState<'logistics' | 'financial' | 'hospitality' | 'contact'>('logistics');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [submittedData, setSubmittedData] = useState<any>(null);
+  const [customAgePolicy, setCustomAgePolicy] = useState('');
 
   const bandName = targetProfile?.name || targetProfile?.band_name || targetProfile?.title || 'Artist';
   const bandLocation = targetProfile?.location || targetProfile?.city || targetProfile?.country || 'Earth';
@@ -99,6 +108,8 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
   const initialPromoterName = userProfile?.name || userProfile?.username || '';
   const initialPromoterOrg = userProfile?.workspace_name || userProfile?.label || userProfile?.company || '';
   const initialPromoterEmail = userProfile?.email || '';
+  const defaultCurrency = normalizeCurrencyCode(localePrefs.currency);
+  const defaultCountry = normalizeCountryCode(userProfile?.country || localePrefs.country, 'US');
 
   const [formData, setFormData] = useState<BookingFormData>({
     eventName: '',
@@ -110,12 +121,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
     venueCapacity: '350',
     city: '',
     stateProvince: '',
-    country: 'USA',
+    country: defaultCountry,
     lineup: '',
     ageRestriction: '18+',
     dealStructure: 'Guaranteed Flat Fee',
     guaranteeAmount: '500',
-    currency: 'USD ($)',
+    currency: defaultCurrency,
     doorSplitPercentage: '70% after house nut',
     depositPercentage: '50% on signature',
     merchCut: '100% Artist Keep (0% Venue)',
@@ -124,7 +135,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
     backlineBassRig: true,
     backlineSoundTech: true,
     accommodations: 'Hotel (2 Double Rooms)',
-    hospitalityFood: 'Hot Meal or $25/person Buyout',
+    hospitalityFood: `Hot Meal or ${getCurrencySymbol(defaultCurrency)}25/person Buyout`,
     hospitalityDrinks: true,
     hospitalityTowels: true,
     promoterName: initialPromoterName,
@@ -133,6 +144,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
     promoterPhone: '',
     customNotes: ''
   });
+  const activeCurrencySymbol = getCurrencySymbol(normalizeCurrencyCode(formData.currency));
 
   // Sync user profile details if loaded
   useEffect(() => {
@@ -199,11 +211,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
         venue_name: formData.venueName,
         city: formData.city,
         state_province: formData.stateProvince,
-        country: formData.country,
+        country: normalizeCountryCode(formData.country, defaultCountry),
         venue_capacity: formData.venueCapacity,
+        age_restriction: formData.ageRestriction === 'Custom' ? (customAgePolicy.trim() || 'All Ages') : formData.ageRestriction,
         deal_structure: formData.dealStructure,
         guarantee_amount: formData.guaranteeAmount,
-        currency: formData.currency,
+        currency: normalizeCurrencyCode(formData.currency),
         door_split: formData.doorSplitPercentage,
         deposit_terms: formData.depositPercentage,
         merch_terms: formData.merchCut,
@@ -559,11 +572,11 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
 
                     <div>
                       <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
-                        State / Province
+                        State / Province / Region
                       </label>
                       <input
                         type="text"
-                        placeholder="e.g. IL"
+                        placeholder="Optional (e.g. IL, Bavaria, NSW)"
                         value={formData.stateProvince}
                         onChange={(e) => handleChange('stateProvince', e.target.value)}
                         className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
@@ -574,13 +587,17 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                       <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
                         Country
                       </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. USA"
-                        value={formData.country}
+                      <select
+                        value={normalizeCountryCode(formData.country, defaultCountry)}
                         onChange={(e) => handleChange('country', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
-                      />
+                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                      >
+                        {COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
 
@@ -613,7 +630,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
 
                     <div>
                       <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
-                        Age Restriction
+                        Age Policy
                       </label>
                       <select
                         value={formData.ageRestriction}
@@ -621,9 +638,23 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
                       >
                         <option value="All Ages">All Ages</option>
+                        <option value="14+">14+</option>
+                        <option value="16+">16+</option>
                         <option value="18+">18+</option>
+                        <option value="19+">19+</option>
+                        <option value="20+">20+</option>
                         <option value="21+">21+</option>
+                        <option value="Custom">Custom...</option>
                       </select>
+                      {formData.ageRestriction === 'Custom' && (
+                        <input
+                          type="text"
+                          value={customAgePolicy}
+                          onChange={(e) => setCustomAgePolicy(e.target.value)}
+                          placeholder="e.g. 16+ w/ Guardian"
+                          className="mt-1.5 w-full px-3 py-2 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -667,15 +698,15 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         Currency
                       </label>
                       <select
-                        value={formData.currency}
+                        value={normalizeCurrencyCode(formData.currency)}
                         onChange={(e) => handleChange('currency', e.target.value)}
                         className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
                       >
-                        <option value="USD ($)">USD ($)</option>
-                        <option value="EUR (€)">EUR (€)</option>
-                        <option value="GBP (£)">GBP (£)</option>
-                        <option value="CAD ($)">CAD ($)</option>
-                        <option value="AUD ($)">AUD ($)</option>
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.code} ({c.symbol}) — {c.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -683,10 +714,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
-                        Guarantee / Offer Amount ($) *
+                        Guarantee / Offer Amount ({activeCurrencySymbol}) *
                       </label>
                       <div className="relative">
-                        <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-emerald-500" />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-emerald-500">
+                          {activeCurrencySymbol}
+                        </span>
                         <input
                           type="text"
                           required
@@ -704,7 +737,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                       </label>
                       <input
                         type="text"
-                        placeholder="e.g. 70% after $250 room nut"
+                        placeholder={`e.g. 70% after ${activeCurrencySymbol}250 room nut`}
                         value={formData.doorSplitPercentage}
                         onChange={(e) => handleChange('doorSplitPercentage', e.target.value)}
                         className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
@@ -823,7 +856,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                       </label>
                       <input
                         type="text"
-                        placeholder="e.g. Hot Meal or $25/person Buyout"
+                        placeholder={`e.g. Hot Meal or ${activeCurrencySymbol}25/person Buyout`}
                         value={formData.hospitalityFood}
                         onChange={(e) => handleChange('hospitalityFood', e.target.value)}
                         className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"

@@ -220,7 +220,7 @@ export default function TourNotesCard({
                 {filteredNotes[activeNoteIndex].category}
               </span>
               <span className="text-[8.5px] font-mono text-zinc-500">
-                {new Date(filteredNotes[activeNoteIndex].created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                {new Date(filteredNotes[activeNoteIndex].created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
               </span>
             </div>
 

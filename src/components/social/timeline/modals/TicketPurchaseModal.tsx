@@ -3,6 +3,12 @@ import { X, Ticket, CheckCircle, Calendar, Rocket, Shield } from 'lucide-react';
 import { FeedPost } from '../types';
 import { authFetch } from '../../../../utils/apiConfig';
 import { getActiveAffiliateRefForShow } from '../../../../utils/eventDiscoveryUtils';
+import {
+  formatClockTime,
+  formatCurrency,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../../../utils/localePreferences';
 
 interface TicketPurchaseModalProps {
   selectedTicketShow: { post: FeedPost; date: any };
@@ -16,6 +22,22 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
   const [ticketQuantity, setTicketQuantity] = useState(1);
   const [isProcessingTicket, setIsProcessingTicket] = useState(false);
   const [ticketSuccess, setTicketSuccess] = useState(false);
+
+  const { preferences: localePrefs } = useLocalePreferences();
+  const postAny = selectedTicketShow.post as any;
+  const dateAny = selectedTicketShow.date as any;
+  const ticketCurrency = normalizeCurrencyCode(
+    dateAny?.currency || postAny?.tourData?.currency || postAny?.currency || localePrefs.currency,
+    'USD'
+  );
+  const parsedRawPrice = Number(
+    typeof dateAny?.price === 'number'
+      ? dateAny.price
+      : String(dateAny?.price || '').replace(/[^0-9.]/g, '')
+  );
+  const unitTicketPrice = Number.isFinite(parsedRawPrice) && parsedRawPrice > 0 ? parsedRawPrice : 25;
+  const totalTicketPrice = unitTicketPrice * ticketQuantity;
+  const formattedDoors = formatClockTime(dateAny?.doors_time || dateAny?.time || '19:00', localePrefs.timeFormat);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -69,7 +91,7 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                   </div>
                   <h4 className="font-bold text-white leading-tight">{selectedTicketShow.date.city}</h4>
                   <p className="text-zinc-400 text-sm mt-0.5">{selectedTicketShow.date.venue}</p>
-                  <p className="text-purple-400 text-xs font-mono font-bold mt-1 uppercase">{selectedTicketShow.date.date} • DOORS 19:00</p>
+                  <p className="text-purple-400 text-xs font-mono font-bold mt-1 uppercase">{selectedTicketShow.date.date} • DOORS {formattedDoors}</p>
                 </div>
               </div>
 
@@ -94,7 +116,7 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                 </div>
                 <div className="flex items-center justify-between pt-2">
                   <span className="text-sm text-zinc-400">Total Price</span>
-                  <span className="text-xl font-black text-white font-mono">${(25.00 * ticketQuantity).toFixed(2)}</span>
+                  <span className="text-xl font-black text-white font-mono">{formatCurrency(totalTicketPrice, ticketCurrency)}</span>
                 </div>
               </div>
 
@@ -102,7 +124,6 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                 onClick={async () => {
                   setIsProcessingTicket(true);
                   try {
-                    const postAny = selectedTicketShow.post as any;
                     const ticketBandId =
                       postAny?.band_id ||
                       postAny?.bandId ||
@@ -116,7 +137,8 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                     const lineItem = {
                       name: `${selectedTicketShow.date?.city || 'Tour'} Concert Ticket`,
                       description: `${selectedTicketShow.post.tourData?.tourName || 'Live Tour'} • ${selectedTicketShow.date?.venue || 'Venue'} • ${selectedTicketShow.date?.date || 'Door Pass'}`,
-                      price: 25.00,
+                      price: unitTicketPrice,
+                      currency: ticketCurrency.toLowerCase(),
                       quantity: ticketQuantity,
                       image: selectedTicketShow.post.image_url,
                       type: 'ticket',
@@ -139,6 +161,7 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
                         cartItems: [{ ...lineItem, ...(resolvedShowId ? { showId: resolvedShowId } : {}) }],
+                        currency: ticketCurrency.toLowerCase(),
                         bandId: ticketBandId,
                         bandName: ticketBandName,
                         ...(resolvedShowId ? { showId: resolvedShowId } : {}),
@@ -151,6 +174,7 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                           showDate: selectedTicketShow.date?.date,
                           showTitle: selectedTicketShow.post.tourData?.tourName || ticketBandName,
                           tourName: selectedTicketShow.post.tourData?.tourName,
+                          currency: ticketCurrency.toLowerCase(),
                           quantity: String(ticketQuantity),
                           ...(resolvedShowId ? { showId: resolvedShowId } : {}),
                           ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
@@ -164,14 +188,16 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                         localStorage.setItem('nexus_pending_single_order', JSON.stringify({
                           type: 'ticket',
                           isTicket: true,
+                          currency: ticketCurrency,
                           rawItem: {
                             headliner: selectedTicketShow.date?.city,
                             venue: selectedTicketShow.date?.venue,
                             date: selectedTicketShow.date?.date,
-                            price: 25.00
+                            price: unitTicketPrice,
+                            currency: ticketCurrency,
                           },
                           quantity: ticketQuantity,
-                          grandTotal: 25.00 * ticketQuantity,
+                          grandTotal: totalTicketPrice,
                         }));
                         window.location.href = data.url;
                         return;
@@ -185,7 +211,8 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                       orderId,
                       type: 'ticket',
                       quantity: ticketQuantity,
-                      totalAmount: 25.00 * ticketQuantity,
+                      totalAmount: totalTicketPrice,
+                      currency: ticketCurrency,
                       paymentMethod: 'STRIPE_HOSTED',
                       date: new Date(),
                       data: {
@@ -215,7 +242,7 @@ export const TicketPurchaseModal: React.FC<TicketPurchaseModalProps> = ({
                   </span>
                 ) : (
                   <>
-                    <Shield className="w-4 h-4" /> Pay with Stripe • ${(25.00 * ticketQuantity).toFixed(2)}
+                    <Shield className="w-4 h-4" /> Pay with Stripe • {formatCurrency(totalTicketPrice, ticketCurrency)}
                   </>
                 )}
               </button>

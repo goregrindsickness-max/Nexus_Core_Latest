@@ -20,10 +20,12 @@ import {
   Maximize2,
   Sun,
   Moon,
+  Layers,
 } from 'lucide-react';
 import { Show } from '../../../types';
 import { getSupabase } from '../../../supabase';
 import { motion, AnimatePresence } from 'motion/react';
+import StagePlotBuilder from './StagePlotBuilder';
 import {
   computeStagePacingSummary,
   formatDurationMMSS,
@@ -227,6 +229,8 @@ export default function SetlistsView({
   const loadedScopeRef = useRef<string>(bandScopeKey);
 
   // Filter out community shows unless the band created them or was explicitly added to them
+  const [activeSubTab, setActiveSubTab] = useState<'setlist' | 'stage_plot'>('setlist');
+
   const eligibleShows = useMemo(() => {
     const currentBandName = (bandName || '').trim().toLowerCase();
     const currentBandId = (activeBandId || '').trim();
@@ -1041,7 +1045,53 @@ export default function SetlistsView({
         </div>
       )}
 
-      <div className="px-3 sm:px-4 py-4 max-w-xl mx-auto space-y-4 relative z-10">
+      <div className={`px-3 sm:px-4 py-4 ${activeSubTab === 'stage_plot' ? 'max-w-4xl' : 'max-w-xl'} mx-auto space-y-4 relative z-10`}>
+        {/* Segmented Tab Switch: Setlist | Stage Plot & Inputs */}
+        <div
+          role="tablist"
+          aria-label="Setlist Manager Views"
+          className="grid grid-cols-2 gap-1.5 p-1 bg-[#090a0f] border border-zinc-800/90 rounded-xl"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'setlist'}
+            onClick={() => setActiveSubTab('setlist')}
+            className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
+              activeSubTab === 'setlist'
+                ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-200'
+                : 'border border-transparent text-zinc-400 hover:text-white'
+            }`}
+          >
+            <ListMusic className="w-3.5 h-3.5 shrink-0" />
+            <span>Setlist</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'stage_plot'}
+            onClick={() => setActiveSubTab('stage_plot')}
+            className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
+              activeSubTab === 'stage_plot'
+                ? 'bg-violet-500/20 border border-violet-500/55 text-violet-100'
+                : 'border border-transparent text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span>Stage Plot &amp; Inputs</span>
+          </button>
+        </div>
+
+        {activeSubTab === 'stage_plot' ? (
+          <StagePlotBuilder
+            activeBandId={activeBandId}
+            bandName={bandName}
+            show={eligibleShows.find((s) => s.id === selectedShowId) || null}
+            triggerNotification={triggerNotification}
+            addLog={addLog}
+          />
+        ) : (
+        <>
         {/* 1. SETLIST SELECTOR & STANDALONE REHEARSAL CREATOR */}
         <div className="space-y-2.5 bg-[#0b0d14] border border-purple-500/25 rounded-2xl p-3.5 shadow-[0_0_24px_rgba(168,85,247,0.08)]">
           <div className="flex items-center justify-between gap-2">
@@ -2134,6 +2184,8 @@ export default function SetlistsView({
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
 
       {/* STAGE VIEW / HIGH-CONTRAST EXPORT SHEET MODAL */}

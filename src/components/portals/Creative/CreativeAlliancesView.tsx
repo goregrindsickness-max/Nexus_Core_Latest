@@ -3,6 +3,7 @@ import { UserProfile } from '../../../types';
 import { getSupabase, generateUUID, executeWithSchemaResilience } from '../../../supabase';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { X, Send, Plus, MessageSquare, ChevronDown, ChevronUp, Users } from 'lucide-react';
+import { useLocalePreferences, formatTimeWithPreference } from '../../../utils/localePreferences';
 
 interface CreativeAlliancesViewProps {
   userProfile: UserProfile;
@@ -22,6 +23,7 @@ export default function CreativeAlliancesView({
   addLog,
   viewMode = 'full',
 }: CreativeAlliancesViewProps) {
+  const localePrefs = useLocalePreferences();
   const userId = userProfile?.id || '';
   const storageKey = useMemo(
     () => (userId ? `nexus_core_creative_alliances_${userId}` : 'nexus_core_creative_alliances_anon'),
@@ -356,7 +358,7 @@ export default function CreativeAlliancesView({
           userProfile?.creative_name ||
           userProfile?.name ||
           'You',
-        timestamp: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' }),
+        timestamp: formatTimeWithPreference(new Date(), localePrefs.timeFormat),
       };
 
       const nextMessages = [...(selectedAlliance.messages || []), msg];

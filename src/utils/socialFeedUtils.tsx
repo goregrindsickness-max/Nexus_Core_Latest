@@ -2,6 +2,12 @@ import React from 'react';
 import { getSupabase } from '../supabase';
 import { authFetch, getSupabaseAccessToken } from './apiConfig';
 import { parseShowExtraNotes } from './showDisplayUtils';
+import {
+  formatClockTime,
+  formatCurrency,
+  normalizeCurrencyCode,
+  readStoredLocalePreferences,
+} from './localePreferences';
 import type { TicketTier } from '../types';
 
 export const formatPostTimestamp = (
@@ -27,9 +33,12 @@ export const formatPostTimestamp = (
     }
   }
 
+  const hour12 = readStoredLocalePreferences().timeFormat === '12h';
+  const formatTime = (dt: Date) => dt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12 });
+
   if (!rawDate) {
     const now = new Date();
-    return now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' • ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return now.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + ' • ' + formatTime(now);
   }
 
   // Handle epoch numbers as strings or numbers
@@ -44,12 +53,12 @@ export const formatPostTimestamp = (
       return rawDate;
     }
     const now = new Date();
-    return now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' • ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return now.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + ' • ' + formatTime(now);
   }
 
   const now = new Date();
   const isToday = d.toDateString() === now.toDateString();
-  const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const timeStr = formatTime(d);
 
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
@@ -70,7 +79,7 @@ export const formatPostTimestamp = (
     return `Yesterday • ${timeStr}`;
   }
 
-  const dateStr = d.toLocaleDateString('en-US', {
+  const dateStr = d.toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
     year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
@@ -128,26 +137,18 @@ export const getCollectionsTrackDuration = (trackOrId: any): string => {
 };
 
 export const enrichTicketData = (gigData: any) => {
-  const headliner = (gigData.headliner || gigData.name || 'DETROIT METAL FEST').toUpperCase();
-  const venue = gigData.venue || 'The Underground';
+  const headliner = (gigData.headliner || gigData.name || 'LIVE SHOW').toUpperCase();
+  const venue = gigData.venue || gigData.venue_name || 'Venue TBA';
   const date = gigData.date || 'TONIGHT';
-  const time = gigData.time || 'Doors 8:00 PM';
+  const time = gigData.time ? formatClockTime(gigData.time) : `Doors ${formatClockTime('20:00')}`;
 
-  // Address lookup based on venue
-  let address = '1220 W Sunset Blvd, Los Angeles, CA 90026';
-  if (venue.toLowerCase().includes('underground')) {
-    address = '1433 N Formosa Ave, West Hollywood, CA 90046';
-  } else if (venue.toLowerCase().includes('nexus')) {
-    address = '1855 Industrial St, Los Angeles, CA 90021';
-  } else if (venue.toLowerCase().includes('warehouse')) {
-    address = '2415 E 15th St, Los Angeles, CA 90021';
-  } else if (venue.toLowerCase().includes('masonic')) {
-    address = '835 S Flower St, Los Angeles, CA 90017';
-  } else if (venue.toLowerCase().includes('pit')) {
-    address = '601 S Central Ave, Los Angeles, CA 90021';
-  } else if (venue.toLowerCase().includes('cathedral')) {
-    address = '1200 S Hope St, Los Angeles, CA 90015';
-  }
+  // Use explicit venue address or city — never fabricate US/Los Angeles street addresses for global events
+  const address =
+    gigData.venueAddress ||
+    gigData.venue_address ||
+    gigData.address ||
+    gigData.city ||
+    'Venue Address TBA';
 
   // Lineup lookup based on headliner
   let lineup = `${headliner}, IMMOLATION, MORTICIAN, SKELETAL REMAINS, AUTOPSY`;
@@ -778,21 +779,11 @@ export const getChatThreadBorderClass = (chat: any) => {
 export { playAmbientMetalDrone } from './audioEngine';
 
 export const formatTimeTo12h = (input?: string): string => {
-  if (!input) return 'Doors 8:00 PM';
-  let str = String(input);
-  if (/\b\d{1,2}:\d{2}\s*(AM|PM)\b/i.test(str)) {
-    return str.replace(/\s*(AM|PM)\s*(AM|PM)/gi, ' $1');
-  }
-  str = str.replace(/\b([01]?[0-9]|2[0-3]):([0-5][0-9])(?!\s*(?:AM|PM))\b/gi, (match, h, m) => {
-    let hour = parseInt(h, 10);
-    const minute = m;
-    const ampm = hour >= 12 ? 'PM' : 'AM';
-    hour = hour % 12;
-    hour = hour ? hour : 12;
-    return `${hour}:${minute} ${ampm}`;
-  });
-  return str.replace(/\s*(AM|PM)\s*(AM|PM)/gi, ' $1');
+  if (!input) return `Doors ${formatClockTime('20:00')}`;
+  return formatClockTime(String(input));
 };
+
+export const formatShowTime = formatTimeTo12h;
 
 export const getExternalTicketUrl = (gig: any): string | null => {
   if (!gig || typeof gig !== 'object') return null;
@@ -881,10 +872,11 @@ export const parseSingleAdmissionPrice = (gig: any): {
 
   const numericTicketPrice = Number(gig.ticket_price ?? gig.ticketPrice);
   if (Number.isFinite(numericTicketPrice) && numericTicketPrice > 0) {
+    const resolvedCurrency = normalizeCurrencyCode(gig.currency || readStoredLocalePreferences().currency);
     return {
       hasNumericPrice: true,
       price: numericTicketPrice,
-      label: `$${numericTicketPrice.toFixed(numericTicketPrice % 1 === 0 ? 0 : 2)}`,
+      label: formatCurrency(numericTicketPrice, resolvedCurrency),
       isFreeOrDoorOnly: false,
     };
   }
@@ -1057,7 +1049,7 @@ export const formatShowDate = (dateStr?: string): string => {
     const d = new Date(trimmed.includes('T') ? trimmed : `${trimmed}T00:00:00`);
     if (isNaN(d.getTime())) return trimmed;
     const isDifferentYear = d.getFullYear() !== new Date().getFullYear();
-    return d.toLocaleDateString('en-US', {
+    return d.toLocaleDateString(undefined, {
       weekday: 'short',
       month: 'short',
       day: 'numeric',

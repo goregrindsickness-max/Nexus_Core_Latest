@@ -1,7 +1,8 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { GENRE_CLUSTERS, CREATIVE_CORE_SKILLS } from './authConstants';
-import { COUNTRIES, US_STATES } from '../../constants/location';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../constants/location';
+import { useLocalePreferences } from '../../utils/localePreferences';
 
 export interface CreativeRegistrationSectionProps {
   creativeSectionAOpen: boolean;
@@ -128,6 +129,7 @@ export const CreativeRegistrationSection: React.FC<CreativeRegistrationSectionPr
   creativeSetupPaymentLater,
   setCreativeSetupPaymentLater,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   return (
     <div className="px-0 py-4 space-y-4 bg-[#0a0a0c] w-full">
       {/* STEP A MODULE */}
@@ -197,24 +199,33 @@ export const CreativeRegistrationSection: React.FC<CreativeRegistrationSectionPr
                 </div>
 
                 <div className="space-y-1.5 text-left">
-                  <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State / Province</label>
-                  <select 
-                    value={creativeState}
-                    onChange={(e) => setCreativeState(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none"
-                  >
-                    <option value="">SELECT STATE...</option>
-                    {US_STATES.map((st, idx) => (
-                      <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
-                    ))}
-                    <option value="OUTSIDE_US">Outside US / Int'l</option>
-                  </select>
+                  <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State / Province / Region</label>
+                  {isUnitedStatesCountry(creativeCountry || 'US') ? (
+                    <select 
+                      value={creativeState}
+                      onChange={(e) => setCreativeState(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none"
+                    >
+                      <option value="">SELECT STATE...</option>
+                      {US_STATES.map((st, idx) => (
+                        <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Region / Province (Optional)"
+                      value={creativeState === 'OUTSIDE_US' ? '' : creativeState}
+                      onChange={(e) => setCreativeState(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none placeholder-zinc-700"
+                    />
+                  )}
                 </div>
 
                 <div className="space-y-1.5 text-left">
                   <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Country</label>
                   <select 
-                    value={creativeCountry}
+                    value={normalizeCountryCode(creativeCountry, 'US')}
                     onChange={(e) => setCreativeCountry(e.target.value)}
                     className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none"
                   >
@@ -449,30 +460,36 @@ export const CreativeRegistrationSection: React.FC<CreativeRegistrationSectionPr
               />
             </div>
 
-            <div className="space-y-1.5 text-left">
-              <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Legal Entity Type</label>
-              <select 
-                value={creativeLegalEntityType}
-                onChange={(e) => setCreativeLegalEntityType(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none"
-              >
-                <option value="SOLE_PROPRIETORSHIP">SOLE PROPRIETORSHIP</option>
-                <option value="LLC">LLC</option>
-                <option value="CORPORATION">CORPORATION</option>
-                <option value="PARTNERSHIP">PARTNERSHIP</option>
-              </select>
-            </div>
+            {(() => {
+              const taxCfg = getCountryTaxConfig(creativeCountry || 'US');
+              return (
+                <>
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.entityTypeLabel}</label>
+                    <select 
+                      value={creativeLegalEntityType}
+                      onChange={(e) => setCreativeLegalEntityType(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none"
+                    >
+                      {taxCfg.entityOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
 
-            <div className="space-y-1.5 text-left">
-              <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Taxpayer Identification (EIN / Social Security)</label>
-              <input 
-                type="text" 
-                placeholder="12-3456789 or SSN"
-                value={creativeTaxId}
-                onChange={(e) => setCreativeTaxId(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none placeholder-zinc-700"
-              />
-            </div>
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.taxIdLabel}</label>
+                    <input 
+                      type="text" 
+                      placeholder={taxCfg.taxIdPlaceholder}
+                      value={creativeTaxId}
+                      onChange={(e) => setCreativeTaxId(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs font-mono text-purple-400 focus:border-purple-500 outline-none placeholder-zinc-700"
+                    />
+                  </div>
+                </>
+              );
+            })()}
 
             <div className="space-y-1.5 text-left">
               <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Base Rate Setup</label>
@@ -488,7 +505,7 @@ export const CreativeRegistrationSection: React.FC<CreativeRegistrationSectionPr
             </div>
 
             <div className="space-y-1.5 text-left">
-              <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Base Rate Value (USD)</label>
+              <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Base Rate Value ({localePrefs.currency})</label>
               <input 
                 type="number" 
                 placeholder="350"

@@ -34,10 +34,10 @@ export default function BrutalistModal({ isOpen, onClose, type, onSubmit, invent
   }, [isOpen, type, inventory]);
 
   const [showForm, setShowForm] = useState({
-    name: 'Metastasis Obliteration Live, TX',
+    name: '',
     festival_name: '',
     date: new Date().toISOString().split('T')[0],
-    revenue: 122.0,
+    revenue: 0,
     show_type: 'headliner' as 'headliner' | 'support' | 'festival' | 'tour date' | 'one-off',
   });
 

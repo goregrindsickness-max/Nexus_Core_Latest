@@ -64,7 +64,7 @@ export const SubmitBandToPromoterModal: React.FC<SubmitBandToPromoterModalProps>
 }) => {
   const promoterName = promoterProfile?.corporate_name || promoterProfile?.brand_name || promoterProfile?.name || promoterProfile?.full_name || 'Promoter';
   const promoterAvatar = promoterProfile?.promoter_logo || promoterProfile?.avatar_url || promoterProfile?.avatar || promoterProfile?.logo_url || '';
-  const promoterLocation = promoterProfile?.city || promoterProfile?.location || promoterProfile?.region || 'North America';
+  const promoterLocation = promoterProfile?.city || promoterProfile?.location || promoterProfile?.region || 'Global';
 
   // Detect user's available band profile
   const userBandData = React.useMemo(() => {
@@ -427,7 +427,7 @@ export const SubmitBandToPromoterModal: React.FC<SubmitBandToPromoterModalProps>
                         type="text"
                         value={formData.location}
                         onChange={(e) => setFormData(prev => ({ ...prev, location: e.target.value }))}
-                        placeholder="e.g. Chicago, IL, USA"
+                        placeholder="e.g. Berlin, DE / Chicago, US / Tokyo, JP"
                         className="w-full bg-black/80 border border-zinc-800 focus:border-yellow-500 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none transition-colors"
                       />
                     </div>
@@ -599,7 +599,7 @@ export const SubmitBandToPromoterModal: React.FC<SubmitBandToPromoterModalProps>
                         type="text"
                         value={formData.contactPhone}
                         onChange={(e) => setFormData(prev => ({ ...prev, contactPhone: e.target.value }))}
-                        placeholder="+1 (555) 000-0000"
+                        placeholder="+49 30 123456 / +1 555 000 0000"
                         className="w-full bg-black/80 border border-zinc-800 focus:border-yellow-500 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none transition-colors"
                       />
                     </div>

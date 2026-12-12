@@ -1,14 +1,15 @@
 import React, { Suspense } from 'react';
 import { Lock } from 'lucide-react';
 import { NexusTopBar } from '../navigation/NexusTopBar';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
-const HomeDashboardView = React.lazy(() =>
+const HomeDashboardView = lazyWithRetry(() =>
   import('../dashboard/HomeDashboardView').then((m) => ({ default: m.HomeDashboardView }))
 );
-const HomeV2DashboardView = React.lazy(() =>
+const HomeV2DashboardView = lazyWithRetry(() =>
   import('../dashboard/HomeV2DashboardView').then((m) => ({ default: m.HomeV2DashboardView }))
 );
-const MainTabRouter = React.lazy(() => import('../views/MainTabRouter'));
+const MainTabRouter = lazyWithRetry(() => import('../views/MainTabRouter'));
 
 export interface ArtistBandPortalProps {
   [key: string]: any;
@@ -44,7 +45,6 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
     setIsOfflineSimActive,
     isOnline,
     setShowWorkspaceRegistration,
-    setIsSettingsDrawerOpen,
     isTabRestricted,
     isBandRegistered,
     dashboardRef,
@@ -131,6 +131,11 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
     handleNewSaleClick,
     handleNewSalePointerDown,
     handleNewSalePointerUp,
+    handleNewSalePointerMove,
+    handleNewSalePointerCancel,
+    cashTransactions,
+    setCashTransactions,
+    setSelectedSaleReceipt,
     setIsGlobalHoverPaused,
     setDashboardCarouselIndex,
     dashboardCarouselIndex,
@@ -299,6 +304,18 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
     pendingFlightIsAdding,
     setPendingFlightIsAdding,
     distroDeckSubTab,
+    filteredExpenses,
+    todayRevenue,
+    tourTotalRevenue,
+    dailySalesGoal,
+    totalSalesCount,
+    expensePerShow,
+    dailyExpensesTotal,
+    runningExpensesTotal,
+    topSellingItems,
+    handleAddExpense,
+    handleDeleteExpense,
+    handleSaveSalesGoal,
   } = props;
 
   return (
@@ -306,6 +323,7 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
       <NexusTopBar
         activeTab={activeTab}
         setActiveTab={setActiveTab as any}
+        dashboardV2ActiveNav={dashboardV2ActiveNav}
         setDashboardV2ActiveNav={setDashboardV2ActiveNav}
         triggerNotification={triggerNotification}
         pendingSyncCount={pendingSyncCount}
@@ -332,7 +350,19 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
         setIsOfflineSimActive={setIsOfflineSimActive}
         isOnline={isOnline}
         onUpgradeToPro={() => setShowWorkspaceRegistration(true)}
-        onOpenSettingsDrawer={() => setIsSettingsDrawerOpen(true)}
+        onOpenSettingsDrawer={() => {
+          setActiveTab('home-v2');
+          setDashboardV2ActiveNav('SETTINGS');
+        }}
+        shows={filteredShows || sortedShows || shows || []}
+        currentOrNextShow={currentOrNextShow}
+        countdownString={countdownString}
+        hasSettleReminder={hasSettleReminder}
+        firstShowToSettle={firstShowToSettle}
+        inventory={filteredInventory || inventory || []}
+        sales={filteredSales || sales || []}
+        offers={offers || []}
+        bandJoinRequests={bandJoinRequests || []}
       />
 
       {isTabRestricted(activeTab, activeClearanceLevel) ? (
@@ -731,9 +761,21 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
             setTransferPreselectedId={setTransferPreselectedId}
             setIsTransferModalOpen={setIsTransferModalOpen}
             setEditingItem={setEditingItem}
-            expenses={expenses}
+            expenses={filteredExpenses ?? expenses}
+            filteredExpenses={filteredExpenses}
             sales={sales}
             setExpenses={setExpenses}
+            todayRevenue={todayRevenue}
+            tourTotalRevenue={tourTotalRevenue}
+            dailySalesGoal={dailySalesGoal}
+            totalSalesCount={totalSalesCount}
+            expensePerShow={expensePerShow}
+            dailyExpensesTotal={dailyExpensesTotal}
+            runningExpensesTotal={runningExpensesTotal}
+            topSellingItems={topSellingItems}
+            handleAddExpense={handleAddExpense}
+            handleDeleteExpense={handleDeleteExpense}
+            handleSaveSalesGoal={handleSaveSalesGoal}
             setEditingBand={setEditingBand}
             setIsBandModalOpen={setIsBandModalOpen}
             bandInfoBio={bandInfoBio}
@@ -783,6 +825,17 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
             reviewerGroup={reviewerGroup}
             setReviewerGroup={setReviewerGroup}
             setSales={setSales}
+            commitInventoryMutation={commitInventoryMutation}
+            setIsCashDrawerOpen={setIsCashDrawerOpen}
+            setAutoOpenSettlementShowId={setAutoOpenSettlementShowId}
+            cashTransactions={cashTransactions}
+            setCashTransactions={setCashTransactions}
+            setSelectedSaleReceipt={setSelectedSaleReceipt}
+            handleNewSaleClick={handleNewSaleClick}
+            handleNewSalePointerDown={handleNewSalePointerDown}
+            handleNewSalePointerUp={handleNewSalePointerUp}
+            handleNewSalePointerMove={handleNewSalePointerMove}
+            handleNewSalePointerCancel={handleNewSalePointerCancel}
             logs={logs}
             handleRestock={handleRestock}
             dbStatus={dbStatus}
@@ -863,8 +916,11 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
           setIsBandModalOpen={setIsBandModalOpen}
           settingsExpandedSection={settingsExpandedSection}
           selectedGuestlistShowId={selectedGuestlistShowId}
-          expenses={expenses}
+          expenses={filteredExpenses ?? expenses}
+          filteredExpenses={filteredExpenses}
           setExpenses={setExpenses}
+          handleAddExpense={handleAddExpense}
+          handleDeleteExpense={handleDeleteExpense}
           promoHubSubTab={promoHubSubTab}
           promoHubSelectedItemId={promoHubSelectedItemId}
           userReviews={userReviews}

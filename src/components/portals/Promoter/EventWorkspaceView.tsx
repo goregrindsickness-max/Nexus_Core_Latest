@@ -4,6 +4,12 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import PromoterFinancials from './PromoterFinancials';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
 
 export interface WorkspaceSubmitPayload {
   sessionDate: string;
@@ -103,8 +109,11 @@ export default function EventWorkspaceView({
   onOpenDaySheet,
   onOpenSettlement,
 }: EventWorkspaceViewProps) {
+  const { prefs: localePrefs } = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(localePrefs.currency);
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
-  const [use24Hour, setUse24Hour] = useState<boolean>(false);
+  const [use24Hour, setUse24Hour] = useState<boolean>(() => localePrefs.timeFormat === '24h');
   const [workspaceVenueIndex, setWorkspaceVenueIndex] = useState<number>(() => {
     if (typeof initialVenueIndex === 'number' && initialVenueIndex >= 0 && activeAllVenues[initialVenueIndex] && !activeAllVenues[initialVenueIndex].isFallback) {
       return initialVenueIndex;
@@ -544,10 +553,10 @@ export default function EventWorkspaceView({
     if (sessionDate) {
       const parsed = new Date(`${sessionDate}T00:00:00`);
       if (!isNaN(parsed.getTime())) {
-        return parsed.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+        return parsed.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
       }
     }
-    return calendarSelectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+    return calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
   })();
 
   const filteredRosterLineup = plannerLineup.filter((act) => {
@@ -777,7 +786,7 @@ export default function EventWorkspaceView({
                   
                   <div className="flex flex-col sm:flex-row gap-6 mb-4 relative z-10">
                     <div className="flex-1">
-                      <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1">Door Price ($)</label>
+                      <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1">Door Price ({currencySymbol})</label>
                       <input
                         type="range"
                         min="5" max="150" step="5"
@@ -785,10 +794,10 @@ export default function EventWorkspaceView({
                         onChange={(e) => setTicketPrice(Number(e.target.value))}
                         className="w-full accent-yellow-500 h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer mt-2"
                       />
-                      <div className="text-right text-xs text-yellow-400 font-mono mt-1 font-bold">${ticketPrice}</div>
+                      <div className="text-right text-xs text-yellow-400 font-mono mt-1 font-bold">{formatCurrency(ticketPrice, activeCurrency)}</div>
                     </div>
                     <div className="flex-1">
-                      <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1">Proposed Budget ($)</label>
+                      <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1">Proposed Budget ({currencySymbol})</label>
                       <input
                         type="number"
                         min={0}
@@ -1223,7 +1232,7 @@ export default function EventWorkspaceView({
                                 <span className="text-[10px] text-zinc-500 font-mono">📥 Load-in: {formatTimeStr(act.load_in || act.load_in_time)}</span>
                               )}
                               <span className="text-[10px] text-zinc-500 font-mono">
-                                💰 ${(Number(act.guarantee_amount ?? act.guarantee ?? 0) || 0).toLocaleString()}
+                                💰 {formatCurrency(Number(act.guarantee_amount ?? act.guarantee ?? 0) || 0, activeCurrency)}
                                 {act.deal_type && act.deal_type !== 'flat_guarantee' && (
                                   <span className="text-amber-400/80">
                                     {' '}• {act.deal_type === 'door_split' ? `${act.door_split_percentage || 70}% Door` : `vs ${act.door_split_percentage || 70}% Net`}
@@ -1343,16 +1352,16 @@ export default function EventWorkspaceView({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="bg-zinc-950 border border-zinc-800 p-4 rounded text-center shadow-inner">
                   <div className="text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Proposed Budget</div>
-                  <div className="text-xl font-mono text-zinc-300">${proposedBudget.toLocaleString()}</div>
+                  <div className="text-xl font-mono text-zinc-300">{formatCurrency(proposedBudget, activeCurrency)}</div>
                 </div>
                 <div className="bg-zinc-950 border border-zinc-800 p-4 rounded text-center shadow-inner">
                   <div className="text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Actual Spent</div>
-                  <div className="text-xl font-mono text-yellow-500">${actualSpent.toLocaleString()}</div>
+                  <div className="text-xl font-mono text-yellow-500">{formatCurrency(actualSpent, activeCurrency)}</div>
                 </div>
                 <div className="bg-zinc-950 border border-zinc-800 p-4 rounded text-center shadow-inner">
                   <div className="text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Remaining Allocation Reserve</div>
                   <div className={`text-xl font-mono ${remainingReserve < 0 ? 'text-red-500' : 'text-emerald-400'}`}>
-                    ${remainingReserve.toLocaleString()}
+                    {formatCurrency(remainingReserve, activeCurrency)}
                   </div>
                 </div>
               </div>
@@ -1386,7 +1395,7 @@ export default function EventWorkspaceView({
                       type="number"
                       value={newCostAmount}
                       onChange={(e) => setNewCostAmount(e.target.value)}
-                      placeholder="Amount ($)"
+                      placeholder={`Amount (${currencySymbol})`}
                       className="w-full md:w-[20%] bg-black border border-zinc-800 rounded px-3 py-1.5 text-yellow-400 focus:outline-none text-xs font-mono"
                     />
                     <button
@@ -1410,7 +1419,7 @@ export default function EventWorkspaceView({
                           <div key={`${cat}-${idx}`}>
                             <div className="flex justify-between text-[10px] font-mono text-zinc-400 mb-1">
                               <span>{cat}</span>
-                              <span className="text-yellow-500/80">${catTotal}</span>
+                              <span className="text-yellow-500/80">{formatCurrency(catTotal, activeCurrency)}</span>
                             </div>
                             <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden">
                               <div className="bg-yellow-500/50 h-1.5 rounded-full" style={{ width: `${Math.min(100, pct)}%` }} />
@@ -1425,7 +1434,8 @@ export default function EventWorkspaceView({
                   <PromoterFinancials 
                     items={plannerCostLedger} 
                     plannerLineup={plannerLineup} 
-                    handleRemoveCost={handleRemoveCost} 
+                    handleRemoveCost={handleRemoveCost}
+                    currency={activeCurrency}
                   />
                 </div>
 

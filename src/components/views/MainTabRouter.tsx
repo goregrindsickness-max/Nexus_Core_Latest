@@ -6,29 +6,32 @@ import PremiumGate from '../PremiumGate';
 import { UniversalSocialFeed } from '../social/UniversalSocialFeed';
 import { saveInventoryItem, deleteInventoryItem } from '../../services/inventoryService';
 import { filterOffersForBand } from '../../utils/routingOffersHelpers';
+import { readBandStorefrontConfig } from '../../services/shopCommerceService';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
-const InventoryView = React.lazy(() => import('../portals/Band/InventoryView'));
-const SalesDashboardView = React.lazy(() => import('../sales/SalesDashboardView'));
-const AddItemView = React.lazy(() => import('../portals/Band/AddItemView'));
-const ShowsView = React.lazy(() => import('../portals/Band/ShowsView'));
-const TourNotesView = React.lazy(() => import('../portals/Band/TourNotesView'));
-const SettingsView = React.lazy(() => import('../SettingsView'));
-const SetlistsView = React.lazy(() => import('../portals/Band/SetlistsView'));
-const GuestlistsView = React.lazy(() => import('../portals/Band/GuestlistsView'));
-const ReportsView = React.lazy(() => import('../portals/Band/ReportsView'));
-const PromoHubView = React.lazy(() => import('../portals/Band/PromoHubView'));
-const PlansView = React.lazy(() => import('../PlansView'));
-const TermsOfServiceView = React.lazy(() => import('../TermsOfServiceView'));
-const CreativesHubView = React.lazy(() => import('../portals/Band/CreativesHubView'));
-const CreativeDashboardViewV2 = React.lazy(() => import('../portals/Creative/CreativeDashboardViewV2'));
-const MerchandisePrintersView = React.lazy(() => import('../portals/Band/MerchandisePrintersView'));
-const OnRouteEssentialsView = React.lazy(() => import('../portals/Band/OnRouteEssentialsView'));
-const ChecklistView = React.lazy(() => import('./ChecklistView'));
-const HelpDeskView = React.lazy(() => import('./HelpDeskView'));
-const FlightsView = React.lazy(() => import('./FlightsView'));
-const BlackBookView = React.lazy(() => import('./BlackBookView'));
-const DistroDeckView = React.lazy(() => import('./DistroDeckView'));
-const StudioView = React.lazy(() => import('./StudioView'));
+const InventoryView = lazyWithRetry(() => import('../portals/Band/InventoryView'));
+const SalesDashboardView = lazyWithRetry(() => import('../sales/SalesDashboardView'));
+const AddItemView = lazyWithRetry(() => import('../portals/Band/AddItemView'));
+const ShowsView = lazyWithRetry(() => import('../portals/Band/ShowsView'));
+const TourNotesView = lazyWithRetry(() => import('../portals/Band/TourNotesView'));
+const SettingsView = lazyWithRetry(() => import('../SettingsView'));
+const SetlistsView = lazyWithRetry(() => import('../portals/Band/SetlistsView'));
+const GuestlistsView = lazyWithRetry(() => import('../portals/Band/GuestlistsView'));
+const ReportsView = lazyWithRetry(() => import('../portals/Band/ReportsView'));
+const PromoHubView = lazyWithRetry(() => import('../portals/Band/PromoHubView'));
+const PlansView = lazyWithRetry(() => import('../PlansView'));
+const TermsOfServiceView = lazyWithRetry(() => import('../TermsOfServiceView'));
+const CreativesHubView = lazyWithRetry(() => import('../portals/Band/CreativesHubView'));
+const CreativeDashboardViewV2 = lazyWithRetry(() => import('../portals/Creative/CreativeDashboardViewV2'));
+const MerchandisePrintersView = lazyWithRetry(() => import('../portals/Band/MerchandisePrintersView'));
+const OnRouteEssentialsView = lazyWithRetry(() => import('../portals/Band/OnRouteEssentialsView'));
+const ChecklistView = lazyWithRetry(() => import('./ChecklistView'));
+const HelpDeskView = lazyWithRetry(() => import('./HelpDeskView'));
+const FlightsView = lazyWithRetry(() => import('./FlightsView'));
+const BlackBookView = lazyWithRetry(() => import('./BlackBookView'));
+const DistroDeckView = lazyWithRetry(() => import('./DistroDeckView'));
+const StudioView = lazyWithRetry(() => import('./StudioView'));
+const PublicStorefrontView = lazyWithRetry(() => import('../sales/PublicStorefrontView'));
 
 import {
   Show,
@@ -144,7 +147,10 @@ export interface MainTabRouterProps {
 
   // Reports
   expenses: any[];
+  filteredExpenses?: any[];
   setExpenses: React.Dispatch<React.SetStateAction<any[]>>;
+  handleAddExpense?: (description: string, amount: number, category?: string) => void;
+  handleDeleteExpense?: (id: string, name?: string) => void;
 
   // Promo Hub
   promoHubSubTab: any;
@@ -185,6 +191,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
   const { bands, setBands, activeBandId, setActiveBandId, currentLoadedBandId, setCurrentLoadedBandId, editingBand, setEditingBand, deletingBandId, setDeletingBandId, bandLineup, setBandLineup, crewMembers, setCrewMembers, bandLogoUrl, setBandLogoUrl, bandCoverUrl, setBandCoverUrl, selectedMicroGenres, setSelectedMicroGenres, bandJoinRequests, setBandJoinRequests } = useBandState();
   const { inventory, setInventory, editingItem, setEditingItem, stagedDistroItems, setStagedDistroItems, inventoryAudits, setInventoryAudits } = useInventoryState();
   const { offers, setOffers, blockedPromoters, setBlockedPromoters } = useOffersManagement();
+  const [isPublicStorefrontOpen, setIsPublicStorefrontOpen] = React.useState(false);
 
   const {
     activeTab,
@@ -263,7 +270,10 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     settingsExpandedSection,
     selectedGuestlistShowId,
     expenses,
+    filteredExpenses,
     setExpenses,
+    handleAddExpense,
+    handleDeleteExpense,
     promoHubSubTab,
     promoHubSelectedItemId,
     userReviews,
@@ -309,6 +319,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
           <InventoryView
             inventory={filteredInventory}
             setInventory={setInventory}
+            commitInventoryMutation={commitInventoryMutation}
             inventoryAudits={inventoryAudits}
             setInventoryAudits={setInventoryAudits}
             onBack={() => { setActiveTab('home-v2'); }}
@@ -317,20 +328,39 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             triggerNotification={triggerNotification}
             addLog={addLog}
             activeBandId={activeBandId}
+            activeBand={activeBand}
             onOpenTransferModal={(itemId) => {
               setTransferPreselectedId(itemId || null);
               setIsTransferModalOpen(true);
             }}
             onNavigateToPrinters={() => setActiveTab('merchandise-printers')}
             onGoToPublicStore={() => {
-              setDistroDeckSubTab('merch');
-              setActiveTab('distro-deck');
-              triggerNotification('Navigated to your public store visual editor!');
+              setIsPublicStorefrontOpen(true);
             }}
             stagedDistroItems={stagedDistroItems}
             setStagedDistroItems={setStagedDistroItems}
             activeClearanceLevel={activeClearanceLevel}
           />
+          {isPublicStorefrontOpen && (() => {
+            const storeCfg = readBandStorefrontConfig(activeBandId, activeBand);
+            return (
+              <Suspense fallback={<div className="fixed inset-0 z-[99999] bg-black" />}>
+                <PublicStorefrontView
+                  labelName={activeBand?.name || 'Merch Storefront'}
+                  activeBand={activeBand}
+                  activeBandId={activeBandId}
+                  userProfile={userProfile}
+                  filteredInventory={filteredInventory}
+                  liveEvents={filteredShows}
+                  taxRate={storeCfg.taxRate}
+                  flatShippingRate={storeCfg.flatShippingRate}
+                  freeShippingThreshold={storeCfg.freeShippingThreshold}
+                  onClose={() => setIsPublicStorefrontOpen(false)}
+                  triggerNotification={triggerNotification}
+                />
+              </Suspense>
+            );
+          })()}
         </div>
       );
 
@@ -338,7 +368,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
       return (
         <div className="flex-grow overflow-y-auto">
           <SalesDashboardView
-            inventory={inventory}
+            inventory={filteredInventory || inventory}
             setInventory={setInventory}
             commitInventoryMutation={commitInventoryMutation}
             shows={filteredShows || shows}
@@ -349,6 +379,9 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             addLog={addLog}
             activeBandId={activeBandId}
             activeBandName={activeBand?.name}
+            activeBand={activeBand}
+            userProfile={userProfile}
+            activeBandStripeAccountId={(activeBand as any)?.stripe_account_id || userProfile?.stripe_account_id || ''}
             onOpenTransferModal={(itemId) => {
               setTransferPreselectedId(itemId || null);
               setIsTransferModalOpen(true);
@@ -369,6 +402,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
         <div className="flex-grow overflow-y-auto">
           <AddItemView
             isOffline={isOfflineSimActive || !isOnline}
+            activeBand={activeBand}
             initialItem={editingItem || undefined}
             onBack={() => {
               setEditingItem(null);
@@ -479,7 +513,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             setUserProfile={setUserProfile}
             shows={shows}
             setShows={setShows}
-            inventory={inventory}
+            inventory={filteredInventory}
             setInventory={setInventory}
             sales={sales}
             setSales={setSales}
@@ -549,12 +583,18 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             }}
           >
             <ReportsView
-              sales={sales}
-              shows={shows}
+              sales={filteredSales}
+              shows={filteredShows}
               setShows={setShows}
-              inventory={inventory}
-              expenses={expenses}
+              inventory={filteredInventory}
+              expenses={filteredExpenses ?? expenses}
               setExpenses={setExpenses}
+              activeBandId={activeBand?.id || activeBandId}
+              bandLineup={bandLineup}
+              crewMembers={crewMembers}
+              handleAddExpenseProp={handleAddExpense}
+              handleDeleteExpenseProp={handleDeleteExpense}
+              isOnline={isOnline}
               onBack={() => setActiveTab('home-v2')}
               triggerNotification={triggerNotification}
               addLog={addLog}
@@ -691,7 +731,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             onBack={() => setActiveTab('home-v2')}
             triggerNotification={triggerNotification}
             addLog={addLog}
-            inventory={inventory}
+            inventory={filteredInventory}
           />
         </div>
       );
@@ -747,7 +787,7 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     case 'distro-deck':
       return (
         <DistroDeckView
-          inventory={inventory}
+          inventory={filteredInventory}
           triggerNotification={triggerNotification}
           onBack={() => setActiveTab('home-v2')}
           onNavigateToTab={(tab) => setActiveTab(tab)}

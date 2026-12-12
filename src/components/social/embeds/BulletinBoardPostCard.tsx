@@ -23,6 +23,7 @@ import {
 import { FeedPost, ClassifiedPostData, REACTION_PALETTE } from '../timeline/types';
 import { renderCommentText } from '../timeline/utils';
 import { CommentMentionInput } from '../timeline/CommentMentionInput';
+import { formatCurrency, normalizeCurrencyCode, useLocalePreferences } from '../../../utils/localePreferences';
 
 interface BulletinBoardPostCardProps {
   post: FeedPost;
@@ -84,6 +85,7 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
   onSetReplyingTo,
   openLightbox,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences({ userProfile });
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const data: ClassifiedPostData = post.classifiedData || post.classified_data || {
@@ -312,7 +314,7 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
           <div className="flex flex-wrap items-center gap-2 mb-3">
             {isGear && price > 0 ? (
               <div className="bg-rose-600 text-white font-mono font-black text-xs sm:text-sm px-2.5 py-1 rounded border border-rose-500 shadow-sm flex items-center gap-1">
-                <span>${price.toLocaleString()}</span>
+                <span>{formatCurrency(price, normalizeCurrencyCode((data as any)?.currency || (post as any)?.currency || localePrefs.currency))}</span>
               </div>
             ) : isGear ? (
               <div className="bg-zinc-900 text-amber-300 font-mono font-black text-xs px-2.5 py-1 rounded border border-zinc-700 shadow-sm">

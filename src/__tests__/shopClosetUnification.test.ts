@@ -14,6 +14,8 @@ interface MockDbState {
   promoters: Row[];
   labels: Row[];
   asset_revenue_splits: Row[];
+  inventory: Row[];
+  releases: Row[];
 }
 
 const mockDb: MockDbState = {
@@ -26,6 +28,8 @@ const mockDb: MockDbState = {
   promoters: [],
   labels: [],
   asset_revenue_splits: [],
+  inventory: [],
+  releases: [],
 };
 
 function createTableBuilder(tableName: keyof MockDbState) {
@@ -211,6 +215,13 @@ vi.mock('../../server/middleware/auth', () => ({
     req.authUser = { id: String(uid), email: `${uid}@nexuscore.test` };
     next();
   },
+  optionalAuth: (req: any, _res: any, next: any) => {
+    const uid = req.headers['x-test-user-id'];
+    if (uid) {
+      req.authUser = { id: String(uid), email: `${uid}@nexuscore.test` };
+    }
+    next();
+  },
 }));
 
 import {
@@ -259,6 +270,8 @@ describe('Shop & Profile Closet Unification (One Roof, Two Lanes)', () => {
     mockDb.promoters = [];
     mockDb.labels = [];
     mockDb.asset_revenue_splits = [];
+    mockDb.inventory = [];
+    mockDb.releases = [];
   });
 
   it('rejects checkout with 409 if a Closet listing is already sold', async () => {
@@ -603,5 +616,60 @@ describe('Shop & Profile Closet Unification (One Roof, Two Lanes)', () => {
     // $18 (Closet 1) + $0 (Local Pick-up Only) + $5 (Official flat rate under $75)
     expect(breakdown.shippingTotal).toBe(23);
     expect(breakdown.grandTotal).toBe(573);
+  });
+
+  it('resolves authoritative per-format pricing for releases (CD Digipak $15 / Cassette Tape $12) on cart checkout', async () => {
+    const releaseUuid = '11111111-2222-4333-8444-555555555555';
+    mockDb.releases.push({
+      id: releaseUuid,
+      band_id: 'band_ve_1',
+      title: 'Drug-Induced Psychosis',
+      price: 25,
+      formats: {
+        vinyl: { price: 25, warehouse_qty: 100 },
+        cd: { price: 15, warehouse_qty: 200 },
+        cassette: { price: 12, warehouse_qty: 150 },
+      },
+    });
+    mockDb.bands.push({
+      id: 'band_ve_1',
+      band_name: 'Virulent Excision',
+      stripe_account_id: 'acct_1SellerConnectReal1234',
+    });
+
+    const app = createTestApp();
+    const res = await request(app)
+      .post('/api/payments/create-cart-checkout')
+      .set('x-test-user-id', 'buyer_u2')
+      .send({
+        cartItems: [
+          {
+            id: releaseUuid,
+            productId: releaseUuid,
+            bandId: 'band_ve_1',
+            bandName: 'Virulent Excision',
+            name: 'Drug-Induced Psychosis',
+            selectedSize: 'CD Digipak',
+            price: 1, // tampered client price — server must enforce $15 for CD Digipak
+            quantity: 1,
+          },
+          {
+            id: releaseUuid,
+            productId: releaseUuid,
+            bandId: 'band_ve_1',
+            bandName: 'Virulent Excision',
+            name: 'Drug-Induced Psychosis',
+            selectedSize: 'Cassette Tape',
+            price: 1, // tampered client price — server must enforce $12 for Cassette Tape
+            quantity: 1,
+          },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    expect(mockStripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
+    const args = mockStripe.checkout.sessions.create.mock.calls[0][0];
+    expect(args.line_items[0].price_data.unit_amount).toBe(1500);
+    expect(args.line_items[1].price_data.unit_amount).toBe(1200);
   });
 });

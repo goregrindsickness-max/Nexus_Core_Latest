@@ -56,6 +56,11 @@ import {
   savePersonalShippingToProfile,
   hasCompletePersonalShipping,
 } from '../../utils/buyerPersonalIdentity';
+import {
+  formatCurrency,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../utils/localePreferences';
 
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
 const isRealStripeKey = typeof stripePublicKey === 'string' && stripePublicKey.startsWith('pk_') && !stripePublicKey.includes('placeholder');
@@ -100,6 +105,11 @@ export function StripeCheckoutModal({
 }: StripeCheckoutModalProps) {
   // Determine item type and raw data
   const rawItem = propRawItem || checkoutItem?.data || post?.rawItem || post?.merchData || {};
+  const { preferences: localePrefs } = useLocalePreferences({ userProfile });
+  const activeCurrency = normalizeCurrencyCode(
+    rawItem?.currency || post?.currency || checkoutItem?.currency || localePrefs.currency
+  );
+  const stripeCurrency = activeCurrency.toLowerCase();
   const isTicket = Boolean(
     propItemType === 'ticket' ||
     checkoutItem?.type === 'ticket' ||
@@ -366,7 +376,7 @@ export function StripeCheckoutModal({
       
       // Call the Supabase Edge Function directly
       supabase.functions.invoke('create-payment-intent', {
-        body: { amount: totalAmount, currency: 'usd' }
+        body: { amount: totalAmount, currency: stripeCurrency }
       })
         .then(({ data, error }) => {
           if (error) throw error;
@@ -381,7 +391,7 @@ export function StripeCheckoutModal({
           setIsLoading(false);
         });
     }
-  }, [totalAmount]);
+  }, [totalAmount, stripeCurrency]);
 
   const validateCustomAddress = (): boolean => {
     if (!requiresShipping || useWalletAddress) return true;
@@ -458,6 +468,7 @@ export function StripeCheckoutModal({
           ? `${rawItem?.venue || 'Venue'} • ${rawItem?.date || 'Tour Date'}`
           : (selectedMerchSize ? `Size: ${selectedMerchSize}` : undefined),
         price: unitPrice,
+        currency: stripeCurrency,
         quantity: isClosetItem ? 1 : quantity,
         size: isMerch ? selectedMerchSize : undefined,
         image: rawItem?.thumbnail || rawItem?.image || post?.merchData?.thumbnail || post?.image_url,
@@ -523,6 +534,7 @@ export function StripeCheckoutModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cartItems: checkoutLineItems,
+          currency: stripeCurrency,
           shippingCost: merchShippingCost,
           payoutRoute: resolvedPayoutRoute,
           stripeAccountId: resolvedPayoutRoute.stripeAccountId,
@@ -791,7 +803,7 @@ export function StripeCheckoutModal({
                   <p className="text-zinc-500 font-mono text-[9px] mt-0.5">{rawItem.time}</p>
                 )}
                 <div className="text-emerald-400 font-mono font-black text-xs sm:text-sm mt-1">
-                  ${unitPrice.toFixed(2)} {isTicket && <span className="text-zinc-400 text-[10px] font-normal">/ pass</span>}
+                  {formatCurrency(unitPrice, activeCurrency)} {isTicket && <span className="text-zinc-400 text-[10px] font-normal">/ pass</span>}
                   {isNegotiated && (
                     <span className="text-[9px] text-purple-400 ml-2 font-mono">(NEGOTIATED RATE)</span>
                   )}
@@ -844,7 +856,7 @@ export function StripeCheckoutModal({
                         <div className="flex items-center justify-between pt-1 border-t border-zinc-900/60 mt-1">
                           <span className="text-[9px] font-mono text-zinc-500 uppercase">Per Ticket</span>
                           <span className={`text-xs font-mono font-black ${isSelected ? 'text-emerald-400' : 'text-zinc-200'}`}>
-                            ${tier.price.toFixed(2)}
+                            {formatCurrency(tier.price, activeCurrency)}
                           </span>
                         </div>
                       </button>
@@ -994,8 +1006,8 @@ export function StripeCheckoutModal({
                           </div>
                         </div>
                         <div className="text-right shrink-0 font-mono tabular-nums">
-                          <div className="text-xs font-bold text-emerald-400">${discounted.toFixed(2)}</div>
-                          <div className="text-[9px] text-zinc-500 line-through">${Number(m.price || 25).toFixed(2)}</div>
+                          <div className="text-xs font-bold text-emerald-400">{formatCurrency(discounted, activeCurrency)}</div>
+                          <div className="text-[9px] text-zinc-500 line-through">{formatCurrency(Number(m.price || 25), activeCurrency)}</div>
                         </div>
                       </button>
                     );
@@ -1078,7 +1090,7 @@ export function StripeCheckoutModal({
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Ship ({subtotal >= FREE_SHIPPING_THRESHOLD_PER_BAND ? 'FREE' : `$${FLAT_SHIPPING_PER_BAND}`})
+                        Ship ({subtotal >= FREE_SHIPPING_THRESHOLD_PER_BAND ? 'FREE' : formatCurrency(FLAT_SHIPPING_PER_BAND, activeCurrency)})
                       </button>
                       <button
                         type="button"
@@ -1089,7 +1101,7 @@ export function StripeCheckoutModal({
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Pick Up at Show ($0)
+                        Pick Up at Show ({formatCurrency(0, activeCurrency)})
                       </button>
                     </div>
                     {merchFulfillmentMode === 'booth_pickup' && (
@@ -1286,31 +1298,31 @@ export function StripeCheckoutModal({
             <div className="space-y-1.5 p-3.5 bg-zinc-950/90 rounded-2xl border border-zinc-900 text-xs font-mono tabular-nums">
               <div className="flex justify-between text-zinc-400">
                 <span>Subtotal ({quantity}x {isTicket ? activeTierConfig.name : 'Item'})</span>
-                <span>${(unitPrice * quantity).toFixed(2)}</span>
+                <span>{formatCurrency(unitPrice * quantity, activeCurrency)}</span>
               </div>
               {selectedBundleItem && (
                 <div className="flex justify-between text-emerald-400 text-[11px]">
                   <span>Show Merch Add-on ({selectedBundleItem.name} · {bundleMerchSize})</span>
-                  <span>+${bundleAddonPrice.toFixed(2)}</span>
+                  <span>+{formatCurrency(bundleAddonPrice, activeCurrency)}</span>
                 </div>
               )}
               {processingFee > 0 && (
                 <div className="flex justify-between text-zinc-500 text-[11px]">
                   <span>Protected Payout & Processing Fee</span>
-                  <span>${processingFee.toFixed(2)}</span>
+                  <span>{formatCurrency(processingFee, activeCurrency)}</span>
                 </div>
               )}
               {isMerch && (
                 <div className="flex justify-between text-zinc-400 text-[11px]">
                   <span>{isLocalPickupOnly ? 'Local Pickup Only' : isBoothPickup ? 'Merch Booth Pickup' : 'Tracked Shipping'}</span>
                   <span className={merchShippingCost === 0 ? 'text-emerald-400 font-bold' : ''}>
-                    {merchShippingCost === 0 ? 'FREE' : `$${merchShippingCost.toFixed(2)}`}
+                    {merchShippingCost === 0 ? 'FREE' : formatCurrency(merchShippingCost, activeCurrency)}
                   </span>
                 </div>
               )}
               <div className="flex justify-between items-center pt-2 border-t border-zinc-800/80 font-bold">
                 <span className="text-white uppercase">Grand Total</span>
-                <span className="text-rose-500 text-base font-black">${grandTotal.toFixed(2)}</span>
+                <span className="text-rose-500 text-base font-black">{formatCurrency(grandTotal, activeCurrency)}</span>
               </div>
               <div className="pt-2 mt-1 border-t border-zinc-800/70 flex items-center justify-between gap-2 text-[10px]">
                 <span className="text-zinc-400">
@@ -1384,7 +1396,7 @@ export function StripeCheckoutModal({
                             <Lock className="w-2.5 h-2.5" /> OAuth
                           </span>
                         )}
-                        <span className="font-black text-rose-400">${grandTotal.toFixed(2)}</span>
+                        <span className="font-black text-rose-400">{formatCurrency(grandTotal, activeCurrency)}</span>
                       </div>
                     </>
                   )}
@@ -1482,7 +1494,7 @@ export function StripeCheckoutModal({
                             <Fingerprint className="w-2.5 h-2.5 text-zinc-300" /> Passkey
                           </span>
                         )}
-                        <span className="text-zinc-300 font-bold">${grandTotal.toFixed(2)}</span>
+                        <span className="text-zinc-300 font-bold">{formatCurrency(grandTotal, activeCurrency)}</span>
                       </div>
                     </>
                   )}
@@ -1584,7 +1596,7 @@ export function StripeCheckoutModal({
                             <Lock className="w-2.5 h-2.5" /> OAuth
                           </span>
                         )}
-                        <span className="text-sky-300 font-bold">${grandTotal.toFixed(2)}</span>
+                        <span className="text-sky-300 font-bold">{formatCurrency(grandTotal, activeCurrency)}</span>
                       </div>
                     </>
                   )}
@@ -1658,7 +1670,7 @@ export function StripeCheckoutModal({
                       <CreditCard className="w-4 h-4 text-indigo-400" />
                       <span>Pay with Stripe / Direct Card</span>
                     </div>
-                    <span className="text-indigo-300 font-bold">${grandTotal.toFixed(2)}</span>
+                    <span className="text-indigo-300 font-bold">{formatCurrency(grandTotal, activeCurrency)}</span>
                   </>
                 )}
               </button>
@@ -1711,7 +1723,7 @@ export function StripeCheckoutModal({
               </div>
               <div className="flex justify-between items-center text-zinc-300">
                 <span className="text-zinc-500">Total Paid:</span>
-                <span className="text-emerald-400 font-black">${grandTotal.toFixed(2)}</span>
+                <span className="text-emerald-400 font-black">{formatCurrency(grandTotal, activeCurrency)}</span>
               </div>
 
               {/* Attendee Roster if Ticket */}

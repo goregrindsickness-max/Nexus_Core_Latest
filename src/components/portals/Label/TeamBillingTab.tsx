@@ -19,6 +19,8 @@ import HelpDeskView from '../../HelpDeskView';
 import TermsOfServiceView from '../../TermsOfServiceView';
 import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
 import { saveLabelProfileSettingsToSupabase, LabelTeamMember } from '../../../services/labelService';
+import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
+import { COUNTRIES, normalizeCountryCode } from '../../../constants/location';
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
 function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
@@ -177,6 +179,8 @@ export default function TeamBillingTab({
     }
   }, [initialTeamMembers]);
 
+  const localePrefs = useLocalePreferences();
+  const billingCurrency = (userProfile as any)?.currency || localePrefs.currency;
   const activeRosterCount =
     typeof rosterCount === 'number'
       ? rosterCount
@@ -185,7 +189,7 @@ export default function TeamBillingTab({
       : 0;
   const nextInvoiceLabel = new Date(
     Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000
-  ).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  ).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
   // Local text states for inputs to prevent character lockout during typing
   const [bandRosterInput, setBandRosterInput] = useState(() => 
@@ -318,22 +322,34 @@ export default function TeamBillingTab({
     {
       id: 'independent_imprint',
       title: LABEL_BILLING_MATRIX.tiers.independent_imprint.name,
-      price: billingCycle === 'monthly' ? `$${LABEL_BILLING_MATRIX.tiers.independent_imprint.monthlyPrice} / MONTH` : `$${LABEL_BILLING_MATRIX.tiers.independent_imprint.annualMonthlyPrice} / MONTH`,
-      annualSubtitle: billingCycle === 'annual' ? `(BILLED ANNUALLY AT $${LABEL_BILLING_MATRIX.tiers.independent_imprint.annualTotalPrice.toFixed(2)} / YR)` : '',
+      price: billingCycle === 'monthly'
+        ? `${formatCurrency(LABEL_BILLING_MATRIX.tiers.independent_imprint.monthlyPrice, billingCurrency)} / MONTH`
+        : `${formatCurrency(LABEL_BILLING_MATRIX.tiers.independent_imprint.annualMonthlyPrice, billingCurrency)} / MONTH`,
+      annualSubtitle: billingCycle === 'annual'
+        ? `(BILLED ANNUALLY AT ${formatCurrency(LABEL_BILLING_MATRIX.tiers.independent_imprint.annualTotalPrice, billingCurrency)} / YR)`
+        : '',
       details: `Includes up to ${LABEL_BILLING_MATRIX.tiers.independent_imprint.adminSeatLimit} secure workspace seats, ${LABEL_BILLING_MATRIX.tiers.independent_imprint.rosterArtistLimit} active roster artists, and core distribution tools.`,
     },
     {
       id: 'underground_syndicate',
       title: LABEL_BILLING_MATRIX.tiers.underground_syndicate.name,
-      price: billingCycle === 'monthly' ? `$${LABEL_BILLING_MATRIX.tiers.underground_syndicate.monthlyPrice} / MONTH` : `$${LABEL_BILLING_MATRIX.tiers.underground_syndicate.annualMonthlyPrice} / MONTH`,
-      annualSubtitle: billingCycle === 'annual' ? `(BILLED ANNUALLY AT $${LABEL_BILLING_MATRIX.tiers.underground_syndicate.annualTotalPrice.toFixed(2)} / YR)` : '',
+      price: billingCycle === 'monthly'
+        ? `${formatCurrency(LABEL_BILLING_MATRIX.tiers.underground_syndicate.monthlyPrice, billingCurrency)} / MONTH`
+        : `${formatCurrency(LABEL_BILLING_MATRIX.tiers.underground_syndicate.annualMonthlyPrice, billingCurrency)} / MONTH`,
+      annualSubtitle: billingCycle === 'annual'
+        ? `(BILLED ANNUALLY AT ${formatCurrency(LABEL_BILLING_MATRIX.tiers.underground_syndicate.annualTotalPrice, billingCurrency)} / YR)`
+        : '',
       details: `Includes up to ${LABEL_BILLING_MATRIX.tiers.underground_syndicate.adminSeatLimit} secure workspace seats, ${LABEL_BILLING_MATRIX.tiers.underground_syndicate.rosterArtistLimit} active roster artists, and roster accounting analytics.`,
     },
     {
       id: 'sovereign_record_group',
       title: LABEL_BILLING_MATRIX.tiers.sovereign_record_group.name,
-      price: billingCycle === 'monthly' ? `$${LABEL_BILLING_MATRIX.tiers.sovereign_record_group.monthlyPrice} / MONTH` : `$${LABEL_BILLING_MATRIX.tiers.sovereign_record_group.annualMonthlyPrice} / MONTH`,
-      annualSubtitle: billingCycle === 'annual' ? `(BILLED ANNUALLY AT $${LABEL_BILLING_MATRIX.tiers.sovereign_record_group.annualTotalPrice.toFixed(2)} / YR)` : '',
+      price: billingCycle === 'monthly'
+        ? `${formatCurrency(LABEL_BILLING_MATRIX.tiers.sovereign_record_group.monthlyPrice, billingCurrency)} / MONTH`
+        : `${formatCurrency(LABEL_BILLING_MATRIX.tiers.sovereign_record_group.annualMonthlyPrice, billingCurrency)} / MONTH`,
+      annualSubtitle: billingCycle === 'annual'
+        ? `(BILLED ANNUALLY AT ${formatCurrency(LABEL_BILLING_MATRIX.tiers.sovereign_record_group.annualTotalPrice, billingCurrency)} / YR)`
+        : '',
       details: `Unlimited workspace seats, unlimited active roster artists, sub-label clearance, priority geo-targeting, and bulk distro exports.`,
     }
   ];
@@ -716,20 +732,20 @@ export default function TeamBillingTab({
                         onChange={(e) => setUserProfile({ ...userProfile, label_legal_entity_type: e.target.value })}
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs"
                       >
-                        {['SOLE_PROPRIETORSHIP', 'LLC', 'C_CORP', 'S_CORP', 'PARTNERSHIP'].map((t, tIdx) => (
+                        {['SOLE_PROPRIETORSHIP', 'LLC', 'C_CORP', 'S_CORP', 'LTD', 'GMBH', 'BV', 'SAS_SARL', 'PTY_LTD', 'KK', 'PARTNERSHIP', 'NON_PROFIT', 'OTHER'].map((t, tIdx) => (
                           <option key={`${t}-${tIdx}`} value={t} className="bg-black text-xs">{t.replace(/_/g, ' ')}</option>
                         ))}
                       </select>
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase font-mono tracking-widest text-orange-400 font-bold">Tax Compliance ID / EIN</label>
+                      <label className="text-[9px] uppercase font-mono tracking-widest text-orange-400 font-bold">Tax ID / VAT / EIN</label>
                       <input
                         type="text"
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs"
                         value={userProfile.label_tax_registration_number || ''}
                         onChange={(e) => setUserProfile({ ...userProfile, label_tax_registration_number: e.target.value })}
-                        placeholder="e.g. 12-3456789"
+                        placeholder="e.g. VAT / GST / EIN / Business Tax ID"
                       />
                     </div>
 
@@ -747,29 +763,28 @@ export default function TeamBillingTab({
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Shipping Origin Zip / Postal Code</label>
+                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Shipping Origin Postal / ZIP Code</label>
                       <input
                         type="text"
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs"
                         value={userProfile.label_shipping_postal_code || ''}
                         onChange={(e) => setUserProfile({ ...userProfile, label_shipping_postal_code: e.target.value })}
-                        placeholder="e.g. 90210"
+                        placeholder="e.g. SW1A 1AA, 10115, or 78701"
                       />
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Fulfillment Shipping Region</label>
+                      <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400 font-bold">Fulfillment Shipping Country / Region</label>
                       <select
-                        value={userProfile.label_shipping_country || 'US'}
+                        value={userProfile.label_shipping_country === 'GLOBAL' || userProfile.label_shipping_country === 'EU' ? userProfile.label_shipping_country : normalizeCountryCode(userProfile.label_shipping_country || userProfile.country || '', 'US')}
                         onChange={(e) => setUserProfile({ ...userProfile, label_shipping_country: e.target.value })}
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-orange-500 font-mono text-xs"
                       >
-                        <option value="US" className="bg-black">United States (US)</option>
-                        <option value="UK" className="bg-black">United Kingdom (UK)</option>
+                        <option value="GLOBAL" className="bg-black">Global / Worldwide</option>
                         <option value="EU" className="bg-black">European Union (EU)</option>
-                        <option value="CA" className="bg-black">Canada (CA)</option>
-                        <option value="AU" className="bg-black">Australia (AU)</option>
-                        <option value="GLOBAL" className="bg-black">Global (GLOBAL)</option>
+                        {COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.code} className="bg-black">{c.name} ({c.code})</option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -1243,7 +1258,7 @@ export default function TeamBillingTab({
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-zinc-900 pb-4">
                     <div>
                       <h4 className="text-xs uppercase font-mono tracking-widest text-[#f97316] font-black">
-                        ACTIVE PLAN: {LABEL_BILLING_MATRIX.tiers[currentPlan].name.toUpperCase()} ({billingCycle === 'monthly' ? `$${LABEL_BILLING_MATRIX.tiers[currentPlan].monthlyPrice}/MO` : `$${LABEL_BILLING_MATRIX.tiers[currentPlan].annualMonthlyPrice}/MO`})
+                        ACTIVE PLAN: {LABEL_BILLING_MATRIX.tiers[currentPlan].name.toUpperCase()} ({billingCycle === 'monthly' ? `${formatCurrency(LABEL_BILLING_MATRIX.tiers[currentPlan].monthlyPrice, billingCurrency)}/MO` : `${formatCurrency(LABEL_BILLING_MATRIX.tiers[currentPlan].annualMonthlyPrice, billingCurrency)}/MO`})
                       </h4>
                       <p className="text-[10px] text-zinc-400 font-mono tracking-wider uppercase mt-1">
                         Billing Cycle: {billingCycle === 'monthly' ? 'Monthly' : 'Annually (20% Off)'} • Next invoice: {nextInvoiceLabel}

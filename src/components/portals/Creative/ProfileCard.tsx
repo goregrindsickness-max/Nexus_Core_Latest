@@ -4,6 +4,11 @@ import { X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Di
 import { hasRegisteredWorkspace } from '../../../types';
 import { getProfileGlowInfo } from '../../../utils/profileGlow';
 import { formatLocationDisplay } from '../../../constants/location';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert } from '../../../supabase';
@@ -136,10 +141,29 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [publicReviewScore, setPublicReviewScore] = React.useState(5);
   const [publicReviewText, setPublicReviewText] = React.useState('');
   const [testimonialIndex, setTestimonialIndex] = React.useState(0);
+  const localePrefs = useLocalePreferences(null, userProfile);
+  const profileCurrency = normalizeCurrencyCode(
+    (targetProfile as any)?.currency || (selectedUserProfile as any)?.currency || localePrefs.currency
+  );
+  const commissionBudgetOptions = React.useMemo(() => {
+    const fmt = (n: number) => formatCurrency(n, profileCurrency, { maximumFractionDigits: 0 });
+    return [
+      { value: `Under ${fmt(300)}`, label: `Under ${fmt(300)} (Single item/stills)` },
+      { value: `${fmt(300)} – ${fmt(700)}`, label: `${fmt(300)} – ${fmt(700)} (Merch / Logo)` },
+      { value: `${fmt(500)} – ${fmt(1000)}`, label: `${fmt(500)} – ${fmt(1000)} (Album Gatefold)` },
+      { value: `${fmt(1000)} – ${fmt(2500)}`, label: `${fmt(1000)} – ${fmt(2500)} (Full Campaign / Package)` },
+      { value: `${fmt(2500)}+`, label: `${fmt(2500)}+ (Label Multi-Release)` },
+    ];
+  }, [profileCurrency]);
   const [showCommissionModal, setShowCommissionModal] = React.useState(false);
   const [commissionService, setCommissionService] = React.useState('Album Art & Gatefold Vinyl');
   const [commissionTimeline, setCommissionTimeline] = React.useState('Standard (7–10 Days)');
-  const [commissionBudget, setCommissionBudget] = React.useState('$500 – $1,000');
+  const [commissionBudget, setCommissionBudget] = React.useState(commissionBudgetOptions[2].value);
+  React.useEffect(() => {
+    if (!commissionBudgetOptions.some((opt) => opt.value === commissionBudget)) {
+      setCommissionBudget(commissionBudgetOptions[2].value);
+    }
+  }, [commissionBudgetOptions, commissionBudget]);
   const [commissionBrief, setCommissionBrief] = React.useState('');
   const reviewsStorageKey = `nexus_core_user_reviews_${selectedUserProfile?.id || userProfile?.id || 'default'}`;
   const [publicReviewsList, setPublicReviewsList] = React.useState<any[]>(() => {
@@ -1801,7 +1825,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           homebase: isVirulentExcision ? 'Denison, TX, USA' : (lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || 'Global Scene'),
                           city: isVirulentExcision ? 'Denison' : undefined,
                           state_province: isVirulentExcision ? 'TX' : undefined,
-                          country: isVirulentExcision ? 'USA' : undefined,
+                          country: isVirulentExcision ? 'US' : undefined,
                           custom_slug: isVirulentExcision ? 'virulent-excision' : (lbd?.custom_slug || targetBandProfile?.custom_slug),
                           handle: isVirulentExcision ? '@virulent-excision' : (lbd?.custom_slug ? `@${lbd.custom_slug}` : undefined),
                           console_handle: isVirulentExcision ? '@virulent-excision' : undefined,
@@ -3707,7 +3731,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           lineup: "Devourment, Gorgasm, Cephalotripsy, Putrid Pile",
                           venue: "The Palladium, Worcester MA",
                           date: "OCT 24, 2026 • 6:00 PM",
-                          price: "$45.00",
+                          price: 45,
+                          currency: profileCurrency,
                           status: "Selling Fast",
                           thumbnail: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&q=80&w=200"
                         }
@@ -3726,11 +3751,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             </div>
                           </div>
                           <div className="flex flex-col items-center sm:items-end justify-between w-full sm:w-auto border-t sm:border-t-0 border-zinc-900 pt-2 sm:pt-0">
-                            <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
+                            <span className="text-sm font-mono font-black text-yellow-400">
+                              {formatCurrency(event.price, event.currency)}
+                            </span>
                             <button
                               onClick={() => {
                                 const eventId = (event as any).id;
-                                openCheckout?.('ticket', { id: eventId, showId: eventId, name: event.title, price: parseFloat(event.price.replace('$','')), venue: event.venue, date: event.date });
+                                openCheckout?.('ticket', { id: eventId, showId: eventId, name: event.title, price: event.price, currency: event.currency, venue: event.venue, date: event.date });
                               }}
                               className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg"
                             >
@@ -4058,7 +4085,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 </div>
                                 <button className="flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-[4px] text-[10px] font-black uppercase tracking-wider transition-colors shadow-lg">
                                   <ShoppingCart className="w-3 h-3" />
-                                  <span>Buy • $9.99</span>
+                                  <span>
+                                    Buy • {formatCurrency(Number(release.price ?? 9.99), release.currency || profileCurrency)}
+                                  </span>
                                 </button>
                               </div>
 
@@ -4397,7 +4426,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         onClick={() => {
                           openCheckout?.('merch', {
                             name: `${selectedLabelBand} - ${currentAlbum.albumName} (${link.format})`,
-                            price: parseFloat(link.price.replace('$', '')),
+                            price: parseFloat(String(link.price || '0').replace(/[^0-9.]/g, '')) || 0,
+                            currency: (currentAlbum as any)?.currency || profileCurrency,
                             thumbnail: currentAlbum.coverUrl,
                             sizes: [],
                             bandName: selectedLabelBand
@@ -4504,11 +4534,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         onChange={(e) => setCommissionBudget(e.target.value)}
                         className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-emerald-500 focus:outline-none"
                       >
-                        <option value="Under $300">Under $300 (Single item/stills)</option>
-                        <option value="$300 – $700">$300 – $700 (Merch / Logo)</option>
-                        <option value="$500 – $1,000">$500 – $1,000 (Album Gatefold)</option>
-                        <option value="$1,000 – $2,500">$1,000 – $2,500 (Full Campaign / Package)</option>
-                        <option value="$2,500+">$2,500+ (Label Multi-Release)</option>
+                        {commissionBudgetOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>

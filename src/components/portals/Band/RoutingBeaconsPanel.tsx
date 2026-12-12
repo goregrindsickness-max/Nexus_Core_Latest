@@ -27,6 +27,12 @@ import {
   computeRoutingTelemetry,
   isBeaconExpired,
 } from '../../../utils/routingOffersHelpers';
+import {
+  formatCurrency,
+  formatDistanceWithUnit,
+  getCurrencySymbol,
+  useLocalePreferences,
+} from '../../../utils/localePreferences';
 
 interface RoutingBeaconsPanelProps {
   activeBand?: Band | null;
@@ -72,6 +78,23 @@ export default function RoutingBeaconsPanel({
   onViewVenueProfile,
   triggerNotification,
 }: RoutingBeaconsPanelProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
+  const defaultCurrency = localePrefs.currency || 'USD';
+  const radiusPresets = isMetric
+    ? [
+        { value: '25 MI', label: '40 KM' },
+        { value: '50 MI', label: '80 KM' },
+        { value: '100 MI', label: '160 KM' },
+        { value: '250 MI', label: '400 KM' },
+      ]
+    : [
+        { value: '25 MI', label: '25 MI' },
+        { value: '50 MI', label: '50 MI' },
+        { value: '100 MI', label: '100 MI' },
+        { value: '250 MI', label: '250 MI' },
+      ];
+
   const [isComposerOpen, setIsComposerOpen] = useState<boolean>(() => beacons.length === 0 && offers.length === 0);
   const [offerFilter, setOfferFilter] = useState<OfferFilterKey>('all');
   const [expandedOffers, setExpandedOffers] = useState<Record<string, boolean>>({});
@@ -109,7 +132,8 @@ export default function RoutingBeaconsPanel({
   };
 
   const openRenegotiateDrawer = (offer: Offer) => {
-    const breakdown = calculateOfferNetBreakdown(offer);
+    const offerCurrency = (offer as any)?.currency || defaultCurrency;
+    const breakdown = calculateOfferNetBreakdown(offer, offerCurrency);
     setRenegotiateOfferId(offer.id);
     setCounterGuarantee(String(offer.guarantee_amount ?? 0));
     setCounterBandSplit(breakdown.bandSplitPct !== null ? String(breakdown.bandSplitPct) : '');
@@ -117,9 +141,10 @@ export default function RoutingBeaconsPanel({
   };
 
   const handleSubmitCounter = (offer: Offer) => {
+    const offerCurrency = (offer as any)?.currency || defaultCurrency;
     const parsedGuarantee = parseFloat(counterGuarantee);
     if (!Number.isFinite(parsedGuarantee) || parsedGuarantee <= 0) {
-      triggerNotification('Enter a valid counter guarantee amount above $0.');
+      triggerNotification(`Enter a valid counter guarantee amount above ${formatCurrency(0, offerCurrency, { maximumFractionDigits: 0 })}.`);
       return;
     }
     const trimmedSplit = counterBandSplit.trim();
@@ -133,6 +158,7 @@ export default function RoutingBeaconsPanel({
       guaranteeAmount: parsedGuarantee,
       doorSplitBandPct: parsedSplit,
       notes: counterNotes,
+      currency: offerCurrency,
     });
     onUpdateOffer?.(updated);
     setRenegotiateOfferId(null);
@@ -180,7 +206,7 @@ export default function RoutingBeaconsPanel({
                 Confirmed Guarantees
               </span>
               <span className="mt-1 block font-display text-lg sm:text-xl font-black text-emerald-300 tabular-nums">
-                ${telemetry.confirmedGuaranteesTotal.toLocaleString()}
+                {formatCurrency(telemetry.confirmedGuaranteesTotal, defaultCurrency, { maximumFractionDigits: 0 })}
               </span>
             </div>
           </div>
@@ -240,20 +266,20 @@ export default function RoutingBeaconsPanel({
                       Search Radius
                     </label>
                     <div className="grid grid-cols-4 gap-2">
-                      {['25 MI', '50 MI', '100 MI', '250 MI'].map((radius) => {
-                        const isSelected = beaconForm.radius === radius;
+                      {radiusPresets.map((preset) => {
+                        const isSelected = beaconForm.radius === preset.value || beaconForm.radius === preset.label;
                         return (
                           <button
-                            key={radius}
+                            key={preset.value}
                             type="button"
-                            onClick={() => setBeaconForm((p) => ({ ...p, radius }))}
+                            onClick={() => setBeaconForm((p) => ({ ...p, radius: preset.value }))}
                             className={`py-2 rounded-xl text-[10px] font-bold tracking-wider uppercase transition-all border cursor-pointer tabular-nums ${
                               isSelected
                                 ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.2)]'
                                 : 'bg-[#07080d] border-zinc-800 text-zinc-400 hover:border-purple-400/40 hover:text-zinc-200'
                             }`}
                           >
-                            {radius}
+                            {preset.label}
                           </button>
                         );
                       })}
@@ -363,8 +389,8 @@ export default function RoutingBeaconsPanel({
                         <span>{beacon.target_region}</span>
                       </span>
                       {beacon.radius_miles && (
-                        <span className="px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-400/35 text-[10px] font-mono font-bold text-purple-200 tabular-nums">
-                          {beacon.radius_miles} MI
+                        <span className="px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-400/35 text-[10px] font-mono font-bold text-purple-200 uppercase tabular-nums">
+                          {formatDistanceWithUnit(beacon.radius_miles, localePrefs.distanceUnit)}
                         </span>
                       )}
                       <span className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold uppercase ${statusClasses}`}>
@@ -518,7 +544,8 @@ export default function RoutingBeaconsPanel({
                 offer.status === 'interested' ||
                 (isCountered && offer.last_action_by === 'promoter');
 
-              const breakdown = calculateOfferNetBreakdown(offer);
+              const offerCurrency = (offer as any)?.currency || defaultCurrency;
+              const breakdown = calculateOfferNetBreakdown(offer, offerCurrency);
               const historyEntries = Array.isArray(offer.counter_history) ? offer.counter_history : [];
 
               let railClass = 'border-l-[3px] border-l-cyan-400';
@@ -573,7 +600,7 @@ export default function RoutingBeaconsPanel({
                             Est. Net Payout
                           </span>
                           <span className="font-display text-sm font-black text-emerald-300 tabular-nums">
-                            ${breakdown.estimatedNet.toLocaleString()}
+                            {formatCurrency(breakdown.estimatedNet, offerCurrency, { maximumFractionDigits: 0 })}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -594,7 +621,7 @@ export default function RoutingBeaconsPanel({
                       <div className="bg-[#0b0d14] border border-zinc-800/70 rounded-lg px-2.5 py-1.5">
                         <span className="block text-[9px] uppercase text-zinc-500">Guarantee</span>
                         <span className="text-[11px] font-bold text-white tabular-nums">
-                          ${breakdown.guarantee.toLocaleString()}
+                          {formatCurrency(breakdown.guarantee, offerCurrency, { maximumFractionDigits: 0 })}
                         </span>
                       </div>
                       <div className="bg-[#0b0d14] border border-zinc-800/70 rounded-lg px-2.5 py-1.5">
@@ -634,7 +661,7 @@ export default function RoutingBeaconsPanel({
                           </span>
                           {breakdown.depositAmount > 0 && (
                             <span className="text-[10px] px-2 py-0.5 rounded-md font-mono font-bold uppercase border bg-emerald-500/10 border-emerald-500/30 text-emerald-300 tabular-nums">
-                              Deposit: ${breakdown.depositAmount.toLocaleString()}
+                              Deposit: {formatCurrency(breakdown.depositAmount, offerCurrency, { maximumFractionDigits: 0 })}
                             </span>
                           )}
                         </div>
@@ -759,7 +786,7 @@ export default function RoutingBeaconsPanel({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[10px] text-zinc-400 uppercase mb-1">
-                                Proposed Guarantee ($)
+                                Proposed Guarantee ({getCurrencySymbol(offerCurrency)})
                               </label>
                               <input
                                 type="number"
@@ -961,7 +988,7 @@ export default function RoutingBeaconsPanel({
                                   <span className="text-zinc-300 truncate">{entry.notes}</span>
                                 </div>
                                 <span className="font-bold text-emerald-300 tabular-nums shrink-0">
-                                  ${Number(entry.guarantee_amount || 0).toLocaleString()}
+                                  {formatCurrency(Number(entry.guarantee_amount || 0), offerCurrency, { maximumFractionDigits: 0 })}
                                 </span>
                               </div>
                             ))}

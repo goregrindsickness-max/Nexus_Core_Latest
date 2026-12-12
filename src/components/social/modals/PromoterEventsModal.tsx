@@ -50,6 +50,13 @@ import {
   isMultiDayShow,
   isShowPastOrEnded,
 } from '../../../utils/showDisplayUtils';
+import {
+  useLocalePreferences,
+  formatClockTime,
+  formatTimezoneShort,
+  formatCurrency,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
 
 export interface PromoterEventsModalProps {
   isOpen: boolean;
@@ -75,6 +82,8 @@ export interface PromoterEventItem {
   lineup: string[];
   doorsTime?: string;
   setTime?: string;
+  timezone?: string;
+  currency?: string;
   price?: string;
   ticketStatus: 'on_sale' | 'selling_fast' | 'presale' | 'sold_out';
   ticketUrl?: string;
@@ -164,10 +173,12 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
       ? promoterProfile.active_venues[0] 
       : 'Live Venue'
   );
-  const [newEventCity, setNewEventCity] = useState(promoterProfile?.location || 'Chicago, IL');
+  const localePrefs = useLocalePreferences({ userProfile });
+  const defaultCurrency = normalizeCurrencyCode(promoterProfile?.currency || localePrefs.currency);
+  const [newEventCity, setNewEventCity] = useState(promoterProfile?.location || '');
   const [newLineupText, setNewLineupText] = useState('');
   const [newEventType, setNewEventType] = useState<'festival' | 'tour' | 'club_gig'>('festival');
-  const [newEventPrice, setNewEventPrice] = useState('$25.00');
+  const [newEventPrice, setNewEventPrice] = useState(() => formatCurrency(25, defaultCurrency));
   const [localCustomEvents, setLocalCustomEvents] = useState<PromoterEventItem[]>([]);
   const [mergedLiveShows, setMergedLiveShows] = useState<any[]>(Array.isArray(shows) ? shows : []);
 
@@ -436,11 +447,17 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
         endDate,
         venue: venueName,
         venueAddress: venueAddress,
-        city: s.city ? (s.state_province ? `${s.city}, ${s.state_province}` : s.city) : 'Chicago, IL',
+        city: s.city ? (s.state_province ? `${s.city}, ${s.state_province}` : s.city) : 'Location TBA',
         lineup: lineupArray,
-        doorsTime: s.doors_time || '7:00 PM',
-        setTime: s.set_time || '8:00 PM',
-        price: s.ticket_price || (s.price ? (String(s.price).startsWith('$') ? String(s.price) : `$${s.price}`) : '$25.00'),
+        doorsTime: s.doors_time ? formatClockTime(s.doors_time, localePrefs.timeFormat) : formatClockTime('19:00', localePrefs.timeFormat),
+        setTime: s.set_time ? formatClockTime(s.set_time, localePrefs.timeFormat) : formatClockTime('20:00', localePrefs.timeFormat),
+        timezone: s.timezone || s.venue_timezone || localePrefs.timezone,
+        currency: normalizeCurrencyCode(s.currency || defaultCurrency),
+        price: s.ticket_price
+          ? formatCurrency(Number(s.ticket_price) || 0, normalizeCurrencyCode(s.currency || defaultCurrency))
+          : (s.price
+            ? (Number.isFinite(Number(s.price)) ? formatCurrency(Number(s.price), normalizeCurrencyCode(s.currency || defaultCurrency)) : String(s.price))
+            : formatCurrency(25, normalizeCurrencyCode(s.currency || defaultCurrency))),
         ticketStatus: (s.ticket_status || 'on_sale') as any,
         ticketUrl: s.ticket_link || s.ticket_url,
         description: descriptionText,
@@ -552,13 +569,17 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
     let endIso = rawEndStr.replace(/[^0-9]/g, '').slice(0, 8);
     if (endIso.length < 8) endIso = startIso;
 
+    const eventTz = (event.timezone || localePrefs.timezone || '').trim();
+    const tzShort = formatTimezoneShort(eventTz);
+    const formattedDoors = formatClockTime(event.doorsTime || '18:00', localePrefs.timeFormat);
     const title = encodeURIComponent(event.title);
     const location = encodeURIComponent(`${event.venue}, ${event.city}`);
     const details = encodeURIComponent(
-      `${event.description || 'Live Show'}\n\nLineup: ${event.lineup?.join(', ')}\nDoors: ${event.doorsTime || '6:00 PM'}\nTickets: ${event.price || 'GA'}`
+      `${event.description || 'Live Show'}\n\nLineup: ${event.lineup?.join(', ')}\nDoors: ${formattedDoors}${tzShort ? ` (${tzShort})` : ''}\nTickets: ${event.price || 'GA'}`
     );
 
-    const googleUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${startIso}T200000Z/${endIso}T235900Z&details=${details}&location=${location}`;
+    const ctzParam = eventTz ? `&ctz=${encodeURIComponent(eventTz)}` : '';
+    const googleUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${startIso}T200000/${endIso}T235900${ctzParam}&details=${details}&location=${location}`;
     window.open(googleUrl, '_blank', 'noopener,noreferrer');
     triggerNotification?.(`📅 Opening Calendar export for "${event.title}"...`);
   };
@@ -575,15 +596,36 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
     let endIso = rawEndStr.replace(/[^0-9]/g, '').slice(0, 8);
     if (endIso.length < 8) endIso = startIso;
 
+    // Parse doorsTime (24h or 12h) into HHMMSS for ICS DTSTART, fallback 200000
+    let startHms = '200000';
+    const rawTime = String(event.doorsTime || '').trim();
+    const tMatch = rawTime.match(/(\d{1,2}):(\d{2})\s*(am|pm)?/i);
+    if (tMatch) {
+      let hh = parseInt(tMatch[1], 10);
+      const mm = parseInt(tMatch[2], 10);
+      const mer = (tMatch[3] || '').toLowerCase();
+      if (mer === 'pm' && hh < 12) hh += 12;
+      if (mer === 'am' && hh === 12) hh = 0;
+      if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+        startHms = `${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}00`;
+      }
+    }
+
+    const eventTz = (event.timezone || localePrefs.timezone || '').trim();
+    const safeTz = eventTz && /^[A-Za-z0-9_+-]+\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)?$/.test(eventTz) ? eventTz : '';
+    const dtStartLine = safeTz ? `DTSTART;TZID=${safeTz}:${startIso}T${startHms}` : `DTSTART:${startIso}T${startHms}Z`;
+    const dtEndLine = safeTz ? `DTEND;TZID=${safeTz}:${endIso}T235900` : `DTEND:${endIso}T235900Z`;
+
     const icsContent = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
       'PRODID:-//Nexus Extreme Metal//Live Shows Calendar//EN',
+      ...(safeTz ? [`X-WR-TIMEZONE:${safeTz}`] : []),
       'BEGIN:VEVENT',
       `UID:${event.id}-${Date.now()}@nexuslive.app`,
       `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`,
-      `DTSTART:${startIso}T200000Z`,
-      `DTEND:${endIso}T235900Z`,
+      dtStartLine,
+      dtEndLine,
       `SUMMARY:${event.title.replace(/,/g, '\\,')}`,
       `DESCRIPTION:${(event.description || '').replace(/\n/g, '\\n')}\\nLineup: ${(event.lineup || []).join(', ')}`,
       `LOCATION:${event.venue.replace(/,/g, '\\,')}\\, ${event.city.replace(/,/g, '\\,')}`,
@@ -745,9 +787,11 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
       venue: newEventVenue.trim(),
       city: newEventCity.trim(),
       lineup: newLineupText.split(',').map(s => s.trim()).filter(Boolean),
-      doorsTime: '6:30 PM',
-      setTime: '7:00 PM',
-      price: newEventPrice.trim() || '$25.00',
+      doorsTime: formatClockTime('18:30', localePrefs.timeFormat),
+      setTime: formatClockTime('19:00', localePrefs.timeFormat),
+      timezone: localePrefs.timezone,
+      currency: defaultCurrency,
+      price: newEventPrice.trim() || formatCurrency(25, defaultCurrency),
       ticketStatus: 'on_sale',
       description: `Official event announced by ${promoterName}.`,
       promoter_id: isPromoterType ? targetId : undefined,
@@ -1267,7 +1311,17 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
 
                           <div className="text-left sm:text-right font-mono text-xs text-zinc-400 border-t sm:border-t-0 sm:border-l border-zinc-800 pt-2 sm:pt-0 sm:pl-4">
                             {!isPastShow && (
-                              <div>Doors: <span className="text-white font-bold">{event.doorsTime || '6:00 PM'}</span></div>
+                              <div>
+                                Doors:{' '}
+                                <span className="text-white font-bold">
+                                  {formatClockTime(event.doorsTime || '18:00', localePrefs.timeFormat)}
+                                </span>
+                                {formatTimezoneShort(event.timezone || localePrefs.timezone) && (
+                                  <span className="ml-1 text-[10px] text-zinc-500">
+                                    ({formatTimezoneShort(event.timezone || localePrefs.timezone)})
+                                  </span>
+                                )}
+                              </div>
                             )}
                             <div>Status: <span className="text-amber-400 font-bold uppercase">{isPastShow ? 'Concluded Show' : event.ticketStatus}</span></div>
                           </div>
@@ -1524,7 +1578,14 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
                     )}
                     <div>🌆 City: {selectedPassShow.city}</div>
                     <div>📅 Date: <strong className="text-white">{selectedPassShow.date}</strong></div>
-                    <div>⏰ Doors: {selectedPassShow.doorsTime || '7:00 PM'}</div>
+                    <div>
+                      ⏰ Doors: {formatClockTime(selectedPassShow.doorsTime || '19:00', localePrefs.timeFormat)}
+                      {formatTimezoneShort(selectedPassShow.timezone || localePrefs.timezone) ? (
+                        <span className="ml-1 text-zinc-400">
+                          ({formatTimezoneShort(selectedPassShow.timezone || localePrefs.timezone)})
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
 
                   {/* Barcode Graphic */}

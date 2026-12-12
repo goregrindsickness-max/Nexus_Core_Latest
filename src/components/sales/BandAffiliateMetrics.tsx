@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ChevronDown, ChevronUp, Link as LinkIcon, Check } from 'lucide-react';
 import { Offer } from '../../types';
+import { useLocalePreferences, formatCurrency } from '../../utils/localePreferences';
 
 interface TicketStorefrontItem {
   id: string;
@@ -37,6 +38,8 @@ export default function BandAffiliateMetrics({
   triggerNotification
 }: BandAffiliateMetricsProps) {
 
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency || 'USD';
   const [storefrontItems, setStorefrontItems] = useState<TicketStorefrontItem[]>([]);
   const [selectedBandId, setSelectedBandId] = useState<string>('');
   const [selectedSku, setSelectedSku] = useState<string>('all');
@@ -195,8 +198,8 @@ export default function BandAffiliateMetrics({
                   <tr key={`split-row-${row.id}-${idx}`} className="hover:bg-zinc-900/10">
                     <td className="py-3.5 pr-2 font-bold text-white uppercase">{row.name}</td>
                     <td className="py-3.5 text-center text-zinc-300 font-black">{row.qty} qty</td>
-                    <td className="py-3.5 text-right text-zinc-400">${row.gross.toLocaleString()}</td>
-                    <td className="py-3.5 text-right font-black text-purple-300">${row.payout.toLocaleString()}</td>
+                    <td className="py-3.5 text-right text-zinc-400">{formatCurrency(row.gross, activeCurrency)}</td>
+                    <td className="py-3.5 text-right font-black text-purple-300">{formatCurrency(row.payout, activeCurrency)}</td>
                     <td className="py-3.5 text-right">
                       {row.id !== 'venue-direct' ? (
                         <button
@@ -219,8 +222,8 @@ export default function BandAffiliateMetrics({
                   <td className="py-4 text-center text-amber-500 font-black">
                     {listRows.reduce((sum, r) => sum + r.qty, 0)} sold
                   </td>
-                  <td className="py-4 text-right">${totalGross.toLocaleString()}</td>
-                  <td className="py-4 text-right text-[#00ffcc] font-black">${totalPayout.toLocaleString()}</td>
+                  <td className="py-4 text-right">{formatCurrency(totalGross, activeCurrency)}</td>
+                  <td className="py-4 text-right text-[#00ffcc] font-black">{formatCurrency(totalPayout, activeCurrency)}</td>
                   <td className="py-4 text-right text-zinc-500">—</td>
                 </tr>
               </tbody>
@@ -264,7 +267,7 @@ export default function BandAffiliateMetrics({
                   <option value="all">🎁 Entire Venue Shopping Catalog (Generic Link)</option>
                   {storefrontItems.map((item, idx) => (
                     <option key={`opt-aff-sku-${item.id}-${idx}`} value={item.sku}>
-                      🎟️ {item?.name} (${item.price} USD) — SKU: {item.sku}
+                      🎟️ {item?.name} ({formatCurrency(item.price, activeCurrency)}) — SKU: {item.sku}
                     </option>
                   ))}
                 </select>

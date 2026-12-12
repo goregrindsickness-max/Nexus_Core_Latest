@@ -67,6 +67,12 @@ import {
 } from '../../../utils/showDisplayUtils';
 import { tourPackageManager } from '../../../lib/tourPackageManager';
 import { authFetch } from '../../../utils/apiConfig';
+import {
+  formatClockTime,
+  formatCurrency,
+  normalizeCurrencyCode,
+  readStoredLocalePreferences,
+} from '../../../utils/localePreferences';
 
 export interface EventsDirectoryModalProps {
   isOpen: boolean;
@@ -278,28 +284,31 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
 
   const doorsVal = show.doors_time;
   const timeDisplay = doorsVal
-    ? (String(doorsVal).toLowerCase().includes('door') ? doorsVal : `Doors ${doorsVal}`)
-    : (show.set_time ? `Set ${show.set_time}` : (show.time || 'Doors 7:30 PM'));
+    ? (String(doorsVal).toLowerCase().includes('door') ? formatClockTime(String(doorsVal)) : `Doors ${formatClockTime(String(doorsVal))}`)
+    : (show.set_time ? `Set ${formatClockTime(String(show.set_time))}` : (show.time ? formatClockTime(String(show.time)) : `Doors ${formatClockTime('19:30')}`));
 
   const normalizedTiers = getShowTicketTiers({ ...show, additional_notes: extraNotes });
+  const showCurrency = normalizeCurrencyCode(show.currency || extraNotes?.currency || readStoredLocalePreferences().currency);
 
   let priceDisplay = show.price;
   if (!priceDisplay) {
     if (show.day_of_show_price && show.presale_price) {
-      priceDisplay = `$${show.presale_price} / $${show.day_of_show_price}`;
+      priceDisplay = `${formatCurrency(Number(show.presale_price) || 0, showCurrency)} / ${formatCurrency(Number(show.day_of_show_price) || 0, showCurrency)}`;
     } else if (show.presale_price) {
-      priceDisplay = String(show.presale_price).startsWith('$') ? show.presale_price : `$${show.presale_price}`;
+      const numPre = Number(show.presale_price);
+      priceDisplay = Number.isFinite(numPre) ? formatCurrency(numPre, showCurrency) : String(show.presale_price);
     } else if (show.ticket_price) {
-      priceDisplay = `$${show.ticket_price}`;
+      priceDisplay = formatCurrency(Number(show.ticket_price) || 0, showCurrency);
     } else if (show.day_of_show_price) {
-      priceDisplay = String(show.day_of_show_price).startsWith('$') ? show.day_of_show_price : `$${show.day_of_show_price}`;
+      const numDos = Number(show.day_of_show_price);
+      priceDisplay = Number.isFinite(numDos) ? formatCurrency(numDos, showCurrency) : String(show.day_of_show_price);
     } else if (normalizedTiers.length > 0) {
       const minTier = Math.min(...normalizedTiers.map((t) => t.price));
-      priceDisplay = normalizedTiers.length > 1 ? `From $${minTier}` : `$${minTier}`;
+      priceDisplay = normalizedTiers.length > 1 ? `From ${formatCurrency(minTier, showCurrency)}` : formatCurrency(minTier, showCurrency);
     } else if (show.external_ticket_url || show.ticket_url) {
       priceDisplay = 'External Tickets';
     } else if (show.guarantee_amount && show.guarantee_amount > 0) {
-      priceDisplay = `$${Math.min(45, Math.max(15, Math.round(show.guarantee_amount / 100)))}`;
+      priceDisplay = formatCurrency(Math.min(45, Math.max(15, Math.round(show.guarantee_amount / 100))), showCurrency);
     } else {
       priceDisplay = 'Door Admission';
     }
@@ -927,10 +936,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       }
 
       const venue = evt.venue || evt.venue_name || 'Underground Venue';
-      const city = formatShowCityLabel(evt) || evt.city || (evt.state_province ? `${evt.state_province}` : 'Los Angeles, CA');
+      const city = formatShowCityLabel(evt) || evt.city || (evt.state_province ? `${evt.state_province}` : 'Location TBA');
       const date = evt.date || 'Upcoming';
-      const time = evt.time || evt.doors_time || 'Doors 8:00 PM';
-      const price = evt.price || (evt.presale_price ? `$${evt.presale_price}` : '$25');
+      const rawTimeVal = evt.time || evt.doors_time;
+      const time = rawTimeVal ? formatClockTime(String(rawTimeVal)) : `Doors ${formatClockTime('20:00')}`;
+      const evtCurrency = normalizeCurrencyCode(evt.currency || readStoredLocalePreferences().currency);
+      const price = evt.price || (evt.presale_price ? formatCurrency(Number(evt.presale_price) || 0, evtCurrency) : formatCurrency(25, evtCurrency));
       const genre = evt.genre || (evt.micro_genres && evt.micro_genres.length > 0 ? evt.micro_genres.join(' / ') : 'Extreme Metal / Underground');
       
       let supportList: string[] = [];

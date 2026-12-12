@@ -2,15 +2,34 @@ import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DollarSign, X, TrendingDown, TrendingUp, Plus, Minus, CreditCard, Banknote } from 'lucide-react';
 import { CashTransaction } from '../../../types';
+import { getSupabase } from '../../../supabase';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  groupAmountsByCurrency,
+  formatMultiCurrencyTotals,
+  isZeroDecimalCurrency,
+} from '../../../utils/localePreferences';
 
 interface CashDrawerViewProps {
   onClose: () => void;
   transactions: CashTransaction[];
   setTransactions: React.Dispatch<React.SetStateAction<CashTransaction[]>>;
   triggerNotification: (msg: string) => void;
+  activeBandId?: string;
 }
 
-export default function CashDrawerView({ onClose, transactions, setTransactions, triggerNotification }: CashDrawerViewProps) {
+export default function CashDrawerView({
+  onClose,
+  transactions,
+  setTransactions,
+  triggerNotification,
+  activeBandId,
+}: CashDrawerViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const [activeTab, setActiveTab] = useState<'overview' | 'transactions'>('overview');
   
   // Modals for adding transactions
@@ -18,7 +37,16 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
 
-  // Derived financial summary
+  // Strictly scope cash drawer transactions to the active band
+  const scopedTransactions = useMemo(
+    () =>
+      (transactions || []).filter(
+        (t) => !activeBandId || !t.band_id || t.band_id === activeBandId
+      ),
+    [transactions, activeBandId]
+  );
+
+  // Derived financial summary (all 5 breakdown tiles grouped by currency)
   const summary = useMemo(() => {
     let startingBank = 0;
     let cashSales = 0;
@@ -26,7 +54,7 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
     let totalExpenses = 0;
     let bankDrops = 0;
 
-    transactions.forEach(t => {
+    scopedTransactions.forEach(t => {
       switch (t.type) {
         case 'starting_bank': startingBank += t.amount; break;
         case 'cash_sale': cashSales += t.amount; break;
@@ -37,9 +65,52 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
     });
 
     const netCash = startingBank + cashSales - totalPayouts - totalExpenses - bankDrops;
+    const netByCurrency = groupAmountsByCurrency(
+      scopedTransactions,
+      t => (t.type === 'starting_bank' || t.type === 'cash_sale' ? t.amount : -t.amount),
+      t => t.currency || activeCurrency
+    );
+    const startingBankByCurrency = groupAmountsByCurrency(
+      scopedTransactions.filter(t => t.type === 'starting_bank'),
+      t => t.amount,
+      t => t.currency || activeCurrency
+    );
+    const cashSalesByCurrency = groupAmountsByCurrency(
+      scopedTransactions.filter(t => t.type === 'cash_sale'),
+      t => t.amount,
+      t => t.currency || activeCurrency
+    );
+    const payoutsByCurrency = groupAmountsByCurrency(
+      scopedTransactions.filter(t => t.type === 'payout'),
+      t => t.amount,
+      t => t.currency || activeCurrency
+    );
+    const expensesByCurrency = groupAmountsByCurrency(
+      scopedTransactions.filter(t => t.type === 'expense'),
+      t => t.amount,
+      t => t.currency || activeCurrency
+    );
+    const bankDropsByCurrency = groupAmountsByCurrency(
+      scopedTransactions.filter(t => t.type === 'bank_drop'),
+      t => t.amount,
+      t => t.currency || activeCurrency
+    );
 
-    return { startingBank, cashSales, totalPayouts, totalExpenses, bankDrops, netCash };
-  }, [transactions]);
+    return {
+      startingBank,
+      cashSales,
+      totalPayouts,
+      totalExpenses,
+      bankDrops,
+      netCash,
+      netByCurrency,
+      startingBankByCurrency,
+      cashSalesByCurrency,
+      payoutsByCurrency,
+      expensesByCurrency,
+      bankDropsByCurrency,
+    };
+  }, [scopedTransactions, activeCurrency]);
 
   const handleSave = () => {
     if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
@@ -59,10 +130,32 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
       type: addingType,
       amount: Number(amount),
       description: description.trim() || getDefaultDescription(addingType),
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
+      currency: activeCurrency,
+      band_id: activeBandId || undefined,
     };
 
     setTransactions(prev => [t, ...prev]);
+
+    // Best-effort remote sync to Supabase cash_transactions
+    const supabase = getSupabase();
+    if (supabase && typeof navigator !== 'undefined' && navigator.onLine) {
+      supabase
+        .from('cash_transactions')
+        .insert([
+          {
+            id: t.id,
+            band_id: activeBandId || null,
+            type: t.type,
+            amount: t.amount,
+            description: t.description,
+            currency: t.currency,
+            created_at: t.created_at,
+          },
+        ])
+        .then(() => {}, () => {});
+    }
+
     triggerNotification(`Saved ${addingType.replace('_', ' ')}`);
     setAddingType(null);
     setAmount('');
@@ -102,12 +195,12 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
 
           <div className="space-y-3">
             <div>
-              <label className="text-[9px] font-mono text-zinc-500 uppercase block">Amount ($)</label>
+              <label className="text-[9px] font-mono text-zinc-500 uppercase block">Amount ({currencySymbol} {activeCurrency})</label>
               <input 
-                 type="number" step="0.01" 
+                 type="number" step={isZeroDecimalCurrency(activeCurrency) ? '1' : '0.01'} 
                  value={amount} onChange={e => setAmount(e.target.value)}
                  className="w-full bg-zinc-900 border-b border-zinc-700 text-white p-2 font-mono text-base focus:outline-none focus:border-[#00ffcc] transition-colors rounded-t mt-0.5"
-                 placeholder="0.00" autoFocus
+                 placeholder={isZeroDecimalCurrency(activeCurrency) ? '0' : '0.00'} autoFocus
               />
             </div>
             
@@ -133,6 +226,12 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
         </div>
       </div>
     );
+  };
+
+  const formatBucket = (bucket: { currency: string; total: number }[], prefix = '') => {
+    if (bucket.length === 0) return `${prefix}${formatCurrency(0, activeCurrency)}`;
+    if (bucket.length === 1) return `${prefix}${formatCurrency(bucket[0].total, bucket[0].currency)}`;
+    return `${prefix}${formatMultiCurrencyTotals(bucket, activeCurrency)}`;
   };
 
   return (
@@ -167,7 +266,9 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
             <div className="bg-[#131f18] border border-emerald-900/30 rounded-xl p-3.5 mb-3.5 shadow-inner">
                <div className="text-[9px] font-mono text-zinc-400 tracking-widest uppercase mb-0.5">Net Cash on Hand</div>
                <div className={`text-2xl font-extrabold tracking-tighter ${summary.netCash < 0 ? 'text-red-400' : 'text-emerald-400'}`}>
-                  ${summary.netCash.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                  {summary.netByCurrency.length > 1
+                    ? formatMultiCurrencyTotals(summary.netByCurrency, activeCurrency)
+                    : formatCurrency(summary.netCash, summary.netByCurrency[0]?.currency || activeCurrency)}
                </div>
             </div>
 
@@ -212,23 +313,23 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
                   <div className="grid grid-cols-2 gap-2">
                      <div className="bg-zinc-900/50 border border-zinc-800 p-3 rounded-lg">
                         <div className="text-[8px] font-mono text-zinc-500 uppercase tracking-widest mb-0.5">Starting Bank</div>
-                        <div className="text-sm font-bold text-white">${summary.startingBank}</div>
+                        <div className="text-sm font-bold text-white">{formatBucket(summary.startingBankByCurrency)}</div>
                      </div>
                      <div className="bg-[#0b241e]/30 border border-emerald-900/20 p-3 rounded-lg">
                         <div className="text-[8px] font-mono text-emerald-500 uppercase tracking-widest mb-0.5">Cash Sales</div>
-                        <div className="text-sm font-bold text-emerald-400">+${summary.cashSales}</div>
+                        <div className="text-sm font-bold text-emerald-400">{formatBucket(summary.cashSalesByCurrency, '+')}</div>
                      </div>
                      <div className="bg-[#1e1026]/30 border border-purple-900/20 p-3 rounded-lg">
                         <div className="text-[8px] font-mono text-purple-500 uppercase tracking-widest mb-0.5">Total Payouts</div>
-                        <div className="text-sm font-bold text-purple-400">-${summary.totalPayouts}</div>
+                        <div className="text-sm font-bold text-purple-400">{formatBucket(summary.payoutsByCurrency, '-')}</div>
                      </div>
                      <div className="bg-[#2a1111]/30 border border-red-900/20 p-3 rounded-lg">
                         <div className="text-[8px] font-mono text-red-500 uppercase tracking-widest mb-0.5">Total Expenses</div>
-                        <div className="text-sm font-bold text-red-400">-${summary.totalExpenses}</div>
+                        <div className="text-sm font-bold text-red-400">{formatBucket(summary.expensesByCurrency, '-')}</div>
                      </div>
                      <div className="bg-[#0f1b2b]/30 border border-blue-900/20 p-3 rounded-lg col-span-2">
                         <div className="text-[8px] font-mono text-blue-500 uppercase tracking-widest mb-0.5">Bank Drops</div>
-                        <div className="text-sm font-bold text-blue-400">-${summary.bankDrops}</div>
+                        <div className="text-sm font-bold text-blue-400">{formatBucket(summary.bankDropsByCurrency, '-')}</div>
                      </div>
                   </div>
                </div>
@@ -236,10 +337,10 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
 
             {activeTab === 'transactions' && (
                <div className="space-y-2">
-                  {transactions.length === 0 ? (
+                  {scopedTransactions.length === 0 ? (
                      <div className="text-center py-8 text-zinc-500 font-mono text-xs">No transactions yet</div>
                   ) : (
-                     transactions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).map((t, tIdx) => (
+                     [...scopedTransactions].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).map((t, tIdx) => (
                         <div key={`${t.id}-${tIdx}`} className="bg-zinc-900/40 border border-zinc-800/40 p-2.5 rounded-lg flex justify-between items-center group hover:bg-zinc-800/40 transition">
                            <div className="flex gap-2.5 items-center min-w-0">
                               <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
@@ -253,7 +354,7 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
                               <div className="min-w-0">
                                  <div className="font-bold text-white text-xs truncate">{t.description || t.type.replace('_', ' ')}</div>
                                  <div className="text-[9px] text-zinc-500 flex items-center gap-1 mt-0.5 min-w-0">
-                                    <span className="truncate">{new Date(t.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                                    <span className="truncate">{new Date(t.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: localePrefs.timeFormat !== '24h' })}</span>
                                     <span className="w-1 h-1 rounded-full bg-zinc-800 shrink-0"></span>
                                     <span className="capitalize truncate">{t.type.replace('_', ' ')}</span>
                                  </div>
@@ -265,7 +366,7 @@ export default function CashDrawerView({ onClose, transactions, setTransactions,
                                t.type === 'payout' ? 'text-purple-400' : 
                                'text-red-400'
                             }`}>
-                              {t.type === 'starting_bank' || t.type === 'cash_sale' ? '+' : '-'}${t.amount}
+                              {t.type === 'starting_bank' || t.type === 'cash_sale' ? '+' : '-'}{formatCurrency(t.amount, t.currency || activeCurrency)}
                            </div>
                         </div>
                      ))

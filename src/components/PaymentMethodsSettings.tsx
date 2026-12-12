@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { supabase } from '../lib/supabaseClient';
+import { COUNTRIES, normalizeCountryCode } from '../constants/location';
+import { SUPPORTED_CURRENCIES, CurrencyCode, formatCurrency, useLocalePreferences } from '../utils/localePreferences';
+import { savePersonalShippingToProfile, getInitialPersonalShipping, resolvePersonalBuyerName } from '../utils/buyerPersonalIdentity';
+import { executeWithSchemaResilience } from '../services/schemaResilienceService';
 
 export interface SavedBuyerCard {
   id: string;
@@ -25,7 +29,7 @@ export interface SavedBuyerCard {
 
 export interface BuyerBillingPreferences {
   oneTapCheckout: boolean;
-  defaultCurrency: 'USD' | 'EUR' | 'GBP' | 'CAD' | 'AUD' | 'JPY';
+  defaultCurrency: CurrencyCode;
   emailReceipts: boolean;
   smsNotifications: boolean;
   billingStreet: string;
@@ -52,6 +56,8 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
   triggerNotification,
   className = ''
 }) => {
+  const { preferences: localePrefs, updatePreferences: updateLocalePreferences } = useLocalePreferences(null, userProfile);
+
   // 1. Saved Cards State
   const [savedCards, setSavedCards] = useState<SavedBuyerCard[]>(() => {
     try {
@@ -72,8 +78,8 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
         expYear: '28',
         isDefault: true,
         holderName: userProfile?.name || 'Primary Fan Card',
-        postalCode: (userProfile as any)?.zip || (userProfile as any)?.postal_code || '90210',
-        country: (userProfile as any)?.country || 'US',
+        postalCode: (userProfile as any)?.zip_code || (userProfile as any)?.zip || (userProfile as any)?.postal_code || '',
+        country: normalizeCountryCode((userProfile as any)?.country, 'US'),
         nickname: 'Primary Checkout Card',
         createdDate: 'Verified Standard Token'
       }
@@ -82,25 +88,46 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
 
   // 2. Billing & Checkout Preferences State
   const [billingPrefs, setBillingPrefs] = useState<BuyerBillingPreferences>(() => {
+    const profileShipping = getInitialPersonalShipping(userProfile);
     try {
       const stored = localStorage.getItem(PREFS_STORAGE_KEY);
-      if (stored) return JSON.parse(stored);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return {
+          oneTapCheckout: parsed.oneTapCheckout ?? true,
+          defaultCurrency: (parsed.defaultCurrency || localePrefs.currency || 'USD') as CurrencyCode,
+          emailReceipts: parsed.emailReceipts ?? true,
+          smsNotifications: parsed.smsNotifications ?? false,
+          billingStreet: parsed.billingStreet || profileShipping.street || '',
+          billingApt: parsed.billingApt || '',
+          billingCity: parsed.billingCity || profileShipping.city || '',
+          billingState: parsed.billingState || profileShipping.state || '',
+          billingZip: parsed.billingZip || profileShipping.zip || '',
+          billingCountry: normalizeCountryCode(parsed.billingCountry || profileShipping.country || userProfile?.country, 'US')
+        };
+      }
     } catch {
       // ignore
     }
     return {
       oneTapCheckout: true,
-      defaultCurrency: 'USD',
+      defaultCurrency: localePrefs.currency,
       emailReceipts: true,
       smsNotifications: false,
-      billingStreet: '',
+      billingStreet: profileShipping.street || '',
       billingApt: '',
-      billingCity: (userProfile as any)?.location?.split(',')[0]?.trim() || '',
-      billingState: (userProfile as any)?.state || '',
-      billingZip: (userProfile as any)?.zip || (userProfile as any)?.postal_code || '',
-      billingCountry: (userProfile as any)?.country || 'US'
+      billingCity: profileShipping.city || (userProfile as any)?.city || (userProfile as any)?.location?.split(',')[0]?.trim() || '',
+      billingState: profileShipping.state || (userProfile as any)?.state_province || (userProfile as any)?.state || '',
+      billingZip: profileShipping.zip || (userProfile as any)?.zip_code || (userProfile as any)?.zip || (userProfile as any)?.postal_code || '',
+      billingCountry: normalizeCountryCode(profileShipping.country || (userProfile as any)?.country, 'US')
     };
   });
+
+  useEffect(() => {
+    if (localePrefs.currency !== billingPrefs.defaultCurrency) {
+      setBillingPrefs(prev => ({ ...prev, defaultCurrency: localePrefs.currency }));
+    }
+  }, [localePrefs.currency]);
 
   // Active view tab inside payment manager: 'cards' | 'preferences' | 'simulator'
   const [activeSubTab, setActiveSubTab] = useState<'cards' | 'preferences' | 'simulator'>('cards');
@@ -111,7 +138,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
   const [newCardExpiry, setNewCardExpiry] = useState('');
   const [newCardCvc, setNewCardCvc] = useState('');
   const [newCardHolder, setNewCardHolder] = useState(userProfile?.name || '');
-  const [newCardZip, setNewCardZip] = useState((userProfile as any)?.zip || (userProfile as any)?.postal_code || '');
+  const [newCardZip, setNewCardZip] = useState((userProfile as any)?.zip_code || (userProfile as any)?.zip || (userProfile as any)?.postal_code || '');
   const [newCardNickname, setNewCardNickname] = useState('');
   const [setAsDefault, setSetAsDefault] = useState(true);
   const [showCvc, setShowCvc] = useState(false);
@@ -139,6 +166,52 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
     } catch (e) {
       console.error('Failed to persist billing prefs:', e);
     }
+  };
+
+  const persistShippingDestination = (prefs: BuyerBillingPreferences) => {
+    persistPrefs(prefs);
+    if (userProfile?.id) {
+      const cleanCountry = normalizeCountryCode(prefs.billingCountry, 'US');
+      if (setUserProfile) {
+        setUserProfile(prev => (prev ? {
+          ...prev,
+          shipping_street: prefs.billingStreet,
+          shipping_city: prefs.billingCity,
+          shipping_state: prefs.billingState,
+          shipping_zip: prefs.billingZip,
+          shipping_country: cleanCountry,
+        } : prev));
+      }
+      void savePersonalShippingToProfile(userProfile, {
+        name: resolvePersonalBuyerName(userProfile),
+        street: prefs.billingStreet,
+        city: prefs.billingCity,
+        state: prefs.billingState,
+        zip: prefs.billingZip,
+        country: cleanCountry,
+        phone: userProfile?.phone || '',
+      });
+    }
+  };
+
+  const handleSelectCurrency = async (curr: CurrencyCode) => {
+    const updated = { ...billingPrefs, defaultCurrency: curr };
+    persistPrefs(updated);
+    updateLocalePreferences({ currency: curr });
+    if (setUserProfile) {
+      setUserProfile(prev => (prev ? { ...prev, preferred_currency: curr } : prev));
+    }
+    if (supabase && userProfile?.id) {
+      try {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+          { preferred_currency: curr }
+        );
+      } catch (err) {
+        console.warn('[PaymentMethodsSettings] Failed to sync preferred_currency:', err);
+      }
+    }
+    triggerNotification?.(`Default currency set to ${curr}.`, '💵');
   };
 
   // Helper to detect card brand
@@ -240,8 +313,8 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
         expYear: yearStr.trim(),
         isDefault: setAsDefault || savedCards.length === 0,
         holderName: newCardHolder.trim() || userProfile?.name || 'Cardholder',
-        postalCode: newCardZip.trim() || '90210',
-        country: 'US',
+        postalCode: newCardZip.trim() || billingPrefs.billingZip || '',
+        country: normalizeCountryCode(billingPrefs.billingCountry || userProfile?.country, 'US'),
         nickname: newCardNickname.trim() || `${brand} •••• ${last4}`,
         createdDate: new Date().toLocaleDateString()
       };
@@ -265,7 +338,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
     }, 450);
   };
 
-  // Run $0.00 Sandbox Authorization Ping
+  // Run Zero-Amount Sandbox Authorization Ping
   const handleRunAuthPing = () => {
     setIsSimulatingAuth(true);
     setAuthSuccessToken(null);
@@ -276,7 +349,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
       setIsSimulatingAuth(false);
       const mockToken = `tok_auth_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
       setAuthSuccessToken(mockToken);
-      triggerNotification?.(`$0.00 Authorization Ping Successful on ${defaultCard.brand} •••• ${defaultCard.last4}`, '✅');
+      triggerNotification?.(`${formatCurrency(0, localePrefs.currency)} Authorization Ping Successful on ${defaultCard.brand} •••• ${defaultCard.last4}`, '✅');
     }, 1200);
   };
 
@@ -661,7 +734,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
                       type="text"
                       value={newCardZip}
                       onChange={(e) => setNewCardZip(e.target.value)}
-                      placeholder="90210"
+                      placeholder="Postal / ZIP Code"
                       className="w-full px-3 py-2 bg-zinc-900/90 border border-zinc-800 focus:border-purple-500 rounded-xl text-xs text-white placeholder-zinc-600 focus:outline-none font-mono"
                     />
                   </div>
@@ -795,25 +868,21 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
             {/* Default Currency Selector */}
             <div>
               <label className="block text-[9px] font-mono text-zinc-400 uppercase tracking-wider mb-1.5">
-                Default Currency
+                Default Currency (Synced Across Nexus Core)
               </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY'] as const).map((curr, currIdx) => (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                {SUPPORTED_CURRENCIES.map((curr) => (
                   <button
-                    key={`${curr}-${currIdx}`}
+                    key={curr.code}
                     type="button"
-                    onClick={() => {
-                      const updated = { ...billingPrefs, defaultCurrency: curr };
-                      persistPrefs(updated);
-                      triggerNotification?.(`Default currency set to ${curr}.`, '💵');
-                    }}
+                    onClick={() => handleSelectCurrency(curr.code)}
                     className={`py-1.5 px-2 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                      billingPrefs.defaultCurrency === curr
+                      localePrefs.currency === curr.code
                         ? 'bg-purple-600 text-white shadow-md shadow-purple-950/40 border border-purple-400/50'
                         : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
                     }`}
                   >
-                    {curr}
+                    {curr.code} ({curr.symbol})
                   </button>
                 ))}
               </div>
@@ -885,6 +954,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
                     const updated = { ...billingPrefs, billingStreet: e.target.value };
                     persistPrefs(updated);
                   }}
+                  onBlur={() => persistShippingDestination(billingPrefs)}
                   placeholder="Street Address (e.g. 123 Underground Ave)"
                   className="w-full px-3 py-2 bg-zinc-900/90 border border-zinc-800 focus:border-purple-500 rounded-xl text-xs text-white placeholder-zinc-600 focus:outline-none font-mono"
                 />
@@ -897,9 +967,24 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
                       const updated = { ...billingPrefs, billingCity: e.target.value };
                       persistPrefs(updated);
                     }}
+                    onBlur={() => persistShippingDestination(billingPrefs)}
                     placeholder="City"
                     className="w-full px-3 py-2 bg-zinc-900/90 border border-zinc-800 focus:border-purple-500 rounded-xl text-xs text-white placeholder-zinc-600 focus:outline-none font-mono"
                   />
+                  <input
+                    type="text"
+                    value={billingPrefs.billingState}
+                    onChange={(e) => {
+                      const updated = { ...billingPrefs, billingState: e.target.value };
+                      persistPrefs(updated);
+                    }}
+                    onBlur={() => persistShippingDestination(billingPrefs)}
+                    placeholder="State / Province / Region"
+                    className="w-full px-3 py-2 bg-zinc-900/90 border border-zinc-800 focus:border-purple-500 rounded-xl text-xs text-white placeholder-zinc-600 focus:outline-none font-mono"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
                     value={billingPrefs.billingZip}
@@ -907,9 +992,22 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
                       const updated = { ...billingPrefs, billingZip: e.target.value };
                       persistPrefs(updated);
                     }}
-                    placeholder="ZIP / Postal Code"
+                    onBlur={() => persistShippingDestination(billingPrefs)}
+                    placeholder="Postal / ZIP Code"
                     className="w-full px-3 py-2 bg-zinc-900/90 border border-zinc-800 focus:border-purple-500 rounded-xl text-xs text-white placeholder-zinc-600 focus:outline-none font-mono"
                   />
+                  <select
+                    value={normalizeCountryCode(billingPrefs.billingCountry, 'US')}
+                    onChange={(e) => {
+                      const updated = { ...billingPrefs, billingCountry: normalizeCountryCode(e.target.value, 'US') };
+                      persistShippingDestination(updated);
+                    }}
+                    className="w-full px-3 py-2 bg-zinc-900/90 border border-zinc-800 focus:border-purple-500 rounded-xl text-xs text-white focus:outline-none font-mono"
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>{c.name}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
             </div>
@@ -932,7 +1030,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
                 </h4>
               </div>
               <p className="text-[9.5px] text-zinc-400 mt-0.5 leading-relaxed">
-                Execute a $0.00 pre-authorization handshake against your active default payment card to verify immediate readiness for tour drops and tickets.
+                Execute a {formatCurrency(0, localePrefs.currency)} pre-authorization handshake against your active default payment card to verify immediate readiness for tour drops and tickets.
               </p>
             </div>
 
@@ -972,7 +1070,7 @@ export const PaymentMethodsSettings: React.FC<PaymentMethodsSettingsProps> = ({
               ) : (
                 <>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Execute $0.00 Authorization Ping</span>
+                  <span>Execute {formatCurrency(0, localePrefs.currency)} Authorization Ping</span>
                 </>
               )}
             </button>

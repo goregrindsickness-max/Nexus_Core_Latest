@@ -9,26 +9,27 @@ import {
   StoriesBar,
   WelcomeStarterCard,
 } from '../feed';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
-const StorefrontView = React.lazy(() =>
+const StorefrontView = lazyWithRetry(() =>
   import('./StorefrontView').then((m) => ({ default: m.StorefrontView }))
 );
-const InboxTerminal = React.lazy(() =>
+const InboxTerminal = lazyWithRetry(() =>
   import('../messaging/InboxTerminal').then((m) => ({ default: m.InboxTerminal }))
 );
-const CreatePostCard = React.lazy(() =>
+const CreatePostCard = lazyWithRetry(() =>
   import('./CreatePostCard').then((m) => ({ default: m.CreatePostCard }))
 );
-const PhotoPitView = React.lazy(() =>
+const PhotoPitView = lazyWithRetry(() =>
   import('./PhotoPitView').then((m) => ({ default: m.PhotoPitView }))
 );
-const ForumView = React.lazy(() =>
+const ForumView = lazyWithRetry(() =>
   import('./ForumView').then((m) => ({ default: m.ForumView }))
 );
-const ClipsView = React.lazy(() =>
+const ClipsView = lazyWithRetry(() =>
   import('./ClipsView').then((m) => ({ default: m.ClipsView }))
 );
-const CreatePostModal = React.lazy(() =>
+const CreatePostModal = lazyWithRetry(() =>
   import('../feed/CreatePostModal').then((m) => ({ default: m.CreatePostModal }))
 );
 

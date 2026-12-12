@@ -1,6 +1,8 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { GENRE_CLUSTERS } from './authConstants';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../constants/location';
+import { SUPPORTED_CURRENCIES } from '../../utils/localePreferences';
 
 export interface PromoterRegistrationSectionProps {
   promoterSectionAOpen: boolean;
@@ -324,12 +326,9 @@ export const PromoterRegistrationSection: React.FC<PromoterRegistrationSectionPr
                     onChange={(e) => setPromoterCurrency(e.target.value)}
                     className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none"
                   >
-                    <option value="USD">USD</option>
-                    <option value="EUR">EUR</option>
-                    <option value="GBP">GBP</option>
-                    <option value="CAD">CAD</option>
-                    <option value="AUD">AUD</option>
-                    <option value="JPY">JPY</option>
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>{c.code} ({c.symbol})</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -478,32 +477,38 @@ export const PromoterRegistrationSection: React.FC<PromoterRegistrationSectionPr
               />
             </div>
 
-            <div className="space-y-1.5 text-left">
-              <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Legal Entity Type</label>
-              <select 
-                value={promoterLegalEntityType}
-                onChange={(e) => setPromoterLegalEntityType(e.target.value)}
-                className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none"
-              >
-                <option value="SOLE_PROPRIETORSHIP">SOLE PROPRIETORSHIP</option>
-                <option value="LLC">LLC</option>
-                <option value="CORPORATION">CORPORATION</option>
-                <option value="PARTNERSHIP">PARTNERSHIP</option>
-              </select>
-            </div>
+            {(() => {
+              const taxCfg = getCountryTaxConfig(promoterCountry || 'US');
+              return (
+                <>
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.entityTypeLabel}</label>
+                    <select 
+                      value={promoterLegalEntityType}
+                      onChange={(e) => setPromoterLegalEntityType(e.target.value)}
+                      className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none"
+                    >
+                      {taxCfg.entityOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
 
-            <div className="space-y-1.5 text-left">
-              <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Taxpayer Identification (EIN / SSN)</label>
-              <input 
-                type="text" 
-                placeholder="12-3456789 or SSN"
-                value={promoterTaxId}
-                onChange={(e) => setPromoterTaxId(e.target.value)}
-                autoComplete="new-password"
-                data-lpignore="true"
-                className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700"
-              />
-            </div>
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">{taxCfg.taxIdLabel}</label>
+                    <input 
+                      type="text" 
+                      placeholder={taxCfg.taxIdPlaceholder}
+                      value={promoterTaxId}
+                      onChange={(e) => setPromoterTaxId(e.target.value)}
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700"
+                    />
+                  </div>
+                </>
+              );
+            })()}
 
             {/* Core Venue Location Mapping Array Grid */}
             <div className="grid grid-cols-2 gap-2 mt-2">
@@ -534,29 +539,42 @@ export const PromoterRegistrationSection: React.FC<PromoterRegistrationSectionPr
               </div>
 
               <div className="space-y-1.5 text-left">
-                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State / Province</label>
-                <input 
-                  type="text" 
-                  placeholder="e.g., TX"
-                  value={promoterState}
-                  onChange={(e) => setPromoterState(e.target.value)}
-                  autoComplete="new-password"
-                  data-lpignore="true"
-                  className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700"
-                />
+                <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">State / Province / Region</label>
+                {isUnitedStatesCountry(promoterCountry || 'US') ? (
+                  <select
+                    value={promoterState}
+                    onChange={(e) => setPromoterState(e.target.value)}
+                    className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none"
+                  >
+                    <option value="">SELECT STATE...</option>
+                    {US_STATES.map((st, idx) => (
+                      <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input 
+                    type="text" 
+                    placeholder="e.g. Bavaria / Ontario / London"
+                    value={promoterState}
+                    onChange={(e) => setPromoterState(e.target.value)}
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700"
+                  />
+                )}
               </div>
 
               <div className="space-y-1.5 text-left">
                 <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Country</label>
-                <input 
-                  type="text" 
-                  placeholder="e.g., USA"
-                  value={promoterCountry}
+                <select
+                  value={normalizeCountryCode(promoterCountry, 'US')}
                   onChange={(e) => setPromoterCountry(e.target.value)}
-                  autoComplete="new-password"
-                  data-lpignore="true"
-                  className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none placeholder-zinc-700"
-                />
+                  className="w-full bg-zinc-950 border border-yellow-500/30 focus:border-yellow-500 text-yellow-500 rounded p-2.5 text-xs font-mono outline-none"
+                >
+                  {COUNTRIES.map((c, cIdx) => (
+                    <option key={`${c.code}-${cIdx}`} value={c.code}>{c.name.toUpperCase()}</option>
+                  ))}
+                </select>
               </div>
             </div>
 

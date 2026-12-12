@@ -3,6 +3,7 @@ import { parseLocationFields } from './bandService';
 import { generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { hasRegisteredWorkspace } from '../types';
+import { normalizeCountryCode } from '../constants/location';
 
 export type CreativeCategoryEnum =
   | 'GRAPHIC_DESIGN'
@@ -198,7 +199,7 @@ export function sanitizeCreativePayload(rawPayload: any): Record<string, any> {
 
   clean.city = city ? city.trim() : null;
   clean.state_province = state_province ? state_province.trim() : null;
-  clean.country = country ? country.trim() : 'USA';
+  clean.country = country ? normalizeCountryCode(country.trim(), '') || null : null;
 
   // 5. Bio
   const bio = clean.bio || clean.biography || clean.profileBlurb || '';
@@ -356,7 +357,7 @@ export function formatCreativePayload(profile: any, creativeId?: string, userId?
     pricing_notes: cleanProfileInput.pricing_notes || null,
     city: cleanProfileInput.city || null,
     state_province: cleanProfileInput.state_province || null,
-    country: cleanProfileInput.country || 'USA',
+    country: cleanProfileInput.country ? normalizeCountryCode(cleanProfileInput.country, '') || null : null,
     portfolio_link: cleanProfileInput.portfolio_link || cleanProfileInput.website || null,
     avatar_url: cleanProfileInput.creative_avatar || cleanProfileInput.avatar_url || null,
     banner_url: cleanProfileInput.creative_banner || cleanProfileInput.banner_url || null,
@@ -634,7 +635,7 @@ export const autoSyncCreativeProfile = async (userProfile: any) => {
     const effectiveBio = meta.bio || localMeta.bio || null;
     const effectiveCity = meta.city || localMeta.city || null;
     const effectiveState = meta.state_province || localMeta.state_province || null;
-    const effectiveCountry = meta.country || localMeta.country || 'USA';
+    const effectiveCountry = normalizeCountryCode(meta.country || localMeta.country || '', '') || null;
 
     const effectiveDayRate = meta.day_rate ? String(meta.day_rate) : localMeta.day_rate ? String(localMeta.day_rate) : null;
     const effectiveCategory = normalizeCreativeCategoryEnum(meta.primary_category || meta.category || localMeta.primary_category || 'GRAPHIC_DESIGN');

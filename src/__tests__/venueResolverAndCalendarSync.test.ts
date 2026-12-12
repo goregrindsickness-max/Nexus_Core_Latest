@@ -194,6 +194,7 @@ vi.mock('../../server/middleware/auth', () => ({
     req.authUser = { id: 'admin-1', email: 'admin@nexus.test', isAdmin: true };
     return next();
   },
+  optionalAuth: (_req: any, _res: any, next: any) => next(),
 }));
 
 import {

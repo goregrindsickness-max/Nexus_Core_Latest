@@ -4,6 +4,7 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 import { Compass, Loader2, MapPin, Navigation } from 'lucide-react';
 import { getResolvedMapboxToken } from './ShowsView';
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
+import { useLocalePreferences } from '../../../utils/localePreferences';
 
 export interface RouteWaypoint {
   id: string;
@@ -278,6 +279,8 @@ export default function InteractiveRoutePreview({
   isLoadingRoute = false,
   onRouteCalculated,
 }: InteractiveRoutePreviewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<mapboxgl.Marker[]>([]);
@@ -610,7 +613,9 @@ export default function InteractiveRoutePreview({
             </span>
             <span className="text-zinc-100 font-mono text-xs font-bold tabular-nums">
               {activeTelemetry && activeTelemetry.distanceMiles > 0
-                ? `${activeTelemetry.distanceMiles} mi · ${activeTelemetry.distanceKm} km`
+                ? isMetric
+                  ? `${activeTelemetry.distanceKm} km · ${activeTelemetry.distanceMiles} mi`
+                  : `${activeTelemetry.distanceMiles} mi · ${activeTelemetry.distanceKm} km`
                 : '--'}
             </span>
           </div>

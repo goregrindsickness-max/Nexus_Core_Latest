@@ -27,6 +27,14 @@ import { EmbargoPortfolioModal, PublishPortfolioSubmission } from '../portals/Cr
 import { executeWithSchemaResilience, generateUUID } from '../../services/schemaResilienceService';
 import { invalidateCreativeProfileCache } from '../../services/creativeService';
 import { isSchemaCacheOrMissingTableError } from '../../utils/creativesHubHelpers';
+import {
+  SUPPORTED_CURRENCIES,
+  formatMinorCurrency,
+  isZeroDecimalCurrency,
+  normalizeCurrencyCode,
+  toStripeMinorUnits,
+  useLocalePreferences,
+} from '../../utils/localePreferences';
 
 export const CREATIVE_PACKAGE_FILTER_CATEGORIES = [
   'Everything',
@@ -51,6 +59,7 @@ export interface CreativeServicePackage {
   category: string;
   description?: string | null;
   price_cents: number;
+  currency?: string | null;
   turnaround_days: number;
   revisions_included: number;
   cover_image_url?: string | null;
@@ -69,6 +78,7 @@ export interface CreativePackageOrder {
   package_title: string;
   category: string;
   price_cents: number;
+  currency?: string | null;
   order_id: string;
   project_brief?: string | null;
   delivery_url?: string | null;
@@ -88,8 +98,8 @@ export interface CreativeServicePackagesViewProps {
   onNotify?: (msg: string) => void;
 }
 
-function formatDollars(cents: number): string {
-  return `$${(Number(cents || 0) / 100).toFixed(2)}`;
+function formatPackageMoney(minorUnits: number, currency?: string | null): string {
+  return formatMinorCurrency(Number(minorUnits || 0), normalizeCurrencyCode(currency, 'USD'));
 }
 
 function computeCreativeNetCents(grossCents: number): number {
@@ -132,6 +142,7 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
   buyerName,
   onNotify,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [subView, setSubView] = useState<'packages' | 'orders'>('packages');
   const [selectedCategory, setSelectedCategory] = useState<string>('Everything');
   const [packages, setPackages] = useState<CreativeServicePackage[]>([]);
@@ -144,6 +155,7 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
   const [publishModalOpen, setPublishModalOpen] = useState<boolean>(false);
   const [title, setTitle] = useState<string>('');
   const [category, setCategory] = useState<string>('Logo Design');
+  const [packageCurrency, setPackageCurrency] = useState<string>(() => normalizeCurrencyCode(localePrefs.currency, 'USD'));
   const [price, setPrice] = useState<string>('250');
   const [turnaroundDays, setTurnaroundDays] = useState<string>('5');
   const [revisionsIncluded, setRevisionsIncluded] = useState<string>('2');
@@ -254,10 +266,11 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
     }
   }, [subView, fetchPackages, fetchOrders, activeBandId]);
 
+  const zeroDecimalPackage = isZeroDecimalCurrency(packageCurrency);
   const grossPublishPreviewCents = useMemo(() => {
     const val = Number(price);
-    return Number.isFinite(val) && val > 0 ? Math.round(val * 100) : 0;
-  }, [price]);
+    return Number.isFinite(val) && val > 0 ? toStripeMinorUnits(val, packageCurrency) : 0;
+  }, [price, packageCurrency]);
 
   const handleCoverUpload = async (file?: File | null) => {
     if (!file) return;
@@ -312,6 +325,7 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
           title: title.trim(),
           category,
           price: Number(price),
+          currency: normalizeCurrencyCode(packageCurrency, 'USD'),
           turnaroundDays: Number(turnaroundDays),
           revisionsIncluded: Number(revisionsIncluded),
           description: description.trim(),
@@ -638,7 +652,7 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
                           </div>
                           <div className="text-right shrink-0">
                             <div className="text-base font-mono font-bold tabular-nums text-emerald-400">
-                              {formatDollars(pkg.price_cents)}
+                              {formatPackageMoney(pkg.price_cents, pkg.currency)}
                             </div>
                             <div className="text-[10px] text-zinc-500">
                               Fixed Scope
@@ -668,7 +682,7 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
                       {mode === 'manage' || isOwner ? (
                         <>
                           <span className="text-xs font-mono tabular-nums text-zinc-400">
-                            Net: <strong className="text-emerald-400">{formatDollars(netCents)}</strong> ·{' '}
+                            Net: <strong className="text-emerald-400">{formatPackageMoney(netCents, pkg.currency)}</strong> ·{' '}
                             {pkg.orders_count || 0} orders
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -782,10 +796,10 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
 
                     <div className="text-left sm:text-right shrink-0">
                       <div className="text-base font-mono font-bold tabular-nums text-white">
-                        {formatDollars(order.price_cents)}
+                        {formatPackageMoney(order.price_cents, order.currency)}
                       </div>
                       <div className="text-[11px] font-mono tabular-nums text-emerald-400">
-                        Creative Net: {formatDollars(computeCreativeNetCents(order.price_cents))}
+                        Creative Net: {formatPackageMoney(computeCreativeNetCents(order.price_cents), order.currency)}
                       </div>
                     </div>
                   </div>
@@ -952,14 +966,31 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
 
                 <div>
                   <label className="block text-xs text-zinc-400 mb-1">
-                    Fixed Price (USD) *
+                    Currency *
+                  </label>
+                  <select
+                    value={packageCurrency}
+                    onChange={(e) => setPackageCurrency(normalizeCurrencyCode(e.target.value, 'USD'))}
+                    className="w-full px-3 py-2 bg-black/60 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Fixed Price ({packageCurrency}) *
                   </label>
                   <input
                     type="number"
                     required
-                    min={5}
-                    max={25000}
-                    step="1"
+                    min={zeroDecimalPackage ? 500 : 5}
+                    max={zeroDecimalPackage ? 5000000 : 25000}
+                    step={zeroDecimalPackage ? '100' : '1'}
                     value={price}
                     onChange={(e) => setPrice(e.target.value)}
                     className="w-full px-3 py-2 bg-black/60 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
@@ -1044,7 +1075,7 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
                 <span className="text-zinc-400">
                   92.23% Net Payout:{' '}
                   <strong className="text-emerald-400 tabular-nums">
-                    {formatDollars(computeCreativeNetCents(grossPublishPreviewCents))}
+                    {formatPackageMoney(computeCreativeNetCents(grossPublishPreviewCents), packageCurrency)}
                   </strong>
                 </span>
                 <span className="text-zinc-500">7.77% fee</span>
@@ -1126,12 +1157,12 @@ export const CreativeServicePackagesView: React.FC<CreativeServicePackagesViewPr
               <div className="bg-black/50 border border-zinc-800 rounded-xl p-3.5 space-y-1.5 text-xs font-mono">
                 <div className="flex justify-between text-zinc-300">
                   <span>Fixed Package Total</span>
-                  <strong className="text-white tabular-nums">{formatDollars(orderingPackage.price_cents)}</strong>
+                  <strong className="text-white tabular-nums">{formatPackageMoney(orderingPackage.price_cents, orderingPackage.currency)}</strong>
                 </div>
                 <div className="flex justify-between text-zinc-400 text-[11px]">
                   <span>Creative Net Payout (92.23% upon dual delivery confirmation)</span>
                   <span className="text-emerald-400 tabular-nums">
-                    {formatDollars(computeCreativeNetCents(orderingPackage.price_cents))}
+                    {formatPackageMoney(computeCreativeNetCents(orderingPackage.price_cents), orderingPackage.currency)}
                   </span>
                 </div>
               </div>

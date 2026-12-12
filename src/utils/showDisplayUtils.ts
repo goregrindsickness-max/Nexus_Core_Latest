@@ -1,3 +1,5 @@
+import { readStoredLocalePreferences } from './localePreferences';
+
 export interface TourLike {
   id?: string;
   title?: string;
@@ -437,7 +439,7 @@ export function formatShowDateRange(
     const sameMonth = sameYear && startD.getMonth() === endD.getMonth();
     const includeYear = startD.getFullYear() !== currentYear || endD.getFullYear() !== currentYear;
 
-    const startMonthDay = startD.toLocaleDateString('en-US', {
+    const startMonthDay = startD.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
     });
@@ -448,7 +450,7 @@ export function formatShowDateRange(
     }
 
     if (sameYear) {
-      const endMonthDay = endD.toLocaleDateString('en-US', {
+      const endMonthDay = endD.toLocaleDateString(undefined, {
         month: 'short',
         day: 'numeric',
       });
@@ -456,12 +458,12 @@ export function formatShowDateRange(
       return `${startMonthDay} – ${endMonthDay}${yearSuffix}`;
     }
 
-    const startFull = startD.toLocaleDateString('en-US', {
+    const startFull = startD.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
     });
-    const endFull = endD.toLocaleDateString('en-US', {
+    const endFull = endD.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -486,7 +488,7 @@ export function formatShowDateRange(
   }
 
   const isDifferentYear = startD.getFullYear() !== currentYear;
-  return startD.toLocaleDateString('en-US', {
+  return startD.toLocaleDateString(undefined, {
     ...(options?.includeWeekday !== false ? { weekday: 'short' } : {}),
     month: 'short',
     day: 'numeric',
@@ -502,12 +504,12 @@ export function getShowDateBadgeParts(
   const startD = parseDateToLocal(startDate || fallbackDisplay);
   const endD = parseDateToLocal(endDate);
   if (startD) {
-    const startMonth = startD.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+    const startMonth = startD.toLocaleDateString(undefined, { month: 'short' }).toUpperCase();
     const startDay = String(startD.getDate());
     const year = String(startD.getFullYear());
     if (endD && endD.getTime() > startD.getTime()) {
       const sameMonth = startD.getFullYear() === endD.getFullYear() && startD.getMonth() === endD.getMonth();
-      const endMonth = endD.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+      const endMonth = endD.toLocaleDateString(undefined, { month: 'short' }).toUpperCase();
       return {
         month: sameMonth ? startMonth : `${startMonth}-${endMonth}`,
         day: sameMonth ? `${startDay}–${endD.getDate()}` : `${startDay}–${endMonth} ${endD.getDate()}`,
@@ -910,6 +912,113 @@ const CITY_COORDS_LOOKUP: Record<string, { lat: number; lng: number }> = {
   'calgary': { lat: 51.0447, lng: -114.0719 },
   'edmonton': { lat: 53.5461, lng: -113.4938 },
   'winnipeg': { lat: 49.8951, lng: -97.1384 },
+
+  // UK & Ireland
+  'london': { lat: 51.5074, lng: -0.1278 },
+  'london, uk': { lat: 51.5074, lng: -0.1278 },
+  'london, gb': { lat: 51.5074, lng: -0.1278 },
+  'manchester': { lat: 53.4808, lng: -2.2426 },
+  'manchester, uk': { lat: 53.4808, lng: -2.2426 },
+  'birmingham, uk': { lat: 52.4862, lng: -1.8904 },
+  'glasgow': { lat: 55.8642, lng: -4.2518 },
+  'edinburgh': { lat: 55.9533, lng: -3.1883 },
+  'bristol': { lat: 51.4545, lng: -2.5879 },
+  'leeds': { lat: 53.8008, lng: -1.5491 },
+  'sheffield': { lat: 53.3811, lng: -1.4701 },
+  'dublin': { lat: 53.3498, lng: -6.2603 },
+  'belfast': { lat: 54.5973, lng: -5.9301 },
+
+  // Continental Europe
+  'berlin': { lat: 52.5200, lng: 13.4050 },
+  'berlin, de': { lat: 52.5200, lng: 13.4050 },
+  'munich': { lat: 48.1351, lng: 11.5820 },
+  'münchen': { lat: 48.1351, lng: 11.5820 },
+  'hamburg': { lat: 53.5511, lng: 9.9937 },
+  'cologne': { lat: 50.9375, lng: 6.9603 },
+  'köln': { lat: 50.9375, lng: 6.9603 },
+  'frankfurt': { lat: 50.1109, lng: 8.6821 },
+  'stuttgart': { lat: 48.7758, lng: 9.1829 },
+  'leipzig': { lat: 51.3397, lng: 12.3731 },
+  'wacken': { lat: 54.0222, lng: 9.3761 },
+  'paris': { lat: 48.8566, lng: 2.3522 },
+  'paris, fr': { lat: 48.8566, lng: 2.3522 },
+  'lyon': { lat: 45.7640, lng: 4.8357 },
+  'marseille': { lat: 43.2965, lng: 5.3698 },
+  'clisson': { lat: 47.0875, lng: -1.2831 },
+  'amsterdam': { lat: 52.3676, lng: 4.9041 },
+  'rotterdam': { lat: 51.9244, lng: 4.4777 },
+  'tilburg': { lat: 51.5555, lng: 5.0913 },
+  'utrecht': { lat: 52.0907, lng: 5.1214 },
+  'brussels': { lat: 50.8503, lng: 4.3517 },
+  'antwerp': { lat: 51.2194, lng: 4.4025 },
+  'dessel': { lat: 51.2392, lng: 5.1136 },
+  'zurich': { lat: 47.3769, lng: 8.5417 },
+  'zürich': { lat: 47.3769, lng: 8.5417 },
+  'geneva': { lat: 46.2044, lng: 6.1432 },
+  'vienna': { lat: 48.2082, lng: 16.3738 },
+  'wien': { lat: 48.2082, lng: 16.3738 },
+  'prague': { lat: 50.0755, lng: 14.4378 },
+  'praha': { lat: 50.0755, lng: 14.4378 },
+  'warsaw': { lat: 52.2297, lng: 21.0122 },
+  'krakow': { lat: 50.0647, lng: 19.9450 },
+  'kraków': { lat: 50.0647, lng: 19.9450 },
+  'gdansk': { lat: 54.3520, lng: 18.6466 },
+  'stockholm': { lat: 59.3293, lng: 18.0686 },
+  'gothenburg': { lat: 57.7089, lng: 11.9746 },
+  'malmö': { lat: 55.6050, lng: 13.0038 },
+  'malmo': { lat: 55.6050, lng: 13.0038 },
+  'oslo': { lat: 59.9139, lng: 10.7522 },
+  'bergen': { lat: 60.3913, lng: 5.3221 },
+  'helsinki': { lat: 60.1699, lng: 24.9384 },
+  'tampere': { lat: 61.4978, lng: 23.7610 },
+  'copenhagen': { lat: 55.6761, lng: 12.5683 },
+  'madrid': { lat: 40.4168, lng: -3.7038 },
+  'barcelona': { lat: 41.3874, lng: 2.1686 },
+  'bilbao': { lat: 43.2630, lng: -2.9350 },
+  'lisbon': { lat: 38.7223, lng: -9.1393 },
+  'porto': { lat: 41.1579, lng: -8.6291 },
+  'milan': { lat: 45.4642, lng: 9.1900 },
+  'milano': { lat: 45.4642, lng: 9.1900 },
+  'rome': { lat: 41.9028, lng: 12.4964 },
+  'bologna': { lat: 44.4949, lng: 11.3426 },
+  'athens': { lat: 37.9838, lng: 23.7275 },
+  'budapest': { lat: 47.4979, lng: 19.0402 },
+  'bucharest': { lat: 44.4268, lng: 26.1025 },
+
+  // Asia-Pacific
+  'tokyo': { lat: 35.6762, lng: 139.6503 },
+  'osaka': { lat: 34.6937, lng: 135.5023 },
+  'nagoya': { lat: 35.1815, lng: 136.9066 },
+  'seoul': { lat: 37.5665, lng: 126.9780 },
+  'singapore': { lat: 1.3521, lng: 103.8198 },
+  'sydney': { lat: -33.8688, lng: 151.2093 },
+  'melbourne': { lat: -37.8136, lng: 144.9631 },
+  'brisbane': { lat: -27.4698, lng: 153.0251 },
+  'perth': { lat: -31.9505, lng: 115.8605 },
+  'adelaide': { lat: -34.9285, lng: 138.6007 },
+  'auckland': { lat: -36.8485, lng: 174.7633 },
+  'wellington': { lat: -41.2865, lng: 174.7762 },
+  'mumbai': { lat: 19.0760, lng: 72.8777 },
+  'bengaluru': { lat: 12.9716, lng: 77.5946 },
+  'bangalore': { lat: 12.9716, lng: 77.5946 },
+
+  // Latin America & Africa
+  'mexico city': { lat: 19.4326, lng: -99.1332 },
+  'ciudad de mexico': { lat: 19.4326, lng: -99.1332 },
+  'cdmx': { lat: 19.4326, lng: -99.1332 },
+  'guadalajara': { lat: 20.6597, lng: -103.3496 },
+  'monterrey': { lat: 25.6866, lng: -100.3161 },
+  'sao paulo': { lat: -23.5505, lng: -46.6333 },
+  'são paulo': { lat: -23.5505, lng: -46.6333 },
+  'rio de janeiro': { lat: -22.9068, lng: -43.1729 },
+  'buenos aires': { lat: -34.6037, lng: -58.3816 },
+  'santiago': { lat: -33.4489, lng: -70.6693 },
+  'bogota': { lat: 4.7110, lng: -74.0721 },
+  'bogotá': { lat: 4.7110, lng: -74.0721 },
+  'medellin': { lat: 6.2476, lng: -75.5658 },
+  'lima': { lat: -12.0464, lng: -77.0428 },
+  'johannesburg': { lat: -26.2041, lng: 28.0473 },
+  'cape town': { lat: -33.9249, lng: 18.4241 },
 };
 
 const STATE_CENTROIDS: Record<string, { lat: number; lng: number }> = {
@@ -957,12 +1066,8 @@ const STATE_CENTROIDS: Record<string, { lat: number; lng: number }> = {
   bc: { lat: 49.2827, lng: -123.1207 },
 };
 
-// Default GPS fallback: Dallas / DFW, TX
-export const DEFAULT_USER_GPS_COORDS: GeoCoords = {
-  lat: 32.7767,
-  lng: -96.7970,
-  label: 'Dallas, TX',
-};
+// Do not silently assume a US city (e.g., Dallas) when user GPS/profile location is unknown
+export const DEFAULT_USER_GPS_COORDS: GeoCoords | null = null;
 
 export function formatShowCityLabel(showOrGig: any): string {
   if (!showOrGig) return '';
@@ -1061,7 +1166,7 @@ export function haversineMiles(a: GeoCoords, b: GeoCoords): number {
 export function resolveUserReferenceCoords(
   userProfile?: any,
   explicitGpsCoords?: GeoCoords | null
-): GeoCoords {
+): GeoCoords | null {
   if (
     explicitGpsCoords &&
     Number.isFinite(explicitGpsCoords.lat) &&
@@ -1270,12 +1375,15 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
       });
     }
 
+    const localRadiusMiles =
+      readStoredLocalePreferences().distanceUnit === 'km' ? 200 / 1.60934 : 120;
+
     featured.sort((a, b) => {
       const distA = calculateShowDistanceMiles(a, userProfile, gpsCoords);
       const distB = calculateShowDistanceMiles(b, userProfile, gpsCoords);
-      // Prioritize local/nearby shows within 120 miles first
-      const aIsLocal = distA <= 120;
-      const bIsLocal = distB <= 120;
+      // Prioritize local/nearby shows (within 120 mi or 200 km) first
+      const aIsLocal = distA <= localRadiusMiles;
+      const bIsLocal = distB <= localRadiusMiles;
       if (aIsLocal !== bIsLocal) return aIsLocal ? -1 : 1;
       if (a.isFollowed && !b.isFollowed) return -1;
       if (!a.isFollowed && b.isFollowed) return 1;

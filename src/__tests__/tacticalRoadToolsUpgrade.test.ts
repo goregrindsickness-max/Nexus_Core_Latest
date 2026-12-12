@@ -97,7 +97,7 @@ describe('Tactical Road Tools helpers', () => {
       });
 
       expect(summary).toContain('MERCH SETTLEMENT — Neon Void (Dec 11, 2026)');
-      expect(summary).toContain('Gross Merch Sales: $1250.00');
+      expect(summary).toContain('Gross Merch Sales: $1,250.00');
       expect(summary).toContain('65% Card ($812.50) / 35% Cash ($437.50)');
       expect(summary).toContain('CC Processing (2.9% on Card Vol)');
       expect(summary).toContain('Net of Tax & CC Fees');

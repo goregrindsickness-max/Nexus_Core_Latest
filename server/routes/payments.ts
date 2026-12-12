@@ -19,6 +19,7 @@ import {
 } from '../lib/clients';
 import {
   requireAuth,
+  optionalAuth,
 } from '../middleware/auth';
 import {
   resolveSafeAppOrigin,
@@ -56,6 +57,121 @@ function normalizeEntityType(raw: unknown): ConnectEntityType {
   return 'profile';
 }
 
+const SERVER_COUNTRY_ALIASES_TO_ISO2: Record<string, string> = {
+  USA: 'US',
+  'UNITED STATES': 'US',
+  'UNITED STATES OF AMERICA': 'US',
+  CAN: 'CA',
+  CANADA: 'CA',
+  GBR: 'GB',
+  UK: 'GB',
+  'UNITED KINGDOM': 'GB',
+  'GREAT BRITAIN': 'GB',
+  DEU: 'DE',
+  GERMANY: 'DE',
+  FRA: 'FR',
+  FRANCE: 'FR',
+  AUS: 'AU',
+  AUSTRALIA: 'AU',
+  JPN: 'JP',
+  JAPAN: 'JP',
+  MEX: 'MX',
+  MEXICO: 'MX',
+  NLD: 'NL',
+  NETHERLANDS: 'NL',
+  CHE: 'CH',
+  SWITZERLAND: 'CH',
+  ESP: 'ES',
+  SPAIN: 'ES',
+  SWE: 'SE',
+  SWEDEN: 'SE',
+  NOR: 'NO',
+  NORWAY: 'NO',
+  FIN: 'FI',
+  FINLAND: 'FI',
+  DNK: 'DK',
+  DENMARK: 'DK',
+  BEL: 'BE',
+  BELGIUM: 'BE',
+  AUT: 'AT',
+  AUSTRIA: 'AT',
+  POL: 'PL',
+  POLAND: 'PL',
+  ITA: 'IT',
+  ITALY: 'IT',
+  IRL: 'IE',
+  IRELAND: 'IE',
+  PRT: 'PT',
+  PORTUGAL: 'PT',
+  CZE: 'CZ',
+  'CZECH REPUBLIC': 'CZ',
+  CZECHIA: 'CZ',
+  BRA: 'BR',
+  BRAZIL: 'BR',
+  NZL: 'NZ',
+  'NEW ZEALAND': 'NZ',
+  SGP: 'SG',
+  SINGAPORE: 'SG',
+  ARE: 'AE',
+  UAE: 'AE',
+  BGR: 'BG',
+  CYP: 'CY',
+  EST: 'EE',
+  GRC: 'GR',
+  GREECE: 'GR',
+  HKG: 'HK',
+  HRV: 'HR',
+  HUN: 'HU',
+  HUNGARY: 'HU',
+  IDN: 'ID',
+  LTU: 'LT',
+  LUX: 'LU',
+  LVA: 'LV',
+  MLT: 'MT',
+  MYS: 'MY',
+  ROU: 'RO',
+  ROMANIA: 'RO',
+  SVN: 'SI',
+  SVK: 'SK',
+  THA: 'TH',
+  KOR: 'KR',
+  ZAF: 'ZA',
+  IND: 'IN',
+  ARG: 'AR',
+  CHL: 'CL',
+  COL: 'CO',
+  ISL: 'IS',
+};
+
+export const STRIPE_CONNECT_EXPRESS_SUPPORTED_COUNTRIES = new Set<string>([
+  'US', 'CA', 'GB', 'DE', 'FR', 'AU', 'JP', 'MX', 'NL', 'CH',
+  'ES', 'SE', 'NO', 'FI', 'DK', 'BE', 'AT', 'PL', 'IT', 'IE',
+  'PT', 'CZ', 'BR', 'NZ', 'SG', 'AE', 'BG', 'CY', 'EE', 'GR',
+  'HK', 'HR', 'HU', 'ID', 'LT', 'LU', 'LV', 'MT', 'MY', 'RO',
+  'SI', 'SK', 'TH', 'LI', 'GI',
+]);
+
+export function normalizeStripeConnectCountry(rawCountry: unknown): string | null {
+  const cleaned = String(rawCountry || '').trim().toUpperCase();
+  if (!cleaned) return 'US';
+  if (SERVER_COUNTRY_ALIASES_TO_ISO2[cleaned]) {
+    return SERVER_COUNTRY_ALIASES_TO_ISO2[cleaned];
+  }
+  if (/^[A-Z]{2}$/.test(cleaned)) {
+    return cleaned;
+  }
+  return null;
+}
+
+const STRIPE_SHIPPING_ALLOWED_COUNTRIES: Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[] = [
+  'US', 'CA', 'GB', 'DE', 'FR', 'AU', 'JP', 'MX', 'NL', 'CH',
+  'ES', 'SE', 'NO', 'FI', 'DK', 'BE', 'AT', 'PL', 'IT', 'IE',
+  'PT', 'CZ', 'BR', 'NZ', 'KR', 'SG', 'ZA', 'IN', 'AR', 'CL',
+  'CO', 'EE', 'GR', 'HU', 'IS', 'ID', 'IL', 'LV', 'LT', 'LU',
+  'MY', 'MT', 'PE', 'PH', 'RO', 'SA', 'SK', 'SI', 'TH', 'TR',
+  'AE', 'UY', 'VN', 'BG', 'HR', 'CY', 'HK', 'TW',
+];
+
 function isLiveConnectDestination(accountId?: string): boolean {
   if (!accountId || typeof accountId !== 'string') return false;
   return (
@@ -66,6 +182,131 @@ function isLiveConnectDestination(accountId?: string): boolean {
     !accountId.startsWith('acct_express_') &&
     !accountId.startsWith('acct_label_oauth_')
   );
+}
+
+export const ZERO_DECIMAL_CURRENCIES = new Set<string>([
+  'JPY', 'KRW', 'VND', 'CLP', 'ISK', 'UGX', 'RWF', 'PYG', 'GNF', 'XAF', 'XOF', 'XPF',
+]);
+
+export const STRIPE_SUPPORTED_CURRENCIES = new Set<string>([
+  'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'MXN', 'JPY', 'CHF', 'SEK', 'NOK', 'DKK',
+  'PLN', 'CZK', 'BRL', 'NZD', 'KRW', 'SGD', 'ZAR', 'INR', 'ARS', 'CLP', 'COP',
+  'HKD', 'HUF', 'IDR', 'ILS', 'ISK', 'MYR', 'PHP', 'RON', 'THB', 'TWD', 'AED',
+  'VND', 'UGX', 'RWF', 'PYG', 'GNF', 'XAF', 'XOF', 'XPF',
+]);
+
+const STRIPE_MIN_MINOR_UNITS: Record<string, number> = {
+  usd: 50,
+  eur: 50,
+  gbp: 30,
+  cad: 50,
+  aud: 50,
+  chf: 50,
+  nzd: 50,
+  sgd: 50,
+  mxn: 1000,
+  brl: 50,
+  sek: 300,
+  nok: 300,
+  dkk: 250,
+  pln: 200,
+  czk: 1500,
+  jpy: 50,
+  krw: 500,
+  vnd: 12000,
+  clp: 500,
+  isk: 100,
+};
+
+export function normalizeStripeCurrency(rawCurrency: unknown, fallback = 'usd'): string {
+  const cleaned = String(rawCurrency || '').trim().toUpperCase();
+  const match = cleaned.match(/^([A-Z]{3})\b/);
+  const code = match ? match[1] : cleaned;
+  if (code && STRIPE_SUPPORTED_CURRENCIES.has(code)) {
+    return code.toLowerCase();
+  }
+  const cleanFallback = String(fallback || 'usd').trim().toUpperCase();
+  return STRIPE_SUPPORTED_CURRENCIES.has(cleanFallback) ? cleanFallback.toLowerCase() : 'usd';
+}
+
+export function isZeroDecimalCurrency(currency?: unknown): boolean {
+  const code = normalizeStripeCurrency(currency, 'usd').toUpperCase();
+  return ZERO_DECIMAL_CURRENCIES.has(code);
+}
+
+export function getStripeMinimumMinorUnits(currency?: unknown): number {
+  const code = normalizeStripeCurrency(currency, 'usd');
+  return STRIPE_MIN_MINOR_UNITS[code] ?? 50;
+}
+
+export function toStripeMinorUnits(amount: number, currency?: unknown): number {
+  const safe = Number.isFinite(amount) ? Math.max(0, amount) : 0;
+  return isZeroDecimalCurrency(currency) ? Math.round(safe) : Math.round(safe * 100);
+}
+
+export function fromStripeMinorUnits(minor: number, currency?: unknown): number {
+  const safe = Number.isFinite(minor) ? minor : 0;
+  return isZeroDecimalCurrency(currency) ? Math.round(safe) : safe / 100;
+}
+
+async function resolveDynamicCurrency(
+  supabase: ReturnType<typeof getSupabaseService>,
+  opts: {
+    requestedCurrency?: unknown;
+    itemCurrency?: unknown;
+    bandId?: string;
+    sellerId?: string;
+    showId?: string;
+  }
+): Promise<string> {
+  if (opts.itemCurrency && String(opts.itemCurrency).trim()) {
+    return normalizeStripeCurrency(opts.itemCurrency, 'usd');
+  }
+  if (supabase) {
+    try {
+      if (opts.showId) {
+        const { data: showRow } = await supabase
+          .from('shows')
+          .select('currency')
+          .eq('id', stripEntityPrefix(opts.showId))
+          .maybeSingle();
+        if (showRow?.currency) {
+          return normalizeStripeCurrency(showRow.currency, 'usd');
+        }
+      }
+    } catch {
+      // column may not exist on older schema
+    }
+    try {
+      if (opts.bandId && opts.bandId !== 'unlinked') {
+        const { data: bandRow } = await supabase
+          .from('bands')
+          .select('default_currency')
+          .eq('id', stripEntityPrefix(opts.bandId))
+          .maybeSingle();
+        if (bandRow?.default_currency) {
+          return normalizeStripeCurrency(bandRow.default_currency, 'usd');
+        }
+      }
+    } catch {
+      // column may not exist on older schema
+    }
+    try {
+      if (opts.sellerId) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('preferred_currency')
+          .eq('id', stripEntityPrefix(opts.sellerId))
+          .maybeSingle();
+        if (profileRow?.preferred_currency) {
+          return normalizeStripeCurrency(profileRow.preferred_currency, 'usd');
+        }
+      }
+    } catch {
+      // column may not exist on older schema
+    }
+  }
+  return normalizeStripeCurrency(opts.requestedCurrency, 'usd');
 }
 
 function computePlatformFeeCents(grossCents: number): number {
@@ -488,12 +729,13 @@ async function isStripeAccountOwnedByUser(
 
 async function resolveAuthoritativeCatalogItem(
   supabase: ReturnType<typeof getSupabaseService>,
-  opts: { itemId?: string; sourceTable?: string }
+  opts: { itemId?: string; sourceTable?: string; fallbackCurrency?: string }
 ): Promise<{
   found: boolean;
   sold?: boolean;
   priceCents?: number;
   shippingCents?: number;
+  currency?: string;
   sellerId?: string;
   bandId?: string;
   title?: string;
@@ -510,16 +752,19 @@ async function resolveAuthoritativeCatalogItem(
       if (tbl === 'user_marketplace_items') {
         const { data } = await supabase
           .from('user_marketplace_items')
-          .select('id, seller_id, title, price, shipping_price, is_sold, status')
+          .select('*')
           .eq('id', cleanId)
           .maybeSingle();
         if (data) {
           const sold = data.is_sold === true || String(data.status || '').toLowerCase() === 'sold';
+          const itemCurrency = normalizeStripeCurrency(data.currency || opts.fallbackCurrency, 'usd');
+          const minMinor = getStripeMinimumMinorUnits(itemCurrency);
           return {
             found: true,
             sold,
-            priceCents: Math.max(50, Math.round((Number(data.price) || 0) * 100)),
-            shippingCents: Math.max(0, Math.round((Number(data.shipping_price) || 0) * 100)),
+            priceCents: Math.max(minMinor, toStripeMinorUnits(Number(data.price) || 0, itemCurrency)),
+            shippingCents: Math.max(0, toStripeMinorUnits(Number(data.shipping_price) || 0, itemCurrency)),
+            currency: itemCurrency,
             sellerId: data.seller_id ? String(data.seller_id) : undefined,
             title: data.title ? String(data.title) : undefined,
           };
@@ -527,13 +772,16 @@ async function resolveAuthoritativeCatalogItem(
       } else if (tbl === 'shop_merch' || tbl === 'nexus_shop_items') {
         const { data } = await supabase
           .from(tbl)
-          .select('id, name, title, price, band_id, seller_id, owner_id')
+          .select('*')
           .eq('id', cleanId)
           .maybeSingle();
         if (data) {
+          const itemCurrency = normalizeStripeCurrency(data.currency || opts.fallbackCurrency, 'usd');
+          const minMinor = getStripeMinimumMinorUnits(itemCurrency);
           return {
             found: true,
-            priceCents: Math.max(50, Math.round((Number(data.price) || 0) * 100)),
+            priceCents: Math.max(minMinor, toStripeMinorUnits(Number(data.price) || 0, itemCurrency)),
+            currency: itemCurrency,
             bandId: data.band_id ? String(data.band_id) : undefined,
             sellerId: data.seller_id || data.owner_id ? String(data.seller_id || data.owner_id) : undefined,
             title: String(data.name || data.title || 'Merch Item'),
@@ -542,13 +790,16 @@ async function resolveAuthoritativeCatalogItem(
       } else if (tbl === 'inventory') {
         const { data } = await supabase
           .from('inventory')
-          .select('id, name, price, band_id, owner_id')
+          .select('*')
           .eq('id', cleanId)
           .maybeSingle();
         if (data) {
+          const itemCurrency = normalizeStripeCurrency(data.currency || opts.fallbackCurrency, 'usd');
+          const minMinor = getStripeMinimumMinorUnits(itemCurrency);
           return {
             found: true,
-            priceCents: Math.max(50, Math.round((Number(data.price) || 0) * 100)),
+            priceCents: Math.max(minMinor, toStripeMinorUnits(Number(data.price) || 0, itemCurrency)),
+            currency: itemCurrency,
             bandId: data.band_id ? String(data.band_id) : undefined,
             sellerId: data.owner_id ? String(data.owner_id) : undefined,
             title: String(data.name || 'Merch Item'),
@@ -1094,7 +1345,7 @@ paymentsRouter.post(
                             gross_cents: commissionCents,
                             platform_fee_cents: 0,
                             net_cents: commissionCents,
-                            currency: 'usd',
+                            currency: normalizeStripeCurrency(session.currency || existingOrder?.currency || (showRow as any)?.currency, 'usd'),
                             unlocks_at: addSevenDaysAfterShowDate(showRow.date || showDate),
                             ...(paymentIntentId ? { stripe_payment_intent_id: paymentIntentId } : {}),
                           });
@@ -1157,6 +1408,10 @@ paymentsRouter.post(
                         sellerId: sellerUserId,
                       });
 
+                      const resaleCurrency = normalizeStripeCurrency(
+                        session.currency || existingOrder?.currency || ticketRow.currency,
+                        'usd'
+                      );
                       resaleLedgerRows.push({
                         order_id: orderId,
                         transfer_group: transferGroup,
@@ -1171,7 +1426,7 @@ paymentsRouter.post(
                         gross_cents: breakdown.resalePriceCents,
                         platform_fee_cents: breakdown.platformFeeCents,
                         net_cents: breakdown.sellerNetCents,
-                        currency: 'usd',
+                        currency: resaleCurrency,
                         unlocks_at: nowIso,
                         ...(paymentIntentId ? { stripe_payment_intent_id: paymentIntentId } : {}),
                       });
@@ -1196,7 +1451,7 @@ paymentsRouter.post(
                           gross_cents: breakdown.artistCutCents,
                           platform_fee_cents: 0,
                           net_cents: breakdown.artistCutCents,
-                          currency: 'usd',
+                          currency: resaleCurrency,
                           unlocks_at: nowIso,
                           ...(paymentIntentId ? { stripe_payment_intent_id: paymentIntentId } : {}),
                         });
@@ -1221,7 +1476,7 @@ paymentsRouter.post(
                           gross_cents: breakdown.promoterCutCents,
                           platform_fee_cents: 0,
                           net_cents: breakdown.promoterCutCents,
-                          currency: 'usd',
+                          currency: resaleCurrency,
                           unlocks_at: nowIso,
                           ...(paymentIntentId ? { stripe_payment_intent_id: paymentIntentId } : {}),
                         });
@@ -1670,7 +1925,15 @@ async function handleCreateConnectAccount(req: express.Request, res: express.Res
     }
 
     if (!targetAccountId) {
-      const country = String(rawBody.country || 'US').toUpperCase().slice(0, 2);
+      const normalizedCountry = normalizeStripeConnectCountry(rawBody.country);
+      if (!normalizedCountry || !STRIPE_CONNECT_EXPRESS_SUPPORTED_COUNTRIES.has(normalizedCountry)) {
+        return res.status(400).json({
+          error: `Stripe Connect Express payouts are not currently supported for country "${String(
+            rawBody.country || ''
+          ).trim() || 'UNKNOWN'}". Please select a supported ISO-2 payout country (e.g. US, CA, GB, DE, FR, AU, JP, MX, IE, SE, NL) or use PayPal payouts.`,
+        });
+      }
+      const country = normalizedCountry;
       const businessType =
         rawBody.businessType === 'company' || rawBody.business_type === 'company' || entityType === 'label'
           ? 'company'
@@ -1955,14 +2218,16 @@ async function handleCreatePayoutIntent(req: express.Request, res: express.Respo
       return res.status(503).json({ error: 'Stripe is not configured on the server.' });
     }
 
-    const amountInCents = Math.max(50, Math.round(numericAmount * 100));
+    const safeCurrency = normalizeStripeCurrency(currency, 'usd');
+    const minMinor = getStripeMinimumMinorUnits(safeCurrency);
+    const amountInCents = Math.max(minMinor, toStripeMinorUnits(numericAmount, safeCurrency));
     const platformFeeCents = computePlatformFeeCents(amountInCents);
     const netPayoutCents = Math.max(0, amountInCents - platformFeeCents);
     const transferGroup = contractId ? `contract_${contractId}` : `payout_${Date.now()}`;
 
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
-      currency: String(currency || 'usd').toLowerCase(),
+      currency: safeCurrency,
       automatic_payment_methods: { enabled: true },
       transfer_group: transferGroup,
       description: `Nexus Core Protected Payout${projectTitle ? ` // ${String(projectTitle).slice(0, 80)}` : ''}`,
@@ -1976,6 +2241,7 @@ async function handleCreatePayoutIntent(req: express.Request, res: express.Respo
         sourceModule: String(sourceModule),
         platformFeeCents: String(platformFeeCents),
         netPayoutCents: String(netPayoutCents),
+        currency: safeCurrency,
         type: 'protected_payout',
       },
     });
@@ -1999,7 +2265,7 @@ async function handleCreatePayoutIntent(req: express.Request, res: express.Respo
             gross_cents: amountInCents,
             platform_fee_cents: platformFeeCents,
             net_cents: netPayoutCents,
-            currency: String(currency || 'usd').toLowerCase(),
+            currency: safeCurrency,
             unlocks_at: addSevenDaysIso(),
           },
         ]);
@@ -2142,17 +2408,20 @@ async function handleReleasePayout(req: express.Request, res: express.Response) 
       const rawDollars = Number(
         contract.agreed_price ?? contract.amount ?? contract.total_amount ?? contract.budget ?? contract.price
       );
+      const contractCurrency = normalizeStripeCurrency(contract.currency || ledgerEntry?.currency, 'usd');
       amountInCents =
         Number.isFinite(rawCents) && rawCents > 0
           ? Math.round(rawCents)
           : Number.isFinite(rawDollars) && rawDollars > 0
-            ? Math.round(rawDollars * 100)
+            ? toStripeMinorUnits(rawDollars, contractCurrency)
             : 0;
       feeInCents = computePlatformFeeCents(amountInCents);
       netPayoutCents = Math.max(1, amountInCents - feeInCents);
     }
 
-    if (amountInCents < 50 || netPayoutCents < 1) {
+    const releaseCurrency = normalizeStripeCurrency(ledgerEntry?.currency || contract?.currency, 'usd');
+    const releaseMinMinor = getStripeMinimumMinorUnits(releaseCurrency);
+    if (amountInCents < releaseMinMinor || netPayoutCents < 1) {
       return res.status(400).json({
         error: 'Verified contract or ledger record does not contain a valid funded payout amount.',
       });
@@ -2200,7 +2469,7 @@ async function handleReleasePayout(req: express.Request, res: express.Response) 
 
     const transfer = await stripe.transfers.create({
       amount: netPayoutCents,
-      currency: String(ledgerEntry?.currency || 'usd').toLowerCase(),
+      currency: releaseCurrency,
       destination: resolvedConnectId,
       transfer_group: transferGroup,
       description: `Nexus Core Protected Payout Release${rawContractId ? ` (${rawContractId})` : ''}`,
@@ -2557,11 +2826,18 @@ paymentsRouter.post(
       let amountInCents = 0;
       let resolvedBandId = req.body?.bandId;
       let resolvedSellerId = req.body?.sellerId || metadata?.sellerId;
+      let resolvedCurrency = await resolveDynamicCurrency(supabase, {
+        requestedCurrency: currency,
+        bandId: resolvedBandId ? String(resolvedBandId) : undefined,
+        sellerId: resolvedSellerId ? String(resolvedSellerId) : undefined,
+        showId: metadata?.showId ? String(metadata.showId) : undefined,
+      });
 
       if (lookupItemId && supabase) {
         const catalogItem = await resolveAuthoritativeCatalogItem(supabase, {
           itemId: lookupItemId,
           sourceTable: typeof sourceTable === 'string' ? sourceTable : undefined,
+          fallbackCurrency: resolvedCurrency,
         });
         if (!catalogItem.found) {
           return res.status(404).json({ error: 'Referenced catalog item not found.' });
@@ -2569,15 +2845,20 @@ paymentsRouter.post(
         if (catalogItem.sold) {
           return res.status(409).json({ error: 'This item has already been sold.' });
         }
-        amountInCents = (catalogItem.priceCents || 50) * safeQty + (catalogItem.shippingCents || 0);
+        if (catalogItem.currency) {
+          resolvedCurrency = catalogItem.currency;
+        }
+        const minMinor = getStripeMinimumMinorUnits(resolvedCurrency);
+        amountInCents = (catalogItem.priceCents || minMinor) * safeQty + (catalogItem.shippingCents || 0);
         if (catalogItem.bandId) resolvedBandId = catalogItem.bandId;
         if (catalogItem.sellerId) resolvedSellerId = catalogItem.sellerId;
       } else {
         const numericAmount = Number(amount);
-        if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 500000) {
+        if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 50000000) {
           return res.status(400).json({ error: 'Invalid payment amount.' });
         }
-        amountInCents = Math.max(50, Math.round(numericAmount * 100));
+        const minMinor = getStripeMinimumMinorUnits(resolvedCurrency);
+        amountInCents = Math.max(minMinor, toStripeMinorUnits(numericAmount, resolvedCurrency));
       }
 
       const platformFeeCents = computePlatformFeeCents(amountInCents);
@@ -2610,7 +2891,7 @@ paymentsRouter.post(
 
       const baseIntentParams: Stripe.PaymentIntentCreateParams = {
         amount: amountInCents,
-        currency: String(currency || 'usd').toLowerCase(),
+        currency: resolvedCurrency,
         automatic_payment_methods: { enabled: true },
         transfer_group: transferGroup,
         metadata: {
@@ -2702,7 +2983,7 @@ function sanitizeShippingAddressPayload(raw: any): Record<string, string> | null
 
 paymentsRouter.post(
   '/api/payments/create-cart-checkout',
-  requireAuth,
+  optionalAuth,
   paymentLimiter,
   async (req, res) => {
     try {
@@ -2713,12 +2994,20 @@ paymentsRouter.post(
         orderType = 'cart',
         shippingCost = 0,
         taxAmount = 0,
+        discountAmount = 0,
+        promoCode,
         shippingAddress,
         successUrl,
         cancelUrl,
+        currency: requestedCartCurrency,
       } = req.body;
 
-      const userId = req.authUser!.id;
+      const userId = req.authUser?.id || null;
+      const cleanCustomerEmail = typeof customerEmail === 'string' ? customerEmail.trim() : '';
+      if (!req.authUser && (!cleanCustomerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanCustomerEmail))) {
+        return res.status(400).json({ error: 'Please provide a valid contact email address for guest checkout.' });
+      }
+
       const cleanShippingAddress = sanitizeShippingAddressPayload(shippingAddress);
       if (!Array.isArray(cartItems) || cartItems.length === 0) {
         return res.status(400).json({ error: 'Cart is empty.' });
@@ -2738,7 +3027,7 @@ paymentsRouter.post(
       const marketplaceItemIds: string[] = [];
       let inferredClosetShipping = 0;
 
-      // Authoritatively validate & hydrate any Profile Closet (`user_marketplace_items`) items from Postgres
+      // Authoritatively validate & hydrate Profile Closet, Inventory, and Release items from Postgres
       const cleanItems: any[] = [];
       for (const rawItem of rawCleanItems) {
         const isClosetItem =
@@ -2752,7 +3041,7 @@ paymentsRouter.post(
         if (isClosetItem && closetId && supabase) {
           const { data: closetRow } = await supabase
             .from('user_marketplace_items')
-            .select('id, seller_id, seller_name, title, price, shipping_price, shipping_scope, allow_local_pickup, size, is_sold, status, image_url')
+            .select('*')
             .eq('id', closetId)
             .maybeSingle();
 
@@ -2762,7 +3051,7 @@ paymentsRouter.post(
                 error: `"${closetRow.title || rawItem.name || 'Item'}" has already been sold.`,
               });
             }
-            if (String(closetRow.seller_id || '') === userId) {
+            if (userId && String(closetRow.seller_id || '') === userId) {
               return res.status(400).json({
                 error: 'You cannot purchase your own Profile Closet listing.',
               });
@@ -2781,7 +3070,8 @@ paymentsRouter.post(
               sourceTable: 'user_marketplace_items',
               title: closetRow.title || rawItem.title || rawItem.name,
               name: closetRow.title || rawItem.name || rawItem.title,
-              price: Number(closetRow.price) || Number(rawItem.price) || 0,
+              price: Number(closetRow.price) >= 0 ? Number(closetRow.price) : 0,
+              currency: closetRow.currency || rawItem.currency,
               shippingPrice: rowShipping,
               shippingScope: closetRow.shipping_scope || rawItem.shippingScope,
               sellerId: String(closetRow.seller_id),
@@ -2796,12 +3086,174 @@ paymentsRouter.post(
           marketplaceItemIds.push(closetId);
         }
 
+        const itemLookupId = String(rawItem?.productId || rawItem?.id || '').trim();
+        const isUuidLookup = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(itemLookupId);
+        if (!isClosetItem && isUuidLookup && supabase) {
+          const rawFormatLabel = String(rawItem?.selectedSize || rawItem?.size || '').trim().toLowerCase();
+          const detectedFormatKey: 'vinyl' | 'cd' | 'cassette' | 'digital' | null =
+            rawFormatLabel.includes('vinyl') || rawFormatLabel.includes('12"') || rawFormatLabel.includes('7"') || /\blp\b/.test(rawFormatLabel)
+              ? 'vinyl'
+              : rawFormatLabel.includes('cd') || rawFormatLabel.includes('digipak') || rawFormatLabel.includes('compact disc')
+              ? 'cd'
+              : rawFormatLabel.includes('cassette') || rawFormatLabel.includes('tape')
+              ? 'cassette'
+              : rawFormatLabel.includes('digital') || rawFormatLabel.includes('mp3') || rawFormatLabel.includes('wav') || rawFormatLabel.includes('flac')
+              ? 'digital'
+              : null;
+
+          const resolveServerFormatPrice = (
+            baseDbPrice: number | null,
+            formatsObj: any,
+            variantsArr?: any[]
+          ): number => {
+            if (detectedFormatKey && formatsObj && typeof formatsObj === 'object') {
+              const explicitFmt = Number(formatsObj?.[detectedFormatKey]?.price);
+              if (Number.isFinite(explicitFmt) && explicitFmt >= 0) {
+                return explicitFmt;
+              }
+            }
+            if (Array.isArray(variantsArr) && rawFormatLabel) {
+              const matchedVar = variantsArr.find(
+                (v: any) => String(v?.size || v?.label || '').trim().toLowerCase() === rawFormatLabel
+              );
+              const varPrice = Number(matchedVar?.price);
+              if (Number.isFinite(varPrice) && varPrice >= 0) {
+                return varPrice;
+              }
+            }
+            if (detectedFormatKey === 'cd') {
+              if (baseDbPrice !== null) {
+                return baseDbPrice >= 20 ? 15 : Math.max(1, Number((baseDbPrice * 0.6).toFixed(2)));
+              }
+              return 15;
+            }
+            if (detectedFormatKey === 'cassette') {
+              if (baseDbPrice !== null) {
+                return baseDbPrice >= 20 ? 12 : Math.max(1, Number((baseDbPrice * 0.48).toFixed(2)));
+              }
+              return 12;
+            }
+            if (detectedFormatKey === 'digital') {
+              return baseDbPrice !== null ? Math.min(baseDbPrice, 10) : 10;
+            }
+            if (baseDbPrice !== null) return baseDbPrice;
+            const rawPriceNum = Number(rawItem?.price);
+            return Number.isFinite(rawPriceNum) && rawPriceNum >= 0 ? rawPriceNum : 0;
+          };
+
+          try {
+            const { data: invRow } = await supabase
+              .from('inventory')
+              .select('id, name, price, currency, band_id, image_url, item_type, variants')
+              .eq('id', itemLookupId)
+              .maybeSingle();
+            if (invRow) {
+              const rawInvPrice = Number(invRow.price);
+              const validInvBase =
+                invRow.price !== null && invRow.price !== undefined && Number.isFinite(rawInvPrice) && rawInvPrice >= 0
+                  ? rawInvPrice
+                  : null;
+              const invTypeStr = String((invRow as any).item_type || '').toLowerCase();
+              const isMediaInventory =
+                invTypeStr.includes('vinyl') ||
+                invTypeStr.includes('cd') ||
+                invTypeStr.includes('cassette') ||
+                invTypeStr.includes('tape') ||
+                invTypeStr.includes('split') ||
+                invTypeStr.includes('single') ||
+                invTypeStr.includes('ep') ||
+                rawFormatLabel.includes('digipak') ||
+                rawFormatLabel.includes('cassette tape') ||
+                rawFormatLabel.includes('vinyl lp');
+              const parsedVariants = Array.isArray((invRow as any).variants) ? (invRow as any).variants : undefined;
+              const finalInvPrice = isMediaInventory
+                ? resolveServerFormatPrice(validInvBase, null, parsedVariants)
+                : validInvBase ?? (Number.isFinite(Number(rawItem.price)) ? Math.max(0, Number(rawItem.price)) : 0);
+
+              cleanItems.push({
+                ...rawItem,
+                id: String(invRow.id),
+                name: invRow.name || rawItem.name,
+                price: finalInvPrice,
+                currency: invRow.currency || rawItem.currency,
+                bandId: invRow.band_id || rawItem.bandId || rawItem.band_id,
+                image: invRow.image_url || rawItem.image || rawItem.thumbnail,
+              });
+              continue;
+            }
+            const { data: relRow } = await supabase
+              .from('releases')
+              .select('id, title, price, band_id, cover_url, cover_image, formats')
+              .eq('id', itemLookupId)
+              .maybeSingle();
+            if (relRow) {
+              const rawRelPrice = Number(relRow.price);
+              const validRelBase =
+                relRow.price !== null && relRow.price !== undefined && Number.isFinite(rawRelPrice) && rawRelPrice >= 0
+                  ? rawRelPrice
+                  : null;
+              let parsedFormats: any = (relRow as any).formats;
+              if (typeof parsedFormats === 'string') {
+                try {
+                  parsedFormats = JSON.parse(parsedFormats);
+                } catch {
+                  parsedFormats = null;
+                }
+              }
+              const finalRelPrice = resolveServerFormatPrice(validRelBase, parsedFormats);
+              cleanItems.push({
+                ...rawItem,
+                id: String(relRow.id),
+                name: relRow.title || rawItem.name,
+                price: finalRelPrice,
+                bandId: relRow.band_id || rawItem.bandId || rawItem.band_id,
+                image: relRow.cover_url || relRow.cover_image || rawItem.image || rawItem.thumbnail,
+              });
+              continue;
+            }
+          } catch {
+            // fallback cleanly to request item if table lookup is mocked/unavailable
+          }
+        }
+
         cleanItems.push(rawItem);
       }
 
+      const firstItemCurrency = cleanItems.find((i: any) => i?.currency)?.currency;
+      const cartCurrency = await resolveDynamicCurrency(supabase, {
+        requestedCurrency: requestedCartCurrency || req.body?.metadata?.currency,
+        itemCurrency: firstItemCurrency,
+        bandId: cleanItems[0]?.bandId || cleanItems[0]?.band_id || req.body?.bandId,
+        sellerId: cleanItems[0]?.sellerId || cleanItems[0]?.seller_id || req.body?.sellerId,
+        showId: req.body?.showId || cleanItems[0]?.showId || req.body?.metadata?.showId,
+      });
+      const cartMinMinor = getStripeMinimumMinorUnits(cartCurrency);
+
+      const resolveCleanItemPrice = (item: any) => {
+        const parsed = Number(item?.price);
+        if (!Number.isFinite(parsed) || parsed < 0) return 0;
+        return Math.min(50000000, parsed);
+      };
+
+      const rawGoodsMinorBeforePromo = cleanItems.reduce((sum: number, item: any) => {
+        const unitMinor = toStripeMinorUnits(resolveCleanItemPrice(item), cartCurrency);
+        const qty = Math.min(100, Math.max(1, Number(item.quantity) || 1));
+        return sum + unitMinor * qty;
+      }, 0);
+      const requestedDiscountMinor = Math.max(0, toStripeMinorUnits(Number(discountAmount) || 0, cartCurrency));
+      const appliedDiscountMinor = Math.min(rawGoodsMinorBeforePromo, requestedDiscountMinor);
+      const discountRatio =
+        rawGoodsMinorBeforePromo > 0 && appliedDiscountMinor > 0
+          ? Math.max(0, (rawGoodsMinorBeforePromo - appliedDiscountMinor) / rawGoodsMinorBeforePromo)
+          : 1;
+
       const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = cleanItems.map((item: any) => {
-        const itemPrice = Math.min(50000, Math.max(0.5, Number(item.price) || 15));
-        const unitAmountCents = Math.max(50, Math.round(itemPrice * 100));
+        const itemPrice = resolveCleanItemPrice(item);
+        const rawUnitMinor = toStripeMinorUnits(itemPrice, cartCurrency);
+        const unitAmountCents =
+          rawUnitMinor === 0
+            ? 0
+            : Math.round(rawUnitMinor * discountRatio);
         const qty = Math.min(100, Math.max(1, Number(item.quantity) || 1));
         const itemTitle = String(item.title || item.name || 'Nexus Core Item').slice(0, 120);
         const itemSubtitle = [
@@ -2825,7 +3277,7 @@ paymentsRouter.post(
 
         return {
           price_data: {
-            currency: 'usd',
+            currency: cartCurrency,
             product_data: {
               name: itemTitle,
               description: itemSubtitle || 'Nexus Core Official Order',
@@ -2842,31 +3294,33 @@ paymentsRouter.post(
         Number.isFinite(requestedShipping) && requestedShipping > 0
           ? requestedShipping
           : inferredClosetShipping;
-      const cleanShipping = Math.min(500, Math.max(0, effectiveShipping || 0));
+      const cleanShipping = Math.min(500000, Math.max(0, effectiveShipping || 0));
+      const cleanShippingMinor = toStripeMinorUnits(cleanShipping, cartCurrency);
       if (cleanShipping > 0) {
         lineItems.push({
           price_data: {
-            currency: 'usd',
+            currency: cartCurrency,
             product_data: {
               name: 'Standard Shipping & Handling',
               description: 'Tracked Merchandise Fulfillment',
             },
-            unit_amount: Math.round(cleanShipping * 100),
+            unit_amount: cleanShippingMinor,
           },
           quantity: 1,
         });
       }
 
-      const cleanTax = Math.min(5000, Math.max(0, Number(taxAmount) || 0));
+      const cleanTax = Math.min(5000000, Math.max(0, Number(taxAmount) || 0));
+      const cleanTaxMinor = toStripeMinorUnits(cleanTax, cartCurrency);
       if (cleanTax > 0) {
         lineItems.push({
           price_data: {
-            currency: 'usd',
+            currency: cartCurrency,
             product_data: {
               name: 'Estimated Taxes & Service Fees',
               description: 'Platform Processing & Local Tax',
             },
-            unit_amount: Math.round(cleanTax * 100),
+            unit_amount: cleanTaxMinor,
           },
           quantity: 1,
         });
@@ -2888,12 +3342,16 @@ paymentsRouter.post(
       const sellerGroups = new Map<string, SellerSplitGroup>();
 
       for (const item of cleanItems) {
-        const itemPrice = Math.min(50000, Math.max(0.5, Number(item.price) || 15));
-        const unitAmountCents = Math.max(50, Math.round(itemPrice * 100));
+        const itemPrice = resolveCleanItemPrice(item);
+        const rawUnitMinor = toStripeMinorUnits(itemPrice, cartCurrency);
+        const unitAmountCents =
+          rawUnitMinor === 0
+            ? 0
+            : Math.round(rawUnitMinor * discountRatio);
         const qty = Math.min(100, Math.max(1, Number(item.quantity) || 1));
         const lineCents = unitAmountCents * qty;
         const isClosetItem = item.sourceTable === 'user_marketplace_items';
-        const itemShippingCents = Math.max(0, Math.round((Number(item.shippingPrice ?? item.shipping_price) || 0) * 100));
+        const itemShippingCents = Math.max(0, toStripeMinorUnits(Number(item.shippingPrice ?? item.shipping_price) || 0, cartCurrency));
 
         const bandId = isClosetItem ? undefined : item.bandId || item.band_id || req.body?.bandId || req.body?.payoutRoute?.entityId;
         const sellerId = item.sellerId || item.seller_id || req.body?.sellerId;
@@ -2982,9 +3440,9 @@ paymentsRouter.post(
                   order_id: orderId,
                   transfer_group: transferGroup,
                   recipient_entity_type: resolvedRecipient.entityType,
-                  recipient_entity_id: resolvedRecipient.entityId || grp.bandId || grp.sellerId || userId,
+                  recipient_entity_id: resolvedRecipient.entityId || grp.bandId || grp.sellerId || userId || 'guest',
                   recipient_name: resolvedRecipient.recipientName || grp.recipientName,
-                  payer_user_id: userId,
+                  payer_user_id: userId || 'guest',
                   label_id: grp.labelId || splitRow.label_id || null,
                   stripe_account_id: resolvedRecipient.stripeAccountId || null,
                   source_module: orderType === 'ticket' ? 'ticketing' : 'distro_shop',
@@ -2993,7 +3451,7 @@ paymentsRouter.post(
                   gross_cents: Math.round(grp.grossCents * primaryPct),
                   platform_fee_cents: Math.round(groupFeeCents * primaryPct),
                   net_cents: primaryNetCents,
-                  currency: 'usd',
+                  currency: cartCurrency,
                   unlocks_at: addSevenDaysIso(),
                 });
               }
@@ -3010,7 +3468,7 @@ paymentsRouter.post(
                   recipient_entity_type: 'label',
                   recipient_entity_id: splitRow.label_id || grp.labelId || splitRow.recipient_email || 'label_split',
                   recipient_name: splitRow.recipient_email || 'Label Split Partner',
-                  payer_user_id: userId,
+                  payer_user_id: userId || 'guest',
                   label_id: splitRow.label_id || grp.labelId || null,
                   stripe_account_id: secondaryAccount || null,
                   source_module: 'label_splits',
@@ -3019,7 +3477,7 @@ paymentsRouter.post(
                   gross_cents: grp.grossCents - Math.round(grp.grossCents * primaryPct),
                   platform_fee_cents: groupFeeCents - Math.round(groupFeeCents * primaryPct),
                   net_cents: secondaryNetCents,
-                  currency: 'usd',
+                  currency: cartCurrency,
                   unlocks_at: addSevenDaysIso(),
                 });
               }
@@ -3035,9 +3493,9 @@ paymentsRouter.post(
             order_id: orderId,
             transfer_group: transferGroup,
             recipient_entity_type: grp.isClosetP2P ? 'profile' : resolvedRecipient.entityType,
-            recipient_entity_id: resolvedRecipient.entityId || grp.sellerId || grp.bandId || userId,
+            recipient_entity_id: resolvedRecipient.entityId || grp.sellerId || grp.bandId || userId || 'guest',
             recipient_name: resolvedRecipient.recipientName || grp.recipientName,
-            payer_user_id: userId,
+            payer_user_id: userId || 'guest',
             label_id: grp.labelId || null,
             stripe_account_id: resolvedRecipient.stripeAccountId || null,
             source_module:
@@ -3046,9 +3504,9 @@ paymentsRouter.post(
             payout_status: 'pending_confirmation',
             gross_cents: grp.grossCents,
             platform_fee_cents: groupFeeCents,
-            shipping_credit_cents: grp.shippingCreditCents || (sellerGroups.size === 1 ? Math.round(cleanShipping * 100) : 0),
+            shipping_credit_cents: grp.shippingCreditCents || (sellerGroups.size === 1 ? cleanShippingMinor : 0),
             net_cents: groupNetCents,
-            currency: 'usd',
+            currency: cartCurrency,
             items: grp.itemSummaries,
             unlocks_at: addSevenDaysIso(),
           });
@@ -3072,9 +3530,50 @@ paymentsRouter.post(
         .filter((item: any) => item.type === 'ticket' || orderType === 'ticket')
         .reduce((sum: number, item: any) => sum + Math.min(20, Math.max(1, Number(item.quantity) || 1)), 0);
       const faceValueCents = primaryTicketItem
-        ? Math.max(50, Math.round((Number(primaryTicketItem.price) || 25) * 100))
-        : 2500;
+        ? Math.max(cartMinMinor, toStripeMinorUnits(resolveCleanItemPrice(primaryTicketItem) || 25, cartCurrency))
+        : toStripeMinorUnits(25, cartCurrency);
       const serializedClosetIds = marketplaceItemIds.join(',').slice(0, 480);
+
+      const finalTotalCents = totalGoodsCents + cleanShippingMinor + cleanTaxMinor;
+      const verifiedEmail = req.authUser?.email || cleanCustomerEmail || undefined;
+
+      // Support $0 promo / complimentary checkout cleanly without invoking Stripe for zero-amount charge
+      if (finalTotalCents === 0) {
+        if (supabase) {
+          try {
+            await supabase.from('orders').upsert(
+              [
+                {
+                  id: orderId,
+                  user_id: userId,
+                  buyer_id: userId,
+                  buyer_email: verifiedEmail || null,
+                  order_type: String(orderType),
+                  status: 'paid',
+                  credited_amount: 0,
+                  amount_cents: 0,
+                  total_cents: 0,
+                  platform_fee_cents: 0,
+                  seller_net_cents: 0,
+                  currency: cartCurrency,
+                  transfer_group: transferGroup,
+                  ...(cleanShippingAddress ? { shipping_address: cleanShippingAddress } : {}),
+                  metadata: {
+                    itemCount: cleanItems.length,
+                    promoCode: promoCode || null,
+                    guestCheckout: !userId,
+                    bandId: req.body.bandId || primaryTicketItem?.bandId || null,
+                  },
+                },
+              ],
+              { onConflict: 'id' }
+            );
+          } catch (dbErr) {
+            console.warn('[CART FREE ORDER DB PERSIST WARN]:', dbErr);
+          }
+        }
+        return res.json({ freeOrder: true, orderId, transferGroup });
+      }
 
       const sessionParams: Stripe.Checkout.SessionCreateParams = {
         line_items: lineItems,
@@ -3084,9 +3583,11 @@ paymentsRouter.post(
           transfer_group: transferGroup,
           metadata: {
             orderId,
-            userId,
+            userId: userId || 'guest',
             orderType: String(orderType),
             transferGroup,
+            currency: cartCurrency,
+            ...(promoCode ? { promoCode: String(promoCode).slice(0, 40) } : {}),
             ...(serializedClosetIds ? { marketplaceItemIds: serializedClosetIds } : {}),
             ...(resolvedShowId ? { showId: resolvedShowId } : {}),
             ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
@@ -3098,11 +3599,13 @@ paymentsRouter.post(
           userId: userId || '',
           orderType: String(orderType),
           transferGroup,
+          currency: cartCurrency,
           itemCount: String(cleanItems.length),
           splitCount: String(ledgerEntriesToInsert.length),
           sellerNetCents: String(sellerNetCents),
           platformFeeCents: String(totalFeeCents),
-          shippingCents: String(Math.round(cleanShipping * 100)),
+          shippingCents: String(cleanShippingMinor),
+          ...(promoCode ? { promoCode: String(promoCode).slice(0, 40) } : {}),
           ...(serializedClosetIds ? { marketplaceItemIds: serializedClosetIds } : {}),
           ...(resolvedShowId ? { showId: resolvedShowId } : {}),
           ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
@@ -3121,11 +3624,10 @@ paymentsRouter.post(
 
       if (hasPhysicalMerch) {
         sessionParams.shipping_address_collection = {
-          allowed_countries: ['US', 'CA', 'GB', 'DE', 'AU', 'MX', 'FR', 'JP'],
+          allowed_countries: STRIPE_SHIPPING_ALLOWED_COUNTRIES,
         };
       }
 
-      const verifiedEmail = req.authUser!.email || customerEmail;
       if (stripeCustomerId && typeof stripeCustomerId === 'string' && stripeCustomerId.startsWith('cus_')) {
         sessionParams.customer = stripeCustomerId;
       } else if (verifiedEmail) {
@@ -3133,8 +3635,6 @@ paymentsRouter.post(
       }
 
       const session = await stripe.checkout.sessions.create(sessionParams);
-
-      const finalTotalCents = totalGoodsCents + Math.round((cleanShipping + cleanTax) * 100);
 
       if (supabase) {
         try {
@@ -3152,14 +3652,15 @@ paymentsRouter.post(
                 total_cents: finalTotalCents,
                 platform_fee_cents: totalFeeCents,
                 seller_net_cents: sellerNetCents,
-                currency: 'usd',
+                currency: cartCurrency,
                 stripe_session_id: session.id,
                 transfer_group: transferGroup,
                 ...(cleanShippingAddress ? { shipping_address: cleanShippingAddress } : {}),
                 metadata: {
                   itemCount: cleanItems.length,
                   splitCount: ledgerEntriesToInsert.length,
-                  shippingCents: Math.round(cleanShipping * 100),
+                  shippingCents: cleanShippingMinor,
+                  currency: cartCurrency,
                   ...(marketplaceItemIds.length > 0 ? { marketplaceItemIds } : {}),
                   ...(resolvedShowId ? { showId: resolvedShowId } : {}),
                   ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
@@ -3267,14 +3768,20 @@ paymentsRouter.post(
           quantity: 1,
         };
       } else {
-        const unitAmountCents =
-          isSubscription && isAnnual && catalogEntry.annualTotalCents
+        const billingCurrency = normalizeStripeCurrency(req.body?.currency || metadata?.currency, 'usd');
+        const baseAmountUsd =
+          (isSubscription && isAnnual && catalogEntry.annualTotalCents
+            ? catalogEntry.annualTotalCents
+            : catalogEntry.monthlyCents) / 100;
+        const unitAmountCents = isZeroDecimalCurrency(billingCurrency)
+          ? Math.max(getStripeMinimumMinorUnits(billingCurrency), Math.round(baseAmountUsd * 150))
+          : isSubscription && isAnnual && catalogEntry.annualTotalCents
             ? catalogEntry.annualTotalCents
             : catalogEntry.monthlyCents;
 
         lineItem = {
           price_data: {
-            currency: 'usd',
+            currency: billingCurrency,
             product_data: {
               name: catalogEntry.tierName,
               description: isSubscription
@@ -3369,24 +3876,37 @@ paymentsRouter.post('/api/checkout/create-intent', requireAuth, paymentLimiter, 
     let amountInCents = 0;
     let resolvedBandId = bandId;
     let resolvedSellerId = sellerId;
+    let resolvedCurrency = await resolveDynamicCurrency(supabase, {
+      requestedCurrency: currency,
+      bandId: resolvedBandId ? String(resolvedBandId) : undefined,
+      sellerId: resolvedSellerId ? String(resolvedSellerId) : undefined,
+    });
 
     if (lookupItemId && supabase) {
-      const catalogItem = await resolveAuthoritativeCatalogItem(supabase, { itemId: lookupItemId });
+      const catalogItem = await resolveAuthoritativeCatalogItem(supabase, {
+        itemId: lookupItemId,
+        fallbackCurrency: resolvedCurrency,
+      });
       if (!catalogItem.found) {
         return res.status(404).json({ error: 'Catalog item not found.' });
       }
       if (catalogItem.sold) {
         return res.status(409).json({ error: 'This item has already been sold.' });
       }
-      amountInCents = (catalogItem.priceCents || 50) * safeQty + (catalogItem.shippingCents || 0);
+      if (catalogItem.currency) {
+        resolvedCurrency = catalogItem.currency;
+      }
+      const minMinor = getStripeMinimumMinorUnits(resolvedCurrency);
+      amountInCents = (catalogItem.priceCents || minMinor) * safeQty + (catalogItem.shippingCents || 0);
       if (catalogItem.bandId) resolvedBandId = catalogItem.bandId;
       if (catalogItem.sellerId) resolvedSellerId = catalogItem.sellerId;
     } else {
       const numericAmount = Number(amount);
-      if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 500000) {
+      if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 50000000) {
         return res.status(400).json({ error: 'Invalid payment amount.' });
       }
-      amountInCents = Math.max(50, Math.round(numericAmount * 100));
+      const minMinor = getStripeMinimumMinorUnits(resolvedCurrency);
+      amountInCents = Math.max(minMinor, toStripeMinorUnits(numericAmount, resolvedCurrency));
     }
 
     // Resolve Connect account strictly from Postgres (never trust client-submitted stripeAccountId)
@@ -3400,7 +3920,7 @@ paymentsRouter.post('/api/checkout/create-intent', requireAuth, paymentLimiter, 
 
     const intentConfig: Stripe.PaymentIntentCreateParams = {
       amount: amountInCents,
-      currency: String(currency || 'usd').toLowerCase(),
+      currency: resolvedCurrency,
       automatic_payment_methods: {
         enabled: true,
       },
@@ -3411,6 +3931,7 @@ paymentsRouter.post('/api/checkout/create-intent', requireAuth, paymentLimiter, 
         bandName: String(resolved.recipientName || bandName || 'Unknown').slice(0, 80),
         customerEmail: req.authUser!.email || shippingDetails?.email || 'N/A',
         platform: 'Nexus Core Music OS',
+        currency: resolvedCurrency,
         platformFeeCents: String(platformFeeInCents),
       },
     };
@@ -3441,12 +3962,16 @@ paymentsRouter.post('/api/checkout/create-intent', requireAuth, paymentLimiter, 
 const INVENTORY_EXPLICIT_COLUMNS =
   'id, name, item_type, price, table_stock, van_stock, low_threshold, status, band_id, owner_id, image_url, variants, sku, updated_at, created_at';
 
-paymentsRouter.post('/api/pos/resolve-pricing', requireAuth, paymentLimiter, async (req, res) => {
+paymentsRouter.post('/api/pos/resolve-pricing', paymentLimiter, async (req, res) => {
   try {
     const { bandId, items } = req.body || {};
+    if (!bandId || typeof bandId !== 'string' || !bandId.trim() || bandId === 'unlinked') {
+      return res.status(400).json({ error: 'Valid bandId is required.' });
+    }
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'Items array is required.' });
     }
+    const cleanBandId = bandId.trim().slice(0, 80);
     const safeItems = items.slice(0, 50);
     const supabase = getSupabaseService();
     const dbById = new Map<string, any>();
@@ -3461,30 +3986,24 @@ paymentsRouter.post('/api/pos/resolve-pricing', requireAuth, paymentLimiter, asy
         .filter((v: any) => typeof v === 'string' && v.trim().length > 0);
 
       if (ids.length > 0) {
-        let q = supabase
+        const { data } = await supabase
           .from('inventory')
-          .select('id, name, price, sku, band_id, table_stock')
+          .select('id, name, price, sku, currency, table_stock')
+          .eq('band_id', cleanBandId)
           .in('id', ids)
           .limit(50);
-        if (bandId && bandId !== 'unlinked') {
-          q = q.eq('band_id', String(bandId));
-        }
-        const { data } = await q;
         (data || []).forEach((row: any) => {
           dbById.set(String(row.id), row);
           if (row.sku) dbBySku.set(String(row.sku), row);
         });
       }
       if (skus.length > 0) {
-        let q = supabase
+        const { data } = await supabase
           .from('inventory')
-          .select('id, name, price, sku, band_id, table_stock')
+          .select('id, name, price, sku, currency, table_stock')
+          .eq('band_id', cleanBandId)
           .in('sku', skus)
           .limit(50);
-        if (bandId && bandId !== 'unlinked') {
-          q = q.eq('band_id', String(bandId));
-        }
-        const { data } = await q;
         (data || []).forEach((row: any) => {
           dbById.set(String(row.id), row);
           if (row.sku) dbBySku.set(String(row.sku), row);
@@ -3596,13 +4115,21 @@ paymentsRouter.post(
         }
       }
 
+      const posCurrency = await resolveDynamicCurrency(supabase, {
+        requestedCurrency: req.body?.currency,
+        bandId: bandId && bandId !== 'unlinked' ? String(bandId) : undefined,
+        sellerId: !bandId || bandId === 'unlinked' ? user.id : undefined,
+        showId: showId && showId !== 'unlinked' ? String(showId) : undefined,
+      });
+      const posMinMinor = getStripeMinimumMinorUnits(posCurrency);
+
       let subtotalCents = 0;
       const normalizedItems = safeItems.map((raw: any) => {
         const idKey = String(raw.itemId || raw.item_id || raw.id || '');
         const dbRow = idKey ? dbPriceMap.get(idKey) : undefined;
-        const unitPrice = dbRow ? dbRow.price : Math.min(50000, Math.max(0, Number(raw.price) || 0));
+        const unitPrice = dbRow ? dbRow.price : Math.min(50000000, Math.max(0, Number(raw.price) || 0));
         const qty = Math.min(100, Math.max(1, Math.round(Number(raw.quantity) || 1)));
-        const unitCents = Math.max(0, Math.round(unitPrice * 100));
+        const unitCents = Math.max(0, toStripeMinorUnits(unitPrice, posCurrency));
         subtotalCents += unitCents * qty;
         return {
           itemId: idKey || undefined,
@@ -3613,14 +4140,14 @@ paymentsRouter.post(
         };
       });
 
-      const cleanTaxCents = Math.min(500000, Math.max(0, Math.round((Number(taxAmount) || 0) * 100)));
-      const cleanTipCents = Math.min(500000, Math.max(0, Math.round((Number(tipAmount) || 0) * 100)));
+      const cleanTaxCents = Math.min(5000000, Math.max(0, toStripeMinorUnits(Number(taxAmount) || 0, posCurrency)));
+      const cleanTipCents = Math.min(5000000, Math.max(0, toStripeMinorUnits(Number(tipAmount) || 0, posCurrency)));
       const cleanDiscountCents = Math.min(
         subtotalCents,
-        Math.max(0, Math.round((Number(discountAmount) || 0) * 100))
+        Math.max(0, toStripeMinorUnits(Number(discountAmount) || 0, posCurrency))
       );
 
-      const totalCents = Math.max(50, subtotalCents - cleanDiscountCents + cleanTaxCents + cleanTipCents);
+      const totalCents = Math.max(posMinMinor, subtotalCents - cleanDiscountCents + cleanTaxCents + cleanTipCents);
       const platformFeeCents = computePlatformFeeCents(totalCents);
       const netPayoutCents = Math.max(0, totalCents - platformFeeCents);
 
@@ -3653,7 +4180,7 @@ paymentsRouter.post(
         line_items: [
           {
             price_data: {
-              currency: 'usd',
+              currency: posCurrency,
               product_data: {
                 name: `${String(bandName || 'Merch Table').slice(0, 60)} — ${itemSummary.slice(0, 100)}`,
                 description: `Live Merch Table POS Order (${orderId})`,
@@ -3672,6 +4199,7 @@ paymentsRouter.post(
             bandName: String(bandName || 'Artist').slice(0, 80),
             showId: String(showId || ''),
             userId: req.authUser!.id,
+            currency: posCurrency,
             platformFeeCents: String(platformFeeCents),
             netPayoutCents: String(netPayoutCents),
           },
@@ -3690,6 +4218,7 @@ paymentsRouter.post(
           bandId: String(bandId || ''),
           showId: String(showId || ''),
           userId: req.authUser!.id,
+          currency: posCurrency,
           platformFeeCents: String(platformFeeCents),
           netPayoutCents: String(netPayoutCents),
         },
@@ -3731,7 +4260,7 @@ paymentsRouter.post(
               gross_cents: totalCents,
               platform_fee_cents: platformFeeCents,
               net_cents: netPayoutCents,
-              currency: 'usd',
+              currency: posCurrency,
               unlocks_at: addSevenDaysIso(),
             },
           ]);
@@ -3745,6 +4274,7 @@ paymentsRouter.post(
         url: session.url,
         sessionId: session.id,
         orderId,
+        currency: posCurrency,
         amountCents: totalCents,
         platformFeeCents,
         netPayoutCents,
@@ -3772,6 +4302,7 @@ paymentsRouter.post(
         itemType,
         quantity = 1,
         amount,
+        currency: requestedSaleCurrency,
         paymentMethod = 'CASH',
         cartItems,
         teamMemberId,
@@ -3779,10 +4310,12 @@ paymentsRouter.post(
         customerName,
         stripeSessionId,
         stripePaymentIntentId,
+        loyaltyMemberId,
+        loyaltyDiscountType,
       } = req.body || {};
 
       const numericAmount = Number(amount);
-      if (!Number.isFinite(numericAmount) || numericAmount < 0 || numericAmount > 500000) {
+      if (!Number.isFinite(numericAmount) || numericAmount < 0 || numericAmount > 50000000) {
         return res.status(400).json({ error: 'Invalid POS sale amount.' });
       }
 
@@ -3802,7 +4335,13 @@ paymentsRouter.post(
         });
       }
 
-      const grossCents = Math.max(0, Math.round(numericAmount * 100));
+      const saleCurrency = await resolveDynamicCurrency(supabase, {
+        requestedCurrency: requestedSaleCurrency,
+        bandId: bandId && bandId !== 'unlinked' ? String(bandId) : undefined,
+        sellerId: !bandId || bandId === 'unlinked' ? user.id : undefined,
+        showId: showId && showId !== 'unlinked' ? String(showId) : undefined,
+      });
+      const grossCents = Math.max(0, toStripeMinorUnits(numericAmount, saleCurrency));
       const cleanMethod = String(paymentMethod || 'CASH').toUpperCase().slice(0, 32);
       // Unified 7.77% platform fee / 92.23% net on non-cash electronic tenders (cash stays 0% fee at booth)
       const isCashTender = cleanMethod === 'CASH';
@@ -3830,7 +4369,8 @@ paymentsRouter.post(
           item_name: String(itemName || 'POS Merch Sale').slice(0, 180),
           quantity: Math.max(1, Math.round(Number(quantity) || 1)),
           item_type: String(itemType || 'MERCH').slice(0, 64),
-          amount: Math.round(numericAmount * 100) / 100,
+          amount: isZeroDecimalCurrency(saleCurrency) ? Math.round(numericAmount) : Math.round(numericAmount * 100) / 100,
+          currency: saleCurrency.toUpperCase(),
           payment_method: cleanMethod,
           show_id: showId && showId !== 'unlinked' ? String(showId) : null,
           band_id: bandId && bandId !== 'unlinked' ? String(bandId) : null,
@@ -3838,39 +4378,59 @@ paymentsRouter.post(
           team_member_id: teamMemberId || null,
           customer_email: customerEmail || null,
           customer_name: customerName || null,
+          loyalty_member_id: typeof loyaltyMemberId === 'string' && loyaltyMemberId.trim() ? loyaltyMemberId.trim().slice(0, 80) : null,
+          loyalty_discount_type: typeof loyaltyDiscountType === 'string' && loyaltyDiscountType.trim() ? loyaltyDiscountType.trim().slice(0, 32) : null,
         };
 
         try {
-          await supabase.from('sales').upsert([safeSaleRow], { onConflict: 'id' });
+          const { error: saleUpsertErr } = await supabase.from('sales').upsert([safeSaleRow], { onConflict: 'id' });
+          if (saleUpsertErr && /currency|loyalty_member_id|loyalty_discount_type|column/i.test(String(saleUpsertErr.message || ''))) {
+            const {
+              currency: _dropCurr,
+              loyalty_member_id: _dropLoyaltyId,
+              loyalty_discount_type: _dropLoyaltyType,
+              ...fallbackRow
+            } = safeSaleRow;
+            await supabase.from('sales').upsert([fallbackRow], { onConflict: 'id' });
+          }
         } catch (saleErr) {
           console.warn('[POS RECORD SALE DB WARNING]:', saleErr);
         }
 
         if (grossCents > 0) {
           try {
-            // Never mark client-reported non-cash sales as disbursed/ready; Stripe webhook owns settlement status
-            const ledgerStatus = isCashTender ? 'settled_cash' : 'pending_payment';
-            await supabase.from('payout_ledger_entries').insert([
-              {
-                order_id: saleId,
-                transfer_group: `pos_${saleId}`,
-                stripe_checkout_session_id: stripeSessionId || null,
-                stripe_payment_intent_id: stripePaymentIntentId || null,
-                recipient_entity_type: bandId && bandId !== 'unlinked' ? 'band' : 'profile',
-                recipient_entity_id: String(bandId && bandId !== 'unlinked' ? bandId : user.id),
-                recipient_name: String(bandName || 'Merch Table').slice(0, 120),
-                payer_user_id: user.id,
-                stripe_account_id: resolvedStripeAccountId,
-                source_module: 'POS',
-                direction: 'incoming',
-                payout_status: ledgerStatus,
-                gross_cents: grossCents,
-                platform_fee_cents: platformFeeCents,
-                net_cents: netCents,
-                currency: 'usd',
-                unlocks_at: addSevenDaysIso(),
-              },
-            ]);
+            // Idempotency guard: avoid duplicating payout ledger rows for the same order_id
+            const { data: existingLedger } = await supabase
+              .from('payout_ledger_entries')
+              .select('id')
+              .eq('order_id', saleId)
+              .limit(1);
+
+            if (!existingLedger || existingLedger.length === 0) {
+              // Never mark client-reported non-cash sales as disbursed/ready; Stripe webhook owns settlement status
+              const ledgerStatus = isCashTender ? 'settled_cash' : 'pending_payment';
+              await supabase.from('payout_ledger_entries').insert([
+                {
+                  order_id: saleId,
+                  transfer_group: `pos_${saleId}`,
+                  stripe_checkout_session_id: stripeSessionId || null,
+                  stripe_payment_intent_id: stripePaymentIntentId || null,
+                  recipient_entity_type: bandId && bandId !== 'unlinked' ? 'band' : 'profile',
+                  recipient_entity_id: String(bandId && bandId !== 'unlinked' ? bandId : user.id),
+                  recipient_name: String(bandName || 'Merch Table').slice(0, 120),
+                  payer_user_id: user.id,
+                  stripe_account_id: resolvedStripeAccountId,
+                  source_module: 'POS',
+                  direction: 'incoming',
+                  payout_status: ledgerStatus,
+                  gross_cents: grossCents,
+                  platform_fee_cents: platformFeeCents,
+                  net_cents: netCents,
+                  currency: saleCurrency,
+                  unlocks_at: addSevenDaysIso(),
+                },
+              ]);
+            }
           } catch (ledgerErr) {
             console.warn('[POS RECORD LEDGER WARNING]:', ledgerErr);
           }
@@ -3880,6 +4440,7 @@ paymentsRouter.post(
       return res.json({
         success: true,
         saleId,
+        currency: saleCurrency.toUpperCase(),
         grossCents,
         platformFeeCents,
         netCents,
@@ -3891,6 +4452,290 @@ paymentsRouter.post(
     }
   }
 );
+
+// Public merch self-pay completion endpoint (for customer QR scans on /pay?checkout_mode=merch)
+paymentsRouter.post('/api/pos/public-merch-checkout', paymentLimiter, async (req, res) => {
+  try {
+    const {
+      orderId,
+      bandId,
+      bandName,
+      showId,
+      currency: requestedCurrency,
+      items,
+      itemName,
+      itemType,
+      quantity = 1,
+      amount,
+      customerEmail,
+      customerName,
+      deliveryMethod = 'VENUE_PICKUP',
+      shippingDetails = null,
+      paypalCaptureId,
+    } = req.body || {};
+
+    if (!bandId || typeof bandId !== 'string' || !bandId.trim() || bandId === 'unlinked') {
+      return res.status(400).json({ error: 'Valid bandId is required for merch checkout.' });
+    }
+
+    const cleanBandId = bandId.trim().slice(0, 80);
+    const saleId =
+      typeof orderId === 'string' && orderId.trim().length > 0
+        ? orderId.trim().slice(0, 64)
+        : `POS-MERCH-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+
+    const supabase = getSupabaseService();
+    const safeItems = Array.isArray(items) ? items.slice(0, 50) : [];
+
+    // Resolve authoritative unit prices from public.inventory scoped to bandId
+    let resolvedSubtotal = 0;
+    let resolvedCount = 0;
+    const verifiedItems: any[] = [];
+    if (supabase && safeItems.length > 0) {
+      const lookupIds = safeItems
+        .map((i: any) => i.itemId || i.item_id || i.id)
+        .filter((v: any) => typeof v === 'string' && v.trim().length > 0);
+      const dbMap = new Map<string, any>();
+      if (lookupIds.length > 0) {
+        const { data } = await supabase
+          .from('inventory')
+          .select('id, name, price, currency')
+          .eq('band_id', cleanBandId)
+          .in('id', lookupIds)
+          .limit(50);
+        (data || []).forEach((row: any) => dbMap.set(String(row.id), row));
+      }
+      safeItems.forEach((raw: any) => {
+        const idKey = String(raw.itemId || raw.item_id || raw.id || '');
+        const matched = idKey ? dbMap.get(idKey) : null;
+        const qty = Math.min(100, Math.max(1, Math.round(Number(raw.quantity) || 1)));
+        const price = matched ? Math.max(0, Number(matched.price) || 0) : Math.max(0, Number(raw.price) || 0);
+        resolvedSubtotal += price * qty;
+        resolvedCount += qty;
+        verifiedItems.push({
+          itemId: matched?.id || idKey || undefined,
+          name: String(matched?.name || raw.name || 'Merch Item').slice(0, 140),
+          variantName: String(raw.variantName || raw.size || 'Standard').slice(0, 60),
+          quantity: qty,
+          price,
+        });
+      });
+    }
+
+    const saleCurrency = await resolveDynamicCurrency(supabase, {
+      requestedCurrency,
+      bandId: cleanBandId,
+      showId: showId && showId !== 'unlinked' ? String(showId) : undefined,
+    });
+    const finalAmount =
+      resolvedSubtotal > 0
+        ? resolvedSubtotal
+        : Math.min(50000000, Math.max(0, Number(amount) || 0));
+    const finalQty = resolvedCount > 0 ? resolvedCount : Math.max(1, Math.round(Number(quantity) || 1));
+    const roundedAmount = isZeroDecimalCurrency(saleCurrency)
+      ? Math.round(finalAmount)
+      : Math.round(finalAmount * 100) / 100;
+    const grossCents = Math.max(0, toStripeMinorUnits(roundedAmount, saleCurrency));
+    const platformFeeCents = computePlatformFeeCents(grossCents);
+    const netCents = Math.max(0, grossCents - platformFeeCents);
+
+    if (supabase) {
+      const safeSaleRow: Record<string, any> = {
+        id: saleId,
+        created_at: new Date().toISOString(),
+        item_name: String(itemName || verifiedItems[0]?.name || 'Merch Table Order').slice(0, 180),
+        quantity: finalQty,
+        item_type: String(itemType || 'MERCH').slice(0, 64),
+        amount: roundedAmount,
+        currency: saleCurrency.toUpperCase(),
+        payment_method: 'PAYPAL',
+        show_id: showId && showId !== 'unlinked' ? String(showId) : null,
+        band_id: cleanBandId,
+        cart_items: verifiedItems.length > 0 ? verifiedItems : null,
+        customer_email: typeof customerEmail === 'string' ? customerEmail.trim().slice(0, 160) : null,
+        customer_name: typeof customerName === 'string' ? customerName.trim().slice(0, 120) : null,
+        delivery_method: deliveryMethod === 'MAIL_DELIVERY' ? 'MAIL_DELIVERY' : 'VENUE_PICKUP',
+        shipping_details: deliveryMethod === 'MAIL_DELIVERY' ? shippingDetails : null,
+      };
+
+      try {
+        const { error: upsertErr } = await supabase.from('sales').upsert([safeSaleRow], { onConflict: 'id' });
+        if (upsertErr && /column/i.test(String(upsertErr.message || ''))) {
+          const { delivery_method: _dm, shipping_details: _sd, currency: _c, ...minimalRow } = safeSaleRow;
+          await supabase.from('sales').upsert([minimalRow], { onConflict: 'id' });
+        }
+      } catch (e) {
+        console.warn('[PUBLIC MERCH CHECKOUT SALE WARNING]:', e);
+      }
+
+      if (grossCents > 0) {
+        try {
+          const { data: existingLedger } = await supabase
+            .from('payout_ledger_entries')
+            .select('id')
+            .eq('order_id', saleId)
+            .limit(1);
+
+          if (!existingLedger || existingLedger.length === 0) {
+            await supabase.from('payout_ledger_entries').insert([
+              {
+                order_id: saleId,
+                transfer_group: `pos_${saleId}`,
+                recipient_entity_type: 'band',
+                recipient_entity_id: cleanBandId,
+                recipient_name: String(bandName || 'Merch Table').slice(0, 120),
+                source_module: 'POS',
+                direction: 'incoming',
+                payout_status: paypalCaptureId ? 'released' : 'pending_payment',
+                gross_cents: grossCents,
+                platform_fee_cents: platformFeeCents,
+                net_cents: netCents,
+                currency: saleCurrency,
+                unlocks_at: addSevenDaysIso(),
+              },
+            ]);
+          }
+        } catch (ledgerErr) {
+          console.warn('[PUBLIC MERCH CHECKOUT LEDGER WARNING]:', ledgerErr);
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      saleId,
+      amount: roundedAmount,
+      currency: saleCurrency.toUpperCase(),
+      quantity: finalQty,
+    });
+  } catch (e: any) {
+    console.error('[PUBLIC MERCH CHECKOUT ERROR]:', e);
+    return res.status(500).json({ error: e.message || 'Failed to finalize merch checkout.' });
+  }
+});
+
+// Public band-scoped VIP Club signup endpoint (never calls browser auth.signUp or hijacks admin sessions)
+paymentsRouter.post('/api/vip/public-signup', apiMutationLimiter, async (req, res) => {
+  try {
+    const {
+      bandId,
+      name,
+      email,
+      phone,
+      city = '',
+      state = '',
+      country = '',
+      pin,
+      optInPromotions = true,
+      welcomeDiscountPct = 20,
+    } = req.body || {};
+
+    const cleanBandId = typeof bandId === 'string' ? bandId.trim().slice(0, 80) : '';
+    const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 160) : '';
+    const cleanPhone = typeof phone === 'string' ? phone.replace(/\D/g, '').slice(0, 15) : '';
+    const cleanPin = typeof pin === 'string' ? pin.replace(/\D/g, '').slice(0, 4) : '';
+
+    if (!cleanBandId) {
+      return res.status(400).json({ error: 'Band ID is required to join a band VIP Club.' });
+    }
+    if (!cleanName || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Valid name and email address are required.' });
+    }
+    if (cleanPhone.length < 7) {
+      return res.status(400).json({ error: 'Please provide a valid phone number (at least 7 digits).' });
+    }
+    if (cleanPin.length !== 4) {
+      return res.status(400).json({ error: 'Security PIN must be exactly 4 digits.' });
+    }
+
+    const numericWelcomePct = Number(welcomeDiscountPct);
+    const cleanWelcomePct = Number.isFinite(numericWelcomePct)
+      ? Math.min(50, Math.max(5, Math.round(numericWelcomePct)))
+      : 20;
+    const firstName = cleanName.split(' ')[0].replace(/[^a-zA-Z]/g, '').toUpperCase() || 'MEMBER';
+    const voucherCode = `VIP${cleanWelcomePct}-${firstName}-${cleanPin}`;
+    const nowIso = new Date().toISOString();
+    const memberRecord: Record<string, any> = {
+      id: generateServerUuid(),
+      band_id: cleanBandId,
+      created_at: nowIso,
+      name: cleanName,
+      city: String(city || '').trim().slice(0, 80),
+      state: String(state || '').trim().slice(0, 80),
+      country: String(country || '').trim().slice(0, 80),
+      email: cleanEmail,
+      phone: cleanPhone,
+      pin: cleanPin,
+      opt_in_promotions: Boolean(optInPromotions),
+      lifetime_discount_uses: 0,
+      scans_count: 1,
+      points: 100,
+      scanned_shows: [],
+    };
+
+    const supabase = getSupabaseService();
+    if (supabase) {
+      try {
+        const { data: existing } = await supabase
+          .from('loyalty_members')
+          .select('*')
+          .eq('band_id', cleanBandId)
+          .eq('phone', cleanPhone)
+          .maybeSingle();
+
+        if (existing) {
+          const updated = {
+            ...existing,
+            name: cleanName,
+            email: cleanEmail,
+            city: memberRecord.city || existing.city,
+            state: memberRecord.state || existing.state,
+            country: memberRecord.country || existing.country,
+            pin: cleanPin,
+            opt_in_promotions: Boolean(optInPromotions),
+          };
+          await supabase
+            .from('loyalty_members')
+            .update({
+              name: updated.name,
+              email: updated.email,
+              city: updated.city,
+              state: updated.state,
+              country: updated.country,
+              pin: updated.pin,
+              opt_in_promotions: updated.opt_in_promotions,
+            })
+            .eq('id', existing.id);
+
+          return res.json({
+            success: true,
+            member: updated,
+            voucherCode,
+            existed: true,
+          });
+        }
+
+        const { error: insertErr } = await supabase.from('loyalty_members').insert([memberRecord]);
+        if (insertErr) {
+          console.warn('[VIP PUBLIC SIGNUP DB WARNING]:', insertErr.message);
+        }
+      } catch (dbErr) {
+        console.warn('[VIP PUBLIC SIGNUP DB EXCEPTION]:', dbErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      member: memberRecord,
+      voucherCode,
+      existed: false,
+    });
+  } catch (e: any) {
+    console.error('[VIP PUBLIC SIGNUP ERROR]:', e);
+    return res.status(500).json({ error: e.message || 'Failed to register VIP membership.' });
+  }
+});
 
 // ============================================================
 // INVENTORY & MERCH PERSISTENCE & CROSS-DEVICE SYNC APIS
@@ -4278,7 +5123,8 @@ paymentsRouter.post(
       }
 
       const rowsToInsert = incoming.map((s: any) => {
-        const grossCents = Math.max(0, Math.round((Number(s.grossAmount) || 0) * 100));
+        const sCurrency = normalizeStripeCurrency(s.currency, 'usd');
+        const grossCents = Math.max(0, toStripeMinorUnits(Number(s.grossAmount) || 0, sCurrency));
         const feeCents = computePlatformFeeCents(grossCents);
         const netCents = Math.max(0, grossCents - feeCents);
         return {
@@ -4295,7 +5141,7 @@ paymentsRouter.post(
           gross_cents: grossCents,
           platform_fee_cents: feeCents,
           net_cents: netCents,
-          currency: 'usd',
+          currency: sCurrency,
           unlocks_at: addSevenDaysIso(),
         };
       });
@@ -4357,6 +5203,14 @@ paymentsRouter.post(
         return res.status(400).json({ error: 'You cannot purchase your own resale listing.' });
       }
 
+      const resaleCurrency = await resolveDynamicCurrency(supabase, {
+        requestedCurrency: req.body?.currency,
+        itemCurrency: ticket.currency,
+        bandId: ticket.band_id ? String(ticket.band_id) : undefined,
+        sellerId: ticket.owner_user_id ? String(ticket.owner_user_id) : undefined,
+        showId: ticket.show_id ? String(ticket.show_id) : undefined,
+      });
+
       const breakdown = computeResaleSettlementBreakdown(
         Number(ticket.face_value_cents) || 0,
         Number(ticket.resale_price_cents)
@@ -4373,7 +5227,7 @@ paymentsRouter.post(
         line_items: [
           {
             price_data: {
-              currency: 'usd',
+              currency: resaleCurrency,
               product_data: {
                 name: `${ticket.show_title || 'Verified Show Pass'} (Resale)`,
                 description: `${ticket.venue_name || 'Venue'} • ${ticket.tier_name || 'General Admission'} • Fresh Anti-Scalp QR Issued on Checkout`,
@@ -4391,6 +5245,7 @@ paymentsRouter.post(
             orderType: 'ticket_resale',
             ticketId,
             transferGroup,
+            currency: resaleCurrency,
           },
         },
         metadata: {
@@ -4401,6 +5256,7 @@ paymentsRouter.post(
           showId: String(ticket.show_id || ''),
           sellerUserId: String(ticket.owner_user_id),
           transferGroup,
+          currency: resaleCurrency,
           faceValueCents: String(breakdown.faceValueCents),
           resalePriceCents: String(breakdown.resalePriceCents),
           platformFeeCents: String(breakdown.platformFeeCents),
@@ -4430,13 +5286,14 @@ paymentsRouter.post(
             total_cents: breakdown.resalePriceCents,
             platform_fee_cents: breakdown.platformFeeCents,
             seller_net_cents: breakdown.sellerNetCents,
-            currency: 'usd',
+            currency: resaleCurrency,
             stripe_session_id: session.id,
             transfer_group: transferGroup,
             metadata: {
               ticketId,
               showId: ticket.show_id,
               sellerUserId: ticket.owner_user_id,
+              currency: resaleCurrency,
               breakdown,
             },
           },
@@ -4656,6 +5513,8 @@ paymentsRouter.post(
       const title = String(req.body?.title || '').trim().slice(0, 140);
       const city = String(req.body?.city || '').trim().slice(0, 80);
       const stateProvince = String(req.body?.stateProvince || req.body?.state_province || '').trim().slice(0, 40);
+      const rawCountry = String(req.body?.country || '').trim().toUpperCase().slice(0, 8);
+      const country = /^[A-Z]{2,3}$/.test(rawCountry) ? rawCountry : '';
       const targetZone = String(req.body?.targetZone || req.body?.target_zone || '').trim().slice(0, 220);
       const pickupAddress = String(req.body?.pickupAddress || req.body?.pickup_address || '').trim().slice(0, 220);
       const flyerCount = Math.round(Number(req.body?.flyerCount ?? req.body?.flyer_count));
@@ -4683,11 +5542,29 @@ paymentsRouter.post(
       if (!Number.isFinite(flyerCount) || flyerCount < 10 || flyerCount > 50000) {
         return res.status(400).json({ error: 'Flyer count must be between 10 and 50,000.' });
       }
-      if (!Number.isFinite(payoutDollars) || payoutDollars < 5 || payoutDollars > 10000) {
-        return res.status(400).json({ error: 'Payout amount must be between $5 and $10,000.' });
+
+      const gigCurrency = await resolveDynamicCurrency(supabase, {
+        requestedCurrency: req.body?.currency,
+        bandId: posterEntityType === 'band' ? posterEntityId : undefined,
+        sellerId: userId,
+        showId: showId ? String(showId) : undefined,
+      });
+      const gigCurrencyUpper = gigCurrency.toUpperCase();
+      const zeroDecGig = isZeroDecimalCurrency(gigCurrency);
+      const minGigMajor = zeroDecGig
+        ? Math.max(getStripeMinimumMinorUnits(gigCurrency), 500)
+        : Math.max(fromStripeMinorUnits(getStripeMinimumMinorUnits(gigCurrency), gigCurrency), 5);
+      const maxGigMajor = zeroDecGig ? 1500000 : 10000;
+      if (!Number.isFinite(payoutDollars) || payoutDollars < minGigMajor || payoutDollars > maxGigMajor) {
+        return res.status(400).json({
+          error: `Payout amount must be between ${minGigMajor.toLocaleString()} and ${maxGigMajor.toLocaleString()} ${gigCurrencyUpper}.`,
+        });
       }
 
-      const payoutAmountCents = Math.round(payoutDollars * 100);
+      const payoutAmountCents = Math.max(
+        getStripeMinimumMinorUnits(gigCurrency),
+        toStripeMinorUnits(payoutDollars, gigCurrency)
+      );
       const platformFeeCents = computePlatformFeeCents(payoutAmountCents);
       const runnerNetCents = Math.max(0, payoutAmountCents - platformFeeCents);
 
@@ -4695,29 +5572,45 @@ paymentsRouter.post(
       const transferGroup = `order_${orderId}`;
       const safeOrigin = resolveSafeAppOrigin(req);
 
-      const { data: createdGig, error: gigErr } = await supabase
+      const baseGigRow = {
+        poster_user_id: userId,
+        poster_entity_type: posterEntityType,
+        poster_entity_id: posterEntityId,
+        poster_name: posterName,
+        show_id: showId,
+        title,
+        city,
+        state_province: stateProvince || null,
+        target_zone: targetZone,
+        pickup_address: pickupAddress,
+        flyer_count: flyerCount,
+        payout_amount_cents: payoutAmountCents,
+        perks_description: perksDescription || null,
+        status: 'awaiting_funding',
+        order_id: orderId,
+        transfer_group: transferGroup,
+        checkpoints: {},
+      };
+
+      let { data: createdGig, error: gigErr } = await supabase
         .from('street_team_gigs')
         .insert({
-          poster_user_id: userId,
-          poster_entity_type: posterEntityType,
-          poster_entity_id: posterEntityId,
-          poster_name: posterName,
-          show_id: showId,
-          title,
-          city,
-          state_province: stateProvince || null,
-          target_zone: targetZone,
-          pickup_address: pickupAddress,
-          flyer_count: flyerCount,
-          payout_amount_cents: payoutAmountCents,
-          perks_description: perksDescription || null,
-          status: 'awaiting_funding',
-          order_id: orderId,
-          transfer_group: transferGroup,
-          checkpoints: {},
+          ...baseGigRow,
+          currency: gigCurrencyUpper,
+          country: country || null,
         })
         .select('*')
         .single();
+
+      if (gigErr && /column|schema cache/i.test(gigErr.message || '')) {
+        const retryRes = await supabase
+          .from('street_team_gigs')
+          .insert(baseGigRow)
+          .select('*')
+          .single();
+        createdGig = retryRes.data;
+        gigErr = retryRes.error;
+      }
 
       if (gigErr || !createdGig) {
         return res.status(500).json({ error: gigErr?.message || 'Failed to create flyer gig.' });
@@ -4730,10 +5623,10 @@ paymentsRouter.post(
         line_items: [
           {
             price_data: {
-              currency: 'usd',
+              currency: gigCurrency,
               product_data: {
                 name: `Street Team Flyer Run: ${title}`,
-                description: `${flyerCount} flyers • ${city}${stateProvince ? `, ${stateProvince}` : ''} • ${targetZone}`,
+                description: `${flyerCount} flyers • ${city}${stateProvince ? `, ${stateProvince}` : ''}${country ? `, ${country}` : ''} • ${targetZone}`,
               },
               unit_amount: payoutAmountCents,
             },
@@ -4749,6 +5642,7 @@ paymentsRouter.post(
             subType: 'street_team_gig',
             gigId: String(createdGig.id),
             transferGroup,
+            currency: gigCurrency,
           },
         },
         metadata: {
@@ -4758,6 +5652,7 @@ paymentsRouter.post(
           subType: 'street_team_gig',
           gigId: String(createdGig.id),
           transferGroup,
+          currency: gigCurrency,
           app: 'Nexus-Core',
         },
         success_url: resolveSafeRedirectUrl(
@@ -4786,7 +5681,7 @@ paymentsRouter.post(
             total_cents: payoutAmountCents,
             platform_fee_cents: platformFeeCents,
             seller_net_cents: runnerNetCents,
-            currency: 'usd',
+            currency: gigCurrency,
             stripe_session_id: session.id,
             transfer_group: transferGroup,
             metadata: {
@@ -4795,6 +5690,7 @@ paymentsRouter.post(
               city,
               flyerCount,
               showId,
+              currency: gigCurrency,
             },
           },
         ],
@@ -4815,7 +5711,7 @@ paymentsRouter.post(
         gross_cents: payoutAmountCents,
         platform_fee_cents: platformFeeCents,
         net_cents: runnerNetCents,
-        currency: 'usd',
+        currency: gigCurrency,
         unlocks_at: addHoursIso(48),
       });
 
@@ -4823,11 +5719,12 @@ paymentsRouter.post(
         url: session.url,
         sessionId: session.id,
         orderId,
-        gig: { ...createdGig, stripe_session_id: session.id },
+        gig: { ...createdGig, currency: createdGig.currency || gigCurrencyUpper, stripe_session_id: session.id },
         payoutSummary: {
           grossCents: payoutAmountCents,
           platformFeeCents,
           runnerNetCents,
+          currency: gigCurrencyUpper,
         },
       });
     } catch (err: any) {
@@ -5258,14 +6155,24 @@ paymentsRouter.post(
       const revisionsIncluded = Math.round(Number(req.body?.revisionsIncluded ?? req.body?.revisions_included ?? 2));
       const coverImageUrl = req.body?.coverImageUrl || req.body?.cover_image_url || null;
 
+      const pkgCreateCurrency = normalizeStripeCurrency(req.body?.currency, 'usd');
+      const pkgCurrencyUpper = pkgCreateCurrency.toUpperCase();
+      const zeroDecPkg = isZeroDecimalCurrency(pkgCreateCurrency);
+      const minPkgMajor = zeroDecPkg
+        ? Math.max(getStripeMinimumMinorUnits(pkgCreateCurrency), 500)
+        : Math.max(fromStripeMinorUnits(getStripeMinimumMinorUnits(pkgCreateCurrency), pkgCreateCurrency), 5);
+      const maxPkgMajor = zeroDecPkg ? 5000000 : 25000;
+
       if (!title) {
         return res.status(400).json({ error: 'Package title is required.' });
       }
       if (!CREATIVE_PACKAGE_CATEGORIES.includes(category)) {
         return res.status(400).json({ error: 'Invalid service package category.' });
       }
-      if (!Number.isFinite(priceDollars) || priceDollars < 5 || priceDollars > 25000) {
-        return res.status(400).json({ error: 'Package price must be between $5 and $25,000.' });
+      if (!Number.isFinite(priceDollars) || priceDollars < minPkgMajor || priceDollars > maxPkgMajor) {
+        return res.status(400).json({
+          error: `Package price must be between ${minPkgMajor.toLocaleString()} and ${maxPkgMajor.toLocaleString()} ${pkgCurrencyUpper}.`,
+        });
       }
       if (!Number.isFinite(turnaroundDays) || turnaroundDays < 1 || turnaroundDays > 90) {
         return res.status(400).json({ error: 'Turnaround days must be between 1 and 90.' });
@@ -5286,29 +6193,44 @@ paymentsRouter.post(
           'Verified Creative'
       ).slice(0, 120);
 
-      const { data: created, error } = await supabase
+      const basePkgRow = {
+        creative_id: creativeId,
+        owner_user_id: userId,
+        creative_name: creativeName,
+        title,
+        category,
+        description: description || null,
+        price_cents: toStripeMinorUnits(priceDollars, pkgCreateCurrency),
+        turnaround_days: turnaroundDays,
+        revisions_included: revisionsIncluded,
+        cover_image_url: coverImageUrl ? String(coverImageUrl).trim() : null,
+        is_active: true,
+      };
+
+      let { data: created, error } = await supabase
         .from('creative_service_packages')
-        .insert({
-          creative_id: creativeId,
-          owner_user_id: userId,
-          creative_name: creativeName,
-          title,
-          category,
-          description: description || null,
-          price_cents: Math.round(priceDollars * 100),
-          turnaround_days: turnaroundDays,
-          revisions_included: revisionsIncluded,
-          cover_image_url: coverImageUrl ? String(coverImageUrl).trim() : null,
-          is_active: true,
-        })
+        .insert({ ...basePkgRow, currency: pkgCurrencyUpper })
         .select('*')
         .single();
+
+      if (error && /column|schema cache/i.test(error.message || '')) {
+        const retry = await supabase
+          .from('creative_service_packages')
+          .insert(basePkgRow)
+          .select('*')
+          .single();
+        created = retry.data;
+        error = retry.error;
+      }
 
       if (error || !created) {
         return res.status(500).json({ error: error?.message || 'Failed to publish service package.' });
       }
 
-      return res.json({ success: true, package: created });
+      return res.json({
+        success: true,
+        package: { ...created, currency: created.currency || pkgCurrencyUpper },
+      });
     } catch (err: any) {
       console.error('[CREATIVE PACKAGE CREATE ERROR]', err);
       return res.status(500).json({ error: err.message || 'Failed to create service package.' });
@@ -5349,12 +6271,24 @@ paymentsRouter.patch(
       if (typeof req.body?.description === 'string') {
         patch.description = req.body.description.trim().slice(0, 600);
       }
+      if (typeof req.body?.currency === 'string' && req.body.currency.trim()) {
+        patch.currency = normalizeStripeCurrency(req.body.currency, existing.currency || 'usd').toUpperCase();
+      }
       if (req.body?.price !== undefined) {
         const p = Number(req.body.price);
-        if (!Number.isFinite(p) || p < 5 || p > 25000) {
-          return res.status(400).json({ error: 'Price must be between $5 and $25,000.' });
+        const patchCurrency = normalizeStripeCurrency(req.body?.currency || existing.currency, 'usd');
+        const zeroDecPatch = isZeroDecimalCurrency(patchCurrency);
+        const minPrice = zeroDecPatch
+          ? Math.max(getStripeMinimumMinorUnits(patchCurrency), 500)
+          : Math.max(fromStripeMinorUnits(getStripeMinimumMinorUnits(patchCurrency), patchCurrency), 5);
+        const maxPrice = zeroDecPatch ? 5000000 : 25000;
+        if (!Number.isFinite(p) || p < minPrice || p > maxPrice) {
+          return res.status(400).json({
+            error: `Price must be between ${minPrice.toLocaleString()} and ${maxPrice.toLocaleString()} ${patchCurrency.toUpperCase()}.`,
+          });
         }
-        patch.price_cents = Math.round(p * 100);
+        patch.price_cents = toStripeMinorUnits(p, patchCurrency);
+        patch.currency = patchCurrency.toUpperCase();
       }
       if (req.body?.turnaroundDays !== undefined) {
         patch.turnaround_days = Math.min(90, Math.max(1, Math.round(Number(req.body.turnaroundDays))));
@@ -5366,13 +6300,26 @@ paymentsRouter.patch(
         patch.is_active = req.body.isActive;
       }
 
-      const { data: updated, error } = await supabase
+      let { data: updated, error } = await supabase
         .from('creative_service_packages')
         .update(patch)
         .eq('id', packageId)
         .eq('owner_user_id', userId)
         .select('*')
         .single();
+
+      if (error && /column|schema cache/i.test(error.message || '') && 'currency' in patch) {
+        const { currency: _dropCurr, ...fallbackPatch } = patch;
+        const retry = await supabase
+          .from('creative_service_packages')
+          .update(fallbackPatch)
+          .eq('id', packageId)
+          .eq('owner_user_id', userId)
+          .select('*')
+          .single();
+        updated = retry.data;
+        error = retry.error;
+      }
 
       if (error) return res.status(500).json({ error: error.message });
       return res.json({ success: true, package: updated });
@@ -5447,6 +6394,14 @@ paymentsRouter.post(
         return res.status(400).json({ error: 'You cannot order your own service package.' });
       }
 
+      // Always trust the package's stored currency so callers cannot tamper with checkout currency
+      const pkgCurrency = pkg.currency
+        ? normalizeStripeCurrency(pkg.currency, 'usd')
+        : await resolveDynamicCurrency(supabase, {
+            itemCurrency: pkg.currency,
+            sellerId: String(pkg.owner_user_id),
+          });
+      const pkgCurrencyUpper = pkgCurrency.toUpperCase();
       const priceCents = Number(pkg.price_cents);
       const platformFeeCents = computePlatformFeeCents(priceCents);
       const creativeNetCents = Math.max(0, priceCents - platformFeeCents);
@@ -5459,24 +6414,36 @@ paymentsRouter.post(
         sellerId: String(pkg.owner_user_id),
       });
 
-      const { data: pkgOrder, error: orderRowErr } = await supabase
+      const basePkgOrderRow = {
+        package_id: pkg.id,
+        creative_id: pkg.creative_id,
+        creative_user_id: pkg.owner_user_id,
+        buyer_user_id: buyerId,
+        buyer_name: buyerName,
+        package_title: pkg.title,
+        category: pkg.category,
+        price_cents: priceCents,
+        order_id: orderId,
+        transfer_group: transferGroup,
+        project_brief: projectBrief || null,
+        status: 'awaiting_payment',
+      };
+
+      let { data: pkgOrder, error: orderRowErr } = await supabase
         .from('creative_package_orders')
-        .insert({
-          package_id: pkg.id,
-          creative_id: pkg.creative_id,
-          creative_user_id: pkg.owner_user_id,
-          buyer_user_id: buyerId,
-          buyer_name: buyerName,
-          package_title: pkg.title,
-          category: pkg.category,
-          price_cents: priceCents,
-          order_id: orderId,
-          transfer_group: transferGroup,
-          project_brief: projectBrief || null,
-          status: 'awaiting_payment',
-        })
+        .insert({ ...basePkgOrderRow, currency: pkgCurrencyUpper })
         .select('*')
         .single();
+
+      if (orderRowErr && /column|schema cache/i.test(orderRowErr.message || '')) {
+        const retry = await supabase
+          .from('creative_package_orders')
+          .insert(basePkgOrderRow)
+          .select('*')
+          .single();
+        pkgOrder = retry.data;
+        orderRowErr = retry.error;
+      }
 
       if (orderRowErr || !pkgOrder) {
         return res.status(500).json({ error: orderRowErr?.message || 'Failed to initialize package order.' });
@@ -5489,7 +6456,7 @@ paymentsRouter.post(
         line_items: [
           {
             price_data: {
-              currency: 'usd',
+              currency: pkgCurrency,
               product_data: {
                 name: `${pkg.title} — ${pkg.creative_name}`,
                 description: `${pkg.category} • ${pkg.turnaround_days}-Day Turnaround • ${pkg.revisions_included} Revisions`,
@@ -5512,6 +6479,7 @@ paymentsRouter.post(
             packageId: String(pkg.id),
             packageOrderId: String(pkgOrder.id),
             transferGroup,
+            currency: pkgCurrency,
           },
         },
         metadata: {
@@ -5522,6 +6490,7 @@ paymentsRouter.post(
           packageId: String(pkg.id),
           packageOrderId: String(pkgOrder.id),
           transferGroup,
+          currency: pkgCurrency,
           app: 'Nexus-Core',
         },
         success_url: resolveSafeRedirectUrl(
@@ -5550,7 +6519,7 @@ paymentsRouter.post(
             total_cents: priceCents,
             platform_fee_cents: platformFeeCents,
             seller_net_cents: creativeNetCents,
-            currency: 'usd',
+            currency: pkgCurrency,
             stripe_session_id: session.id,
             transfer_group: transferGroup,
             metadata: {
@@ -5558,6 +6527,7 @@ paymentsRouter.post(
               packageId: pkg.id,
               packageOrderId: pkgOrder.id,
               creativeId: pkg.creative_id,
+              currency: pkgCurrency,
             },
           },
         ],
@@ -5578,7 +6548,7 @@ paymentsRouter.post(
         gross_cents: priceCents,
         platform_fee_cents: platformFeeCents,
         net_cents: creativeNetCents,
-        currency: 'usd',
+        currency: pkgCurrency,
         unlocks_at: addSevenDaysIso(),
       });
 
@@ -5586,11 +6556,12 @@ paymentsRouter.post(
         url: session.url,
         sessionId: session.id,
         orderId,
-        packageOrder: { ...pkgOrder, stripe_session_id: session.id },
+        packageOrder: { ...pkgOrder, currency: pkgOrder.currency || pkgCurrencyUpper, stripe_session_id: session.id },
         payoutSummary: {
           grossCents: priceCents,
           platformFeeCents,
           creativeNetCents,
+          currency: pkgCurrencyUpper,
         },
       });
     } catch (err: any) {

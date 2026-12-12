@@ -2,6 +2,7 @@ import { getSupabase } from './clientService';
 import { executeWithSchemaResilience, generateUUID, ensureUUID } from './schemaResilienceService';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { UserProfile, normalizeRegisteredWorkspaces } from '../types';
+import { formatCurrency, formatTimeWithPreference, resolveLocalePreferences } from '../utils/localePreferences';
 
 export interface LabelRosterBand {
   id: string;
@@ -137,6 +138,13 @@ export interface LabelStorefrontSettings {
     uspsMediaMail: boolean;
     uspsGroundAdvantage: boolean;
     dhlExpressWorldwide: boolean;
+    domesticPost?: boolean;
+    royalMail?: boolean;
+    deutschePost?: boolean;
+    canadaPost?: boolean;
+    australiaPost?: boolean;
+    japanPost?: boolean;
+    customCarrier?: boolean;
   };
   accentColor: string;
   fontPreset: string;
@@ -940,7 +948,7 @@ export async function fetchLabelInboxFromSupabase(userId: string | undefined): P
             sender: isMe ? 'label' : 'band',
             text: row.content || row.message || '',
             timestamp: row.created_at
-              ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              ? formatTimeWithPreference(row.created_at, resolveLocalePreferences().timeFormat)
               : 'Now',
           });
         });
@@ -1208,9 +1216,10 @@ export async function persistLabelRosterBandAndOffer(
         band.imprint && band.imprint.toLowerCase() !== resolvedLabelName.toLowerCase()
           ? ` (${band.imprint})`
           : '';
+      const advanceCurrency = (userProfile as any).currency || resolveLocalePreferences(null, userProfile).currency;
       const advanceNote =
         (band.advance_amount || 0) > 0
-          ? ` · $${Number(band.advance_amount).toLocaleString()} advance`
+          ? ` · ${formatCurrency(Number(band.advance_amount), advanceCurrency)} advance`
           : '';
 
       const { error } = await executeWithSchemaResilience(

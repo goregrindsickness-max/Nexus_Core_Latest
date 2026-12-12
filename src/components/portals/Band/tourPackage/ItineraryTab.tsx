@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { MapPin, Copy, Trash2, Phone, Mail, Save, Plus, CheckCircle2, RefreshCw, Edit3, X, BookOpen, Star, Building2, Check, Clock, DollarSign, Sparkles, ArrowRightLeft, Compass, ChevronDown, ChevronUp, Eye } from 'lucide-react';
 import { TourPackageStop } from '../../../../lib/tourPackageManager';
 import { getAllBlackBookVenues, searchBlackBookVenues, isVenueInBlackBook, saveVenueToBlackBook, VenueResult } from '../../../../services/venueSearchService';
-import { formatTimeTo12Hour } from '../../../../lib/timeUtils';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol, formatClockTime, formatTimeWithPreference } from '../../../../utils/localePreferences';
 import { SmartVenueScoutModal } from './SmartVenueScoutModal';
 
 interface ItineraryTabProps {
@@ -38,6 +38,9 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
   lastSavedAt,
   onOpenAddStopModal
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const activeStop = stops.find(s => s.id === selectedStopId);
   const advancedCount = stops.filter(s => s.advancingDone).length;
 
@@ -182,7 +185,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
       date,
       venueName: venueName.trim(),
       city: city.trim(),
-      state: state.trim().toUpperCase() || 'US',
+      state: state.trim(),
       capacity: Number(capacity) || 500,
       status,
       loadInTime,
@@ -250,7 +253,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
       date: targetDate || new Date().toISOString().split('T')[0],
       venueName: venue.name,
       city: venue.city || 'TBD',
-      state: venue.state || 'US',
+      state: venue.state || '',
       capacity: typeof venue.capacity === 'number' ? venue.capacity : parseInt(venue.capacity || '500') || 500,
       status: 'confirmed',
       loadInTime: '15:00',
@@ -291,7 +294,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
             </span>
             {lastSavedAt && (
               <span className="text-[9.5px] font-mono text-zinc-500">
-                Last saved: {lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                Last saved: {formatTimeWithPreference(lastSavedAt, localePrefs.timeFormat)}
               </span>
             )}
           </div>
@@ -393,9 +396,9 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
             {stops.map((stop) => {
               const isSelected = stop.id === selectedStopId;
               const d = new Date(stop.date + 'T00:00:00');
-              const dateMonth = isNaN(d.getTime()) ? 'DATE' : d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
-              const dateDay = isNaN(d.getTime()) ? '--' : d.toLocaleDateString('en-US', { day: '2-digit' });
-              const dateWeekday = isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase();
+              const dateMonth = isNaN(d.getTime()) ? 'DATE' : d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase();
+              const dateDay = isNaN(d.getTime()) ? '--' : d.toLocaleDateString(undefined, { day: '2-digit' });
+              const dateWeekday = isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase();
 
               return (
                 <div
@@ -438,16 +441,16 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                       </div>
                       <p className="text-[11px] text-zinc-400 flex items-center gap-1 font-sans">
                         <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
-                        <span>{stop.city}, {stop.state}</span>
+                        <span>{stop.city}{stop.state ? `, ${stop.state}` : ''}</span>
                         <span className="text-zinc-600">•</span>
                         <span className="text-zinc-500 font-mono text-[10px]">Cap: {stop.capacity || 500}</span>
                       </p>
                       <div className="flex items-center gap-2 pt-0.5 text-[10px] font-mono text-zinc-400 flex-wrap">
-                        <span>Load-In: <strong className="text-zinc-200">{formatTimeTo12Hour(stop.loadInTime)}</strong></span>
+                        <span>Load-In: <strong className="text-zinc-200">{formatClockTime(stop.loadInTime, localePrefs.timeFormat)}</strong></span>
                         <span>•</span>
-                        <span>Doors: <strong className="text-zinc-200">{formatTimeTo12Hour(stop.doorsTime)}</strong></span>
+                        <span>Doors: <strong className="text-zinc-200">{formatClockTime(stop.doorsTime, localePrefs.timeFormat)}</strong></span>
                         <span>•</span>
-                        <span>Deal: <strong className="text-emerald-400">${stop.grossDeal.toLocaleString()}</strong></span>
+                        <span>Deal: <strong className="text-emerald-400">{formatCurrency(stop.grossDeal, activeCurrency, { maximumFractionDigits: 0 })}</strong></span>
                       </div>
                     </div>
                   </div>
@@ -517,7 +520,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                   <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
                   <div className="text-left min-w-0">
                     <h4 className="text-xs font-bold text-white uppercase truncate">{activeStop.venueName}</h4>
-                    <span className="text-[9px] font-mono text-zinc-400 truncate block">{activeStop.city}, {activeStop.state} • Cap: {activeStop.capacity || 500}</span>
+                    <span className="text-[9px] font-mono text-zinc-400 truncate block">{activeStop.city}{activeStop.state ? `, ${activeStop.state}` : ''} • Cap: {activeStop.capacity || 500}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -591,10 +594,10 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                 </div>
               </div>
 
-              {/* Day Timings Box (12-Hour AM/PM Format) */}
+              {/* Day Timings Box */}
               <div className="space-y-1 text-left bg-zinc-950 p-2.5 rounded-lg border border-zinc-900">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[8px] font-mono text-zinc-500 uppercase font-bold block">Production Run-of-Show Timetable (12H)</span>
+                  <span className="text-[8px] font-mono text-zinc-500 uppercase font-bold block">Production Run-of-Show Timetable ({localePrefs.timeFormat === '24h' ? '24H' : '12H'})</span>
                   <button
                     type="button"
                     onClick={() => openEditModal(activeStop)}
@@ -606,23 +609,23 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                 <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
                   <div className="flex justify-between border-b border-zinc-900 pb-0.5">
                     <span className="text-zinc-500">Load-In:</span>
-                    <span className="text-white font-bold">{formatTimeTo12Hour(activeStop.loadInTime)}</span>
+                    <span className="text-white font-bold">{formatClockTime(activeStop.loadInTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div className="flex justify-between border-b border-zinc-900 pb-0.5">
                     <span className="text-zinc-500">Soundcheck:</span>
-                    <span className="text-white font-bold">{formatTimeTo12Hour(activeStop.soundcheckTime)}</span>
+                    <span className="text-white font-bold">{formatClockTime(activeStop.soundcheckTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div className="flex justify-between border-b border-zinc-900 pb-0.5">
                     <span className="text-zinc-500">Doors:</span>
-                    <span className="text-white font-bold">{formatTimeTo12Hour(activeStop.doorsTime)}</span>
+                    <span className="text-white font-bold">{formatClockTime(activeStop.doorsTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div className="flex justify-between border-b border-zinc-900 pb-0.5">
                     <span className="text-zinc-500">Downbeat:</span>
-                    <span className="text-emerald-400 font-bold">{formatTimeTo12Hour(activeStop.showStartTime)}</span>
+                    <span className="text-emerald-400 font-bold">{formatClockTime(activeStop.showStartTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div className="flex justify-between col-span-2 pt-0.5">
                     <span className="text-zinc-500">Curfew / Bus Call:</span>
-                    <span className="text-purple-300 font-bold">{formatTimeTo12Hour(activeStop.curfewTime)}</span>
+                    <span className="text-purple-300 font-bold">{formatClockTime(activeStop.curfewTime, localePrefs.timeFormat)}</span>
                   </div>
                 </div>
               </div>
@@ -657,7 +660,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
               <div className="p-2 rounded bg-zinc-950/80 border border-zinc-900 space-y-1 text-left text-[9.5px] font-mono">
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Gross Guarantee Deal:</span>
-                  <span className="text-emerald-400 font-bold">${activeStop.grossDeal.toLocaleString()}</span>
+                  <span className="text-emerald-400 font-bold">{formatCurrency(activeStop.grossDeal, activeCurrency, { maximumFractionDigits: 0 })}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Merch Cut:</span>
@@ -793,14 +796,13 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
 
                 <div>
                   <label className="text-[9px] font-mono text-zinc-400 uppercase font-bold block mb-1">
-                    State / Region *
+                    State / Region (Optional)
                   </label>
                   <input
                     type="text"
-                    required
                     value={state}
                     onChange={(e) => setState(e.target.value)}
-                    placeholder="TN"
+                    placeholder="e.g. TN, ON, Bavaria"
                     className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-white font-mono text-xs focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -837,7 +839,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
 
                 <div>
                   <label className="text-[9px] font-mono text-zinc-400 uppercase font-bold block mb-1">
-                    Gross Guarantee Deal ($)
+                    Gross Guarantee Deal ({currencySymbol})
                   </label>
                   <input
                     type="number"
@@ -879,7 +881,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                       placeholder="15:00"
                       className="w-full px-2 py-1 bg-zinc-900 border border-zinc-800 rounded text-white font-mono text-xs"
                     />
-                    <span className="text-[8.5px] font-mono text-zinc-400">{formatTimeTo12Hour(loadInTime)}</span>
+                    <span className="text-[8.5px] font-mono text-zinc-400">{formatClockTime(loadInTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div>
                     <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">Soundcheck</label>
@@ -890,7 +892,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                       placeholder="16:30"
                       className="w-full px-2 py-1 bg-zinc-900 border border-zinc-800 rounded text-white font-mono text-xs"
                     />
-                    <span className="text-[8.5px] font-mono text-zinc-400">{formatTimeTo12Hour(soundcheckTime)}</span>
+                    <span className="text-[8.5px] font-mono text-zinc-400">{formatClockTime(soundcheckTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div>
                     <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">Doors</label>
@@ -901,7 +903,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                       placeholder="19:00"
                       className="w-full px-2 py-1 bg-zinc-900 border border-zinc-800 rounded text-white font-mono text-xs"
                     />
-                    <span className="text-[8.5px] font-mono text-zinc-400">{formatTimeTo12Hour(doorsTime)}</span>
+                    <span className="text-[8.5px] font-mono text-zinc-400">{formatClockTime(doorsTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div>
                     <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">Downbeat</label>
@@ -912,7 +914,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                       placeholder="19:45"
                       className="w-full px-2 py-1 bg-zinc-900 border border-zinc-800 rounded text-white font-mono text-xs"
                     />
-                    <span className="text-[8.5px] font-mono text-zinc-400">{formatTimeTo12Hour(showStartTime)}</span>
+                    <span className="text-[8.5px] font-mono text-zinc-400">{formatClockTime(showStartTime, localePrefs.timeFormat)}</span>
                   </div>
                   <div>
                     <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">Curfew / Bus</label>
@@ -923,7 +925,7 @@ export const ItineraryTab: React.FC<ItineraryTabProps> = ({
                       placeholder="23:30"
                       className="w-full px-2 py-1 bg-zinc-900 border border-zinc-800 rounded text-white font-mono text-xs"
                     />
-                    <span className="text-[8.5px] font-mono text-zinc-400">{formatTimeTo12Hour(curfewTime)}</span>
+                    <span className="text-[8.5px] font-mono text-zinc-400">{formatClockTime(curfewTime, localePrefs.timeFormat)}</span>
                   </div>
                 </div>
               </div>

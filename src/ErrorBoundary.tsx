@@ -1,4 +1,10 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import {
+  canAttemptChunkReload,
+  clearOutdatedBrowserCaches,
+  isChunkLoadError,
+  recoverFromChunkLoadError,
+} from './utils/lazyWithRetry';
 
 interface Props {
   children?: ReactNode;
@@ -7,6 +13,7 @@ interface Props {
 interface State {
   hasError: boolean;
   errorStr: string;
+  isRecoveringChunk: boolean;
 }
 
 const containerStyle: React.CSSProperties = {
@@ -95,19 +102,56 @@ const secondaryBtnStyle: React.CSSProperties = {
 export default class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
-    errorStr: ''
+    errorStr: '',
+    isRecoveringChunk: false,
   };
 
   public static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, errorStr: error.toString() + "\n" + error.stack };
+    const willAutoRecover = isChunkLoadError(error) && canAttemptChunkReload();
+    return {
+      hasError: true,
+      errorStr: error.toString() + '\n' + (error.stack || ''),
+      isRecoveringChunk: willAutoRecover,
+    };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error:', error, errorInfo);
+    if (isChunkLoadError(error)) {
+      recoverFromChunkLoadError(error)
+        .then((reloaded) => {
+          if (!reloaded) {
+            this.setState({ isRecoveringChunk: false });
+          }
+        })
+        .catch(() => {
+          this.setState({ isRecoveringChunk: false });
+        });
+    }
   }
 
   public render() {
     if (this.state.hasError) {
+      if (this.state.isRecoveringChunk) {
+        return (
+          <div style={containerStyle}>
+            <div style={cardStyle}>
+              <div style={headerSubStyle}>Updating Application Bundle</div>
+              <h2 style={titleStyle}>Loading Latest Version of Nexus Core…</h2>
+              <p style={{ fontSize: '13px', color: '#a1a1aa', margin: '0 0 16px 0', lineHeight: 1.5 }}>
+                A newer deployment is available. Clearing cached scripts and refreshing automatically.
+              </p>
+              <button
+                onClick={() => window.location.reload()}
+                style={primaryBtnStyle}
+              >
+                Reload Now
+              </button>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div style={containerStyle}>
           <div style={cardStyle}>
@@ -128,8 +172,9 @@ export default class ErrorBoundary extends Component<Props, State> {
                 Reload App
               </button>
               <button
-                onClick={() => {
+                onClick={async () => {
                   try {
+                    await clearOutdatedBrowserCaches();
                     localStorage.clear();
                     sessionStorage.clear();
                   } catch (e) {}
@@ -137,7 +182,7 @@ export default class ErrorBoundary extends Component<Props, State> {
                 }}
                 style={secondaryBtnStyle}
               >
-                Clear Cache & Reload
+                Clear Cache &amp; Reload
               </button>
             </div>
           </div>

@@ -22,7 +22,8 @@ import {
   invalidateCreativeProfileCache,
   normalizeCreativeCategoryEnum,
 } from '../../../supabase';
-import { COUNTRIES, US_STATES } from '../../../constants/location';
+import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode } from '../../../constants/location';
+import { formatCurrency, useLocalePreferences } from '../../../utils/localePreferences';
 import { CREATIVE_CORE_SKILLS, GENRE_CLUSTERS } from '../../auth/authConstants';
 import { authFetch } from '../../../utils/apiConfig';
 import { CreativeServicePackagesView } from '../../creatives/CreativeServicePackagesView';
@@ -120,6 +121,8 @@ export default function CreativeSettingsTab({
   initialSubTab
 }: CreativeSettingsTabProps) {
   
+  const { preferences: localePrefs } = useLocalePreferences(null, userProfile);
+
   const setUserProfile = (updatedProfile: any) => {
     if (externalSetUserProfile) {
       externalSetUserProfile(updatedProfile);
@@ -193,7 +196,7 @@ export default function CreativeSettingsTab({
   const [businessName, setBusinessName] = useState(userProfile.creative_metadata?.business_name || '');
   const [city, setCity] = useState(userProfile.city || userProfile.creative_metadata?.city || '');
   const [stateProvince, setStateProvince] = useState(userProfile.state_province || userProfile.creative_metadata?.state_province || '');
-  const [country, setCountry] = useState(userProfile.country || userProfile.creative_metadata?.country || 'USA');
+  const [country, setCountry] = useState(() => normalizeCountryCode(userProfile.country || userProfile.creative_metadata?.country, 'US'));
   const [portfolioLink, setPortfolioLink] = useState(userProfile.creative_metadata?.portfolio_link || '');
   const [bio, setBio] = useState(userProfile.creative_metadata?.bio || '');
   const [dayRate, setDayRate] = useState(userProfile.creative_metadata?.day_rate || '');
@@ -320,7 +323,7 @@ export default function CreativeSettingsTab({
           if (creativeRow.business_name || creativeRow.creative_name || creativeRow.name) setBusinessName(creativeRow.business_name || creativeRow.creative_name || creativeRow.name || '');
           if (creativeRow.city) setCity(creativeRow.city);
           if (creativeRow.state_province) setStateProvince(creativeRow.state_province);
-          if (creativeRow.country) setCountry(creativeRow.country);
+          if (creativeRow.country) setCountry(normalizeCountryCode(creativeRow.country, 'US'));
           if (creativeRow.portfolio_link || creativeRow.website) setPortfolioLink(creativeRow.portfolio_link || creativeRow.website);
           if (creativeRow.biography || creativeRow.bio) setBio(creativeRow.biography || creativeRow.bio);
           if (creativeRow.day_rate || creativeRow.base_rate_value) setDayRate(String(creativeRow.day_rate || creativeRow.base_rate_value));
@@ -357,7 +360,7 @@ export default function CreativeSettingsTab({
           setBusinessName(userProfile.creative_metadata.business_name || '');
           if (userProfile.creative_metadata.city || userProfile.city) setCity(userProfile.creative_metadata.city || userProfile.city || '');
           if (userProfile.creative_metadata.state_province || userProfile.state_province) setStateProvince(userProfile.creative_metadata.state_province || userProfile.state_province || '');
-          if (userProfile.creative_metadata.country || userProfile.country) setCountry(userProfile.creative_metadata.country || userProfile.country || 'USA');
+          if (userProfile.creative_metadata.country || userProfile.country) setCountry(normalizeCountryCode(userProfile.creative_metadata.country || userProfile.country, 'US'));
           setPortfolioLink(userProfile.creative_metadata.portfolio_link || '');
           setBio(userProfile.creative_metadata.bio || '');
           setDayRate(String(userProfile.creative_metadata.day_rate || ''));
@@ -602,11 +605,15 @@ export default function CreativeSettingsTab({
           bio: updatedBio,
           day_rate: updatedRate,
           base_rate_value: Number(updatedRate) || 0,
-          rate_range: updatedRate ? `$${updatedRate} / Day` : '',
+          rate_range: updatedRate
+            ? (Number.isFinite(Number(updatedRate))
+                ? `${formatCurrency(Number(updatedRate), localePrefs.currency)} / Day`
+                : `${updatedRate} / Day`)
+            : '',
           pricing_notes: updatedNotes,
           city: updatedCity.trim() || undefined,
           state_province: updatedState.trim() || undefined,
-          country: updatedCountry || 'USA',
+          country: normalizeCountryCode(updatedCountry, 'US'),
           portfolio_link: updatedLink,
           website: updatedLink,
           instagram: updatedInstagram || null,
@@ -646,7 +653,7 @@ export default function CreativeSettingsTab({
           creative_name: updatedBizName || userProfile.name,
           city: updatedCity.trim() || userProfile.city,
           state_province: updatedState.trim() || userProfile.state_province,
-          country: updatedCountry || userProfile.country || 'USA',
+          country: normalizeCountryCode(updatedCountry || userProfile.country, 'US'),
           registered_workspaces: Array.from(new Set([...(userProfile.registered_workspaces || []), 'creative'])),
           allowed_workspaces: Array.from(new Set([...(userProfile.allowed_workspaces || []), 'creative'])),
           creative_metadata: {
@@ -654,7 +661,7 @@ export default function CreativeSettingsTab({
             business_name: updatedBizName,
             city: updatedCity,
             state_province: updatedState,
-            country: updatedCountry,
+            country: normalizeCountryCode(updatedCountry, 'US'),
             portfolio_link: updatedLink,
             bio: updatedBio,
             day_rate: updatedRate,
@@ -832,19 +839,19 @@ export default function CreativeSettingsTab({
     {
       id: 'freelance_specialist',
       title: CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.name,
-      price: `$${CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.monthlyPrice} / MONTH`,
+      price: `${formatCurrency(CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.monthlyPrice, localePrefs.currency)} / MONTH`,
       details: `Includes 1 secure freelance workspace seat, 1 active placement profile, basic gig bidding tools, and essential portfolio analytics.`,
     },
     {
       id: 'crew_syndicate',
       title: CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.name,
-      price: `$${CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.monthlyPrice} / MONTH`,
+      price: `${formatCurrency(CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.monthlyPrice, localePrefs.currency)} / MONTH`,
       details: `Includes up to ${CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit} secure collaborative workspace seats, custom billing invoices & contracts, shared team calendar, and advanced filter routing.`,
     },
     {
       id: 'sovereign_creative',
       title: CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.name,
-      price: `$${CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.monthlyPrice} / MONTH`,
+      price: `${formatCurrency(CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.monthlyPrice, localePrefs.currency)} / MONTH`,
       details: `Unlimited seats, unlimited placement profiles, automated co-op splits, custom legal templates, high-resolution bulk reports, and priority dispatch.`,
     }
   ];
@@ -1086,26 +1093,41 @@ export default function CreativeSettingsTab({
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">State / Province</label>
-                      <select
-                        className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
-                        value={stateProvince}
-                        onChange={(e) => setStateProvince(e.target.value)}
-                      >
-                        <option value="">SELECT STATE...</option>
-                        {US_STATES.map((st, idx) => (
-                          <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
-                        ))}
-                        <option value="OUTSIDE_US">Outside US / Int'l</option>
-                      </select>
+                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">State / Province / Region</label>
+                      {isUnitedStatesCountry(country) ? (
+                        <select
+                          className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
+                          value={stateProvince}
+                          onChange={(e) => setStateProvince(e.target.value)}
+                        >
+                          <option value="">SELECT STATE...</option>
+                          {US_STATES.map((st, idx) => (
+                            <option key={`${st.code}-${idx}`} value={st.code}>{st.name.toUpperCase()} ({st.code})</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
+                          value={stateProvince}
+                          onChange={(e) => setStateProvince(e.target.value)}
+                          placeholder="Province / Region / County (Opt.)"
+                        />
+                      )}
                     </div>
 
                     <div className="space-y-1 text-left">
                       <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Country</label>
                       <select
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
-                        value={country}
-                        onChange={(e) => setCountry(e.target.value)}
+                        value={normalizeCountryCode(country, 'US')}
+                        onChange={(e) => {
+                          const next = normalizeCountryCode(e.target.value, 'US');
+                          const wasUs = isUnitedStatesCountry(country);
+                          const isNowUs = isUnitedStatesCountry(next);
+                          setCountry(next);
+                          if (wasUs !== isNowUs) setStateProvince('');
+                        }}
                       >
                         {COUNTRIES.map((c, cIdx) => (
                           <option key={`${c.code}-${cIdx}`} value={c.code}>{c.name.toUpperCase()}</option>
@@ -1477,7 +1499,7 @@ export default function CreativeSettingsTab({
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard Base Rate ($ USD)</label>
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard Base Rate ({localePrefs.currency})</label>
                     <input
                       type="text"
                       className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
@@ -1652,7 +1674,7 @@ export default function CreativeSettingsTab({
                       Legal Entity & Tax Compliance Specifications
                     </span>
                     <p className="text-[10px] text-zinc-400 font-sans">
-                      Provide accurate legal tax metadata for 1099 disbursements, automated invoicing headers, and payment compliance.
+                      Provide accurate legal tax metadata for tax disbursements, automated invoicing headers, and local payment compliance.
                     </p>
                   </div>
 
@@ -1664,7 +1686,7 @@ export default function CreativeSettingsTab({
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
                         value={legalFullName}
                         onChange={(e) => setLegalFullName(e.target.value)}
-                        placeholder="e.g. John Doe / Obituary Creative LLC"
+                        placeholder="e.g. Full Name or Registered Studio Name"
                       />
                     </div>
 
@@ -1678,21 +1700,29 @@ export default function CreativeSettingsTab({
                         <option value="sole_proprietorship">Sole Proprietorship / Freelance Individual</option>
                         <option value="single_member_llc">Single-Member LLC</option>
                         <option value="llc">Limited Liability Company (LLC)</option>
+                        <option value="ltd">Limited Company (Ltd / PLC)</option>
+                        <option value="gmbh">GmbH / UG</option>
+                        <option value="bv">B.V. / N.V.</option>
+                        <option value="sas_sarl">SAS / SARL</option>
+                        <option value="pty_ltd">Pty Ltd</option>
+                        <option value="kk">K.K. / G.K.</option>
                         <option value="s_corp">S-Corporation (S-Corp)</option>
                         <option value="c_corp">C-Corporation (C-Corp)</option>
                         <option value="partnership">Partnership / Collective</option>
+                        <option value="non_profit">Non-Profit / Association</option>
                         <option value="individual">Individual</option>
+                        <option value="other">Other</option>
                       </select>
                     </div>
 
                     <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Tax ID (SSN / EIN / VAT)</label>
+                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Tax ID / VAT / GST / EIN</label>
                       <input
                         type="text"
                         className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
                         value={taxId}
                         onChange={(e) => setTaxId(e.target.value)}
-                        placeholder="e.g. XX-XXXXXXX or EIN"
+                        placeholder="e.g. VAT / GST / ABN / UTR / EIN"
                       />
                     </div>
                   </div>

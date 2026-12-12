@@ -20,6 +20,10 @@ import {
   MapPin,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Check,
+  Maximize2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { getShopCategoryFallback } from '../social/StorefrontView';
 import { authFetch } from '../../utils/apiConfig';
@@ -27,13 +31,20 @@ import { isItemBelongingToBandOrSplit } from '../../services/discographySyncServ
 import { communityBandManager } from '../../lib/communityBands';
 import {
   getItemAvailableStock,
-  decrementPurchasedInventory,
-  commitShopPurchaseToCollections,
   isPhysicalMediaItem,
   resolveItemTracks,
   findUpcomingShowsForBand,
-  FREE_SHIPPING_THRESHOLD_PER_BAND,
-  FLAT_SHIPPING_PER_BAND,
+  deduplicateStorefrontItems,
+  extractReleaseFormatMeta,
+  getItemFormatPrice,
+  readStoredCart,
+  writeStoredCart,
+  getCurrencyShippingDefaults,
+  matchesStorefrontCategory,
+  buildBandPublicStorefrontUrl,
+  readBandStorefrontConfig,
+  writeBandStorefrontConfig,
+  type BandStorefrontSettings,
   type FulfillmentMode,
 } from '../../services/shopCommerceService';
 import {
@@ -44,10 +55,12 @@ import {
   savePersonalShippingToProfile,
   formatPersonalShippingOneLine,
 } from '../../utils/buyerPersonalIdentity';
+import { useLocalePreferences, formatCurrency, normalizeCurrencyCode } from '../../utils/localePreferences';
 
 export interface PublicStorefrontViewProps {
   catalogReleases?: any;
   catalogApparel?: any;
+  filteredInventory?: any[];
   storefrontSyncRecord?: Record<string, boolean>;
   setStorefrontSyncRecord?: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   setCatalogReleases?: React.Dispatch<React.SetStateAction<Record<string, any[]>>>;
@@ -67,6 +80,8 @@ export interface PublicStorefrontViewProps {
   isTaxInclusive?: boolean;
   flatShippingRate?: number;
   freeShippingThreshold?: number;
+  storefrontThemeColor?: string;
+  storefrontBannerUrl?: string | null;
   storefrontAccentColor?: string;
   storefrontFontPreset?: string;
   storefrontThemePreset?: string;
@@ -75,11 +90,14 @@ export interface PublicStorefrontViewProps {
     requireZipcode?: boolean;
     autoSyncInventory?: boolean;
   };
+  onOpenFullscreen?: () => void;
+  onSaveStorefrontConfig?: (config: BandStorefrontSettings) => void | Promise<void>;
 }
 
 interface CartItem {
   id: string;
   productId?: string;
+  bandId?: string;
   name: string;
   bandName?: string;
   size?: string;
@@ -96,6 +114,7 @@ interface CartItem {
 export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   catalogReleases = {},
   catalogApparel = {},
+  filteredInventory,
   storefrontSyncRecord = {},
   labelName = 'Band Store',
   activeBandId,
@@ -113,9 +132,35 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   flatShippingRate,
   freeShippingThreshold,
   storefrontAccentColor,
+  storefrontThemeColor,
+  storefrontBannerUrl,
   storefrontFontPreset,
   storefrontThemePreset,
+  onOpenFullscreen,
+  onSaveStorefrontConfig,
 }) => {
+  const effectiveAccentColor = storefrontAccentColor || storefrontThemeColor;
+  const effectiveHeroBanner = storefrontHeroBanner ?? storefrontBannerUrl ?? null;
+  const localePrefs = useLocalePreferences({ activeBand, userProfile });
+  const activeCurrency = normalizeCurrencyCode(activeBand?.default_currency || activeBand?.currency || localePrefs.currency);
+  const stripeCurrency = activeCurrency.toLowerCase();
+  const resolvedBandName = labelName || activeBand?.band_name || activeBand?.name || 'Official Store';
+  const resolvedBandId = activeBandId || activeBand?.id || '';
+  const currencyShippingDefaults = getCurrencyShippingDefaults(activeCurrency);
+
+  const [savedBandConfig, setSavedBandConfig] = useState<BandStorefrontSettings>(() =>
+    readBandStorefrontConfig(resolvedBandId, activeBand)
+  );
+  const [copiedStoreLink, setCopiedStoreLink] = useState<boolean>(false);
+  const [isShippingConfigOpen, setIsShippingConfigOpen] = useState<boolean>(false);
+  const [draftFreeThreshold, setDraftFreeThreshold] = useState<string>('');
+  const [draftFlatShipping, setDraftFlatShipping] = useState<string>('');
+  const [draftTaxRate, setDraftTaxRate] = useState<string>('');
+
+  useEffect(() => {
+    setSavedBandConfig(readBandStorefrontConfig(resolvedBandId, activeBand));
+  }, [resolvedBandId, activeBand, freeShippingThreshold, flatShippingRate, taxRate]);
+
   const [promoInput, setPromoInput] = useState<string>('');
   const [appliedPromo, setAppliedPromo] = useState<{ code: string; discountType: string; value: number } | null>(null);
   const [promoFeedback, setPromoFeedback] = useState<string>('');
@@ -127,7 +172,11 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   const [pdpImageIdx, setPdpImageIdx] = useState<number>(0);
 
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
+    const stored = readStoredCart();
+    if (!resolvedBandId) return [];
+    return stored.filter((item: any) => !item?.bandId || item.bandId === resolvedBandId);
+  });
   const [isCheckingOut, setIsCheckingOut] = useState<boolean>(false);
   const [checkoutStep, setCheckoutStep] = useState<'review' | 'payment' | 'success'>('review');
   const initialPersonalShipping = getInitialPersonalShipping(userProfile);
@@ -169,8 +218,23 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   const synthCtxRef = useRef<AudioContext | null>(null);
   const synthTimerRef = useRef<number | null>(null);
 
-  const resolvedBandName = labelName || activeBand?.band_name || activeBand?.name || 'Official Store';
-  const resolvedBandId = activeBandId || activeBand?.id || '';
+  // Hydrate cart for active band when band changes & persist cartItems to nexus_shop_cart_v1
+  useEffect(() => {
+    if (!resolvedBandId) {
+      setCartItems([]);
+      return;
+    }
+    const stored = readStoredCart();
+    setCartItems(stored.filter((item: any) => !item?.bandId || item.bandId === resolvedBandId));
+  }, [resolvedBandId]);
+
+  useEffect(() => {
+    if (!resolvedBandId) return;
+    const stored = readStoredCart();
+    const otherBandItems = stored.filter((item: any) => item?.bandId && item.bandId !== resolvedBandId);
+    const scopedCurrent = cartItems.map((c) => ({ ...c, bandId: c.bandId || resolvedBandId }));
+    writeStoredCart([...otherBandItems, ...scopedCurrent]);
+  }, [cartItems, resolvedBandId]);
 
   const upcomingShows = useMemo(
     () => findUpcomingShowsForBand(resolvedBandName, liveEvents),
@@ -261,40 +325,64 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
     }, 1000);
   };
 
-  // Compile all available shop items
+  // Compile all available shop items strictly scoped to active band
   const allShopItems = useMemo(() => {
-    const releasesList = (Object.values(catalogReleases || {}).flat() as any[]).map((r) => ({
-      ...r,
-      id: r.id || `rel_${r.title}`,
-      name: r.title || r.name,
-      price: r.price !== undefined ? Number(r.price) : 25,
-      category: 'media',
-      subcategory: r.format ? String(r.format).toLowerCase() : 'vinyl',
-      description:
-        r.description ||
-        `Official physical release on ${r.format || 'Heavyweight Vinyl / CD'}. Includes digital download unlock.`,
-      thumbnail: r.cover_url || r.artwork_url || r.image || r.thumbnail,
-      images: r.cover_url ? [r.cover_url] : [],
-      fallbackThumbnail: getShopCategoryFallback({ category: 'media' }),
-      sizes: ['Vinyl LP', 'CD Digipak', 'Cassette Tape'],
-      isLimited: true,
-      stock: r.stock !== undefined ? Number(r.stock) : 35,
-      tracks: Array.isArray(r.tracks) ? r.tracks : undefined,
-      brand: r.artist || r.band || resolvedBandName,
-      artist: r.artist || r.band || resolvedBandName,
-      band_id: r.band_id || resolvedBandId,
-    }));
+    if (!resolvedBandId) return [];
+
+    const parseNumericPrice = (val: any, fallback: number) => {
+      if (val === undefined || val === null || val === '') return fallback;
+      const num = Number(val);
+      return Number.isFinite(num) && num >= 0 ? num : fallback;
+    };
+
+    const releasesList = (Object.values(catalogReleases || {}).flat() as any[]).map((r) => {
+      const fmtMeta = extractReleaseFormatMeta(r);
+      const releaseTracks =
+        Array.isArray(r.tracks) && r.tracks.length > 0
+          ? r.tracks
+          : Array.isArray(r.digital) && r.digital.length > 0
+          ? r.digital
+          : undefined;
+      return {
+        ...r,
+        id: r.id || `rel_${r.title}`,
+        name: r.title || r.name,
+        price: parseNumericPrice(r.price, fmtMeta.basePrice),
+        formatPrices: fmtMeta.formatPrices,
+        ...(fmtMeta.variantStocks ? { variantStocks: fmtMeta.variantStocks } : {}),
+        category: 'media',
+        subcategory: r.format ? String(r.format).toLowerCase() : 'vinyl',
+        description:
+          r.description ||
+          `Official physical release on ${r.format || 'Heavyweight Vinyl / CD'}. Includes digital download unlock.`,
+        thumbnail: r.cover_url || r.cover_image || r.coverUrl || r.coverImage || r.artwork_url || r.image || r.thumbnail,
+        images: r.cover_url || r.cover_image || r.coverUrl ? [r.cover_url || r.cover_image || r.coverUrl] : [],
+        fallbackThumbnail: getShopCategoryFallback({ category: 'media' }),
+        sizes: ['Vinyl LP', 'CD Digipak', 'Cassette Tape'],
+        isLimited: true,
+        stock:
+          fmtMeta.totalPhysicalStock !== undefined
+            ? fmtMeta.totalPhysicalStock
+            : r.stock !== undefined
+            ? Number(r.stock)
+            : 35,
+        tracks: releaseTracks,
+        brand: r.artist || r.band || resolvedBandName,
+        artist: r.artist || r.band || resolvedBandName,
+        band_id: r.band_id || resolvedBandId,
+      };
+    });
 
     const apparelList = (Object.values(catalogApparel || {}).flat() as any[]).map((a) => ({
       ...a,
       id: a.id || `app_${a.name}`,
       name: a.name || a.title,
-      price: a.price !== undefined ? Number(a.price) : 30,
+      price: parseNumericPrice(a.price, 30),
       category: 'apparel',
       subcategory: (a.subcategory || a.item_type || 't-shirt').toLowerCase(),
       description: a.description || 'Heavyweight ringspun cotton official artist merchandise.',
-      thumbnail: a.image || a.image_url || a.thumbnail,
-      images: Array.isArray(a.images) ? a.images : a.image ? [a.image] : [],
+      thumbnail: a.image_url || a.image || a.thumbnail,
+      images: Array.isArray(a.images) ? a.images : (a.image_url || a.image) ? [a.image_url || a.image] : [],
       fallbackThumbnail: getShopCategoryFallback({ category: 'apparel' }),
       sizes:
         a.variants && a.variants.length > 0
@@ -307,16 +395,34 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
       band_id: a.band_id || resolvedBandId,
     }));
 
-    let localInventoryList: any[] = [];
-    try {
-      const saved = localStorage.getItem('nexus_master_inventory');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        localInventoryList = (parsed || []).map((inv: any) => ({
+    let inventorySource: any[] = Array.isArray(filteredInventory) ? filteredInventory : [];
+    if (inventorySource.length === 0 && filteredInventory === undefined) {
+      try {
+        const scopedRaw = localStorage.getItem(`nexus_core_${resolvedBandId}_inventory_offline`);
+        const fallbackRaw = scopedRaw || localStorage.getItem('nexus_master_inventory');
+        if (fallbackRaw) {
+          const parsed = JSON.parse(fallbackRaw);
+          if (Array.isArray(parsed)) inventorySource = parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const localInventoryList = inventorySource
+      .filter((inv: any) => {
+        if (!inv) return false;
+        if (inv.isStorefrontActive === false || inv.is_storefront_active === false) return false;
+        return !inv.band_id || inv.band_id === resolvedBandId;
+      })
+      .map((inv: any) => {
+        const imgUrl = inv.image_url || inv.image || inv.coverUrl || inv.artwork_url || inv.thumbnail;
+        return {
           ...inv,
           id: inv.id || `inv_${inv.name}`,
+          inventoryId: inv.id,
           name: inv.name || inv.title,
-          price: Number(inv.price) || 25,
+          price: parseNumericPrice(inv.price, 25),
           category:
             (inv.item_type || '').toLowerCase().includes('cd') ||
             (inv.item_type || '').toLowerCase().includes('vinyl') ||
@@ -326,8 +432,8 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
           subcategory: (inv.item_type || 't-shirt').toLowerCase(),
           description:
             inv.description || `Official ${inv.name} direct from ${resolvedBandName}. Tracked delivery included.`,
-          thumbnail: inv.image || inv.coverUrl || inv.artwork_url || inv.thumbnail,
-          images: inv.image ? [inv.image] : [],
+          thumbnail: imgUrl,
+          images: imgUrl ? [imgUrl] : [],
           fallbackThumbnail: getShopCategoryFallback({ category: 'apparel' }),
           sizes:
             inv.variants && inv.variants.length > 0
@@ -336,22 +442,16 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
           stock:
             inv.stock !== undefined
               ? Number(inv.stock)
-              : Number(inv.van_stock || 0) + Number(inv.table_stock || 0) || 20,
+              : Number(inv.van_stock || 0) + Number(inv.table_stock || 0),
           brand: inv.artist || inv.band || resolvedBandName,
           artist: inv.artist || inv.band || resolvedBandName,
           band_id: inv.band_id || resolvedBandId,
-        }));
-      }
-    } catch {
-      // ignore
-    }
+        };
+      });
 
-    const combined = [...releasesList, ...apparelList, ...localInventoryList];
-    if (!resolvedBandId && (releasesList.length > 0 || apparelList.length > 0)) {
-      return [...releasesList, ...apparelList];
-    }
+    const combined = [...localInventoryList, ...releasesList, ...apparelList];
     const matching = combined.filter((item) => isItemBelongingToBandOrSplit(item, resolvedBandId, resolvedBandName));
-    if (matching.length > 0) return matching;
+    if (matching.length > 0) return deduplicateStorefrontItems(matching);
 
     const commBand =
       (resolvedBandId ? communityBandManager.getById(resolvedBandId) : null) ||
@@ -369,19 +469,25 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
               : (rel.type || 'album').toLowerCase() === 'single'
               ? 'Single'
               : 'Vinyl LP / CD';
+          const fmtMeta = extractReleaseFormatMeta({
+            ...rel,
+            price: (rel.type || '').toLowerCase() === 'single' ? 10 : 25,
+          });
           return {
             id: rel.id || `comm_rel_${idx}`,
             name: `${resolvedBandName} - ${rel.title} (${formatName})`,
-            price: (rel.type || '').toLowerCase() === 'single' ? 10 : 25,
+            price: fmtMeta.basePrice,
+            formatPrices: fmtMeta.formatPrices,
+            ...(fmtMeta.variantStocks ? { variantStocks: fmtMeta.variantStocks } : {}),
             category: 'media',
             subcategory: (rel.type || '').toLowerCase().includes('vinyl') ? 'vinyl' : 'cds',
             description: `Authentic catalog release by ${resolvedBandName}. Released ${rel.year || ''} via ${rel.label || 'Direct'}.`,
             thumbnail: cover,
             images: cover ? [cover] : [],
             fallbackThumbnail: cover,
-            sizes: ['Vinyl LP', 'CD Digipak', 'Digital Master'],
+            sizes: ['Vinyl LP', 'CD Digipak', 'Cassette Tape'],
             isLimited: true,
-            stock: 25,
+            stock: fmtMeta.totalPhysicalStock ?? 25,
             tracks: Array.isArray(rel.tracks) ? rel.tracks : undefined,
             brand: resolvedBandName,
             artist: resolvedBandName,
@@ -390,11 +496,11 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         })
         .filter((item) => Boolean(item.thumbnail));
 
-      if (authenticMediaItems.length > 0) return authenticMediaItems;
+      if (authenticMediaItems.length > 0) return deduplicateStorefrontItems(authenticMediaItems);
     }
 
     return [];
-  }, [catalogReleases, catalogApparel, resolvedBandId, resolvedBandName, stockVersion]);
+  }, [catalogReleases, catalogApparel, filteredInventory, resolvedBandId, resolvedBandName, stockVersion]);
 
   const filteredMerchItems = useMemo(() => {
     return allShopItems.filter((item) => {
@@ -406,39 +512,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         return false;
       }
 
-      if (shopCategory === 'all') return true;
-      const sub = (item.subcategory || '').toLowerCase();
-      const cat = (item.category || '').toLowerCase();
-      const name = (item.name || '').toLowerCase();
-
-      if (shopCategory === 'limited') {
-        return Boolean(item.isLimited || (item.stock && item.stock <= 15) || cat === 'vinyl' || sub === 'vinyl');
-      }
-      if (shopCategory === 'label') {
-        return cat === 'label' || sub === 'label' || sub.includes('access') || sub.includes('patch');
-      }
-      if (shopCategory === 't-shirts') {
-        return sub.includes('t-shirt') || sub.includes('tee') || name.includes('tee') || name.includes('shirt');
-      }
-      if (shopCategory === 'longsleeve') {
-        return sub.includes('longsleeve') || name.includes('longsleeve');
-      }
-      if (shopCategory === 'hoodies') {
-        return sub.includes('hoodie') || name.includes('hoodie') || name.includes('pullover');
-      }
-      if (shopCategory === 'shorts') {
-        return sub.includes('short') || name.includes('short');
-      }
-      if (shopCategory === 'vinyl') {
-        return sub.includes('vinyl') || name.includes('lp') || name.includes('vinyl') || cat === 'media';
-      }
-      if (shopCategory === 'cds') {
-        return sub.includes('cd') || name.includes('cd') || name.includes('digipak');
-      }
-      if (shopCategory === 'cassettes') {
-        return sub.includes('cassette') || sub.includes('tape') || name.includes('tape');
-      }
-      return true;
+      return matchesStorefrontCategory(item, shopCategory);
     });
   }, [allShopItems, storefrontSyncRecord, shopSearchQuery, shopCategory]);
 
@@ -448,14 +522,124 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
     [cartItems]
   );
 
-  const effectiveFreeThreshold =
-    typeof freeShippingThreshold === 'number' && freeShippingThreshold > 0
+  const resolvedFreeThresholdInput =
+    savedBandConfig.freeShippingThreshold ??
+    (typeof freeShippingThreshold === 'number' && freeShippingThreshold >= 0
       ? freeShippingThreshold
-      : FREE_SHIPPING_THRESHOLD_PER_BAND;
-  const effectiveFlatShipping =
-    typeof flatShippingRate === 'number' && flatShippingRate >= 0
+      : undefined);
+  const resolvedFlatShippingInput =
+    savedBandConfig.flatShippingRate ??
+    (typeof flatShippingRate === 'number' && flatShippingRate >= 0
       ? flatShippingRate
-      : FLAT_SHIPPING_PER_BAND;
+      : undefined);
+  const resolvedTaxRateInput =
+    savedBandConfig.taxRate ??
+    (typeof taxRate === 'number' && taxRate >= 0 ? taxRate : 0);
+
+  const effectiveFreeThreshold =
+    typeof resolvedFreeThresholdInput === 'number' && resolvedFreeThresholdInput > 0
+      ? resolvedFreeThresholdInput
+      : currencyShippingDefaults.freeThreshold;
+  const effectiveFlatShipping =
+    typeof resolvedFlatShippingInput === 'number' && resolvedFlatShippingInput >= 0
+      ? resolvedFlatShippingInput
+      : currencyShippingDefaults.flatRate;
+  const effectiveTaxRate = Number.isFinite(Number(resolvedTaxRateInput)) && Number(resolvedTaxRateInput) >= 0
+    ? Number(resolvedTaxRateInput)
+    : 0;
+
+  useEffect(() => {
+    if (isShippingConfigOpen) {
+      setDraftFreeThreshold(String(effectiveFreeThreshold));
+      setDraftFlatShipping(String(effectiveFlatShipping));
+      setDraftTaxRate(String(effectiveTaxRate));
+    }
+  }, [isShippingConfigOpen, effectiveFreeThreshold, effectiveFlatShipping, effectiveTaxRate]);
+
+  const handleCopyStoreLink = async () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const storeUrl = buildBandPublicStorefrontUrl(origin, activeBand, resolvedBandId);
+    let copied = false;
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(storeUrl);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = storeUrl;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        textarea.style.pointerEvents = 'none';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCopiedStoreLink(true);
+      window.setTimeout(() => setCopiedStoreLink(false), 2000);
+      triggerNotification?.(`Copied storefront link for ${resolvedBandName}`);
+    } else {
+      triggerNotification?.(`Storefront URL: ${storeUrl}`);
+    }
+  };
+
+  const handleSaveShippingTaxConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedFree = Math.max(0, Number(draftFreeThreshold) || 0);
+    const parsedFlat = Math.max(0, Number(draftFlatShipping) || 0);
+    const parsedTax = Math.min(40, Math.max(0, Number(draftTaxRate) || 0));
+
+    const nextConfig: BandStorefrontSettings = {
+      freeShippingThreshold: parsedFree > 0 ? parsedFree : currencyShippingDefaults.freeThreshold,
+      flatShippingRate: parsedFlat,
+      taxRate: parsedTax,
+    };
+
+    const persisted = resolvedBandId
+      ? writeBandStorefrontConfig(resolvedBandId, nextConfig)
+      : nextConfig;
+    setSavedBandConfig(persisted);
+    if (onSaveStorefrontConfig) {
+      await onSaveStorefrontConfig(persisted);
+    }
+    setIsShippingConfigOpen(false);
+    triggerNotification?.(
+      `Saved ${resolvedBandName} shipping (${formatCurrency(persisted.flatShippingRate ?? effectiveFlatShipping, activeCurrency)}, free at ${formatCurrency(persisted.freeShippingThreshold ?? effectiveFreeThreshold, activeCurrency)}+) & ${persisted.taxRate ?? 0}% tax.`
+    );
+  };
+
+  const handleResetShippingTaxDefaults = async () => {
+    const defaults: BandStorefrontSettings = {
+      freeShippingThreshold: currencyShippingDefaults.freeThreshold,
+      flatShippingRate: currencyShippingDefaults.flatRate,
+      taxRate: 0,
+    };
+    const persisted = resolvedBandId
+      ? writeBandStorefrontConfig(resolvedBandId, defaults)
+      : defaults;
+    setSavedBandConfig(persisted);
+    setDraftFreeThreshold(String(currencyShippingDefaults.freeThreshold));
+    setDraftFlatShipping(String(currencyShippingDefaults.flatRate));
+    setDraftTaxRate('0');
+    if (onSaveStorefrontConfig) {
+      await onSaveStorefrontConfig(persisted);
+    }
+    triggerNotification?.(`Reset ${resolvedBandName} shipping & tax to currency defaults.`);
+  };
 
   const discountAmount = useMemo(() => {
     if (!appliedPromo) return 0;
@@ -477,7 +661,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
       ? 0
       : effectiveFlatShipping;
   const estimatedTax =
-    !isTaxInclusive && taxRate > 0 ? (discountedSubtotal * taxRate) / 100 : 0;
+    !isTaxInclusive && effectiveTaxRate > 0 ? (discountedSubtotal * effectiveTaxRate) / 100 : 0;
   const cartGrandTotal = discountedSubtotal + shippingFee + estimatedTax;
   const amountToFreeShipping = Math.max(0, effectiveFreeThreshold - discountedSubtotal);
   const freeShippingProgress = Math.min(
@@ -524,17 +708,19 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         );
       }
       const clampedQty = maxAllowed !== null ? Math.min(maxAllowed, selectedQty) : selectedQty;
+      const numericPrice = getItemFormatPrice(item, chosenSize);
       return [
         ...prev,
         {
           id: item.id,
           productId: item.id,
+          bandId: item.band_id || resolvedBandId || undefined,
           name: item.name,
           bandName: resolvedBandName,
           size: chosenSize,
           quantity: clampedQty,
           maxStock: maxAllowed,
-          price: item.price || 25,
+          price: numericPrice,
           thumbnail: item.thumbnail || item.fallbackThumbnail,
           image: item.thumbnail || item.fallbackThumbnail,
           fallbackThumbnail: item.fallbackThumbnail,
@@ -626,7 +812,13 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cartItems: enrichedItems,
+          bandId: resolvedBandId || undefined,
+          bandName: resolvedBandName,
           shippingCost: shippingFee,
+          taxAmount: estimatedTax,
+          discountAmount,
+          promoCode: appliedPromo?.code || undefined,
+          currency: stripeCurrency,
           customerEmail: buyerEmail.trim(),
           orderType: 'merch',
           shippingAddress: shippingPayload,
@@ -636,8 +828,14 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
       });
 
       const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.freeOrder) {
+        setCheckoutStep('success');
+        setCartItems([]);
+        setIsProcessingPayment(false);
+        return;
+      }
       if (!res.ok || !data?.url) {
-        throw new Error(data?.error || 'Unable to start Stripe Checkout. Please sign in and try again.');
+        throw new Error(data?.error || 'Unable to start Stripe Checkout. Please try again.');
       }
 
       window.location.assign(data.url);
@@ -663,6 +861,9 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   const pdpStock = selectedShopItem
     ? getItemAvailableStock(selectedShopItem, selectedSize || undefined)
     : { isUnlimited: true, totalStock: null, variantStock: null, isSoldOut: false, isVariantSoldOut: false };
+  const pdpActivePrice = selectedShopItem
+    ? getItemFormatPrice(selectedShopItem, selectedSize || undefined)
+    : 0;
   const pdpTracks =
     selectedShopItem && isPhysicalMediaItem(selectedShopItem)
       ? resolveItemTracks(selectedShopItem, [], activeBand ? [activeBand] : [])
@@ -692,76 +893,227 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
       {storefrontMarquee && storefrontMarquee.trim().length > 0 && (
         <div
           className="w-full px-4 py-1.5 text-center text-[10px] font-mono font-black uppercase tracking-widest text-black shrink-0"
-          style={{ backgroundColor: storefrontAccentColor || '#FF9900' }}
+          style={{ backgroundColor: effectiveAccentColor || '#FF9900' }}
         >
           {storefrontMarquee}
         </div>
       )}
       {/* Top Storefront Navbar */}
-      <div className="bg-[#0b0d12] border-b border-zinc-900 px-4 py-3.5 md:px-6 flex items-center justify-between sticky top-0 z-30 shrink-0">
-        <div className="flex items-center gap-3">
-          {!isInline && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl text-zinc-400 hover:text-white cursor-pointer"
-              title="Close Storefront"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-          <div className="flex items-center gap-2.5">
-            <div
-              className="p-2 bg-rose-500/10 rounded-xl border border-rose-500/30 text-rose-400"
-              style={
-                storefrontAccentColor
-                  ? {
-                      borderColor: `${storefrontAccentColor}55`,
-                      color: storefrontAccentColor,
-                      backgroundColor: `${storefrontAccentColor}18`,
-                    }
-                  : undefined
-              }
-            >
-              <ShoppingBag className="w-4 h-4" />
-            </div>
-            <div>
-              <h1 className="text-xs sm:text-sm font-black tracking-wider text-white uppercase font-mono">
-                {resolvedBandName} Store
-              </h1>
-              <p className="text-[10px] font-mono text-zinc-500">
-                Direct Artist Merch · Free Shipping at ${effectiveFreeThreshold}+
-              </p>
+      <div
+        className={
+          isInline
+            ? 'bg-[#090a0f] border-b border-zinc-800/80 px-3 py-2.5 sm:px-4 flex flex-col gap-2.5 shrink-0'
+            : 'bg-[#0b0d12] border-b border-zinc-900 px-4 py-3.5 md:px-6 flex items-center justify-between sticky top-0 z-30 shrink-0'
+        }
+      >
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {!isInline && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                title="Close Storefront"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`p-2 rounded-xl border shrink-0 ${
+                  isInline
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+                }`}
+                style={
+                  effectiveAccentColor && !isInline
+                    ? {
+                        borderColor: `${effectiveAccentColor}55`,
+                        color: effectiveAccentColor,
+                        backgroundColor: `${effectiveAccentColor}18`,
+                      }
+                    : undefined
+                }
+              >
+                <ShoppingBag className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xs sm:text-sm font-black tracking-wider text-white uppercase font-mono truncate">
+                  {resolvedBandName} Store
+                </h1>
+                <p className="text-[10px] font-mono text-zinc-400 truncate tabular-nums">
+                  Direct Artist Merch · Free Shipping at {formatCurrency(effectiveFreeThreshold, activeCurrency)}+
+                  {effectiveTaxRate > 0 ? ` · ${effectiveTaxRate}% Tax` : ''}
+                </p>
+              </div>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIsCartOpen(true)}
+            className="bg-zinc-900 hover:bg-zinc-800 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-zinc-800 cursor-pointer flex items-center gap-2 shrink-0 whitespace-nowrap"
+          >
+            <ShoppingCart className="w-4 h-4 text-zinc-300" />
+            <span className="text-xs font-mono font-bold text-zinc-200">Cart</span>
+            {cartTotalCount > 0 && (
+              <span
+                className={`text-[10px] font-black px-1.5 py-0.5 rounded font-mono tabular-nums ${
+                  isInline ? 'bg-emerald-500 text-black' : 'bg-rose-600 text-white'
+                }`}
+                style={
+                  effectiveAccentColor && !isInline
+                    ? { backgroundColor: effectiveAccentColor, color: '#000' }
+                    : undefined
+                }
+              >
+                {cartTotalCount}
+              </span>
+            )}
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsCartOpen(true)}
-          className="bg-zinc-900 hover:bg-zinc-800 px-3.5 py-2 rounded-xl border border-zinc-800 cursor-pointer flex items-center gap-2"
-        >
-          <ShoppingCart className="w-4 h-4 text-zinc-300" />
-          <span className="text-xs font-mono font-bold text-zinc-200">Cart</span>
-          {cartTotalCount > 0 && (
-            <span
-              className="bg-rose-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded font-mono tabular-nums"
-              style={storefrontAccentColor ? { backgroundColor: storefrontAccentColor, color: '#000' } : undefined}
+        {/* Band-Owner Quick Actions (Inline Workspace Mode) */}
+        {isInline && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-900/90">
+            <button
+              type="button"
+              onClick={handleCopyStoreLink}
+              className="px-2.5 py-1.5 rounded-lg bg-[#0d1117] hover:bg-zinc-900 border border-emerald-500/35 hover:border-emerald-400 text-emerald-300 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
-              {cartTotalCount}
-            </span>
-          )}
-        </button>
+              {copiedStoreLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Store Link</span>
+                </>
+              )}
+            </button>
+
+            {onOpenFullscreen && (
+              <button
+                type="button"
+                onClick={onOpenFullscreen}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0d1117] hover:bg-zinc-900 border border-violet-500/35 hover:border-violet-400 text-violet-300 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Open Fullscreen</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsShippingConfigOpen((prev) => !prev)}
+              aria-expanded={isShippingConfigOpen}
+              className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                isShippingConfigOpen
+                  ? 'bg-violet-500/15 border-violet-400 text-violet-200'
+                  : 'bg-[#0d1117] hover:bg-zinc-900 border-zinc-800 hover:border-zinc-700 text-zinc-300'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Shipping &amp; Tax</span>
+            </button>
+          </div>
+        )}
+
+        {/* Inline Shipping & Tax Quick Drawer */}
+        {isInline && isShippingConfigOpen && (
+          <form
+            onSubmit={handleSaveShippingTaxConfig}
+            className="bg-[#0b0d13] border border-violet-500/30 rounded-xl p-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-violet-300">
+                Storefront Shipping &amp; Tax ({activeCurrency})
+              </span>
+              <button
+                type="button"
+                onClick={handleResetShippingTaxDefaults}
+                className="text-[10px] font-mono text-zinc-400 hover:text-emerald-300 underline cursor-pointer whitespace-nowrap"
+              >
+                Reset Defaults
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="space-y-1 block">
+                <span className="block text-[10px] font-mono text-zinc-400">
+                  Free Shipping At ({activeCurrency})
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={draftFreeThreshold}
+                  onChange={(e) => setDraftFreeThreshold(e.target.value)}
+                  className="w-full bg-[#090a0f] border border-zinc-800 focus:border-emerald-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1 block">
+                <span className="block text-[10px] font-mono text-zinc-400">
+                  Flat Shipping Rate ({activeCurrency})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={draftFlatShipping}
+                  onChange={(e) => setDraftFlatShipping(e.target.value)}
+                  className="w-full bg-[#090a0f] border border-zinc-800 focus:border-emerald-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1 block">
+                <span className="block text-[10px] font-mono text-zinc-400">
+                  Sales Tax Rate (%)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={40}
+                  step="0.1"
+                  value={draftTaxRate}
+                  onChange={(e) => setDraftTaxRate(e.target.value)}
+                  className="w-full bg-[#090a0f] border border-zinc-800 focus:border-emerald-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setIsShippingConfigOpen(false)}
+                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-mono font-bold text-zinc-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer"
+              >
+                Save Rates
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 pb-24 md:px-8 max-w-5xl mx-auto w-full">
+      <div
+        className={
+          isInline
+            ? 'p-3 sm:p-4 max-w-5xl mx-auto w-full'
+            : 'flex-1 overflow-y-auto px-4 py-6 pb-24 md:px-8 max-w-5xl mx-auto w-full'
+        }
+      >
         {/* Clean Artist Storefront Banner */}
-        <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden mb-6">
-          {storefrontHeroBanner && (
-            <div className="w-full h-36 sm:h-48 overflow-hidden border-b border-zinc-800 relative">
+        <div className={`w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden ${isInline ? 'mb-4' : 'mb-6'}`}>
+          {effectiveHeroBanner && (
+            <div className={`w-full ${isInline ? 'h-28 sm:h-36' : 'h-36 sm:h-48'} overflow-hidden border-b border-zinc-800 relative`}>
               <img
-                src={storefrontHeroBanner}
+                src={effectiveHeroBanner}
                 alt={`${resolvedBandName} Banner`}
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
@@ -773,7 +1125,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
           <div>
             <div
               className="text-[11px] font-mono uppercase tracking-widest text-rose-400"
-              style={storefrontAccentColor ? { color: storefrontAccentColor } : undefined}
+              style={effectiveAccentColor ? { color: effectiveAccentColor } : undefined}
             >
               Official Storefront · Direct Support
             </div>
@@ -807,34 +1159,30 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
           </div>
         </div>
 
-        <div className="mb-4 flex items-center justify-between border-b border-zinc-900 pb-2">
+        <div className="mb-3 flex items-center justify-between border-b border-zinc-900 pb-2">
           <span className="text-xs font-mono uppercase text-zinc-400 tracking-wider">
             Official Catalog ({filteredMerchItems.length})
           </span>
         </div>
 
         {/* Category Filter Buttons */}
-        <div className="flex gap-1.5 mb-6 overflow-x-auto pb-2 no-scrollbar">
+        <div className={`flex items-center gap-2 ${isInline ? 'mb-3.5' : 'mb-6'} overflow-x-auto pb-1 no-scrollbar`}>
           {[
-            { id: 'all', label: 'All Merch' },
-            { id: 'limited', label: 'Limited Drops' },
-            { id: 'label', label: 'Label Gear' },
-            { id: 't-shirts', label: 'T-Shirts' },
-            { id: 'longsleeve', label: 'Longsleeves' },
-            { id: 'hoodies', label: 'Hoodies' },
-            { id: 'shorts', label: 'Shorts' },
-            { id: 'vinyl', label: 'Vinyl' },
-            { id: 'cds', label: 'CDs' },
-            { id: 'cassettes', label: 'Cassettes' },
+            { id: 'all', label: 'All' },
+            { id: 'drops', label: 'Drops' },
+            { id: 'apparel', label: 'Apparel' },
+            { id: 'media', label: 'Media' },
           ].map((cat) => (
             <button
               type="button"
               key={`cat-btn-${cat.id}`}
               onClick={() => setShopCategory(cat.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
                 shopCategory === cat.id
-                  ? 'bg-rose-600 text-white border-rose-500'
-                  : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-white'
+                  ? isInline
+                    ? 'bg-emerald-500 text-black border-emerald-400'
+                    : 'bg-rose-600 text-white border-rose-500'
+                  : 'bg-[#0b0d13] text-zinc-300 border-zinc-800 hover:border-zinc-700 hover:text-white'
               }`}
             >
               {cat.label}
@@ -843,7 +1191,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         </div>
 
         {/* Merch Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 mb-8 items-stretch">
+        <div className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 ${isInline ? 'mb-4' : 'mb-8'} items-stretch`}>
           {filteredMerchItems.map((item, itmIdx) => {
             const idKey = String(item.id || itmIdx);
             const itemStock = getItemAvailableStock(item);
@@ -900,7 +1248,9 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                   </div>
 
                   <div className="flex items-baseline justify-between pt-1 font-mono tabular-nums">
-                    <span className="text-sm font-black text-white">${Number(item.price || 0).toFixed(2)}</span>
+                    <span className="text-sm font-black text-white">
+                      {formatCurrency(Number(item.price || 0), normalizeCurrencyCode(item.currency || activeCurrency))}
+                    </span>
                     {!itemStock.isUnlimited &&
                       itemStock.totalStock !== null &&
                       itemStock.totalStock > 0 &&
@@ -916,7 +1266,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
 
         {/* Empty State */}
         {filteredMerchItems.length === 0 && (
-          <div className="text-center py-14 px-4 bg-zinc-950/60 border border-zinc-900 rounded-2xl space-y-3 mb-8">
+          <div className={`text-center ${isInline ? 'py-8 mb-3' : 'py-14 mb-8'} px-4 bg-zinc-950/60 border border-zinc-900 rounded-2xl space-y-2.5`}>
             <ShoppingBag className="w-8 h-8 text-zinc-600 mx-auto" />
             {allShopItems.length === 0 ? (
               <>
@@ -946,35 +1296,69 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
         )}
 
         {/* Storefront Footer */}
-        <div className="pt-8 border-t border-zinc-900 grid grid-cols-1 sm:grid-cols-3 gap-4 text-left">
-          <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-xl">
-            <ShieldCheck className="w-5 h-5 text-rose-500 shrink-0" />
-            <div>
-              <h4 className="text-xs font-bold text-white uppercase font-mono">Direct Artist Support</h4>
-              <p className="text-[11px] text-zinc-500 mt-0.5">Proceeds go directly to {resolvedBandName}.</p>
+        {isInline ? (
+          <div className="pt-3 border-t border-zinc-900 grid grid-cols-3 gap-1.5 sm:gap-2 text-left">
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-[#0b0d13] border border-zinc-800/90 px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg min-w-0">
+              <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <h4 className="text-[9px] sm:text-[10px] font-bold text-white uppercase font-mono truncate">
+                  Direct Support
+                </h4>
+                <p className="text-[9px] text-zinc-400 truncate">100% to artist</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-[#0b0d13] border border-zinc-800/90 px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg min-w-0">
+              <Truck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <h4 className="text-[9px] sm:text-[10px] font-bold text-white uppercase font-mono truncate tabular-nums">
+                  Free {formatCurrency(effectiveFreeThreshold, activeCurrency)}+
+                </h4>
+                <p className="text-[9px] text-zinc-400 truncate tabular-nums">
+                  {formatCurrency(effectiveFlatShipping, activeCurrency)} flat / booth {formatCurrency(0, activeCurrency)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-[#0b0d13] border border-zinc-800/90 px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg min-w-0">
+              <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-violet-400 shrink-0" />
+              <div className="min-w-0">
+                <h4 className="text-[9px] sm:text-[10px] font-bold text-white uppercase font-mono truncate">
+                  SSL Checkout
+                </h4>
+                <p className="text-[9px] text-zinc-400 truncate">Encrypted pay</p>
+              </div>
             </div>
           </div>
+        ) : (
+          <div className="pt-8 border-t border-zinc-900 grid grid-cols-1 sm:grid-cols-3 gap-4 text-left">
+            <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-xl">
+              <ShieldCheck className="w-5 h-5 text-rose-500 shrink-0" />
+              <div>
+                <h4 className="text-xs font-bold text-white uppercase font-mono">Direct Artist Support</h4>
+                <p className="text-[11px] text-zinc-500 mt-0.5">Proceeds go directly to {resolvedBandName}.</p>
+              </div>
+            </div>
 
-          <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-xl">
-            <Truck className="w-5 h-5 text-rose-500 shrink-0" />
-            <div>
-              <h4 className="text-xs font-bold text-white uppercase font-mono">
-                Free Shipping at ${FREE_SHIPPING_THRESHOLD_PER_BAND}+
-              </h4>
-              <p className="text-[11px] text-zinc-500 mt-0.5">
-                ${FLAT_SHIPPING_PER_BAND} flat rate below ${FREE_SHIPPING_THRESHOLD_PER_BAND}, or $0 booth pickup.
-              </p>
+            <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-xl">
+              <Truck className="w-5 h-5 text-rose-500 shrink-0" />
+              <div>
+                <h4 className="text-xs font-bold text-white uppercase font-mono">
+                  Free Shipping at {formatCurrency(effectiveFreeThreshold, activeCurrency)}+
+                </h4>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  {formatCurrency(effectiveFlatShipping, activeCurrency)} flat rate below {formatCurrency(effectiveFreeThreshold, activeCurrency)}, or {formatCurrency(0, activeCurrency)} booth pickup.
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-xl">
-            <CreditCard className="w-5 h-5 text-rose-500 shrink-0" />
-            <div>
-              <h4 className="text-xs font-bold text-white uppercase font-mono">Encrypted Checkout</h4>
-              <p className="text-[11px] text-zinc-500 mt-0.5">256-bit SSL secured checkout & order receipts.</p>
+            <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-xl">
+              <CreditCard className="w-5 h-5 text-rose-500 shrink-0" />
+              <div>
+                <h4 className="text-xs font-bold text-white uppercase font-mono">Encrypted Checkout</h4>
+                <p className="text-[11px] text-zinc-500 mt-0.5">256-bit SSL secured checkout &amp; order receipts.</p>
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Product Detail Modal */}
@@ -1035,7 +1419,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                   <div className="flex items-baseline justify-between gap-2 mt-1">
                     <h3 className="text-lg font-black text-white">{selectedShopItem.name}</h3>
                     <span className="text-lg font-black text-rose-400 font-mono tabular-nums">
-                      ${Number(selectedShopItem.price || 0).toFixed(2)}
+                      {formatCurrency(pdpActivePrice, normalizeCurrencyCode(selectedShopItem.currency || activeCurrency))}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-400 mt-2 leading-relaxed">{selectedShopItem.description}</p>
@@ -1047,27 +1431,34 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-white flex items-center gap-1.5">
                         <Music className="w-3.5 h-3.5 text-rose-400" /> Track Previews (30s)
+                        {pdpTracks.length > 0 && (
+                          <span className="text-[10px] font-mono text-zinc-500">({pdpTracks.length})</span>
+                        )}
                       </span>
                       <span className="text-[11px] font-mono text-emerald-400">+ Digital Unlock</span>
                     </div>
                     {pdpTracks.length > 0 ? (
-                      pdpTracks.slice(0, 4).map((trk) => {
-                        const playing = previewTrackId === trk.id;
-                        return (
-                          <button
-                            type="button"
-                            key={trk.id}
-                            onClick={() => handleTogglePreview(trk)}
-                            className="w-full px-2.5 py-2 rounded-lg bg-zinc-900/70 border border-zinc-800 text-xs text-zinc-200 flex items-center justify-between cursor-pointer"
-                          >
-                            <span className="flex items-center gap-2 truncate">
-                              {playing ? <Pause className="w-3.5 h-3.5 text-rose-400" /> : <Play className="w-3.5 h-3.5 text-zinc-400" />}
-                              <span className="truncate">{trk.num}. {trk.title}</span>
-                            </span>
-                            <span className="font-mono text-[11px] text-zinc-400">{playing ? `${previewSecondsLeft}s` : trk.duration}</span>
-                          </button>
-                        );
-                      })
+                      <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                        {pdpTracks.map((trk) => {
+                          const playing = previewTrackId === trk.id;
+                          return (
+                            <button
+                              type="button"
+                              key={trk.id}
+                              onClick={() => handleTogglePreview(trk)}
+                              className="w-full px-2.5 py-2 rounded-lg bg-zinc-900/70 border border-zinc-800 text-xs text-zinc-200 flex items-center justify-between cursor-pointer hover:border-zinc-700"
+                            >
+                              <span className="flex items-center gap-2 truncate">
+                                {playing ? <Pause className="w-3.5 h-3.5 text-rose-400 shrink-0" /> : <Play className="w-3.5 h-3.5 text-zinc-400 shrink-0" />}
+                                <span className="truncate">{trk.num}. {trk.title}</span>
+                              </span>
+                              <span className="font-mono text-[11px] text-zinc-400 shrink-0 ml-2">
+                                {playing ? `${previewSecondsLeft}s` : trk.duration}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -1090,31 +1481,43 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                   </div>
                 )}
 
-                {/* Size Selector with Live Variant Stock */}
+                {/* Size / Format Selector with Live Variant Stock & Format Price */}
                 {Array.isArray(selectedShopItem.sizes) && selectedShopItem.sizes.length > 0 && (
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <label className="text-[10px] font-mono uppercase text-zinc-400">Select Size / Format</label>
                       {!pdpStock.isUnlimited && pdpStock.variantStock !== null && (
-                        <span className="text-[11px] font-mono text-zinc-400">{pdpStock.variantStock} left</span>
+                        <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{pdpStock.variantStock} left</span>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {selectedShopItem.sizes.map((s: string) => {
                         const vStock = getItemAvailableStock(selectedShopItem, s);
+                        const fmtPrice = getItemFormatPrice(selectedShopItem, s);
+                        const showFmtPrice = isPhysicalMediaItem(selectedShopItem);
                         return (
                           <button
                             type="button"
                             key={`size-opt-${s}`}
                             disabled={vStock.isVariantSoldOut}
-                            onClick={() => setSelectedSize(s)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold uppercase cursor-pointer disabled:opacity-35 disabled:line-through ${
+                            onClick={() => {
+                              setSelectedSize(s);
+                              if (!vStock.isUnlimited && vStock.variantStock !== null && vStock.variantStock > 0) {
+                                setSelectedQty((prev) => Math.min(prev, vStock.variantStock!));
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold uppercase cursor-pointer disabled:opacity-35 disabled:line-through flex items-center gap-1.5 ${
                               selectedSize === s
                                 ? 'bg-rose-600 text-white border border-rose-500'
                                 : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-zinc-700'
                             }`}
                           >
-                            {s}
+                            <span>{s}</span>
+                            {showFmtPrice && (
+                              <span className={`text-[10px] tabular-nums ${selectedSize === s ? 'text-rose-100' : 'text-zinc-400'}`}>
+                                {formatCurrency(fmtPrice, normalizeCurrencyCode(selectedShopItem.currency || activeCurrency))}
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -1237,29 +1640,29 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                     <div className="bg-zinc-950 p-3.5 rounded-xl border border-zinc-800 space-y-1.5 text-xs font-mono tabular-nums">
                       <div className="flex justify-between text-zinc-400">
                         <span>Subtotal</span>
-                        <span className="text-white">${cartTotalPrice.toFixed(2)}</span>
+                        <span className="text-white">{formatCurrency(cartTotalPrice, activeCurrency)}</span>
                       </div>
                       {discountAmount > 0 && (
                         <div className="flex justify-between text-emerald-400">
                           <span>Promo ({appliedPromo?.code})</span>
-                          <span>-${discountAmount.toFixed(2)}</span>
+                          <span>-{formatCurrency(discountAmount, activeCurrency)}</span>
                         </div>
                       )}
                       <div className="flex justify-between text-zinc-400">
                         <span>{fulfillmentMode === 'booth_pickup' ? 'Merch Booth Pickup' : 'Shipping'}</span>
                         <span className={shippingFee === 0 ? 'text-emerald-400 font-bold' : 'text-white'}>
-                          {shippingFee === 0 ? 'FREE' : `$${shippingFee.toFixed(2)}`}
+                          {shippingFee === 0 ? 'FREE' : formatCurrency(shippingFee, activeCurrency)}
                         </span>
                       </div>
                       {estimatedTax > 0 && (
                         <div className="flex justify-between text-zinc-400">
-                          <span>Tax ({taxRate}%)</span>
-                          <span className="text-white">${estimatedTax.toFixed(2)}</span>
+                          <span>Tax ({effectiveTaxRate}%)</span>
+                          <span className="text-white">{formatCurrency(estimatedTax, activeCurrency)}</span>
                         </div>
                       )}
                       <div className="flex justify-between pt-1.5 border-t border-zinc-800 text-sm font-black">
                         <span className="text-white">Total</span>
-                        <span className="text-rose-400">${cartGrandTotal.toFixed(2)}</span>
+                        <span className="text-rose-400">{formatCurrency(cartGrandTotal, activeCurrency)}</span>
                       </div>
                     </div>
 
@@ -1349,7 +1752,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                       >
                         {isProcessingPayment
                           ? 'Connecting to Stripe...'
-                          : `Pay $${cartGrandTotal.toFixed(2)} via Stripe`}
+                          : `Pay ${formatCurrency(cartGrandTotal, activeCurrency)} via Stripe`}
                       </button>
 
                       <button
@@ -1374,8 +1777,8 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                         <div className="flex justify-between text-[11px] font-mono">
                           <span className="text-zinc-300">
                             {amountToFreeShipping > 0
-                              ? `Add $${amountToFreeShipping.toFixed(2)} for FREE shipping`
-                              : `Free shipping unlocked ($${effectiveFreeThreshold}+)`}
+                              ? `Add ${formatCurrency(amountToFreeShipping, activeCurrency)} for FREE shipping`
+                              : `Free shipping unlocked (${formatCurrency(effectiveFreeThreshold, activeCurrency)}+)`}
                           </span>
                           <span className="text-emerald-400 font-bold">{freeShippingProgress}%</span>
                         </div>
@@ -1401,7 +1804,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                               fulfillmentMode === 'ship' ? 'bg-zinc-800 text-white' : 'text-zinc-400'
                             }`}
                           >
-                            Ship ({discountedSubtotal >= effectiveFreeThreshold ? 'Free' : `$${effectiveFlatShipping}`})
+                            Ship ({discountedSubtotal >= effectiveFreeThreshold ? 'Free' : formatCurrency(effectiveFlatShipping, activeCurrency)})
                           </button>
                           <button
                             type="button"
@@ -1412,7 +1815,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                                 : 'text-zinc-400'
                             }`}
                           >
-                            <MapPin className="w-3 h-3" /> Show Pickup ($0)
+                            <MapPin className="w-3 h-3" /> Show Pickup ({formatCurrency(0, activeCurrency)})
                           </button>
                         </div>
                         {fulfillmentMode === 'booth_pickup' && (
@@ -1450,7 +1853,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                             <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums">
                               <span>{c.size}</span>
                               <span>·</span>
-                              <span className="text-rose-400">${c.price.toFixed(2)}</span>
+                              <span className="text-rose-400">{formatCurrency(c.price, activeCurrency)}</span>
                             </div>
                           </div>
                         </div>
@@ -1519,24 +1922,24 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                 <div className="p-4 border-t border-zinc-900 bg-zinc-950/90 space-y-2.5 font-mono tabular-nums">
                   <div className="flex justify-between text-xs text-zinc-400">
                     <span>Subtotal</span>
-                    <span>${cartTotalPrice.toFixed(2)}</span>
+                    <span>{formatCurrency(cartTotalPrice, activeCurrency)}</span>
                   </div>
                   <div className="flex justify-between text-xs text-zinc-400">
                     <span>{fulfillmentMode === 'booth_pickup' ? 'Merch Booth Pickup' : 'Shipping'}</span>
                     <span className={shippingFee === 0 ? 'text-emerald-400 font-bold' : ''}>
-                      {shippingFee === 0 ? 'FREE' : `$${shippingFee.toFixed(2)}`}
+                      {shippingFee === 0 ? 'FREE' : formatCurrency(shippingFee, activeCurrency)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-sm font-black pt-1 border-t border-zinc-900">
                     <span className="text-white">Total</span>
-                    <span className="text-rose-400">${cartGrandTotal.toFixed(2)}</span>
+                    <span className="text-rose-400">{formatCurrency(cartGrandTotal, activeCurrency)}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setIsCheckingOut(true)}
                     className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Zap className="w-4 h-4 fill-white" /> Proceed to Checkout (${cartGrandTotal.toFixed(2)})
+                    <Zap className="w-4 h-4 fill-white" /> Proceed to Checkout ({formatCurrency(cartGrandTotal, activeCurrency)})
                   </button>
                 </div>
               )}

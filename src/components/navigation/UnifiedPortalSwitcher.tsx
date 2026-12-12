@@ -1,15 +1,20 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Lock, Sparkles, ArrowRight } from 'lucide-react';
 import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces } from '../../types';
 import { getSupabase } from '../../lib/supabaseClient';
 import { ensureValidSupabaseAuthSession } from '../../supabase';
 import { profileStore } from '../../utils/indexedDB';
-import { cacheProfileMetadata } from '../../services/profileImageCacheService';
+import {
+  cacheProfileMetadata,
+  getCachedProfileImage,
+} from '../../services/profileImageCacheService';
 import { saveWorkspacePreference } from '../../utils/workspacePreference';
 import { getUserManagedEntities } from '../../services/networkEntitiesService';
+import { loadProfileIndexedDBCache } from '../social/utils/feedCacheUtils';
 import {
   SwipableWorkspaceEntityCard,
   buildWorkspaceEntityItems,
+  resolvePersonalPortalAvatar,
   WORKSPACE_STYLE_META,
   WorkspaceEntityItem,
 } from '../social/navigation/SwipableWorkspaceEntityCard';
@@ -139,13 +144,111 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     }
   }, [explicitManagedEntities, userProfile]);
 
+  const [recoveredPersonalAvatarUrl, setRecoveredPersonalAvatarUrl] = useState<string | null>(null);
+
+  const syncPersonalAvatar = useMemo(
+    () => resolvePersonalPortalAvatar(userProfile, personalAvatarUrl, activeBand),
+    [userProfile, personalAvatarUrl, activeBand]
+  );
+
+  // Listen for live personal avatar updates across the app
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleAvatarUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      const roleLower = String(detail.authorRole || detail.role || '').toLowerCase();
+      if (['band', 'promoter', 'creative', 'label'].includes(roleLower)) return;
+      const candidate = detail.avatarUrl || detail.avatar_url || detail.avatar;
+      const verified = resolvePersonalPortalAvatar(userProfile, candidate, activeBand);
+      if (verified) {
+        setRecoveredPersonalAvatarUrl(verified);
+      }
+    };
+    window.addEventListener('nexus_avatar_updated', handleAvatarUpdated);
+    return () => {
+      window.removeEventListener('nexus_avatar_updated', handleAvatarUpdated);
+    };
+  }, [userProfile, activeBand]);
+
+  // Asynchronously recover personal avatar from IndexedDB / Supabase if sync resolution returned null
+  useEffect(() => {
+    if (syncPersonalAvatar) {
+      setRecoveredPersonalAvatarUrl(null);
+      return;
+    }
+    const uid = String(userProfile?.id || '').trim();
+    if (!uid || uid === 'guest') return;
+
+    let cancelled = false;
+    const recoverPersonalAvatar = async () => {
+      const tryCandidate = (cand?: string | null): boolean => {
+        if (!cand || cancelled) return false;
+        const verified = resolvePersonalPortalAvatar(userProfile, cand, activeBand);
+        if (verified) {
+          setRecoveredPersonalAvatarUrl(verified);
+          return true;
+        }
+        return false;
+      };
+
+      // 1. Check IndexedDB per-role personal caches
+      try {
+        const [indCache, fanCache] = await Promise.all([
+          loadProfileIndexedDBCache('industry_pro', uid).catch(() => null),
+          loadProfileIndexedDBCache('fan_only', uid).catch(() => null),
+        ]);
+        if (tryCandidate(indCache?.profileAvatarUrl)) return;
+        if (tryCandidate(fanCache?.profileAvatarUrl)) return;
+      } catch {
+        // ignore IDB errors
+      }
+
+      // 2. Check IndexedDB cached personal profile image by user ID
+      try {
+        const cachedImg = await getCachedProfileImage(`profile_avatar_${uid}`).catch(() => null);
+        if (tryCandidate(cachedImg)) return;
+      } catch {
+        // ignore cache errors
+      }
+
+      // 3. Check authoritative Supabase profiles.avatar_url & auth user_metadata
+      const supabase = getSupabase?.();
+      if (!supabase || cancelled) return;
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('avatar_url')
+          .eq('id', uid)
+          .maybeSingle();
+        if (tryCandidate(data?.avatar_url)) return;
+      } catch {
+        // ignore network errors
+      }
+      try {
+        const { data: authData } = await supabase.auth.getUser();
+        const meta = authData?.user?.user_metadata;
+        if (tryCandidate(meta?.avatar_url || meta?.picture)) return;
+      } catch {
+        // ignore auth metadata errors
+      }
+    };
+
+    recoverPersonalAvatar();
+    return () => {
+      cancelled = true;
+    };
+  }, [syncPersonalAvatar, userProfile, activeBand]);
+
+  const effectivePersonalAvatarUrl = recoveredPersonalAvatarUrl || personalAvatarUrl;
+
   const entityBuildOptions = useMemo(
     () => ({
       userProfile,
       activeBand,
       bands: resolvedBands,
       managedEntities: resolvedManagedEntities,
-      personalAvatarUrl,
+      personalAvatarUrl: effectivePersonalAvatarUrl,
       profileFullLegalName,
     }),
     [
@@ -153,7 +256,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       activeBand,
       resolvedBands,
       resolvedManagedEntities,
-      personalAvatarUrl,
+      effectivePersonalAvatarUrl,
       profileFullLegalName,
     ]
   );

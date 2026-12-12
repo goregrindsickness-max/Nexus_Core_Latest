@@ -27,6 +27,11 @@ import {
   saveBandEmergencyContacts,
   summarizeTodaysPosSales,
 } from '../../../utils/tacticalRoadToolsHelpers';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+} from '../../../utils/localePreferences';
 
 export interface TacticalRoadToolsPanelProps {
   activeBandId?: string;
@@ -105,16 +110,45 @@ export default function TacticalRoadToolsPanel({
   triggerNotification,
   addLog,
 }: TacticalRoadToolsPanelProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
   const resolvedBandId = String(activeBandId || activeBand?.id || '').trim();
   const resolvedBandName = activeBand?.name || 'Artist';
+
+  const activeShowForSettlement = useMemo(() => {
+    if (!Array.isArray(shows) || shows.length === 0) return null;
+    const todayIso = new Date().toISOString().split('T')[0];
+    return (
+      shows.find((s) => String(s?.date || '').slice(0, 10) === todayIso) ||
+      shows.find((s) => s?.status === 'Active') ||
+      shows[0] ||
+      null
+    );
+  }, [shows]);
+
+  const activeCurrency =
+    activeShowForSettlement?.settlement_currency ||
+    activeShowForSettlement?.currency ||
+    activeBand?.default_currency ||
+    localePrefs.currency ||
+    'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const fmtMoney = (val: number, opts?: Intl.NumberFormatOptions) => formatCurrency(val, activeCurrency, opts);
 
   const [activeTab, setActiveTab] = useState<'merch' | 'emergency'>('merch');
 
   // 1. Merch Split Settlement State
   const [merchGross, setMerchGross] = useState<number>(1250);
   const [cardMixPct, setCardMixPct] = useState<number>(65);
-  const [venueSplitPct, setVenueSplitPct] = useState<number>(20);
-  const [localTaxRate, setLocalTaxRate] = useState<number>(8.25);
+  const [venueSplitPct, setVenueSplitPct] = useState<number>(
+    typeof activeShowForSettlement?.venue_cut_percentage === 'number'
+      ? activeShowForSettlement.venue_cut_percentage
+      : 20
+  );
+  const [localTaxRate, setLocalTaxRate] = useState<number>(
+    typeof activeShowForSettlement?.tax_rate === 'number'
+      ? activeShowForSettlement.tax_rate
+      : 0
+  );
   const [cardProcessingPct, setCardProcessingPct] = useState<number>(2.9);
   const [venueCutBasis, setVenueCutBasis] = useState<VenueCutBasis>('net');
   const [copiedSettlement, setCopiedSettlement] = useState(false);
@@ -141,10 +175,10 @@ export default function TacticalRoadToolsPanel({
     setMerchGross(summary.totalGross);
     setCardMixPct(summary.cardMixPct);
     addLog(
-      `[Merch Split] Synced $${summary.totalGross.toFixed(2)} from ${summary.salesCount} today POS sales (${summary.cardMixPct}% Card)`
+      `[Merch Split] Synced ${fmtMoney(summary.totalGross)} from ${summary.salesCount} today POS sales (${summary.cardMixPct}% Card)`
     );
     triggerNotification(
-      `Synced $${summary.totalGross.toFixed(2)} from ${summary.salesCount} tonight POS ${
+      `Synced ${fmtMoney(summary.totalGross)} from ${summary.salesCount} tonight POS ${
         summary.salesCount === 1 ? 'sale' : 'sales'
       }`
     );
@@ -153,6 +187,7 @@ export default function TacticalRoadToolsPanel({
   const handleCopySettlement = async () => {
     const text = formatMerchSettlementSummary({
       bandName: resolvedBandName,
+      currency: activeCurrency,
       input: {
         merchGross,
         cardMixPct,
@@ -374,7 +409,7 @@ export default function TacticalRoadToolsPanel({
                         Gross Merch Sales
                       </label>
                       <span className="font-mono font-bold text-white tabular-nums">
-                        ${merchGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {fmtMoney(merchGross)}
                       </span>
                     </div>
                     <input
@@ -387,7 +422,7 @@ export default function TacticalRoadToolsPanel({
                       className="w-full accent-emerald-400 cursor-pointer"
                     />
                     <div className="flex items-center gap-2 bg-[#090a0f] border border-zinc-800 rounded-lg px-2.5 py-1.5">
-                      <span className="text-zinc-500 font-mono text-xs font-bold">$</span>
+                      <span className="text-zinc-500 font-mono text-xs font-bold">{currencySymbol}</span>
                       <input
                         type="number"
                         min="0"
@@ -422,8 +457,8 @@ export default function TacticalRoadToolsPanel({
                       className="w-full accent-violet-400 cursor-pointer"
                     />
                     <div className="flex justify-between text-[11px] font-mono text-zinc-400 tabular-nums">
-                      <span>Card: ${merchResult.cardVolume.toFixed(2)}</span>
-                      <span>Cash: ${merchResult.cashVolume.toFixed(2)}</span>
+                      <span>Card: {fmtMoney(merchResult.cardVolume)}</span>
+                      <span>Cash: {fmtMoney(merchResult.cashVolume)}</span>
                     </div>
                   </div>
 
@@ -445,7 +480,7 @@ export default function TacticalRoadToolsPanel({
                     </div>
                     <div className="space-y-1">
                       <label className="block font-mono text-[10px] uppercase tracking-wider text-zinc-400 font-bold">
-                        Sales Tax %
+                        Tax / VAT %
                       </label>
                       <input
                         type="number"
@@ -503,7 +538,7 @@ export default function TacticalRoadToolsPanel({
                       </button>
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      CC processing applies strictly to card volume (${merchResult.cardVolume.toFixed(2)}), leaving cash sales fee-free.
+                      CC processing applies strictly to card volume ({fmtMoney(merchResult.cardVolume)}), leaving cash sales fee-free.
                     </p>
                   </div>
                 </div>
@@ -513,7 +548,7 @@ export default function TacticalRoadToolsPanel({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between pb-2.5 border-b border-zinc-800/80">
                       <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-200">
-                        Payout Breakdown
+                        Payout Breakdown ({activeCurrency})
                       </span>
                       <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
                         {venueCutBasis === 'gross' ? 'Gross Split' : 'Net Split'}
@@ -523,34 +558,34 @@ export default function TacticalRoadToolsPanel({
                     <div className="space-y-2 text-xs">
                       <div className="flex justify-between text-zinc-300">
                         <span>Gross Merch Sales</span>
-                        <span className="font-mono tabular-nums">${merchGross.toFixed(2)}</span>
+                        <span className="font-mono tabular-nums">{fmtMoney(merchGross)}</span>
                       </div>
                       <div className="flex justify-between text-zinc-400 text-[11px]">
                         <span>
                           Mix ({merchResult.cardMixPct}% Card / {merchResult.cashMixPct}% Cash)
                         </span>
                         <span className="font-mono tabular-nums">
-                          ${merchResult.cardVolume.toFixed(2)} / ${merchResult.cashVolume.toFixed(2)}
+                          {fmtMoney(merchResult.cardVolume)} / {fmtMoney(merchResult.cashVolume)}
                         </span>
                       </div>
                       <div className="flex justify-between text-zinc-400">
-                        <span>Sales Tax ({localTaxRate}% incl.)</span>
+                        <span>Tax / VAT ({localTaxRate}% incl.)</span>
                         <span className="font-mono text-rose-400 tabular-nums">
-                          -${merchResult.taxAmount.toFixed(2)}
+                          -{fmtMoney(merchResult.taxAmount)}
                         </span>
                       </div>
                       <div className="flex justify-between text-zinc-400">
                         <span>
-                          CC Processing ({cardProcessingPct}% on ${merchResult.cardVolume.toFixed(0)})
+                          CC Processing ({cardProcessingPct}% on {fmtMoney(merchResult.cardVolume, { maximumFractionDigits: 0 })})
                         </span>
                         <span className="font-mono text-rose-400 tabular-nums">
-                          -${merchResult.creditCardDeduction.toFixed(2)}
+                          -{fmtMoney(merchResult.creditCardDeduction)}
                         </span>
                       </div>
                       <div className="flex justify-between text-zinc-200 pt-2 border-t border-zinc-800/70">
                         <span className="font-medium">Adjusted Net Pool</span>
                         <span className="font-mono font-semibold tabular-nums">
-                          ${merchResult.adjustedPool.toFixed(2)}
+                          {fmtMoney(merchResult.adjustedPool)}
                         </span>
                       </div>
                       <div className="flex justify-between text-zinc-400">
@@ -558,7 +593,7 @@ export default function TacticalRoadToolsPanel({
                           Venue Cut ({venueSplitPct}% of {venueCutBasis === 'gross' ? 'Gross' : 'Net'})
                         </span>
                         <span className="font-mono text-rose-400 tabular-nums">
-                          -${merchResult.venueShare.toFixed(2)}
+                          -{fmtMoney(merchResult.venueShare)}
                         </span>
                       </div>
                     </div>
@@ -568,7 +603,7 @@ export default function TacticalRoadToolsPanel({
                     <div className="flex items-baseline justify-between">
                       <span className="font-semibold text-sm text-emerald-400">Artist Take-Home</span>
                       <span className="font-mono text-2xl font-bold text-emerald-400 tabular-nums select-all">
-                        ${merchResult.artistPayoutShare.toFixed(2)}
+                        {fmtMoney(merchResult.artistPayoutShare)}
                       </span>
                     </div>
                     <div className="text-right font-mono text-[11px] text-zinc-400 tabular-nums">

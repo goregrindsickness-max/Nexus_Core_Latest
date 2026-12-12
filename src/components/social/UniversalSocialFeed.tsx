@@ -128,18 +128,19 @@ import { formatLocationDisplay } from '../../constants/location';
 import { PROFILE_REGISTRY, isMiguelNameOrProfile } from './utils/profileUtils';
 import { registerBackHandler } from '../../utils/swipeBackRegistry';
 import { consumePendingShowDeepLink, peekPendingDmThread } from '../../lib/pushClient';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
-const FeedSideDrawers = React.lazy(() =>
+const FeedSideDrawers = lazyWithRetry(() =>
   import('./navigation/FeedSideDrawers').then((m) => ({ default: m.FeedSideDrawers }))
 );
-const SocialModalsOverlay = React.lazy(() =>
+const SocialModalsOverlay = lazyWithRetry(() =>
   import('./modals/SocialModalsOverlay').then((m) => ({ default: m.SocialModalsOverlay }))
 );
-const StoryViewerModal = React.lazy(() =>
+const StoryViewerModal = lazyWithRetry(() =>
   import('./modals/StoryViewerModal').then((m) => ({ default: m.StoryViewerModal }))
 );
-const PromoterArchivesModal = React.lazy(() => import('./modals/PromoterArchivesModal'));
-const CreateCommunityShowModal = React.lazy(() => import('./modals/CreateCommunityShowModal'));
+const PromoterArchivesModal = lazyWithRetry(() => import('./modals/PromoterArchivesModal'));
+const CreateCommunityShowModal = lazyWithRetry(() => import('./modals/CreateCommunityShowModal'));
 import { DEFAULT_LABEL_POSTS, DEFAULT_INBOUND_INQUIRIES } from '../../data/mockSocialData';
 import { handleMarkAllAsRead } from '../../lib/chat';
 import { useNexusMessaging } from '../messaging/useNexusMessaging';

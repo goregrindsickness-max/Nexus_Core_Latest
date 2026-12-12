@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Package, X } from 'lucide-react';
+import { useLocalePreferences, getCurrencySymbol } from '../../../../utils/localePreferences';
 
 interface MerchIntakeForm {
   title: string;
@@ -25,6 +26,8 @@ export const LabelMerchIntakeModal: React.FC<LabelMerchIntakeModalProps> = ({
   showLocalToast,
   onRecordIntake
 }) => {
+  const localePrefs = useLocalePreferences();
+  const currencySymbol = getCurrencySymbol(localePrefs.currency);
   return (
     <AnimatePresence>
       {isOpen && (
@@ -74,7 +77,7 @@ export const LabelMerchIntakeModal: React.FC<LabelMerchIntakeModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest mb-1 block">Unit Cost ($)</label>
+                  <label className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest mb-1 block">Unit Cost ({currencySymbol})</label>
                   <input
                     type="number"
                     value={merchIntakeForm.cost || ''}

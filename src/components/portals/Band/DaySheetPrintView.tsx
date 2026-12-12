@@ -16,6 +16,12 @@ import {
   Smartphone
 } from 'lucide-react';
 import { Show, Sale } from '../../../types';
+import {
+  useLocalePreferences,
+  formatClockTime,
+  formatCurrency,
+  formatTimezoneShort,
+} from '../../../utils/localePreferences';
 
 interface DaySheetPrintViewProps {
   show: Show;
@@ -34,6 +40,18 @@ export default function DaySheetPrintView({
   onClose,
   triggerNotification
 }: DaySheetPrintViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const showCurrency = show.settlement_currency || show.currency || localePrefs.currency || 'USD';
+  const tzShort = formatTimezoneShort(show.timezone);
+  const generatedTzLabel = formatTimezoneShort(
+    show.timezone || (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined)
+  );
+  const formatTimePrint = (timeStr?: string) => {
+    if (!timeStr) return 'TBD';
+    return formatClockTime(timeStr, localePrefs.timeFormat);
+  };
+  const fmtMoney = (amount?: number) => formatCurrency(Number(amount || 0), showCurrency);
+
   const [portalElement, setPortalElement] = useState<HTMLElement | null>(null);
   const [zoomScale, setZoomScale] = useState<number>(0.55);
   const [viewMode, setViewMode] = useState<'mobile' | 'document'>('mobile');
@@ -50,10 +68,14 @@ export default function DaySheetPrintView({
     }
     setPortalElement(el);
 
-    // Inject temporary styles to styleheet for print layout overriding root limits
+    // Inject temporary styles to stylesheet for print layout supporting both A4 and US Letter
     const styleEl = document.createElement('style');
     styleEl.id = 'print-style-rules';
     styleEl.innerHTML = `
+      @page {
+        size: auto;
+        margin: 12mm;
+      }
       @media print {
         body {
           background: white !important;
@@ -67,10 +89,11 @@ export default function DaySheetPrintView({
         }
         #print-portal-root {
           display: block !important;
-          width: 8.5in !important;
-          height: 11.0in !important;
-          margin: 0 !important;
-          padding: 0.5in !important;
+          width: 100% !important;
+          max-width: 210mm !important;
+          min-height: auto !important;
+          margin: 0 auto !important;
+          padding: 0 !important;
           box-sizing: border-box !important;
           background: white !important;
           color: black !important;
@@ -107,18 +130,6 @@ export default function DaySheetPrintView({
   const handleDownloadHTML = () => {
     try {
       const dateStr = formattedDate();
-      
-      const is24Hr = localStorage.getItem('tour_time_is_24h') !== 'false';
-      const formatTimePrint = (timeStr?: string) => {
-        if (!timeStr) return 'TBD';
-        if (is24Hr) return timeStr;
-        const [h, m] = timeStr.split(':');
-        if (!h || !m) return timeStr;
-        const hNum = parseInt(h, 10);
-        const ampm = hNum >= 12 ? 'PM' : 'AM';
-        const h12 = hNum % 12 || 12;
-        return `${h12}:${m} ${ampm}`;
-      };
 
       const guestRows = show.guest_list && show.guest_list.length > 0
         ? show.guest_list.map((guest: any) => `
@@ -348,6 +359,10 @@ export default function DaySheetPrintView({
       background: #7b42ea;
     }
     
+    @page {
+      size: auto;
+      margin: 12mm;
+    }
     @media print {
       body {
         background: #ffffff !important;
@@ -361,6 +376,7 @@ export default function DaySheetPrintView({
         border: none !important;
         padding: 0 !important;
         width: 100% !important;
+        height: auto !important;
       }
     }
   </style>
@@ -384,7 +400,7 @@ export default function DaySheetPrintView({
         <div style="display: flex; justify-content: space-between; align-items: start;">
           <div>
             <p class="mono" style="font-size: 9px; color: #8c52ff; font-weight: bold; text-transform: uppercase; margin-bottom: 4px; letter-spacing: 0.5px;">
-              Artist Touring Day-Sheet • Powered by AI Studio Build
+              Artist Touring Day-Sheet • Nexus Core
             </p>
             <h1 style="font-size: 24px; font-weight: 900; text-transform: uppercase; line-height: 1; letter-spacing: -0.5px;">
               ${activeBandName.toUpperCase()}
@@ -406,11 +422,11 @@ export default function DaySheetPrintView({
         <div class="grid-3">
           <div>
             <span class="mono label">DATE</span>
-            <span class="desc">${dateStr}</span>
+            <span class="desc">${dateStr}${tzShort ? ` (${tzShort})` : ''}</span>
           </div>
           <div>
-            <span class="mono label">CITY / STATE</span>
-            <span class="desc">${show.city || 'Unknown City'}${show.state_province ? `, ${show.state_province}` : ''}</span>
+            <span class="mono label">LOCATION</span>
+            <span class="desc">${[show.city || 'Unknown City', show.state_province, show.country].filter(Boolean).join(', ')}</span>
           </div>
           <div>
             <span class="mono label">SHOW TYPE</span>
@@ -485,15 +501,15 @@ export default function DaySheetPrintView({
             ${wifiSectionHtml}
           </div>
 
-          <div class="col-header" style="margin-top: 24px;">Financial Settlement Specs</div>
+          <div class="col-header" style="margin-top: 24px;">Financial Settlement Specs (${showCurrency})</div>
           <div style="display: grid; grid-template-cols: 1fr 1fr; gap: 14px;">
             <div>
               <span class="mono label">GUARANTEE</span>
-              <strong style="font-size: 14px; color: #0f172a;">${show.guarantee_amount ? `$${show.guarantee_amount}` : '$0 (TBD)'}</strong>
+              <strong style="font-size: 14px; color: #0f172a;">${show.guarantee_amount ? fmtMoney(show.guarantee_amount) : `${fmtMoney(0)} (TBD)`}</strong>
             </div>
             <div>
               <span class="mono label">MERCH SPACE FEE</span>
-              <strong style="font-size: 14px; color: #0f172a;">${show.merch_space_fee ? `$${show.merch_space_fee}` : '$0 / None'}</strong>
+              <strong style="font-size: 14px; color: #0f172a;">${show.merch_space_fee ? fmtMoney(show.merch_space_fee) : `${fmtMoney(0)} / None`}</strong>
             </div>
             <div>
               <span class="mono label">VENUE CUT</span>
@@ -517,7 +533,7 @@ export default function DaySheetPrintView({
             </div>
             <div>
               <span class="mono label">SELLER ARRANGEMENTS</span>
-              <strong>${show.seller_cost ? `$${show.seller_cost} Crew cost` : 'Band managed'}</strong>
+              <strong>${show.seller_cost ? `${fmtMoney(show.seller_cost)} Crew cost` : 'Band managed'}</strong>
             </div>
           </div>
 
@@ -570,11 +586,11 @@ export default function DaySheetPrintView({
     <div style="border-top: 2px solid #000000; padding-top: 12px; display: flex; justify-content: space-between; align-items: end; font-family: 'JetBrains Mono', monospace; font-size: 9px; color: #64748b; margin-top: 40px;">
       <div>
         <p style="font-weight: bold; color: #000000; text-transform: uppercase;">${activeBandName} Production</p>
-        <p>Generated: ${new Date().toLocaleDateString()} @ ${new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} UTC</p>
+        <p>Generated: ${new Date().toLocaleDateString()} @ ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: localePrefs.timeFormat !== '24h' })}${generatedTzLabel ? ` ${generatedTzLabel}` : ''}</p>
       </div>
       <div style="text-align: right;">
         <p style="font-weight: bold; color: #000000;">PAGE 1 OF 1</p>
-        <p style="color: #8c52ff; font-size: 8.5px;">8.5x11 Official Standard Document</p>
+        <p style="color: #8c52ff; font-size: 8.5px;">A4 / Letter Print-Ready Day-Sheet</p>
       </div>
     </div>
   </div>
@@ -625,19 +641,6 @@ export default function DaySheetPrintView({
     return 'All Ages';
   };
 
-  // 8.5x11 page layout structure
-  const is24Hr = localStorage.getItem('tour_time_is_24h') !== 'false';
-  const formatTimePrint = (timeStr?: string) => {
-    if (!timeStr) return 'TBD';
-    if (is24Hr) return timeStr;
-    const [h, m] = timeStr.split(':');
-    if (!h || !m) return timeStr;
-    const hNum = parseInt(h, 10);
-    const ampm = hNum >= 12 ? 'PM' : 'AM';
-    const h12 = hNum % 12 || 12;
-    return `${h12}:${m} ${ampm}`;
-  };
-
   const pageContent = (
     <div className="bg-white text-black font-sans border border-zinc-200 shadow-2xl flex flex-col justify-between" style={{ width: '7.5in', height: '10.0in', margin: '0 auto', padding: '0', boxSizing: 'border-box' }}>
       <div>
@@ -646,7 +649,7 @@ export default function DaySheetPrintView({
           <div className="flex justify-between items-start">
             <div>
               <p className="text-[10px] font-mono tracking-widest text-[#8c52ff] font-bold uppercase leading-none mb-1">
-                Artist Touring Day-Sheet • Powered by AI Studio Build
+                Artist Touring Day-Sheet • Nexus Core
               </p>
               <h1 className="text-2xl font-black tracking-tight uppercase leading-none font-display">
                 {activeBandName.toUpperCase()}
@@ -668,12 +671,12 @@ export default function DaySheetPrintView({
           <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-dashed border-zinc-300">
             <div>
               <span className="text-[8px] font-mono text-zinc-400 block uppercase leading-none">DATE</span>
-              <span className="text-[11px] font-bold leading-tight block text-zinc-800">{formattedDate()}</span>
+              <span className="text-[11px] font-bold leading-tight block text-zinc-800">{formattedDate()}{tzShort ? ` (${tzShort})` : ''}</span>
             </div>
             <div>
-              <span className="text-[8px] font-mono text-zinc-400 block uppercase leading-none">CITY / STATE</span>
+              <span className="text-[8px] font-mono text-zinc-400 block uppercase leading-none">LOCATION</span>
               <span className="text-[11px] font-bold leading-tight block text-zinc-800">
-                {show.city || 'Unknown City'}{show.state_province ? `, ${show.state_province}` : ''}
+                {[show.city || 'Unknown City', show.state_province, show.country].filter(Boolean).join(', ')}
               </span>
             </div>
             <div>
@@ -793,17 +796,17 @@ export default function DaySheetPrintView({
             {/* EXPENSES & GUARANTEES */}
             <div className="border-b border-zinc-300 pb-1.5 pt-2">
               <h3 className="text-xs font-mono font-black text-zinc-800 uppercase tracking-wide flex items-center gap-1.5 leading-none">
-                <Coins className="w-3.5 h-3.5 text-zinc-650" /> Financial Settlement Specs
+                <Coins className="w-3.5 h-3.5 text-zinc-650" /> Financial Settlement Specs ({showCurrency})
               </h3>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs leading-none">
               <div>
                 <span className="text-[8px] font-mono text-zinc-400 block uppercase mb-1">GUARANTEE</span>
-                <span className="text-sm font-black text-zinc-800">{show.guarantee_amount ? `$${show.guarantee_amount}` : '$0 (TBD)'}</span>
+                <span className="text-sm font-black text-zinc-800">{show.guarantee_amount ? fmtMoney(show.guarantee_amount) : `${fmtMoney(0)} (TBD)`}</span>
               </div>
               <div>
                 <span className="text-[8px] font-mono text-zinc-400 block uppercase mb-1">MERCH SPACE FEE</span>
-                <span className="text-sm font-semibold text-zinc-800">{show.merch_space_fee ? `$${show.merch_space_fee}` : '$0 / None'}</span>
+                <span className="text-sm font-semibold text-zinc-800">{show.merch_space_fee ? fmtMoney(show.merch_space_fee) : `${fmtMoney(0)} / None`}</span>
               </div>
               <div>
                 <span className="text-[8px] font-mono text-zinc-400 block uppercase mb-1">VENUE CUT</span>
@@ -831,7 +834,7 @@ export default function DaySheetPrintView({
                 </div>
                 <div>
                   <span className="text-[8px] font-mono text-zinc-400 block uppercase leading-none">SELLER ARRANGEMENTS</span>
-                  <span className="text-xs font-bold text-zinc-800 block mt-0.5">{show.seller_cost ? `$${show.seller_cost} Crew cost` : 'Band managed'}</span>
+                  <span className="text-xs font-bold text-zinc-800 block mt-0.5">{show.seller_cost ? `${fmtMoney(show.seller_cost)} Crew cost` : 'Band managed'}</span>
                 </div>
               </div>
 
@@ -943,11 +946,13 @@ export default function DaySheetPrintView({
       <div className="border-t border-black pt-3 flex justify-between items-end text-[9px] font-mono text-zinc-400 mt-auto">
         <div>
           <p className="font-bold uppercase text-zinc-850 tracking-wide leading-none">{activeBandName} Production</p>
-          <p className="leading-none mt-1">Generated: {new Date().toLocaleDateString()} @ {new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} UTC</p>
+          <p className="leading-none mt-1">
+            Generated: {new Date().toLocaleDateString()} @ {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: localePrefs.timeFormat !== '24h' })}{generatedTzLabel ? ` ${generatedTzLabel}` : ''}
+          </p>
         </div>
         <div className="text-right">
           <p className="leading-none text-zinc-800 font-bold">PAGE 1 OF 1</p>
-          <p className="leading-none text-[8.5px] mt-1 text-[#8c52ff]">8.5x11 Official Standard Document</p>
+          <p className="leading-none text-[8.5px] mt-1 text-[#8c52ff]">A4 / Letter Print-Ready Day-Sheet</p>
         </div>
       </div>
     </div>
@@ -975,20 +980,27 @@ export default function DaySheetPrintView({
         <div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-zinc-800/80 text-xs">
           <div>
             <span className="text-zinc-500 font-mono uppercase block text-[9px]">Date</span>
-            <span className="text-zinc-200 font-semibold">{formattedDate()}</span>
+            <span className="text-zinc-200 font-semibold">{formattedDate()}{tzShort ? ` (${tzShort})` : ''}</span>
           </div>
           <div>
             <span className="text-zinc-500 font-mono uppercase block text-[9px]">Location</span>
-            <span className="text-zinc-200 font-semibold">{show.city || 'Unknown'}{show.state_province ? `, ${show.state_province}` : ''}</span>
+            <span className="text-zinc-200 font-semibold">{[show.city || 'Unknown', show.state_province, show.country].filter(Boolean).join(', ')}</span>
           </div>
         </div>
       </div>
 
       {/* CORE TIMELINE */}
       <div className="bg-zinc-950 border border-zinc-850 p-5 rounded-2xl space-y-4">
-        <h4 className="text-xs font-mono font-bold text-white uppercase tracking-wider border-b border-zinc-900 pb-2 flex items-center gap-2">
-          <Clock className="w-4 h-4 text-purple-400" />
-          Core Day Schedule
+        <h4 className="text-xs font-mono font-bold text-white uppercase tracking-wider border-b border-zinc-900 pb-2 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-purple-400" />
+            Core Day Schedule
+          </span>
+          {tzShort && (
+            <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-purple-950/40 border border-purple-500/30 text-purple-300">
+              {tzShort}
+            </span>
+          )}
         </h4>
         <div className="relative border-l-2 border-zinc-900 ml-2.5 pl-5 py-1.5 space-y-5">
           {/* Load-In */}
@@ -1099,18 +1111,17 @@ export default function DaySheetPrintView({
             <div>
               <span className="text-zinc-500 font-mono uppercase text-[9px] block">Venue Address</span>
               <span className="text-zinc-200 font-semibold block">{show.venue_address || 'TBA Street'}</span>
-              <span className="text-zinc-400 text-xs block">{show.city || 'TBD'}{show.state_province ? `, ${show.state_province}` : ''}</span>
-              <button 
-                onClick={() => {
-                  const query = encodeURIComponent(`${show.venue_address || ''} ${show.city || ''} ${show.state_province || ''}`.trim());
-                  if (query) {
-                    window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank');
-                  }
-                }}
-                className="mt-2 text-[10px] text-blue-400 font-mono uppercase hover:underline flex items-center gap-1 cursor-pointer"
+              <span className="text-zinc-400 text-xs block">{[show.city || 'TBD', show.state_province, show.country].filter(Boolean).join(', ')}</span>
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  [show.venue_address, show.city, show.state_province, show.country].filter(Boolean).join(' ')
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 text-[10px] text-blue-400 font-mono uppercase hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 Open in Maps ➔
-              </button>
+              </a>
             </div>
             {show.promoter_contact && (
               <div className="pt-2 border-t border-zinc-900">
@@ -1148,7 +1159,7 @@ export default function DaySheetPrintView({
           <div className="bg-zinc-900/40 p-3 rounded-xl border border-zinc-900">
             <span className="text-zinc-500 font-mono uppercase text-[9px] block mb-1">Merch Seller</span>
             <span className="text-zinc-100 font-bold">
-              {show.seller_cost ? `$${show.seller_cost} Fee` : 'Band Managed'}
+              {show.seller_cost ? `${fmtMoney(show.seller_cost)} Fee` : 'Band Managed'}
             </span>
           </div>
         </div>
@@ -1221,13 +1232,13 @@ export default function DaySheetPrintView({
       <div className="bg-zinc-950 border border-zinc-850 p-5 rounded-2xl space-y-3.5">
         <h4 className="text-xs font-mono font-bold text-white uppercase tracking-wider border-b border-zinc-900 pb-2 flex items-center gap-2">
           <Coins className="w-4 h-4 text-[#00ffcc]" />
-          Financial Settlement Info
+          Financial Settlement Info ({showCurrency})
         </h4>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 font-mono text-xs">
           <div className="bg-zinc-900/40 p-3 rounded-xl border border-zinc-900">
             <span className="text-zinc-500 uppercase text-[8px] block mb-1">Guarantee</span>
             <span className="text-[#00ffcc] font-bold text-sm block">
-              {show.guarantee_amount ? `$${show.guarantee_amount}` : '$0 (TBD)'}
+              {show.guarantee_amount ? fmtMoney(show.guarantee_amount) : `${fmtMoney(0)} (TBD)`}
             </span>
           </div>
           <div className="bg-zinc-900/40 p-3 rounded-xl border border-zinc-900">
@@ -1239,7 +1250,7 @@ export default function DaySheetPrintView({
           <div className="bg-zinc-900/40 p-3 rounded-xl border border-zinc-900">
             <span className="text-zinc-500 uppercase text-[8px] block mb-1">Merch Space Fee</span>
             <span className="text-zinc-300 font-bold text-sm block">
-              {show.merch_space_fee ? `$${show.merch_space_fee}` : '$0'}
+              {show.merch_space_fee ? fmtMoney(show.merch_space_fee) : fmtMoney(0)}
             </span>
           </div>
           <div className="bg-zinc-900/40 p-3 rounded-xl border border-zinc-900">
@@ -1373,7 +1384,7 @@ export default function DaySheetPrintView({
               }`}
             >
               <FileText className="w-4 h-4" />
-              Official 8.5x11 Print Preview
+              Official A4 / Letter Print Preview
             </button>
           </div>
 

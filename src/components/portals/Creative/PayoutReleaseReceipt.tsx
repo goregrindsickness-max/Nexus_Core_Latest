@@ -1,8 +1,10 @@
 import React from 'react';
 import { PLATFORM_PAYOUT_FEE_RATE } from '../../../constants/fees';
+import { useLocalePreferences, formatCurrency, normalizeCurrencyCode } from '../../../utils/localePreferences';
 
 interface PayoutReleaseReceiptProps {
   grossAmount: number;
+  currency?: string;
   jobTarget?: string;
   hiringReq?: string;
   dispatch?: string;
@@ -13,6 +15,7 @@ interface PayoutReleaseReceiptProps {
 
 export default function PayoutReleaseReceipt({
   grossAmount,
+  currency,
   jobTarget = 'Sound Engineering – Tour Contract Shift',
   hiringReq = 'Hiring Band Entity',
   dispatch = 'Independent Contractor',
@@ -20,6 +23,8 @@ export default function PayoutReleaseReceipt({
   onCancel,
   isProcessing = false,
 }: PayoutReleaseReceiptProps) {
+  const localePrefs = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(currency || localePrefs.currency);
   const platformFee = Math.round(grossAmount * PLATFORM_PAYOUT_FEE_RATE * 100) / 100;
   const netPayout = Math.round((grossAmount - platformFee) * 100) / 100;
 
@@ -64,20 +69,20 @@ export default function PayoutReleaseReceipt({
           <div className="flex justify-between">
             <span>GROSS CONTRACT TOTAL ......................</span>
             <span className="text-white">
-              ${grossAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+              {formatCurrency(grossAmount, activeCurrency)} {activeCurrency}
             </span>
           </div>
           <div className="flex justify-between text-[#E11D48]">
             <span>ALL-IN PLATFORM SERVICE FEE (7.77%) .......</span>
             <span>
-              - ${platformFee.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+              - {formatCurrency(platformFee, activeCurrency)} {activeCurrency}
             </span>
           </div>
           <div className="border-t border-dashed border-zinc-700 my-2" />
           <div className="flex justify-between text-[#00ffcc] font-black text-xs">
             <span>NET CREATIVE PAYOUT AMOUNT ................</span>
             <span>
-              ${netPayout.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+              {formatCurrency(netPayout, activeCurrency)} {activeCurrency}
             </span>
           </div>
         </div>
@@ -92,10 +97,10 @@ export default function PayoutReleaseReceipt({
           </div>
           <p>
             This transaction constitutes a B2B independent contractor settlement.
-            No federal, state, or local income withholding taxes have been
-            deducted from this payout. Recipient assumes 100% statutory
-            responsibility for all self-employment tax liabilities and year-end
-            IRS reporting obligations.
+            No income withholding taxes have been deducted from this payout.
+            Recipient assumes 100% statutory responsibility for all applicable
+            self-employment tax, VAT/GST, and local tax reporting obligations in
+            their jurisdiction.
           </p>
         </div>
 

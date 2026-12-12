@@ -13,6 +13,7 @@ import {
   Check,
 } from 'lucide-react';
 import { EventTicketPass, fetchTicketsForUser } from '../../services/ticketPassService';
+import { useLocalePreferences, formatTimezoneShort } from '../../utils/localePreferences';
 
 interface MyTicketsModalProps {
   isOpen: boolean;
@@ -21,6 +22,7 @@ interface MyTicketsModalProps {
 }
 
 export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicketsModalProps) {
+  const localePrefs = useLocalePreferences({ userProfile });
   const [tickets, setTickets] = useState<EventTicketPass[]>([]);
   const [loading, setLoading] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -67,7 +69,13 @@ export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicke
   const formatCheckedInTime = (iso?: string | null) => {
     if (!iso) return '';
     try {
-      return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const formatted = new Date(iso).toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: localePrefs.timeFormat === '12h',
+      });
+      const tz = formatTimezoneShort(localePrefs.timezone);
+      return tz ? `${formatted} ${tz}` : formatted;
     } catch {
       return '';
     }
@@ -239,6 +247,11 @@ export default function MyTicketsModal({ isOpen, onClose, userProfile }: MyTicke
                             <span className="inline-flex items-center gap-1">
                               <Calendar className="w-3 h-3 text-amber-400" />
                               {pass.show_date}
+                              {formatTimezoneShort((pass as any).timezone || localePrefs.timezone) ? (
+                                <span className="text-[9px] text-zinc-500">
+                                  ({formatTimezoneShort((pass as any).timezone || localePrefs.timezone)})
+                                </span>
+                              ) : null}
                             </span>
                           )}
                           {pass.venue_name && (

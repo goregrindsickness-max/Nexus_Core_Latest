@@ -9,6 +9,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { authFetch } from '../../utils/apiConfig';
+import { formatMinorCurrency, useLocalePreferences } from '../../utils/localePreferences';
 
 export interface ShopOrderLedgerItem {
   id: string;
@@ -21,6 +22,7 @@ export interface ShopOrderLedgerItem {
   platform_fee_cents: number;
   net_payout_cents: number;
   shipping_credit_cents?: number;
+  currency?: string | null;
   payout_status: string;
   buyer_confirmed_at?: string | null;
   recipient_confirmed_at?: string | null;
@@ -42,6 +44,7 @@ export const ShopOrdersConfirmationPanel: React.FC<ShopOrdersConfirmationPanelPr
   onClose,
   triggerNotification,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [orders, setOrders] = useState<ShopOrderLedgerItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -161,8 +164,9 @@ export const ShopOrdersConfirmationPanel: React.FC<ShopOrdersConfirmationPanelPr
         <div className="space-y-2.5">
           {orders.map((ord) => {
             const isCloset = ord.source_module === 'CLOSET_P2P';
-            const gross = (Number(ord.gross_amount_cents || 0) / 100).toFixed(2);
-            const net = (Number(ord.net_payout_cents || 0) / 100).toFixed(2);
+            const ordCurrency = ord.currency || ord.metadata?.currency || localePrefs.currency;
+            const gross = formatMinorCurrency(Number(ord.gross_amount_cents || 0), ordCurrency);
+            const net = formatMinorCurrency(Number(ord.net_payout_cents || 0), ordCurrency);
             const buyerConfirmed = Boolean(ord.buyer_confirmed_at);
             const sellerConfirmed = Boolean(ord.recipient_confirmed_at);
             const callerAlreadyConfirmed =
@@ -216,8 +220,8 @@ export const ShopOrdersConfirmationPanel: React.FC<ShopOrdersConfirmationPanelPr
                   <div className="text-xs font-bold text-white truncate">{itemSummary}</div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-zinc-400">
-                    <span>Gross: ${gross}</span>
-                    <span className="text-[#00ffcc]">Seller Net (92.23%): ${net}</span>
+                    <span>Gross: {gross}</span>
+                    <span className="text-[#00ffcc]">Seller Net (92.23%): {net}</span>
                     <span className={buyerConfirmed ? 'text-emerald-400' : 'text-zinc-500'}>
                       {buyerConfirmed ? '✓ Buyer Confirmed' : '○ Buyer Pending'}
                     </span>

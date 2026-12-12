@@ -1,6 +1,8 @@
 import { inventoryStore, labelCatalogStore } from '../utils/indexedDB';
 import { InventoryItem } from '../types';
 import { type DiscographyRelease, resolveAuthenticReleaseYear } from '../lib/communityBands';
+import { normalizeReleaseTitleKey, deduplicateCatalogReleases } from './releasesService';
+import { ensureUUID } from './schemaResilienceService';
 
 /**
  * Checks whether an item or release is a split / collaborative release
@@ -183,11 +185,14 @@ export async function syncBandDiscographyToPhysicalAndDigital(
       const releaseType = (release.type || 'album').toLowerCase();
       const isSplit = isSplitRelease(release);
 
-      // Check if already exists in master inventory for this band
+      // Check if already exists in master inventory for this band (normalize suffixes like - EP, (Split), etc.)
+      const normTitle = normalizeReleaseTitleKey(releaseTitle, bandName, release.year);
       const exists = currentMasterInventory.some(inv => {
         const matchesBand = inv.band_id === bandId || (inv as any).artist === bandName;
-        const matchesTitle = inv.name?.toLowerCase().includes(releaseTitle.toLowerCase()) || releaseTitle.toLowerCase().includes(inv.name?.toLowerCase() || '');
-        return matchesBand && matchesTitle;
+        if (!matchesBand) return false;
+        const invNorm = normalizeReleaseTitleKey(inv.name, bandName);
+        if (normTitle && invNorm && invNorm === normTitle) return true;
+        return inv.name?.toLowerCase().includes(releaseTitle.toLowerCase()) || releaseTitle.toLowerCase().includes(inv.name?.toLowerCase() || '');
       });
 
       if (!exists) {
@@ -195,7 +200,7 @@ export async function syncBandDiscographyToPhysicalAndDigital(
         const sku = generateMusicSku(bandName, releaseTitle, release.year);
 
         const newInvItem: InventoryItem = {
-          id: release.id || `inv_rel_${bandId}_${rIdx}_${Date.now()}`,
+          id: release.id || ensureUUID(`inv_rel_${bandId}_${normTitle || rIdx}`),
           name: `${releaseTitle}${isSplit ? ' (Split)' : ''}`,
           item_type: itemType,
           price: 25.00,
@@ -243,12 +248,21 @@ export async function syncBandDiscographyToPhysicalAndDigital(
       }
     } catch (_) {}
 
-    const bandReleases = catalogReleases[bandId] || [];
-    let catalogUpdated = false;
+    const bandReleases = deduplicateCatalogReleases(
+      Array.isArray(catalogReleases[bandId]) ? catalogReleases[bandId] : [],
+      { bandName }
+    ).deduped;
+    let catalogUpdated = bandReleases.length !== (catalogReleases[bandId]?.length || 0);
 
     discography.forEach((release, rIdx) => {
       const releaseTitle = release.title?.trim() || `Release #${rIdx + 1}`;
-      const existsInCatalog = bandReleases.some(r => r.title?.toLowerCase().trim() === releaseTitle.toLowerCase().trim() || r.id === release.id);
+      const normTitle = normalizeReleaseTitleKey(releaseTitle, bandName, release.year);
+      const existsInCatalog = bandReleases.some(r => {
+        if (release.id && (r.id === release.id || ensureUUID(r.id) === ensureUUID(release.id))) return true;
+        if (r.title?.toLowerCase().trim() === releaseTitle.toLowerCase().trim()) return true;
+        const rNorm = normalizeReleaseTitleKey(r.title, bandName, r.releaseDate || r.year);
+        return Boolean(normTitle && rNorm && rNorm === normTitle);
+      });
 
       if (!existsInCatalog) {
         const coverUrl = release.cover_url || release.cover_image || release.coverUrl || release.image_url || band.avatar_url || band.logo_url;
@@ -262,7 +276,7 @@ export async function syncBandDiscographyToPhysicalAndDigital(
         }));
 
         const newCatalogRelease = {
-          id: release.id || `rel_${bandId}_${Date.now()}_${rIdx}`,
+          id: release.id || ensureUUID(`rel_${bandId}_${normTitle || rIdx}`),
           band_id: bandId,
           artist: bandName,
           title: releaseTitle,
@@ -290,7 +304,7 @@ export async function syncBandDiscographyToPhysicalAndDigital(
     });
 
     if (catalogUpdated) {
-      catalogReleases[bandId] = bandReleases;
+      catalogReleases[bandId] = deduplicateCatalogReleases(bandReleases, { bandName }).deduped;
       await labelCatalogStore.setItem('label_catalog_releases', JSON.stringify(catalogReleases));
       localStorage.setItem('label_catalog_releases', JSON.stringify(catalogReleases));
     }

@@ -1,12 +1,14 @@
 import React from 'react';
 import { Plus, Trash2, Ticket, AlertTriangle, PackageCheck } from 'lucide-react';
 import type { TicketTier } from '../../types';
+import { getCurrencySymbol, isZeroDecimalCurrency, normalizeCurrencyCode } from '../../utils/localePreferences';
 
 export interface CustomTicketTiersBuilderProps {
   tiers: TicketTier[];
   onChange: (nextTiers: TicketTier[]) => void;
   hasExternalUrl?: boolean;
   accentColor?: 'emerald' | 'teal';
+  currency?: string;
 }
 
 export const CustomTicketTiersBuilder: React.FC<CustomTicketTiersBuilderProps> = ({
@@ -14,7 +16,11 @@ export const CustomTicketTiersBuilder: React.FC<CustomTicketTiersBuilderProps> =
   onChange,
   hasExternalUrl = false,
   accentColor = 'emerald',
+  currency = 'USD',
 }) => {
+  const canonicalCurrency = normalizeCurrencyCode(currency, 'USD');
+  const currencySymbol = getCurrencySymbol(canonicalCurrency);
+  const zeroDecimal = isZeroDecimalCurrency(canonicalCurrency);
   const accentBorderFocus =
     accentColor === 'teal' ? 'focus:border-[#00ffcc]' : 'focus:border-emerald-400';
   const accentText = accentColor === 'teal' ? 'text-[#00ffcc]' : 'text-emerald-400';
@@ -114,18 +120,18 @@ export const CustomTicketTiersBuilder: React.FC<CustomTicketTiersBuilderProps> =
 
                 <div className="sm:col-span-3">
                   <label className="block text-[9px] font-mono text-zinc-400 uppercase mb-1">
-                    Price ($) *
+                    Price ({currencySymbol}) *
                   </label>
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    step={zeroDecimal ? '1' : '0.01'}
                     value={Number.isFinite(tier.price) ? tier.price : 0}
                     onChange={(e) => {
                       const val = parseFloat(e.target.value);
                       handleUpdateTier(idx, { price: Number.isFinite(val) && val >= 0 ? val : 0 });
                     }}
-                    placeholder="25"
+                    placeholder={zeroDecimal ? '3000' : '25'}
                     className={`w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none ${accentBorderFocus}`}
                   />
                 </div>

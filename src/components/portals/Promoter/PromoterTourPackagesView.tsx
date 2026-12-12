@@ -38,6 +38,10 @@ import {
   deriveLineupBandIds,
 } from '../../../lib/tourPackageManager';
 import {
+  useLocalePreferences,
+  formatDistanceWithUnit,
+} from '../../../utils/localePreferences';
+import {
   getResolvedMapboxToken,
   TOUR_LAYER_PALETTE,
   findTourStopGeoLocation,
@@ -121,6 +125,7 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
   triggerNotification,
   addLog,
 }) => {
+  const { prefs: localePrefs } = useLocalePreferences();
   const activePromoterId = useMemo(
     () => (userProfile as any)?.promoter_metadata?.promoter_id || userProfile?.id || '',
     [userProfile]
@@ -1747,7 +1752,7 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
                                       {legMiles !== null && (
                                         <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[9px] text-cyan-300 flex items-center gap-1">
                                           <Navigation className="w-2.5 h-2.5" />
-                                          {legMiles} mi leg
+                                          {formatDistanceWithUnit(legMiles, localePrefs.distanceUnit)} leg
                                         </span>
                                       )}
                                     </div>

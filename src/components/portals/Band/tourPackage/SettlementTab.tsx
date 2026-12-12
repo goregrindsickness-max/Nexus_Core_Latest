@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { DollarSign, Save, CheckCircle2, RefreshCw, Edit3, X, AlertTriangle, Percent, ArrowUpDown, Check } from 'lucide-react';
 import { TourPackageBand, TourPackageStop } from '../../../../lib/tourPackageManager';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol, formatTimeWithPreference } from '../../../../utils/localePreferences';
 
 interface SettlementTabProps {
   bands: TourPackageBand[];
@@ -27,6 +28,9 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
   hasUnsavedChanges,
   lastSavedAt
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const [isSplitsModalOpen, setIsSplitsModalOpen] = useState(false);
   const [editingStopDealId, setEditingStopDealId] = useState<string | null>(null);
   const [tempGrossDeal, setTempGrossDeal] = useState<number>(0);
@@ -90,7 +94,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-900">
-              Total Gross: ${totalGrossPotential.toLocaleString()}
+              Total Gross: {formatCurrency(totalGrossPotential, activeCurrency, { maximumFractionDigits: 0 })}
             </span>
             <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
               currentTotalSplitPct === 100
@@ -108,7 +112,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
             </button>
             {lastSavedAt && (
               <span className="text-[9.5px] font-mono text-zinc-500">
-                Saved: {lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                Saved: {formatTimeWithPreference(lastSavedAt, localePrefs.timeFormat)}
               </span>
             )}
             {onSaveProgress && (
@@ -152,7 +156,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                 <span className="text-[8px] font-mono text-amber-400 uppercase">{b.role.replace('_', ' ')}</span>
               </div>
               <div className="text-sm font-mono font-bold text-white flex items-center justify-between">
-                <span>${b.guarantee.toLocaleString()}</span>
+                <span>{formatCurrency(b.guarantee, activeCurrency, { maximumFractionDigits: 0 })}</span>
                 <span className="text-[10px] text-emerald-400 font-normal">
                   {b.percentageSplit}% split
                 </span>
@@ -198,7 +202,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                       {s.date} - {s.venueName} <span className="text-zinc-500 font-normal">({s.city})</span>
                     </td>
                     <td className="py-2 text-emerald-400 font-bold">
-                      ${gross.toLocaleString()}
+                      {formatCurrency(gross, activeCurrency, { maximumFractionDigits: 0 })}
                     </td>
                     {bands.map((b, i) => {
                       const splitPct = b.percentageSplit ? b.percentageSplit / 100 : 0;
@@ -207,7 +211,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                         <td key={b.id} className={`py-2 ${
                           i === 0 ? 'text-amber-300' : i === 1 ? 'text-purple-300' : i === 2 ? 'text-rose-300' : 'text-cyan-300'
                         }`}>
-                          ${calculatedCut.toLocaleString()}
+                          {formatCurrency(calculatedCut, activeCurrency, { maximumFractionDigits: 0 })}
                         </td>
                       );
                     })}
@@ -275,7 +279,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="text-[8.5px] font-mono text-zinc-400 uppercase block mb-1">
-                          Base Guarantee ($)
+                          Base Guarantee ({currencySymbol})
                         </label>
                         <input
                           type="number"
@@ -344,7 +348,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
             <form onSubmit={handleSaveStopDeal} className="p-4 space-y-3 text-left">
               <div>
                 <label className="text-[9px] font-mono text-zinc-400 uppercase font-bold block mb-1">
-                  Gross Guaranteed Amount ($)
+                  Gross Guaranteed Amount ({currencySymbol})
                 </label>
                 <input
                   type="number"

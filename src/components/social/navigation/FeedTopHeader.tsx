@@ -99,9 +99,10 @@ const HeaderAvatarImage: React.FC<{
         alt={alt}
         className={className}
         onError={(e) => {
+          const imgEl = e.currentTarget;
           handleImageErrorWithCache(e, src, undefined)
             .then(() => {
-              if (e.currentTarget.style.display === 'none') {
+              if (!imgEl || imgEl.style.display === 'none') {
                 setHasError(true);
               }
             })

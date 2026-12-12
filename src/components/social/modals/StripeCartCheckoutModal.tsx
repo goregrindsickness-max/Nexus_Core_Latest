@@ -36,6 +36,7 @@ import {
   savePersonalShippingToProfile,
   hasCompletePersonalShipping,
 } from '../../../utils/buyerPersonalIdentity';
+import { formatCurrency, normalizeCurrencyCode, useLocalePreferences } from '../../../utils/localePreferences';
 
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
 const isRealStripeKey = typeof stripePublicKey === 'string' && stripePublicKey.startsWith('pk_') && !stripePublicKey.includes('placeholder');
@@ -118,6 +119,14 @@ export function StripeCartCheckoutModal({
     };
   }, [userProfile?.id]);
 
+  const { preferences: localePrefs } = useLocalePreferences(null, userProfile);
+  const activeCurrency = normalizeCurrencyCode(
+    cartItems.find((item: any) => item?.currency)?.currency || localePrefs.currency,
+    'USD'
+  );
+  const stripeCurrency = activeCurrency.toLowerCase();
+  const fmtMoney = (amt: number) => formatCurrency(amt, activeCurrency);
+
   const { groups, subtotal, shippingTotal, grandTotal } = calculateCartShippingBreakdown(
     cartItems,
     fulfillmentMap
@@ -140,7 +149,7 @@ export function StripeCartCheckoutModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount: totalAmount,
-          currency: 'usd',
+          currency: stripeCurrency,
           payoutRoute: primaryPayoutRoute,
           stripeAccountId: primaryPayoutRoute.stripeAccountId,
         })
@@ -151,7 +160,7 @@ export function StripeCartCheckoutModal({
             setClientSecret(data.clientSecret);
           } else {
             return supabase.functions.invoke('create-payment-intent', {
-              body: { amount: totalAmount, currency: 'usd' }
+              body: { amount: totalAmount, currency: stripeCurrency }
             }).then(({ data: sbData }) => {
               if (sbData?.clientSecret) setClientSecret(sbData.clientSecret);
             });
@@ -164,7 +173,7 @@ export function StripeCartCheckoutModal({
           setIsLoading(false);
         });
     }
-  }, [totalAmount, primaryPayoutRoute]);
+  }, [totalAmount, primaryPayoutRoute, stripeCurrency]);
 
   const validateCustomAddress = (): boolean => {
     if (!requiresShipping || useWalletAddress) return true;
@@ -250,6 +259,7 @@ export function StripeCartCheckoutModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cartItems: enrichedCartItems,
+          currency: stripeCurrency,
           shippingCost: shippingTotal,
           payoutRoute: primaryPayoutRoute,
           stripeAccountId: primaryPayoutRoute.stripeAccountId,
@@ -261,6 +271,7 @@ export function StripeCartCheckoutModal({
             customerName: shippingName.trim() || personalBuyerName || 'Customer',
             customerEmail: personalBuyerEmail,
             paymentMethodPreference: method,
+            currency: stripeCurrency,
             shippingCost: String(shippingTotal),
             totalAmount: String(totalAmount),
             recipientName: primaryPayoutRoute.entityName,
@@ -353,7 +364,7 @@ export function StripeCartCheckoutModal({
                     </p>
                   </div>
                   <div className="text-rose-400 font-mono font-black text-xs shrink-0">
-                    ${((item.price || 0) * (item.quantity || 1)).toFixed(2)}
+                    {fmtMoney((item.price || 0) * (item.quantity || 1))}
                   </div>
                 </div>
               ))}
@@ -363,17 +374,17 @@ export function StripeCartCheckoutModal({
             <div className="space-y-1.5 py-2.5 px-3.5 bg-zinc-950 rounded-xl border border-zinc-800/80 font-mono tabular-nums text-xs">
               <div className="flex justify-between items-center text-zinc-400">
                 <span>Subtotal</span>
-                <span>${subtotal.toFixed(2)}</span>
+                <span>{fmtMoney(subtotal)}</span>
               </div>
               <div className="flex justify-between items-center text-zinc-400">
                 <span>Shipping</span>
                 <span className={shippingTotal === 0 ? 'text-emerald-400 font-bold' : 'text-zinc-200'}>
-                  {shippingTotal === 0 ? (requiresShipping ? 'FREE ($75+ Unlocked)' : 'FREE (Merch Booth Pickup)') : `$${shippingTotal.toFixed(2)}`}
+                  {shippingTotal === 0 ? (requiresShipping ? `FREE (${fmtMoney(75)}+ Unlocked)` : 'FREE (Merch Booth Pickup)') : fmtMoney(shippingTotal)}
                 </span>
               </div>
               <div className="flex justify-between items-center pt-1.5 border-t border-zinc-800/80">
                 <span className="text-white uppercase font-bold">Total Amount</span>
-                <span className="text-rose-500 text-base font-black">${totalAmount.toFixed(2)}</span>
+                <span className="text-rose-500 text-base font-black">{fmtMoney(totalAmount)}</span>
               </div>
               <div className="pt-1.5 border-t border-zinc-800/70 flex items-center justify-between gap-2 text-[10px]">
                 <span className="text-zinc-400">
@@ -612,7 +623,7 @@ export function StripeCartCheckoutModal({
                             <Lock className="w-2.5 h-2.5" /> OAuth
                           </span>
                         )}
-                        <span className="font-black text-rose-400">${totalAmount.toFixed(2)}</span>
+                        <span className="font-black text-rose-400">{fmtMoney(totalAmount)}</span>
                       </div>
                     </>
                   )}
@@ -710,7 +721,7 @@ export function StripeCartCheckoutModal({
                             <Fingerprint className="w-2.5 h-2.5 text-zinc-300" /> Passkey
                           </span>
                         )}
-                        <span className="text-zinc-300 font-bold">${totalAmount.toFixed(2)}</span>
+                        <span className="text-zinc-300 font-bold">{fmtMoney(totalAmount)}</span>
                       </div>
                     </>
                   )}
@@ -812,7 +823,7 @@ export function StripeCartCheckoutModal({
                             <Lock className="w-2.5 h-2.5" /> OAuth
                           </span>
                         )}
-                        <span className="text-sky-300 font-bold">${totalAmount.toFixed(2)}</span>
+                        <span className="text-sky-300 font-bold">{fmtMoney(totalAmount)}</span>
                       </div>
                     </>
                   )}
@@ -886,7 +897,7 @@ export function StripeCartCheckoutModal({
                       <CreditCard className="w-4 h-4 text-indigo-400" />
                       <span>Pay with Stripe / Direct Card</span>
                     </div>
-                    <span className="text-indigo-300 font-bold">${totalAmount.toFixed(2)}</span>
+                    <span className="text-indigo-300 font-bold">{fmtMoney(totalAmount)}</span>
                   </>
                 )}
               </button>

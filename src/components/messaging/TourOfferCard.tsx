@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Calendar, Check, ExternalLink, MapPin, DollarSign, Repeat2 } from 'lucide-react';
 import { OfferCardPayload } from '../../utils/groupMessagingUtils';
+import { useLocalePreferences, getCurrencySymbol } from '../../utils/localePreferences';
 
 interface TourOfferCardProps {
   card: OfferCardPayload;
@@ -23,6 +24,7 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
   onCounterOffer,
   onViewShow,
 }) => {
+  const { prefs: localePrefs } = useLocalePreferences();
   const [isCounterOpen, setIsCounterOpen] = useState(false);
   const [counterAmount, setCounterAmount] = useState(card.guarantee || '');
   const [counterNote, setCounterNote] = useState('');
@@ -134,7 +136,7 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
             type="text"
             value={counterAmount}
             onChange={(e) => setCounterAmount(e.target.value)}
-            placeholder="Proposed guarantee (e.g. $1,200 + door)"
+            placeholder={`Proposed guarantee (e.g. ${getCurrencySymbol(localePrefs.currency)}1,200 + door)`}
             className="w-full bg-[#141720] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-500/60"
           />
           <input

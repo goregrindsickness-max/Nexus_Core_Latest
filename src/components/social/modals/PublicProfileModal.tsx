@@ -1,16 +1,17 @@
 import React, { Suspense } from 'react';
 import { CheckCircle, MapPin } from 'lucide-react';
+import { lazyWithRetry } from '../../../utils/lazyWithRetry';
 
-const BandProfileCard = React.lazy(() =>
+const BandProfileCard = lazyWithRetry(() =>
   import('../../portals/Band/ProfileCard').then((m) => ({ default: m.ProfileCard }))
 );
-const CreativeProfileCard = React.lazy(() =>
+const CreativeProfileCard = lazyWithRetry(() =>
   import('../../portals/Creative/ProfileCard').then((m) => ({ default: m.ProfileCard }))
 );
-const LabelProfileCard = React.lazy(() =>
+const LabelProfileCard = lazyWithRetry(() =>
   import('../../portals/Label/ProfileCard').then((m) => ({ default: m.ProfileCard }))
 );
-const PromoterProfileCard = React.lazy(() =>
+const PromoterProfileCard = lazyWithRetry(() =>
   import('../../portals/Promoter/ProfileCard').then((m) => ({ default: m.ProfileCard }))
 );
 import { SonicFootprint } from '../../profile/SonicFootprint';

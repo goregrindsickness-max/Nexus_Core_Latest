@@ -70,6 +70,7 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 import { getSupabase, sanitizeShowForDb, ensureShowFlyerUploaded, ensureValidSupabaseAuthSession, executeWithSchemaResilience, enqueueOfflineAction, generateUUID, ensureUUID } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { requestLocationPermission } from '../../../services/locationService';
+import { batchImportShowsFromStops, saveShowFromForm } from '../../../services/showFormPersistence';
 import ShowFormModal from './ShowFormModal';
 import ShowExpandedView from './ShowExpandedView';
 import DaySheetPrintView from './DaySheetPrintView';
@@ -78,6 +79,9 @@ import CoOpRouteStagingView from './CoOpRouteStagingView';
 import PostShowReview from './PostShowReview';
 import ShowRadarBanner from './ShowRadarBanner';
 import AdvanceSheetDrawer from './AdvanceSheetDrawer';
+import StagePlotBuilder from './StagePlotBuilder';
+import BorderCrossingDrawer, { BorderCrossingAlertPill } from './BorderCrossingDrawer';
+import { BorderCrossingLeg, detectBorderCrossings } from '../../../utils/borderCrossingHelpers';
 import ItineraryImporterDrawer, { DraftImportedStop } from './ItineraryImporterDrawer';
 import {
   DealPipelineStage,
@@ -94,6 +98,12 @@ import { tourPackageManager, TourPackageRecord, TourPackageStop, isCommunityTour
 import { saveVenueToBlackBook, isVenueInBlackBook } from '../../../services/venueSearchService';
 import { resolveLocationCoordinates, getProceduralLatLng } from '../../../lib/geoResolution';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  formatDistanceWithUnit,
+} from '../../../utils/localePreferences';
 
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 const darkMapAsset = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Dark%20World%20Map.png";
@@ -298,6 +308,12 @@ export default function ShowsView({
   activeBand,
   userProfile
 }: ShowsViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
+  const defaultCurrency = localePrefs.currency || 'USD';
+  const [stagePlotModalShow, setStagePlotModalShow] = useState<Show | null>(null);
+  const [activeBorderLeg, setActiveBorderLeg] = useState<BorderCrossingLeg | null>(null);
+
   // Direct Offers local panel toggle & renegotiation states
   const [localRenegotiateId, setLocalRenegotiateId] = useState<string | null>(null);
   const [counterGuarantee, setCounterGuarantee] = useState<string>('');
@@ -451,7 +467,7 @@ export default function ShowsView({
     triggerNotification(trimmed ? '🗺️ Mapbox Access Token saved & activated!' : '🗺️ Mapbox Token removed. Using fallback vector map.');
   };
   const [editingFormShow, setEditingFormShow] = useState<Show | null>(null);
-  const [formInitialType, setFormInitialType] = useState<'headliner' | 'support' | 'festival' | 'tour date' | 'one-off'>('headliner');
+  const [formInitialType, setFormInitialType] = useState<'headliner' | 'support' | 'opener' | 'festival' | 'tour date' | 'one-off'>('headliner');
   const [transactionsShowId, setTransactionsShowId] = useState<string | null>(null);
   const [settlementShow, setSettlementShow] = useState<Show | null>(null);
   const [settlementMode, setSettlementMode] = useState<'audit' | 'final' | null>(null);
@@ -642,75 +658,14 @@ export default function ShowsView({
   }, [personalShows, offers, itineraryCountsByShowId]);
 
   const handleBatchCommitImportedStops = async (selectedStops: DraftImportedStop[]) => {
-    if (!selectedStops || selectedStops.length === 0) return;
-    const nowIso = new Date().toISOString();
-    const createdShows: Show[] = selectedStops.map((stop, idx) => {
-      const id = ensureUUID(`imported-${Date.now()}-${idx}-${stop.date}-${stop.city}`);
-      const venueDisplay = (stop.matchedVenue?.name || stop.venue_name || stop.city || 'Imported Tour Stop').trim();
-      return {
-        id,
-        created_at: nowIso,
-        name: venueDisplay,
-        venue: venueDisplay,
-        venue_id: stop.matchedVenue?.id,
-        date: stop.date || new Date().toISOString().split('T')[0],
-        city: stop.city || '',
-        state_province: stop.state_province || '',
-        country: stop.country || 'United States',
-        status: 'Active',
-        show_type: 'tour date',
-        band_id: activeBandId || 'b1',
-        venue_lat: stop.matchedVenue?.lat,
-        venue_lng: stop.matchedVenue?.lng,
-        additional_notes: stop.notes || '',
-        is_published: true,
-        publication_status: 'public_published',
-      };
+    await batchImportShowsFromStops({
+      selectedStops,
+      activeBandId,
+      userId: userProfile?.id,
+      setShows,
+      addLog,
+      triggerNotification,
     });
-
-    setShows(prev => [...createdShows, ...prev]);
-    triggerNotification(`Imported ${createdShows.length} ${createdShows.length === 1 ? 'show' : 'shows'} into schedule.`);
-    addLog(`Batch imported ${createdShows.length} shows via Smart Importer.`);
-
-    const sb = getSupabase();
-    if (sb) {
-      const session = await ensureValidSupabaseAuthSession(sb);
-      const uploadedFlyerCache = new Map<string, string>();
-      for (const sh of createdShows) {
-        let preparedShow: any = {
-          ...sh,
-          creator_id: session?.user?.id || ensureUUID(sh.band_id || activeBandId || '00000000-0000-4000-a000-000000000000'),
-        };
-        const rawFlyer = typeof preparedShow.flyer_url === 'string' ? preparedShow.flyer_url.trim() : '';
-        if (rawFlyer && rawFlyer.startsWith('data:')) {
-          if (uploadedFlyerCache.has(rawFlyer)) {
-            preparedShow.flyer_url = uploadedFlyerCache.get(rawFlyer);
-          } else {
-            preparedShow = await ensureShowFlyerUploaded(preparedShow, preparedShow.creator_id);
-            if (preparedShow.flyer_url && !String(preparedShow.flyer_url).startsWith('data:')) {
-              uploadedFlyerCache.set(rawFlyer, preparedShow.flyer_url);
-            }
-          }
-        }
-        const dbPayload = sanitizeShowForDb(preparedShow);
-        if (session) {
-          await executeWithSchemaResilience(
-            async (p) => await sb.from('shows').upsert([p], { onConflict: 'id' }),
-            dbPayload
-          );
-        } else {
-          enqueueOfflineAction({
-            id: generateUUID(),
-            table: 'shows',
-            action: 'upsert',
-            payload: dbPayload,
-            eqFilters: [{ column: 'id', value: dbPayload.id }],
-            timestamp: new Date().toISOString(),
-          });
-        }
-      }
-      invalidateSupabaseQueryCache('shows:');
-    }
   };
 
   // Dynamic Tour Progression Metrics Dashboard calculation
@@ -822,6 +777,7 @@ export default function ShowsView({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<Record<string, mapboxgl.Marker>>({});
+  const hasAutoFittedBoundsRef = useRef<boolean>(false);
 
   // Compile active show list with precise GIS longitude and lat pairs
   const showsWithGeoCoords = useMemo(() => {
@@ -955,12 +911,49 @@ export default function ShowsView({
           map.remove();
         } catch (_) {}
         mapRef.current = null;
+        hasAutoFittedBoundsRef.current = false;
       };
     } catch (err) {
       console.error('Failed to initialize mapbox canvas:', err);
       setMapError(true);
     }
   }, [activeMapboxToken, mapboxStyleUrl, mapError]);
+
+  // Auto-fit Mapbox bounds once when map loads and shows/tour stops are available
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isMapLoaded || hasAutoFittedBoundsRef.current) return;
+    const coords: [number, number][] = [];
+    if (showPersonalShowsLayer) {
+      showsWithGeoCoords.forEach((s) => {
+        if (Number.isFinite(s.lng) && Number.isFinite(s.lat) && !(s.lng === 0 && s.lat === 0)) {
+          coords.push([s.lng, s.lat]);
+        }
+      });
+    }
+    allTourPackages.forEach((tour) => {
+      if (!activeTourLayerIds.has(tour.id)) return;
+      (tour.stops || []).forEach((stop, idx) => {
+        const geo = findTourStopGeoLocation(stop, idx);
+        if (Number.isFinite(geo.lng) && Number.isFinite(geo.lat) && !(geo.lng === 0 && geo.lat === 0)) {
+          coords.push([geo.lng, geo.lat]);
+        }
+      });
+    });
+    if (coords.length === 0) return;
+    hasAutoFittedBoundsRef.current = true;
+    try {
+      if (coords.length === 1) {
+        map.flyTo({ center: coords[0], zoom: 6, duration: 900 });
+      } else {
+        const bounds = coords.reduce(
+          (b, coord) => b.extend(coord),
+          new mapboxgl.LngLatBounds(coords[0], coords[0])
+        );
+        map.fitBounds(bounds, { padding: 60, maxZoom: 9, duration: 900 });
+      }
+    } catch (_) {}
+  }, [isMapLoaded, showsWithGeoCoords, allTourPackages, activeTourLayerIds, showPersonalShowsLayer]);
 
   // Marker and route updating effect (Handles personal shows + separate layers for each individual tour)
   useEffect(() => {
@@ -1432,7 +1425,7 @@ export default function ShowsView({
 
   // Duplicate Show Action
   const handleDuplicateShow = async (show: Show) => {
-    const id = 'sh_dup_' + Math.random().toString(36).substring(2, 9);
+    const id = ensureUUID(`sh_dup_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
     const duplicated: Show = {
       ...show,
       id,
@@ -1471,7 +1464,10 @@ export default function ShowsView({
       }
       const uploadedDup = await ensureShowFlyerUploaded(duplicated, duplicated.id);
       const prunedDbShow = sanitizeShowForDb(uploadedDup);
-      const { error } = await supabase.from('shows').insert([prunedDbShow]);
+      const { error } = await executeWithSchemaResilience(
+        async (dbPayload) => await supabase.from('shows').insert([dbPayload]),
+        prunedDbShow
+      );
       if (error) {
         addLog(`Database insert error on duplicate: ${error.message}`);
       } else {
@@ -1483,7 +1479,8 @@ export default function ShowsView({
 
   // Remove / Detach Show from Band Workspace (Keeps show intact in Community Shows Hub)
   const handleRemoveFromBandWorkspace = async (id: string, name: string) => {
-    setShows(prev => prev.filter(s => s.id !== id));
+    const dbId = ensureUUID(id);
+    setShows(prev => prev.filter(s => s.id !== id && ensureUUID(s.id) !== dbId));
     if (selectedShowId === id) setSelectedShowId(null);
     setShowActionModal(null);
     addLog(`Removed show [${name}] from band workspace. Record remains live in Community Shows Hub.`);
@@ -1496,7 +1493,7 @@ export default function ShowsView({
         await supabase.from('shows').update({
           band_id: 'community_hub',
           is_community_submitted: true
-        }).eq('id', id);
+        }).eq('id', dbId);
         invalidateSupabaseQueryCache('shows:');
         addLog(`Database sync: Show detached from band roster and published to community.`);
       } catch (err: any) {
@@ -1520,7 +1517,8 @@ export default function ShowsView({
 
   // Delete Show Action (Deletes permanently from database)
   const handleDeleteShow = async (id: string, name: string) => {
-    setShows(prev => prev.filter(s => s.id !== id));
+    const dbId = ensureUUID(id);
+    setShows(prev => prev.filter(s => s.id !== id && ensureUUID(s.id) !== dbId));
     if (selectedShowId === id) setSelectedShowId(null);
     setShowActionModal(null);
     addLog(`Deleted tour stop slot ID: [${id}] - ${name}`);
@@ -1529,7 +1527,7 @@ export default function ShowsView({
     // Database Sync
     const supabase = getSupabase();
     if (supabase) {
-      const { error } = await supabase.from('shows').delete().eq('id', id);
+      const { error } = await supabase.from('shows').delete().eq('id', dbId);
       if (error) {
         addLog(`Database remove error: ${error.message}`);
       } else {
@@ -1541,10 +1539,11 @@ export default function ShowsView({
 
   // Close Show Action (Toggles status and updates revenue)
   const handleToggleCloseShow = async (show: Show) => {
+    const dbId = ensureUUID(show.id);
     const newStatus = show.status === 'Closed' ? 'Active' : 'Closed';
     const newRevenue = show.status === 'Closed' ? show.revenue : (show.revenue || 250); // Set default revenue if closing
     
-    setShows(prev => prev.map(s => s.id === show.id ? { 
+    setShows(prev => prev.map(s => (s.id === show.id || ensureUUID(s.id) === dbId) ? { 
       ...s, 
       status: newStatus,
       revenue: newRevenue
@@ -1559,7 +1558,7 @@ export default function ShowsView({
       const { error } = await supabase.from('shows').update({
         status: newStatus,
         revenue: newRevenue
-      }).eq('id', show.id);
+      }).eq('id', dbId);
       if (error) {
         addLog(`Database update error on settlement toggle: ${error.message}`);
       } else {
@@ -1571,146 +1570,14 @@ export default function ShowsView({
 
   // Form submission handler for Save/Update of Detailed ShowFormModal
   const handleSaveFormShow = async (payload: any) => {
-    const showId = payload.id || 'sh_' + Math.random().toString(36).substring(2, 9);
-    const timestamp = payload.created_at || new Date().toISOString();
-
-    const newShow: Show = {
-      id: showId,
-      created_at: timestamp,
-      name: payload.name,
-      festival_name: payload.festival_name,
-      date: payload.date,
-      status: payload.status || 'Active',
-      revenue: payload.guarantee_amount || payload.revenue || 0,
-      show_type: payload.show_type || 'headliner',
-      band_id: payload.band_id || (payload.is_community_submitted ? 'community_hub' : (activeBandId || 'b1')),
-      is_community_submitted: !!payload.is_community_submitted,
-      external_ticket_url: payload.external_ticket_url,
-      
-      // High Fidelity Fields
-      event_scope: payload.event_scope,
-      tour_id: payload.tour_id,
-      venue_address: payload.venue_address,
-      city: payload.city,
-      state_province: payload.state_province,
-      country: payload.country,
-      promoter_contact: payload.promoter_contact,
-      load_in_time: payload.load_in_time,
-      doors_time: payload.doors_time,
-      set_time: payload.set_time,
-      curfew_time: payload.curfew_time,
-      venue_cut_percentage: payload.venue_cut_percentage,
-      guarantee_amount: payload.guarantee_amount,
-      currency: payload.currency,
-      tax_rate: payload.tax_rate,
-      expected_attendance: payload.expected_attendance,
-      guest_list: payload.guest_list,
-      additional_notes: payload.additional_notes,
-      merch_space_fee: payload.merch_space_fee,
-      seller_cost: payload.seller_cost,
-      tables_provided: payload.tables_provided,
-      hanging_grids_provided: payload.hanging_grids_provided,
-      shore_power: payload.shore_power,
-      parking_arrangements: payload.parking_arrangements,
-      age_restriction: payload.age_restriction,
-      wifi_network: payload.wifi_network,
-      wifi_password: payload.wifi_password,
-      merch_call_time: payload.merch_call_time,
-      soundcheck_time: payload.soundcheck_time,
-      dinner_arrangements: payload.dinner_arrangements,
-      local_food_notes: payload.local_food_notes,
-      emergency_medical_info: payload.emergency_medical_info,
-      local_pharmacy_info: payload.local_pharmacy_info,
-      audio_production_requirements: payload.audio_production_requirements,
-      stage_backline_requirements: payload.stage_backline_requirements,
-      support_lineup: payload.support_lineup,
-      ...(payload.genre ? { genre: payload.genre } : {}),
-      ...(payload.tour_group_slug ? { tour_group_slug: payload.tour_group_slug } : {}),
-      share_earn_enabled: Boolean(payload.share_earn_enabled),
-      share_earn_commission_pct: Number(payload.share_earn_commission_pct) || 5,
-    } as Show;
-
-    // Helper for tokenized Door Crew Scanner link generation/rotation kept in component scope below
-
-    // Update state
-    if (payload.id) {
-      setShows(prev => prev.map(s => s.id === payload.id ? newShow : s));
-      addLog(`Updated scheduled show: ${newShow.name}`);
-      triggerNotification(`Show updated successfully!`);
-    } else {
-      setShows(prev => [newShow, ...prev]);
-      addLog(`Tour date scheduled: ${newShow.name}`);
-      triggerNotification(`New show scheduled!`);
-    }
-
-    // Save extra fields locally
-    let localStorageShowsMap: any = {};
-    try {
-      const existing = localStorage.getItem('nexus_core_shows_extended');
-      if (existing) localStorageShowsMap = JSON.parse(existing);
-      localStorageShowsMap[showId] = { ...newShow };
-      localStorage.setItem('nexus_core_shows_extended', JSON.stringify(localStorageShowsMap));
-    } catch (_) {}
-
-    // Database Sync
-    const supabase = getSupabase();
-    if (supabase) {
-      const session = await ensureValidSupabaseAuthSession(supabase);
-      const showForDb: any = {
-        ...newShow,
-        id: ensureUUID(newShow.id),
-        creator_id: session?.user?.id || ensureUUID(newShow.band_id || activeBandId || '00000000-0000-4000-a000-000000000000'),
-      };
-      const uploadedShow = await ensureShowFlyerUploaded(
-        { ...showForDb, ...(payload.flyer_url ? { flyer_url: payload.flyer_url } : {}) },
-        showForDb.creator_id
-      );
-      const prunedDbShow = sanitizeShowForDb(uploadedShow);
-
-      if (!session) {
-        enqueueOfflineAction({
-          id: generateUUID(),
-          table: 'shows',
-          action: payload.id ? 'update' : 'upsert',
-          payload: prunedDbShow,
-          eqFilters: payload.id ? [{ column: 'id', value: showForDb.id }] : [],
-          timestamp: new Date().toISOString(),
-        });
-        addLog(`Database session invalid. Show cached locally & queued for cloud sync.`);
-        setIsFormModalOpen(false);
-        setEditingFormShow(null);
-        return;
-      }
-
-      const { error: dbErr } = await executeWithSchemaResilience(async (dbPayload) => {
-        if (payload.id) {
-          return await supabase.from('shows').update(dbPayload).eq('id', dbPayload.id || showForDb.id);
-        }
-        return await supabase.from('shows').upsert([dbPayload]);
-      }, prunedDbShow);
-
-      if (dbErr) {
-        enqueueOfflineAction({
-          id: generateUUID(),
-          table: 'shows',
-          action: payload.id ? 'update' : 'upsert',
-          payload: prunedDbShow,
-          eqFilters: payload.id ? [{ column: 'id', value: showForDb.id }] : [],
-          timestamp: new Date().toISOString(),
-        });
-        addLog(`Database sync issue (queued for retry): ${dbErr.message}`);
-      } else {
-        addLog(`Show coordinates successfully synchronized to live cloud.`);
-      }
-      invalidateSupabaseQueryCache('shows:');
-      try {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
-        }
-      } catch (_) {}
-    }
-
-    // Reset modals
+    await saveShowFromForm({
+      payload,
+      activeBandId,
+      userId: userProfile?.id,
+      setShows,
+      addLog,
+      triggerNotification,
+    });
     setIsFormModalOpen(false);
     setEditingFormShow(null);
   };
@@ -1873,6 +1740,11 @@ export default function ShowsView({
 
     return result;
   }, [personalShows, searchQuery, filterTab, sortBy, allTourPackages, pipelineStage]);
+
+  const borderCrossingSummary = useMemo(
+    () => detectBorderCrossings(personalShows),
+    [personalShows]
+  );
 
   const activeSelectedTour = useMemo(() => {
     if (selectedTourId) {
@@ -2136,7 +2008,7 @@ export default function ShowsView({
           <div>
             <span className="text-zinc-500 uppercase text-[8px] block">Gross Deal</span>
             <span className="font-bold text-emerald-400">
-              {stop.grossDeal ? `$${stop.grossDeal.toLocaleString()}` : 'Guaranteed'}
+              {stop.grossDeal ? formatCurrency(stop.grossDeal, (stop as any).currency || defaultCurrency) : 'Guaranteed'}
             </span>
           </div>
           <div>
@@ -2182,6 +2054,7 @@ export default function ShowsView({
   const expandedShow = useMemo(() => shows.find(s => s.id === expandedShowId), [shows, expandedShowId]);
   if (expandedShow) {
     return (
+      <>
       <ShowExpandedView
         show={expandedShow}
         sales={sales}
@@ -2192,6 +2065,7 @@ export default function ShowsView({
         onViewAllSales={() => {}}
         bandName={bandName}
         triggerNotification={triggerNotification}
+        onOpenStagePlot={() => setStagePlotModalShow(expandedShow)}
         onOpenOnRouteEssentials={() => {
           if (onOpenOnRouteEssentials) {
             const parts = [];
@@ -2203,6 +2077,18 @@ export default function ShowsView({
           }
         }}
       />
+      {stagePlotModalShow && (
+        <StagePlotBuilder
+          compactModal
+          activeBandId={activeBandId}
+          bandName={bandName}
+          show={stagePlotModalShow}
+          triggerNotification={triggerNotification}
+          addLog={addLog}
+          onClose={() => setStagePlotModalShow(null)}
+        />
+      )}
+      </>
     );
   }
 
@@ -2434,7 +2320,7 @@ export default function ShowsView({
                     </div>
                     <div className="flex gap-2 md:gap-3 font-mono text-[9px] md:text-[10px] text-zinc-400 font-bold ml-2 shrink-0">
                       <span>Date: <span className="text-white">{selectedShow.date}</span></span>
-                      {selectedShow.revenue && <span>Gross: <span className="text-emerald-400">${selectedShow.revenue}</span></span>}
+                      {selectedShow.revenue && <span>Gross: <span className="text-emerald-400">{formatCurrency(selectedShow.revenue, selectedShow.settlement_currency || selectedShow.currency || defaultCurrency)}</span></span>}
                     </div>
                   </>
                 );
@@ -2626,7 +2512,7 @@ export default function ShowsView({
                           <div className="flex items-center justify-between sm:justify-end gap-5 border-t border-zinc-900/40 sm:border-0 pt-2 sm:pt-0 shrink-0">
                             <div className="text-left sm:text-right shrink-0">
                               <span className="text-[8px] text-zinc-600 block leading-none font-bold uppercase tracking-widest mb-0.5">GUARANTEE</span>
-                              <span className="text-white text-xs font-black">${(offer.guarantee_amount || 0).toLocaleString()}</span>
+                              <span className="text-white text-xs font-black">{formatCurrency(offer.guarantee_amount || 0, (offer as any).currency || defaultCurrency)}</span>
                             </div>
 
                             <div className="flex items-center gap-3 shrink-0">
@@ -2645,7 +2531,7 @@ export default function ShowsView({
                           <div className="border-t border-zinc-900 bg-zinc-950/90 p-4 text-left">
                             {/* Inline Additional Details */}
                             <div className="text-white font-semibold font-display text-xs mb-2">
-                              {offer.city}, {offer.state_province || 'USA'}
+                              {[offer.city, offer.state_province, (offer as any).country].filter(Boolean).join(', ') || 'Location TBD'}
                             </div>
                             <div className="flex flex-wrap gap-1.5 mb-2">
                               <span className={`text-[8.5px] px-1.5 py-0.5 rounded-md font-mono font-black tracking-wider uppercase border inline-flex items-center gap-1 leading-none ${
@@ -2668,13 +2554,13 @@ export default function ShowsView({
                                     Side-by-Side Counter-Offer History
                                   </span>
                                   <span className="text-[9px] font-mono text-zinc-400">
-                                    Current Guarantee: <strong className="text-white">${(offer.guarantee_amount || 0).toLocaleString()}</strong>
+                                    Current Guarantee: <strong className="text-white">{formatCurrency(offer.guarantee_amount || 0, (offer as any).currency || defaultCurrency)}</strong>
                                   </span>
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <div className="bg-black/60 border border-zinc-800 rounded p-2">
                                     <span className="text-[8px] font-mono uppercase text-zinc-500 block">Promoter / Active Offer</span>
-                                    <div className="text-white font-bold mt-0.5">${(offer.guarantee_amount || 0).toLocaleString()}</div>
+                                    <div className="text-white font-bold mt-0.5">{formatCurrency(offer.guarantee_amount || 0, (offer as any).currency || defaultCurrency)}</div>
                                     {offer.notes && <p className="text-[9px] text-zinc-400 mt-1 line-clamp-2">{offer.notes}</p>}
                                   </div>
                                   <div className="bg-amber-950/30 border border-amber-500/30 rounded p-2">
@@ -2691,7 +2577,7 @@ export default function ShowsView({
                                         <span>
                                           <strong className="text-amber-300 uppercase">{entry.actor || 'party'}</strong>: {entry.notes || 'Proposed counter'}
                                         </span>
-                                        <span className="text-white font-bold shrink-0 ml-2">${Number(entry.guarantee || 0).toLocaleString()}</span>
+                                        <span className="text-white font-bold shrink-0 ml-2">{formatCurrency(Number(entry.guarantee || 0), (offer as any).currency || defaultCurrency)}</span>
                                       </div>
                                     ))}
                                   </div>
@@ -3126,7 +3012,7 @@ export default function ShowsView({
                       </div>
                       <div className="flex gap-2 md:gap-3 font-mono text-[9px] md:text-[10px] text-zinc-400 font-bold ml-2 shrink-0">
                         <span>Date: <span className="text-white">{selectedShow.date}</span></span>
-                        {selectedShow.revenue && <span>Gross: <span className="text-emerald-400">${selectedShow.revenue}</span></span>}
+                        {selectedShow.revenue && <span>Gross: <span className="text-emerald-400">{formatCurrency(selectedShow.revenue, selectedShow.settlement_currency || selectedShow.currency || defaultCurrency)}</span></span>}
                       </div>
                     </>
                   );
@@ -3381,8 +3267,7 @@ export default function ShowsView({
                           <div className="flex justify-between items-baseline py-1 border-t border-b border-zinc-800/40 font-mono">
                             <span className="text-[8px] text-zinc-500 uppercase">Gross Settlement</span>
                             <span className="text-xs text-emerald-400 font-bold">
-                              {show.currency?.includes('EUR') ? '€' : show.currency?.includes('GBP') ? '£' : '$'}
-                              {(show.guarantee_amount || show.revenue || 0).toFixed(2)}
+                              {formatCurrency(show.guarantee_amount || show.revenue || 0, show.settlement_currency || show.currency || defaultCurrency)}
                             </span>
                           </div>
                         )}
@@ -3391,6 +3276,8 @@ export default function ShowsView({
                         {(() => {
                           const transit = getRouteTransitInfo(show);
                           const weatherData = getShowWeatherAndWarnings(show);
+                          const displayTemp = isMetric ? Math.round(((weatherData.temp - 32) * 5) / 9) : Math.round(weatherData.temp);
+                          const displayWind = isMetric ? Math.round(weatherData.windSpeed * 1.60934) : Math.round(weatherData.windSpeed);
                           const milestones = ['Load-In', 'Merch Count-In', 'Soundcheck/Setlist Ready', 'Stall Staffed', 'Settlement Finished'];
                           const activeChecked = showMilestones[show.id] || [];
                           const pct = milestones.length > 0 ? Math.round((activeChecked.length / milestones.length) * 100) : 0;
@@ -3406,7 +3293,7 @@ export default function ShowsView({
                                   </div>
                                   {transit ? (
                                     <div className="mt-1 leading-normal font-medium text-zinc-350 text-[9.5px]">
-                                      {transit.distance} mi ({transit.driveHours}h drive)<br/>
+                                      {formatDistanceWithUnit(transit.distance, localePrefs.distanceUnit)} ({transit.driveHours}h drive)<br/>
                                       <span className="text-[8px] text-zinc-500">From {transit.prevCity}</span>
                                     </div>
                                   ) : (
@@ -3420,8 +3307,8 @@ export default function ShowsView({
                                     <span>Venue Weather</span>
                                   </div>
                                   <div className="mt-1 leading-normal font-medium text-zinc-350 text-[9.5px] flex items-center justify-between">
-                                    <span>{weatherData.temp}°F • {weatherData.conditions}</span>
-                                    <span className="text-[8px] text-zinc-500 font-mono">💨 {weatherData.windSpeed}mph</span>
+                                    <span>{displayTemp}°{isMetric ? 'C' : 'F'} • {weatherData.conditions}</span>
+                                    <span className="text-[8px] text-zinc-500 font-mono">💨 {displayWind}{isMetric ? 'km/h' : 'mph'}</span>
                                   </div>
                                 </div>
                               </div>
@@ -3845,7 +3732,7 @@ export default function ShowsView({
             if (nextShow) {
               if (stopGeo?.lat && stopGeo?.lng && nextShow.lat && nextShow.lng) {
                 distanceMiles = calculateDistanceMiles(stopGeo.lat, stopGeo.lng, nextShow.lat, nextShow.lng);
-                distanceDisplay = `${Math.round(distanceMiles)} mi`;
+                distanceDisplay = formatDistanceWithUnit(distanceMiles, localePrefs.distanceUnit);
                 hours = distanceMiles / 65; // ~65 mph avg
                 travelTimeDisplay = `~${Math.round(hours)} hrs` + (hours > 1.2 ? ' drive' : '');
               } else if (nextShow.city) {
@@ -3881,9 +3768,27 @@ export default function ShowsView({
             }
 
             const isLongDrive = distanceMiles > 350;
+            const borderLeg =
+              sortBy === 'date' ? borderCrossingSummary.byNextShowId[stop.id] : undefined;
+            const prevDisplayedStop = stopIdx > 0 ? filteredShows[stopIdx - 1] : null;
+            const shouldRenderBorderPill =
+              Boolean(borderLeg) &&
+              ((prevDisplayedStop && prevDisplayedStop.id === borderLeg!.fromShow.id) ||
+                (stopIdx === 0 &&
+                  filterTab === 'upcoming' &&
+                  !searchQuery.trim() &&
+                  borderLeg!.daysUntilCrossing >= 0 &&
+                  borderLeg!.daysUntilCrossing <= 21));
 
             return (
               <React.Fragment key={stop.id ? `stop-${stop.id}-${stopIdx}` : `stop-${stopIdx}`}>
+                {shouldRenderBorderPill && borderLeg && (
+                  <BorderCrossingAlertPill
+                    leg={borderLeg}
+                    activeBandId={activeBandId}
+                    onClick={(leg) => setActiveBorderLeg(leg)}
+                  />
+                )}
                 <div 
                   className={`bg-[#0c0f12] border-2 rounded-2xl flex flex-col overflow-hidden shadow-lg transition-all ${borderClass}`}
                   style={stopIdx === 0 ? { borderWidth: '3.1px', borderColor: '#000090' } : undefined}
@@ -4095,7 +4000,7 @@ export default function ShowsView({
                     >
                       <span className="text-zinc-500 uppercase text-[9px] tracking-wider shrink-0">Gross:</span>
                       <span className="font-display font-black text-white group-hover/sales:text-[#00ffcc] transition-colors shrink-0">
-                        ${showTotal.toFixed(2)}
+                        {formatCurrency(showTotal, stop.settlement_currency || stop.currency || defaultCurrency)}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-[#00ffcc] group-hover/sales:translate-x-0.5 transition-transform shrink-0" />
                     </div>
@@ -4113,7 +4018,7 @@ export default function ShowsView({
                     {/* Guarantee */}
                     <div className="text-emerald-400 flex items-center gap-1 shrink-0">
                       <span className="text-zinc-500 text-[9px] uppercase tracking-wider shrink-0">Flat:</span>
-                      <span className="text-emerald-300 font-bold shrink-0">${stop.guarantee_amount || 0}</span>
+                      <span className="text-emerald-300 font-bold shrink-0">{formatCurrency(stop.guarantee_amount || 0, stop.settlement_currency || stop.currency || defaultCurrency)}</span>
                     </div>
 
                     <span className="text-zinc-800 shrink-0">|</span>
@@ -4172,7 +4077,7 @@ export default function ShowsView({
                           <FileText className="w-3.5 h-3.5 text-purple-450" /> Open Day Sheet
                         </button>
                         
-                        {/* Row 2: Advance Sheet, POS Merch / Guestlist, Duplicate, Delete */}
+                        {/* Row 2: Advance Sheet, Stage Plot, POS Merch / Guestlist, Duplicate, Delete */}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -4182,6 +4087,17 @@ export default function ShowsView({
                           className="py-2.5 rounded-lg border border-amber-500/40 text-amber-300 bg-amber-500/10 flex items-center justify-center gap-1.5 hover:bg-amber-500/20 transition-colors cursor-pointer"
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" /> Advance Sheet
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setStagePlotModalShow(stop);
+                          }}
+                          className="py-2.5 rounded-lg border border-violet-500/45 text-violet-200 bg-violet-500/10 flex items-center justify-center gap-1.5 hover:bg-violet-500/20 transition-colors cursor-pointer"
+                        >
+                          <Layers className="w-3.5 h-3.5" /> Stage Plot
                         </button>
 
                         {onOpenPosForShow && (
@@ -4387,7 +4303,7 @@ export default function ShowsView({
                             distanceDisplay = `Distance to next show: ${nextShow.city || 'TBA'}`;
                             if (stopGeo?.lat && stopGeo?.lng && nextShow.lat && nextShow.lng) {
                               const distanceMiles = calculateDistanceMiles(stopGeo.lat, stopGeo.lng, nextShow.lat, nextShow.lng);
-                              distanceDisplay = `Distance to next show: ${Math.round(distanceMiles)} mi`;
+                              distanceDisplay = `Distance to next show: ${formatDistanceWithUnit(distanceMiles, localePrefs.distanceUnit)}`;
                               const hours = distanceMiles / 65; // Assume ~65 mph avg
                               timeDisplay = `~${Math.round(hours)} hrs drive`;
                             } else if (nextShow.city && stopGeo?.city) {
@@ -4424,7 +4340,7 @@ export default function ShowsView({
                     <div className="space-y-1">
                       <span className="text-[10px] font-mono font-black text-amber-400 uppercase tracking-widest block leading-none">OVERNIGHT SAFETY ALERT</span>
                       <h4 className="text-sm font-bold text-white tracking-tight leading-snug">
-                        Excessive Drive Distance: {stop.city || 'Current Stop'} ➔ {nextShow.city || 'Next Stop'} ({Math.round(distanceMiles)} mi)
+                        Excessive Drive Distance: {stop.city || 'Current Stop'} ➔ {nextShow.city || 'Next Stop'} ({formatDistanceWithUnit(distanceMiles, localePrefs.distanceUnit)})
                       </h4>
                       <p className="text-xs text-zinc-400 font-sans leading-relaxed">
                         This trip requires <span className="text-zinc-200 font-semibold">~{Math.round(hours)} hours</span> of continuous driving. Overnight travel of this length is unsafe for a single driver.
@@ -4434,7 +4350,7 @@ export default function ShowsView({
                   <div className="bg-zinc-900/40 border border-zinc-850 p-3 rounded-xl text-left font-mono text-[10px] space-y-1.5 shrink-0 max-w-sm w-full md:w-auto">
                     <span className="text-amber-400 font-bold uppercase tracking-wider block text-[9px]">💡 Recommended Protocols</span>
                     <p className="text-zinc-400 leading-normal font-sans">
-                      • Multi-driver shift rotate (every 150 miles).<br />
+                      • Multi-driver shift rotate (every {formatDistanceWithUnit(150, localePrefs.distanceUnit)}).<br />
                       • Secure midway resting stop / overnight motel.<br />
                       • Avoid midnight fatiguing windows (2:00 AM - 5:00 AM).
                     </p>
@@ -4548,7 +4464,7 @@ export default function ShowsView({
             </div>
             <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
               <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Projected Rev</span>
-              <span className="text-sm font-bold text-emerald-400 tracking-tight truncate block">${tourProgression.totalProjectedRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+              <span className="text-sm font-bold text-emerald-400 tracking-tight truncate block">{formatCurrency(tourProgression.totalProjectedRevenue, defaultCurrency, { maximumFractionDigits: 0 })}</span>
             </div>
             <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
               <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Next Active</span>
@@ -4574,7 +4490,7 @@ export default function ShowsView({
               <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" />
             </div>
             <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 truncate max-w-full">
-              ${stats.totalGuarantees.toLocaleString()}
+              {formatCurrency(stats.totalGuarantees, defaultCurrency, { maximumFractionDigits: 0 })}
             </span>
             <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
               Flat guarantees
@@ -4588,7 +4504,7 @@ export default function ShowsView({
               <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" />
             </div>
             <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 truncate max-w-full">
-              ${stats.totalSales.toFixed(2)}
+              {formatCurrency(stats.totalSales, defaultCurrency)}
             </span>
             <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
               Tour merch gross
@@ -4616,7 +4532,7 @@ export default function ShowsView({
             <div className="bg-[#13161d] border border-amber-500/20 rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
               <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Avg / Show</span>
               <span className="text-xs sm:text-sm font-display font-black text-amber-400 shrink-0">
-                ${stats.avgPerShow.toFixed(2)}
+                {formatCurrency(stats.avgPerShow, defaultCurrency)}
               </span>
             </div>
             <div className="bg-[#13161d] border border-pink-500/20 rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
@@ -4757,7 +4673,7 @@ export default function ShowsView({
                     </div>
                     <div className="text-right">
                       <span className="block text-[15px] font-bold text-[#00ffcc] tracking-wide">
-                        ${(sale.amount * (sale.quantity || 1)).toFixed(2)}
+                        {formatCurrency(sale.amount * (sale.quantity || 1), sale.currency || defaultCurrency)}
                       </span>
                       <span className="block text-[9px] text-zinc-500 font-mono uppercase mt-1">
                         {sale.payment_method}
@@ -4857,9 +4773,31 @@ export default function ShowsView({
           onItinerariesUpdated={(sid, count) => {
             setItineraryCountsByShowId(prev => ({ ...prev, [sid]: count }));
           }}
+          onOpenStagePlot={(targetShow) => setStagePlotModalShow(targetShow)}
           triggerNotification={triggerNotification}
         />
       )}
+
+      {stagePlotModalShow && (
+        <StagePlotBuilder
+          compactModal
+          activeBandId={activeBandId}
+          bandName={bandName}
+          show={stagePlotModalShow}
+          triggerNotification={triggerNotification}
+          addLog={addLog}
+          onClose={() => setStagePlotModalShow(null)}
+        />
+      )}
+
+      <BorderCrossingDrawer
+        leg={activeBorderLeg}
+        activeBandId={activeBandId}
+        bandName={bandName}
+        preferredCurrency={defaultCurrency}
+        onClose={() => setActiveBorderLeg(null)}
+        triggerNotification={triggerNotification}
+      />
 
       <ItineraryImporterDrawer
         isOpen={isImporterOpen}
@@ -5161,6 +5099,9 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
   triggerNotification,
   addLog
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const showCurrency = show.settlement_currency || show.currency || localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(showCurrency);
   const showSales = useMemo(() => sales.filter(s => s.show_id === show.id), [sales, show.id]);
   const grossMerchSales = useMemo(() => showSales.reduce((acc, s) => acc + (s.amount * (s.quantity || 1)), 0), [showSales]);
   
@@ -5343,6 +5284,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
       band_net_payout: bandNetPayout,
       artist_signature: artistSig,
       venue_signature: venueSig,
+      currency: show.settlement_currency || show.currency || 'USD',
       status: 'settled'
     };
 
@@ -5358,6 +5300,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
               ...settlementPayload,
               show_title: show.name || show.headliner || 'Live Show',
               band_id: show.band_id,
+              currency: show.settlement_currency || show.currency || 'USD',
               finalize: true,
             }),
           });
@@ -5368,7 +5311,8 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
       } catch (_) {}
 
       if (!settledViaServer && supabase) {
-        const { error: sError } = await supabase.from('show_settlements_v1').insert([settlementPayload]);
+        const { currency: _curr, ...dbSettlementPayload } = settlementPayload;
+        const { error: sError } = await supabase.from('show_settlements_v1').insert([dbSettlementPayload]);
         if (sError) {
           console.warn('[Postgres inserts skipped/not found]', sError.message);
           addLog(`Db Settle Table Notice: Data payload successfully cached locally.`);
@@ -5389,7 +5333,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
       localStorage.setItem(`nexus_core_settlement_final_${show.id}`, JSON.stringify(settlementPayload));
       localStorage.removeItem(`nexus_core_settlement_draft_${show.id}`);
       
-      triggerNotification(`Show settled and locked! Net Payout: $${bandNetPayout.toFixed(2)}`);
+      triggerNotification(`Show settled and locked! Net Payout: ${formatCurrency(bandNetPayout, showCurrency)}`);
       onClose();
     } catch (e: any) {
       console.error(e);
@@ -5483,7 +5427,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                         <span className="text-[8px] font-mono text-[#00ffcc] uppercase tracking-widest font-bold">{item.item_type || 'Merchandise'}</span>
                         <h4 className="text-xs font-bold text-white tracking-wide truncate">{item?.name}</h4>
                         <div className="flex justify-between mt-0.5 font-mono text-[9px] text-zinc-500">
-                          <span>Price: ${(item.price || 0).toFixed(2)} retail</span>
+                          <span>Price: {formatCurrency(item.price || 0, item.currency || showCurrency)} retail</span>
                           {item.sku && <span>SKU: {item.sku}</span>}
                         </div>
                       </div>
@@ -5543,7 +5487,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                           </span>
                         </span>
                         <span className="font-extrabold ml-2 text-right">
-                          {item.variance > 0 ? `-$${item.penalty.toFixed(2)}` : `+$0.00`}
+                          {item.variance > 0 ? `-${formatCurrency(item.penalty, showCurrency)}` : `+${formatCurrency(0, showCurrency)}`}
                         </span>
                       </div>
                     )}
@@ -5587,7 +5531,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                 {/* Gross Merch pre-filled */}
                 <div className="flex justify-between items-center bg-zinc-950 p-2.5 border border-zinc-900 rounded-xl">
                   <span className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold">Gross Merch Sales</span>
-                  <span className="text-sm font-black text-[#00ffcc]">${grossMerchSales.toFixed(2)}</span>
+                  <span className="text-sm font-black text-[#00ffcc]">{formatCurrency(grossMerchSales, showCurrency)}</span>
                 </div>
 
                 {/* Splits detail */}
@@ -5639,7 +5583,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                       <FieldIntel content="Minimum base flat-rate currency fee promised to the artists by venue promoters before accounting retail items sales." />
                     </span>
                     <div className="flex items-center gap-1">
-                      <span className="text-zinc-500">$</span>
+                      <span className="text-zinc-500">{currencySymbol}</span>
                       <input
                         type="number"
                         min="0"
@@ -5653,21 +5597,21 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
 
                 {/* Automated Math flow summary */}
                 <div className="bg-zinc-950/80 p-3 border border-zinc-900 rounded-xl space-y-1.5 text-[11px] leading-relaxed text-left">
-                  <span className="text-[8px] uppercase font-bold text-zinc-500 block">Calculation Summary</span>
+                  <span className="text-[8px] uppercase font-bold text-zinc-500 block">Calculation Summary ({showCurrency})</span>
                   
                   <div className="flex justify-between">
                     <span className="text-zinc-500">Apparel Sells ({genrePercentage(apparelGross, grossMerchSales)}%)</span>
-                    <span className="text-zinc-300">${apparelGross.toFixed(2)}</span>
+                    <span className="text-zinc-300">{formatCurrency(apparelGross, showCurrency)}</span>
                   </div>
                   
                   <div className="flex justify-between">
                     <span className="text-zinc-500">Media Sells ({genrePercentage(mediaGross, grossMerchSales)}%)</span>
-                    <span className="text-zinc-300">${mediaGross.toFixed(2)}</span>
+                    <span className="text-zinc-300">{formatCurrency(mediaGross, showCurrency)}</span>
                   </div>
                   
                   <div className="flex justify-between font-bold border-t border-zinc-900 text-zinc-400 pt-1">
                     <span>Venue Raw Cut</span>
-                    <span>${venueRawCut.toFixed(2)}</span>
+                    <span>{formatCurrency(venueRawCut, showCurrency)}</span>
                   </div>
                   
                   <div className="flex justify-between text-rose-400 font-extrabold pb-0.5">
@@ -5676,18 +5620,18 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                       <FieldIntel content="Variance Penalty automatically deducts missing inventory retail values directly from the venue's final cash settlement cut." />
                     </span>
                     <span className="font-extrabold ml-2 text-right">
-                      -${totalVariancePenalty.toFixed(2)}
+                      -{formatCurrency(totalVariancePenalty, showCurrency)}
                     </span>
                   </div>
                   
                   <div className="flex justify-between border-t border-zinc-900 pt-1 font-bold text-zinc-300">
                     <span>Net Venue Cut Owed</span>
-                    <span>${netVenueCut.toFixed(2)}</span>
+                    <span>{formatCurrency(netVenueCut, showCurrency)}</span>
                   </div>
                   
                   <div className="flex justify-between text-[#00ffcc] font-black text-xs sm:text-[13px] border-t border-dashed border-zinc-800 pt-1.5">
                     <span>BAND NET PAYOUT</span>
-                    <span>${bandNetPayout.toFixed(2)}</span>
+                    <span>{formatCurrency(bandNetPayout, showCurrency)}</span>
                   </div>
                 </div>
               </div>

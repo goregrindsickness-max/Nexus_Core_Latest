@@ -16,7 +16,8 @@ import {
 } from './auth/authConstants';
 import { isMiguelNameOrProfile } from './social/utils/profileUtils';
 import { hasRegisteredWorkspace } from '../types';
-import { COUNTRIES, US_STATES } from '../constants/location';
+import { COUNTRIES, US_STATES, normalizeCountryCode, isStateRequiredCountry } from '../constants/location';
+import { formatCurrency, readStoredLocalePreferences } from '../utils/localePreferences';
 import { MASTER_GENRES } from '../constants/genres';
 import TermsOfServiceView from './TermsOfServiceView';
 import { LabelCheckoutModal } from './auth/LabelCheckoutModal';
@@ -112,7 +113,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [signUpUnlockPin, setSignUpUnlockPin] = useState(() => isUpgradeMode ? userProfile?.pin || '' : '');
   const [city, setCity] = useState(() => isUpgradeMode ? userProfile?.city || '' : '');
   const [stateProvince, setStateProvince] = useState(() => isUpgradeMode ? userProfile?.state_province || '' : '');
-  const [country, setCountry] = useState(() => isUpgradeMode ? userProfile?.country || 'US' : 'US');
+  const [country, setCountry] = useState(() => isUpgradeMode ? normalizeCountryCode(userProfile?.country, 'US') : 'US');
   const [phone, setPhone] = useState(() => isUpgradeMode ? userProfile?.phone || '' : '');
   const [zipCode, setZipCode] = useState(() => isUpgradeMode ? userProfile?.zip_code || '' : '');
   const [consoleHandle, setConsoleHandle] = useState(() => isUpgradeMode ? userProfile?.console_handle || '' : '');
@@ -211,7 +212,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [bandSubGenre, setBandSubGenre] = useState('ALL');
   const [bandCity, setBandCity] = useState('');
   const [bandStateProvince, setBandStateProvince] = useState('');
-  const [bandCountry, setBandCountry] = useState('USA');
+  const [bandCountry, setBandCountry] = useState('US');
   const [bandHomebase, setBandHomebase] = useState('');
   const [bandYoutubeVideo, setBandYoutubeVideo] = useState('');
   const [bandAudioHub, setBandAudioHub] = useState('');
@@ -255,7 +256,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [creativeBiography, setCreativeBiography] = useState('');
   const [creativeCity, setCreativeCity] = useState(() => isUpgradeMode ? userProfile?.city || '' : '');
   const [creativeState, setCreativeState] = useState(() => isUpgradeMode ? userProfile?.state_province || '' : '');
-  const [creativeCountry, setCreativeCountry] = useState(() => isUpgradeMode ? userProfile?.country || 'USA' : 'USA');
+  const [creativeCountry, setCreativeCountry] = useState(() => isUpgradeMode ? normalizeCountryCode(userProfile?.country, 'US') : 'US');
   const [creativeInstagram, setCreativeInstagram] = useState('');
   const [creativeArtStation, setCreativeArtStation] = useState('');
   const [creativeWebsite, setCreativeWebsite] = useState('');
@@ -309,7 +310,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [promoterStreetAddress, setPromoterStreetAddress] = useState('');
   const [promoterCity, setPromoterCity] = useState('');
   const [promoterState, setPromoterState] = useState('');
-  const [promoterCountry, setPromoterCountry] = useState('USA');
+  const [promoterCountry, setPromoterCountry] = useState('US');
   const [promoterTechRider, setPromoterTechRider] = useState('');
   const [promoterSecurityMap, setPromoterSecurityMap] = useState('');
   const [promoterDeferTechSpecs, setPromoterDeferTechSpecs] = useState(false);
@@ -350,7 +351,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [labelLegalEntityType, setLabelLegalEntityType] = useState(() => isUpgradeMode ? userProfile?.label_legal_entity_type || 'LLC' : 'LLC');
   const [labelTaxRegistrationNumber, setLabelTaxRegistrationNumber] = useState(() => isUpgradeMode ? userProfile?.label_tax_registration_number || '' : '');
   const [labelShippingPostalCode, setLabelShippingPostalCode] = useState(() => isUpgradeMode ? userProfile?.label_shipping_postal_code || '' : '');
-  const [labelShippingCountry, setLabelShippingCountry] = useState(() => isUpgradeMode ? userProfile?.label_shipping_country || 'US' : 'US');
+  const [labelShippingCountry, setLabelShippingCountry] = useState(() => isUpgradeMode ? normalizeCountryCode(userProfile?.label_shipping_country, 'US') : 'US');
   const [labelStripeConnected, setLabelStripeConnected] = useState(() => isUpgradeMode ? !!userProfile?.label_stripe_connected : false);
   const [labelPaypalConnected, setLabelPaypalConnected] = useState(() => isUpgradeMode ? !!userProfile?.label_paypal_connected : false);
   const [labelSetupPaymentLater, setLabelSetupPaymentLater] = useState(() => isUpgradeMode ? !!userProfile?.label_setup_payment_later : false);
@@ -870,7 +871,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       legal_entity_type: labelLegalEntityType,
       tax_registration_number: labelTaxRegistrationNumber.trim(),
       shipping_postal_code: labelShippingPostalCode.trim(),
-      shipping_country: labelShippingCountry,
+      shipping_country: normalizeCountryCode(labelShippingCountry, 'US'),
       stripe_connected: labelStripeConnected,
       paypal_connected: labelPaypalConnected,
       avatar_url: labelAvatarUrl || labelAvatar || undefined,
@@ -906,7 +907,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       city: promoterCity.trim(),
       state: promoterState.trim(),
       state_province: promoterState.trim(),
-      country: promoterCountry || 'USA',
+      country: normalizeCountryCode(promoterCountry, 'US'),
       tech_rider: promoterTechRider.trim(),
       security_map: promoterSecurityMap ? promoterSecurityMap.trim() : undefined,
       defer_tech_specs: promoterDeferTechSpecs,
@@ -921,7 +922,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         address: promoterStreetAddress.trim(),
         city: promoterCity.trim(),
         state_province: promoterState.trim(),
-        country: promoterCountry || 'USA',
+        country: normalizeCountryCode(promoterCountry, 'US'),
         capacity: promoterCapacity ? (Number(promoterCapacity) || promoterCapacity) : undefined,
         load_in_time: existingBaseProfile?.promoter_metadata?.home_venue?.load_in_time || '16:00',
         doors_time: existingBaseProfile?.promoter_metadata?.home_venue?.doors_time || '19:00',
@@ -942,7 +943,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       saved_venues: existingBaseProfile?.promoter_metadata?.saved_venues || []
     } : (existingBaseProfile?.promoter_metadata || undefined);
 
-    const creativeLocationParts = [creativeCity.trim(), creativeState.trim(), creativeCountry.trim()].filter(Boolean);
+    const normalizedCreativeCountry = normalizeCountryCode(creativeCountry, 'US');
+    const creativeLocationParts = [creativeCity.trim(), creativeState.trim(), normalizedCreativeCountry].filter(Boolean);
     const creativeFormattedLocation = creativeLocationParts.join(', ');
 
     const creativeMetadata = hasCreative ? {
@@ -951,7 +953,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       biography: creativeBiography.trim(),
       city: creativeCity.trim(),
       state_province: creativeState.trim(),
-      country: creativeCountry,
+      country: normalizedCreativeCountry,
       base_location: creativeFormattedLocation,
       location: creativeFormattedLocation,
       instagram: creativeInstagram.trim(),
@@ -975,7 +977,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       paypal_connected: creativePaypalConnected
     } : undefined;
 
-    const computedBandHomebase = [bandCity.trim(), bandStateProvince.trim(), bandCountry].filter(Boolean).join(', ');
+    const normalizedBandCountry = normalizeCountryCode(bandCountry, 'US');
+    const computedBandHomebase = [bandCity.trim(), bandStateProvince.trim(), normalizedBandCountry].filter(Boolean).join(', ');
     const allBandGenreTags = Array.from(new Set([finalGenre, ...bandSubGenres].filter(Boolean)));
 
     const bandMetadata = hasBand ? {
@@ -984,7 +987,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       city: bandCity.trim(),
       state: bandStateProvince.trim(),
       state_province: bandStateProvince.trim(),
-      country: bandCountry,
+      country: normalizedBandCountry,
       homebase: computedBandHomebase,
       location: computedBandHomebase,
       founded_year: bandFoundedYear.trim(),
@@ -1075,9 +1078,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       screen_name: finalScreenName.trim() || undefined,
       city: city.trim() || undefined,
       state_province: stateProvince.trim() || undefined,
-      country: country.trim() || 'US',
+      country: normalizeCountryCode(country, 'US'),
       zip_code: zipCode.trim() || undefined,
-      phone: phone.replace(/\D/g, '') || undefined,
+      phone: phone.replace(/(?!^\+)[^\d]/g, '') || undefined,
       genre_tags: customGenre ? customGenre.split(',').map(g => g.trim()).filter(Boolean) : (finalGenre ? [finalGenre] : ['General']),
       
       // JSONB Metadata Objects to guarantee zero data loss and clean column isolation
@@ -1116,7 +1119,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const finalGenre = bandGenre === 'Other' ? (customGenre.trim() || 'Other') : (bandSubGenre !== 'ALL' ? bandSubGenre : bandGenre);
     const finalProfileId = explicitUserId || ((isUpgradeMode && userProfile?.id) ? userProfile.id : (newUserId || generateUUID()));
 
-    const computedHomebase = [bandCity.trim(), bandStateProvince.trim(), bandCountry].filter(Boolean).join(', ');
+    const normalizedBandCountry = normalizeCountryCode(bandCountry, 'US');
+    const computedHomebase = [bandCity.trim(), bandStateProvince.trim(), normalizedBandCountry].filter(Boolean).join(', ');
     const allGenreTags = Array.from(new Set([finalGenre, ...bandSubGenres].filter(Boolean)));
 
     return sanitizeBandPayload({
@@ -1129,7 +1133,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       city: bandCity.trim() || undefined,
       state: bandStateProvince.trim() || undefined,
       state_province: bandStateProvince.trim() || undefined,
-      country: bandCountry || 'USA',
+      country: normalizedBandCountry,
       homebase: computedHomebase || undefined,
       location: computedHomebase || undefined,
       founded_year: bandFoundedYear.trim() || undefined,
@@ -1174,11 +1178,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const gearToUse = creativePrimaryGear.trim() || undefined;
     const rateTypeToUse = creativeBaseRateSetup || undefined;
     const rateValToUse = Number(creativeBaseRateValue) || 0;
-    const rateRangeToUse = rateValToUse ? `$${rateValToUse} (${rateTypeToUse || 'FLAT'})` : '$300 per delivery';
+    const activeCurrency = readStoredLocalePreferences().currency || 'USD';
+    const rateRangeToUse = rateValToUse
+      ? `${formatCurrency(rateValToUse, activeCurrency)} (${rateTypeToUse || 'FLAT'})`
+      : `${formatCurrency(300, activeCurrency)} per delivery`;
     const resolvedAvatar = avatarUrlOverride || creativeAvatar || undefined;
     const resolvedBanner = bannerUrlOverride || creativeBanner || undefined;
 
-    const locParts = [creativeCity.trim(), creativeState.trim(), creativeCountry.trim()].filter(Boolean);
+    const normalizedCreativeCountry = normalizeCountryCode(creativeCountry, 'US');
+    const locParts = [creativeCity.trim(), creativeState.trim(), normalizedCreativeCountry].filter(Boolean);
     const locString = locParts.join(', ');
 
     const cleanCreativePayload = {
@@ -1212,7 +1220,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       quick_broadcast: creativeBroadcastBulletin.trim() || undefined,
       city: creativeCity.trim() || undefined,
       state_province: creativeState.trim() || undefined,
-      country: creativeCountry || 'USA',
+      country: normalizedCreativeCountry,
       avatar_url: resolvedAvatar,
       banner_url: resolvedBanner,
       image: resolvedAvatar,
@@ -1260,8 +1268,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       cover_url: resolvedBanner,
       banner_url: resolvedBanner,
       title: promoterTitle || 'Lead Talent Buyer & Production Director',
-      region: promoterRegion.trim() || 'Texas',
-      target_region: promoterRegion.trim() || 'Texas',
+      region: promoterRegion.trim() || undefined,
+      target_region: promoterRegion.trim() || undefined,
       phone: promoterPhone.trim() || undefined,
       admin_email: promoterAdminEmail.trim() || undefined,
       booking_email: promoterBookingEmail.trim() || undefined,
@@ -1276,7 +1284,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       city: promoterCity.trim() || undefined,
       state: promoterState.trim() || undefined,
       state_province: promoterState.trim() || undefined,
-      country: promoterCountry || 'USA',
+      country: normalizeCountryCode(promoterCountry, 'US'),
       tech_rider: promoterTechRider.trim() || undefined,
       security_map: promoterSecurityMap ? promoterSecurityMap.trim() : undefined,
       defer_tech_specs: promoterDeferTechSpecs,
@@ -1285,7 +1293,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         address: promoterStreetAddress.trim(),
         city: promoterCity.trim(),
         state_province: promoterState.trim(),
-        country: promoterCountry || 'USA',
+        country: normalizeCountryCode(promoterCountry, 'US'),
         capacity: promoterCapacity ? (Number(promoterCapacity) || promoterCapacity) : undefined,
         gear_provided: promoterTechRider.trim(),
         audio_requirements: promoterTechRider.trim(),
@@ -1393,7 +1401,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setError("CITY IS REQUIRED.");
       return;
     }
-    if (!stateProvince.trim()) {
+    if (isStateRequiredCountry(country) && !stateProvince.trim()) {
       setError("STATE / PROVINCE IS REQUIRED.");
       return;
     }
@@ -1480,7 +1488,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               account_type: userAccountType,
               role: userRole,
               pin: signUpUnlockPin.trim() || '0000',
-              phone: phone.replace(/\D/g, '') || phone.trim() || undefined,
+              phone: phone.replace(/(?!^\+)[^\d]/g, '') || phone.trim() || undefined,
               provider: 'email',
               account_provider: 'email'
             }
@@ -1893,8 +1901,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         profileToUse.agency_name = pName;
         if (processedPromoterLogo) profileToUse.promoter_logo = processedPromoterLogo;
         if (processedPromoterCover) profileToUse.promoter_cover_image = processedPromoterCover;
-        profileToUse.target_region = promoterRegion.trim() || profileToUse.target_region || 'Texas';
-        profileToUse.promoter_region = promoterRegion.trim() || profileToUse.promoter_region || 'Texas';
+        profileToUse.target_region = promoterRegion.trim() || profileToUse.target_region || '';
+        profileToUse.promoter_region = promoterRegion.trim() || profileToUse.promoter_region || '';
         profileToUse.promoter_metadata = {
           ...(userProfile?.promoter_metadata || {}),
           ...(profileToUse.promoter_metadata || {}),
@@ -1903,8 +1911,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           company_name: pName,
           promoter_name: pName,
           title: promoterTitle || profileToUse.promoter_metadata?.title || 'Lead Talent Buyer & Production Director',
-          region: promoterRegion.trim() || profileToUse.promoter_metadata?.region || 'Texas',
-          target_region: promoterRegion.trim() || profileToUse.promoter_metadata?.target_region || 'Texas',
+          region: promoterRegion.trim() || profileToUse.promoter_metadata?.region || '',
+          target_region: promoterRegion.trim() || profileToUse.promoter_metadata?.target_region || '',
           phone: promoterPhone.trim() || profileToUse.promoter_metadata?.phone,
           admin_email: promoterAdminEmail.trim() || profileToUse.promoter_metadata?.admin_email,
           booking_email: promoterBookingEmail.trim() || profileToUse.promoter_metadata?.booking_email,
@@ -1918,7 +1926,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             address: promoterStreetAddress.trim() || profileToUse.promoter_metadata?.home_venue?.address || '',
             city: promoterCity.trim() || profileToUse.promoter_metadata?.home_venue?.city || '',
             state_province: promoterState.trim() || profileToUse.promoter_metadata?.home_venue?.state_province || '',
-            country: promoterCountry || profileToUse.promoter_metadata?.home_venue?.country || 'USA',
+            country: normalizeCountryCode(promoterCountry || profileToUse.promoter_metadata?.home_venue?.country, 'US'),
             capacity: promoterCapacity ? (Number(promoterCapacity) || promoterCapacity) : profileToUse.promoter_metadata?.home_venue?.capacity,
             gear_provided: promoterTechRider.trim() || profileToUse.promoter_metadata?.home_venue?.gear_provided || '',
             audio_requirements: promoterTechRider.trim() || profileToUse.promoter_metadata?.home_venue?.audio_requirements || '',

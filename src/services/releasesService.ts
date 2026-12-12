@@ -81,6 +81,12 @@ export function sanitizeReleaseForDb(release: any): any {
 
   if (clean.catalogId && !clean.catalog_id) clean.catalog_id = clean.catalogId;
   if (clean.releaseDate && !clean.release_date) clean.release_date = clean.releaseDate;
+  if (clean.isrcBatch && !clean.isrc_batch) clean.isrc_batch = clean.isrcBatch;
+  if (clean.pressingPlant && !clean.pressing_plant) clean.pressing_plant = clean.pressingPlant;
+  if (clean.syncStatus && !clean.sync_status) clean.sync_status = clean.syncStatus;
+  if (clean.spotifyUrl && !clean.spotify_url) clean.spotify_url = clean.spotifyUrl;
+  if (clean.appleMusicUrl && !clean.apple_music_url) clean.apple_music_url = clean.appleMusicUrl;
+  if (clean.bandcampUrl && !clean.bandcamp_url) clean.bandcamp_url = clean.bandcampUrl;
   if (clean.coverImage && !clean.cover_image && !clean.cover_url) {
     clean.cover_image = clean.coverImage;
     clean.cover_url = clean.coverImage;
@@ -102,6 +108,12 @@ export function sanitizeReleaseForDb(release: any): any {
   delete clean.artist_name;
   delete clean.catalogId;
   delete clean.releaseDate;
+  delete clean.isrcBatch;
+  delete clean.pressingPlant;
+  delete clean.syncStatus;
+  delete clean.spotifyUrl;
+  delete clean.appleMusicUrl;
+  delete clean.bandcampUrl;
   delete clean.coverColor;
   delete clean.coverImage;
   delete clean.isEditing;
@@ -122,6 +134,15 @@ export function sanitizeReleaseForDb(release: any): any {
     'release_date',
     'label',
     'genre',
+    'upc',
+    'isrc_batch',
+    'pressing_plant',
+    'distributor',
+    'sync_status',
+    'price',
+    'spotify_url',
+    'apple_music_url',
+    'bandcamp_url',
     'cover_image',
     'cover_url',
     'cover_color',
@@ -146,6 +167,309 @@ export function sanitizeReleaseForDb(release: any): any {
 
 registerSchemaSanitizers({ sanitizeReleaseForDb });
 
+const VALID_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function normalizeReleaseTitleKey(
+  rawTitle?: string | null,
+  bandName?: string | null,
+  yearHint?: string | null
+): string {
+  let clean = String(rawTitle || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!clean) return '';
+
+  for (let pass = 0; pass < 3; pass++) {
+    const prev = clean;
+    clean = clean
+      .replace(
+        /\s*\((?:ep|lp|single|split|demo|vinyl(?:\s+lp)?(?:\s*\/\s*cd)?|cd(?:\s+digipak)?|cassette(?:\s+tape)?|digital(?:\s+master)?|deluxe(?:\s+edition)?|re[-\s]?issue|remaster(?:ed)?|explicit|bonus\s+track\s+version)\)\s*$/i,
+        ''
+      )
+      .replace(/(?:\s*[-–—:]\s*|\s+)(?:ep|lp|single|split|demo)\s*$/i, '')
+      .trim();
+    if (clean === prev) break;
+  }
+
+  const bandLower = String(bandName || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (bandLower) {
+    for (const sep of [' - ', ' – ', ' — ', ': ']) {
+      if (clean.startsWith(bandLower + sep)) {
+        const stripped = clean.slice(bandLower.length + sep.length).trim();
+        if (stripped) clean = stripped;
+        break;
+      }
+    }
+  }
+
+  if (clean === 'split' || clean === 'split-ep' || clean === 'split ep') {
+    return `split_${String(yearHint || '').trim() || 'unknown'}`;
+  }
+
+  return clean.replace(/[^a-z0-9]/g, '');
+}
+
+function getReleasePhysicalStockTotal(rel: any): number {
+  const formats = rel?.formats && typeof rel.formats === 'object' ? rel.formats : {};
+  const vinylVars = formats.vinyl?.variants;
+  const vinylStock =
+    Array.isArray(vinylVars) && vinylVars.length > 0
+      ? vinylVars.reduce((s: number, v: any) => s + Math.max(0, Number(v?.qty ?? v?.stock ?? 0) || 0), 0)
+      : Math.max(0, Number(formats.vinyl?.warehouse_qty ?? formats.vinyl?.stock ?? 0) || 0);
+  const cdStock = Math.max(0, Number(formats.cd?.warehouse_qty ?? formats.cd?.stock ?? 0) || 0);
+  const cassetteStock = Math.max(0, Number(formats.cassette?.warehouse_qty ?? formats.cassette?.stock ?? 0) || 0);
+  return vinylStock + cdStock + cassetteStock;
+}
+
+function getReleaseCoverQualityScore(rel: any): number {
+  const cover = String(
+    rel?.coverImage || rel?.cover_image || rel?.cover_url || rel?.coverUrl || rel?.image_url || ''
+  ).trim();
+  if (!cover || cover.startsWith('data:image/svg+xml')) return 0;
+  if (cover.includes('audio-vault') || cover.includes('supabase.co/storage')) return 3;
+  if (cover.startsWith('http') || cover.startsWith('/') || cover.startsWith('data:image/')) return 2;
+  return 1;
+}
+
+function getReleaseRichnessScore(rel: any): number {
+  let score = 0;
+  const physicalTotal = getReleasePhysicalStockTotal(rel);
+  if (physicalTotal > 0) score += 100 + Math.min(physicalTotal, 50);
+
+  const tracks = Array.isArray(rel?.tracks) ? rel.tracks : [];
+  const digital = Array.isArray(rel?.digital) ? rel.digital : [];
+  const allTrk = digital.length > tracks.length ? digital : tracks;
+  const audioCount = allTrk.filter((t: any) => Boolean(t?.audioUrl || t?.url)).length;
+  score += audioCount * 20 + Math.min(allTrk.length, 30) * 3;
+
+  score += getReleaseCoverQualityScore(rel) * 15;
+
+  if (rel?.upc) score += 8;
+  if (rel?.isrcBatch || rel?.isrc_batch) score += 6;
+  if (rel?.pressingPlant || rel?.pressing_plant) score += 5;
+  const catId = String(rel?.catalogId || rel?.catalog_id || '').trim();
+  if (catId && !catId.startsWith('IT-')) score += 6;
+  else if (catId) score += 2;
+  if (rel?.spotify_url || rel?.spotifyUrl || rel?.bandcamp_url || rel?.bandcampUrl) score += 4;
+  if (rel?.band_name || rel?.band || rel?.artist) score += 3;
+  if (VALID_UUID_REGEX.test(String(rel?.id || '').trim())) score += 10;
+
+  return score;
+}
+
+function mergeReleasePair(primary: any, secondary: any): any {
+  const primaryCoverScore = getReleaseCoverQualityScore(primary);
+  const secondaryCoverScore = getReleaseCoverQualityScore(secondary);
+  const bestCover =
+    primaryCoverScore >= secondaryCoverScore
+      ? primary.coverImage || primary.cover_image || primary.cover_url || primary.coverUrl || primary.image_url || ''
+      : secondary.coverImage || secondary.cover_image || secondary.cover_url || secondary.coverUrl || secondary.image_url || '';
+
+  const pTracks = Array.isArray(primary.tracks) ? primary.tracks : [];
+  const sTracks = Array.isArray(secondary.tracks) ? secondary.tracks : [];
+  const pAudio = pTracks.filter((t: any) => Boolean(t?.audioUrl || t?.url)).length;
+  const sAudio = sTracks.filter((t: any) => Boolean(t?.audioUrl || t?.url)).length;
+  const bestTracks =
+    pAudio !== sAudio
+      ? pAudio > sAudio
+        ? pTracks
+        : sTracks
+      : pTracks.length >= sTracks.length
+      ? pTracks
+      : sTracks;
+
+  const pDigital = Array.isArray(primary.digital) ? primary.digital : [];
+  const sDigital = Array.isArray(secondary.digital) ? secondary.digital : [];
+  const bestDigital = pDigital.length >= sDigital.length ? pDigital : sDigital;
+
+  const pFormats = primary.formats && typeof primary.formats === 'object' ? primary.formats : {};
+  const sFormats = secondary.formats && typeof secondary.formats === 'object' ? secondary.formats : {};
+  const pStock = getReleasePhysicalStockTotal(primary);
+  const sStock = getReleasePhysicalStockTotal(secondary);
+  const mergedFormats =
+    pStock >= sStock
+      ? { ...sFormats, ...pFormats }
+      : { ...pFormats, ...sFormats };
+
+  const primaryCat = String(primary.catalogId || primary.catalog_id || '').trim();
+  const secondaryCat = String(secondary.catalogId || secondary.catalog_id || '').trim();
+  const bestCatalogId =
+    primaryCat && (!primaryCat.startsWith('IT-') || !secondaryCat)
+      ? primaryCat
+      : secondaryCat || primaryCat || undefined;
+
+  const canonicalId = VALID_UUID_REGEX.test(String(primary.id || '').trim())
+    ? primary.id
+    : VALID_UUID_REGEX.test(String(secondary.id || '').trim())
+    ? secondary.id
+    : primary.id || secondary.id;
+
+  const bestBandName =
+    primary.band_name ||
+    primary.band ||
+    primary.artist ||
+    secondary.band_name ||
+    secondary.band ||
+    secondary.artist ||
+    '';
+
+  return {
+    ...secondary,
+    ...primary,
+    id: canonicalId,
+    title:
+      primary.title && secondary.title && secondary.title.length < primary.title.length && !normalizeReleaseTitleKey(secondary.title)
+        ? primary.title
+        : primary.title || secondary.title,
+    band_id: primary.band_id || secondary.band_id,
+    band: bestBandName || primary.band || secondary.band,
+    band_name: bestBandName || primary.band_name || secondary.band_name,
+    artist: bestBandName || primary.artist || secondary.artist,
+    catalogId: bestCatalogId,
+    catalog_id: bestCatalogId,
+    releaseDate: primary.releaseDate || primary.release_date || secondary.releaseDate || secondary.release_date,
+    release_date: primary.release_date || primary.releaseDate || secondary.release_date || secondary.releaseDate,
+    label: primary.label || secondary.label,
+    genre: primary.genre || secondary.genre,
+    upc: primary.upc || secondary.upc,
+    isrcBatch: primary.isrcBatch || primary.isrc_batch || secondary.isrcBatch || secondary.isrc_batch,
+    isrc_batch: primary.isrc_batch || primary.isrcBatch || secondary.isrc_batch || secondary.isrcBatch,
+    pressingPlant: primary.pressingPlant || primary.pressing_plant || secondary.pressingPlant || secondary.pressing_plant,
+    pressing_plant: primary.pressing_plant || primary.pressingPlant || secondary.pressing_plant || secondary.pressingPlant,
+    distributor: primary.distributor || secondary.distributor,
+    spotify_url: primary.spotify_url || primary.spotifyUrl || secondary.spotify_url || secondary.spotifyUrl,
+    apple_music_url: primary.apple_music_url || primary.appleMusicUrl || secondary.apple_music_url || secondary.appleMusicUrl,
+    bandcamp_url: primary.bandcamp_url || primary.bandcampUrl || secondary.bandcamp_url || secondary.bandcampUrl,
+    coverImage: bestCover || undefined,
+    coverUrl: bestCover || undefined,
+    cover_image: bestCover || undefined,
+    cover_url: bestCover || undefined,
+    tracks: bestTracks,
+    digital: bestDigital,
+    formats: mergedFormats,
+  };
+}
+
+/**
+ * Deduplicates catalog release records by ID, source_release_id, and canonical normalized title,
+ * preserving the richest record (non-zero stock, audio tracks, cover art, UUID) and reporting
+ * any superseded duplicate IDs for optional backend cleanup.
+ */
+export function deduplicateCatalogReleases<T extends Record<string, any>>(
+  releases: T[],
+  options?: { bandName?: string; groupByBand?: boolean }
+): { deduped: T[]; duplicateIds: string[] } {
+  if (!Array.isArray(releases) || releases.length === 0) {
+    return { deduped: [], duplicateIds: [] };
+  }
+
+  const ranked = [...releases]
+    .filter((r) => r && typeof r === 'object')
+    .sort((a, b) => getReleaseRichnessScore(b) - getReleaseRichnessScore(a));
+
+  const winners: T[] = [];
+  const keyToIndex = new Map<string, number>();
+  const duplicateIds = new Set<string>();
+
+  for (const item of ranked) {
+    const rawId = String(item.id || '').trim();
+    const uuidId = rawId ? ensureUUID(rawId) : '';
+    const srcId = String(item.source_release_id || item.formats?.meta?.sourceReleaseId || '').trim();
+    const bandScope = options?.groupByBand
+      ? String(item.band_id || item.band || item.band_name || item.artist || 'global')
+          .toLowerCase()
+          .trim()
+      : '';
+    const itemBandName = options?.bandName || item.band_name || item.band || item.artist || '';
+    const yearHint = String(item.releaseDate || item.release_date || item.release_year || item.year || '').slice(0, 4);
+    const normTitle = normalizeReleaseTitleKey(item.title || item.name, itemBandName, yearHint);
+
+    const candidateKeys: string[] = [];
+    if (rawId) candidateKeys.push(`id:${rawId}`);
+    if (uuidId) candidateKeys.push(`uuid:${uuidId}`);
+    if (srcId) candidateKeys.push(`src:${bandScope}::${srcId}`);
+    if (normTitle) candidateKeys.push(`title:${bandScope}::${normTitle}`);
+
+    let matchedIdx: number | undefined;
+    for (const k of candidateKeys) {
+      if (keyToIndex.has(k)) {
+        matchedIdx = keyToIndex.get(k);
+        break;
+      }
+    }
+
+    if (matchedIdx !== undefined) {
+      const existing = winners[matchedIdx];
+      const merged = mergeReleasePair(existing, item) as T;
+      winners[matchedIdx] = merged;
+
+      const winnerId = String(merged.id || '').trim();
+      if (rawId && winnerId && rawId !== winnerId) {
+        duplicateIds.add(rawId);
+      }
+      const existingId = String(existing.id || '').trim();
+      if (existingId && winnerId && existingId !== winnerId) {
+        duplicateIds.add(existingId);
+      }
+      candidateKeys.forEach((k) => keyToIndex.set(k, matchedIdx!));
+    } else {
+      const idx = winners.length;
+      winners.push(item);
+      candidateKeys.forEach((k) => keyToIndex.set(k, idx));
+    }
+  }
+
+  // Ensure winning IDs are never flagged as duplicates
+  winners.forEach((w) => {
+    const wId = String(w?.id || '').trim();
+    if (wId) duplicateIds.delete(wId);
+  });
+
+  return {
+    deduped: winners,
+    duplicateIds: Array.from(duplicateIds),
+  };
+}
+
+export async function cleanupDuplicateReleasesInDatabase(
+  duplicateIds: string[],
+  portalType?: 'band' | 'promoter' | 'creative',
+  bandId?: string
+): Promise<void> {
+  const uniqueIds = Array.from(
+    new Set((duplicateIds || []).map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return;
+
+  try {
+    const client = getActiveSupabase(portalType);
+    const uuidIds = uniqueIds.filter((id) => VALID_UUID_REGEX.test(id));
+    if (uuidIds.length > 0) {
+      let query = client.from('releases').delete().in('id', uuidIds);
+      if (bandId && VALID_UUID_REGEX.test(bandId)) {
+        query = query.eq('band_id', bandId);
+      }
+      await query;
+    }
+  } catch {
+    // non-fatal cleanup fallback
+  }
+
+  try {
+    if (typeof fetch !== 'undefined' && (await getSupabaseAccessToken())) {
+      for (const dupId of uniqueIds.slice(0, 20)) {
+        await authFetch(`/api/releases/${encodeURIComponent(dupId)}`, { method: 'DELETE' }).catch(() => {});
+      }
+    }
+  } catch {
+    // ignore auth/network errors during background dedup
+  }
+}
+
 /**
  * Persist releases reliably into both IndexedDB (client storage),
  * localStorage, and the server /api/releases cache.
@@ -159,28 +483,41 @@ export async function persistReleasesLocallyAndServer(
     invalidateSupabaseQueryCache('releases:');
   }
 
-  // 1. IndexedDB persistence (labelCatalogStore)
+  // 1. IndexedDB persistence (labelCatalogStore) — preserve Record<bandId, release[]> map shape if already a map
   try {
     const raw = await labelCatalogStore.getItem('label_catalog_releases');
-    let existing: any[] = [];
+    let parsed: any = null;
     if (raw) {
       if (typeof raw === 'string') {
         try {
-          existing = JSON.parse(raw);
+          parsed = JSON.parse(raw);
         } catch (_) {}
-      } else if (Array.isArray(raw)) {
-        existing = raw;
+      } else if (typeof raw === 'object') {
+        parsed = raw;
       }
     }
-    const map = new Map<string, any>();
-    existing.forEach((r: any) => { if (r && r.id) map.set(r.id, r); });
-    releases.forEach((r: any) => {
-      if (r && r.id) {
-        map.set(r.id, { ...(map.get(r.id) || {}), ...r, updated_at: new Date().toISOString() });
-      }
-    });
-    const merged = Array.from(map.values());
-    await labelCatalogStore.setItem('label_catalog_releases', JSON.stringify(merged));
+
+    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+      const nextMap: Record<string, any[]> = { ...parsed };
+      releases.forEach((r: any) => {
+        if (!r || !r.id) return;
+        const bKey = String(r.band_id || 'unscoped');
+        const list = Array.isArray(nextMap[bKey]) ? [...nextMap[bKey]] : [];
+        list.push({ ...r, updated_at: new Date().toISOString() });
+        nextMap[bKey] = deduplicateCatalogReleases(list, { bandName: r.band_name || r.band || r.artist }).deduped;
+      });
+      await labelCatalogStore.setItem('label_catalog_releases', JSON.stringify(nextMap));
+    } else {
+      const existing: any[] = Array.isArray(parsed) ? parsed : [];
+      const merged = deduplicateCatalogReleases(
+        [
+          ...existing,
+          ...releases.filter((r: any) => r && r.id).map((r: any) => ({ ...r, updated_at: new Date().toISOString() })),
+        ],
+        { groupByBand: true }
+      ).deduped;
+      await labelCatalogStore.setItem('label_catalog_releases', JSON.stringify(merged));
+    }
   } catch (idbErr) {
     console.warn('[releasesService] Local IndexedDB store warning:', idbErr);
   }
@@ -192,17 +529,18 @@ export async function persistReleasesLocallyAndServer(
       let existing: any[] = [];
       if (raw) {
         try {
-          existing = JSON.parse(raw);
+          const p = JSON.parse(raw);
+          if (Array.isArray(p)) existing = p;
         } catch (_) {}
       }
-      const map = new Map<string, any>();
-      existing.forEach((r: any) => { if (r && r.id) map.set(r.id, r); });
-      releases.forEach((r: any) => {
-        if (r && r.id) {
-          map.set(r.id, { ...(map.get(r.id) || {}), ...r, updated_at: new Date().toISOString() });
-        }
-      });
-      localStorage.setItem('nexus_core_releases_cache', JSON.stringify(Array.from(map.values())));
+      const deduped = deduplicateCatalogReleases(
+        [
+          ...existing,
+          ...releases.filter((r: any) => r && r.id).map((r: any) => ({ ...r, updated_at: new Date().toISOString() })),
+        ],
+        { groupByBand: true }
+      ).deduped;
+      localStorage.setItem('nexus_core_releases_cache', JSON.stringify(deduped));
     }
   } catch (_) {}
 
@@ -267,6 +605,18 @@ function mapDbRowToRelease(row: any): CatalogRelease {
     artist: row.artist || row.band || row.band_name || row.artist_name || '',
     artist_name: row.artist_name || row.band || row.band_name || row.artist || '',
     label_id: row.label_id,
+    upc: row.upc || undefined,
+    isrcBatch: row.isrc_batch || row.isrcBatch || undefined,
+    isrc_batch: row.isrc_batch || row.isrcBatch || undefined,
+    pressingPlant: row.pressing_plant || row.pressingPlant || undefined,
+    pressing_plant: row.pressing_plant || row.pressingPlant || undefined,
+    distributor: row.distributor || undefined,
+    syncStatus: row.sync_status || row.syncStatus || undefined,
+    sync_status: row.sync_status || row.syncStatus || undefined,
+    price: row.price !== undefined && row.price !== null ? Number(row.price) : undefined,
+    spotify_url: row.spotify_url || row.spotifyUrl || undefined,
+    apple_music_url: row.apple_music_url || row.appleMusicUrl || undefined,
+    bandcamp_url: row.bandcamp_url || row.bandcampUrl || undefined,
     status: row.status || 'active',
     created_at: row.created_at,
     updated_at: row.updated_at
@@ -277,26 +627,35 @@ function mapDbRowToRelease(row: any): CatalogRelease {
  * Fetch all releases from Supabase database 'releases' table with automatic fallback
  * to server /api/releases and IndexedDB when remote permissions are restricted (42501).
  */
-export async function fetchReleasesFromDatabase(portalType?: 'band' | 'promoter' | 'creative'): Promise<CatalogRelease[]> {
-  return cachedSupabaseQuery(
-    `releases:list:${portalType || 'default'}`,
+export async function fetchReleasesFromDatabase(
+  portalType?: 'band' | 'promoter' | 'creative',
+  bandId?: string
+): Promise<CatalogRelease[]> {
+  return cachedSupabaseQuery<CatalogRelease[]>(
+    `releases:list:${portalType || 'default'}:${bandId || 'all'}`,
     async () => {
       try {
         const client = getActiveSupabase(portalType);
-        const { data, error } = await client
+        let query = client
           .from('releases')
           .select(RELEASE_LIST_COLUMNS)
           .order('created_at', { ascending: false })
           .limit(200);
+        if (bandId) {
+          query = query.eq('band_id', bandId);
+        }
+        const { data, error } = await query;
 
         if (!error && data && Array.isArray(data) && data.length > 0) {
-          const mapped = data.map(mapDbRowToRelease);
+          const { deduped } = deduplicateCatalogReleases<CatalogRelease>(data.map(mapDbRowToRelease), {
+            groupByBand: !bandId,
+          });
           // Cache into IndexedDB/localStorage for offline resilience without invalidating the active query cache
-          persistReleasesLocallyAndServer(mapped, {
+          persistReleasesLocallyAndServer(deduped, {
             skipCacheInvalidation: true,
             skipServerSync: true,
           }).catch(() => {});
-          return mapped;
+          return deduped;
         }
 
         if (error) {
@@ -309,11 +668,14 @@ export async function fetchReleasesFromDatabase(portalType?: 'band' | 'promoter'
   // Fallback 1: Server-side cache (/api/releases)
   if (typeof fetch !== 'undefined') {
     try {
-      const res = await authFetch('/api/releases');
+      const url = bandId ? `/api/releases?band_id=${encodeURIComponent(bandId)}` : '/api/releases';
+      const res = await authFetch(url);
       if (res.ok) {
         const json = await res.json();
         if (json && Array.isArray(json.releases) && json.releases.length > 0) {
-          return json.releases.map(mapDbRowToRelease);
+          return deduplicateCatalogReleases<CatalogRelease>(json.releases.map(mapDbRowToRelease), {
+            groupByBand: !bandId,
+          }).deduped;
         }
       }
     } catch (_) {}
@@ -325,7 +687,21 @@ export async function fetchReleasesFromDatabase(portalType?: 'band' | 'promoter'
     if (raw) {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map(mapDbRowToRelease);
+        const mapped = parsed.map(mapDbRowToRelease);
+        const scoped = bandId ? mapped.filter((r) => r.band_id === bandId) : mapped;
+        return deduplicateCatalogReleases<CatalogRelease>(scoped, { groupByBand: !bandId }).deduped;
+      }
+      if (parsed && typeof parsed === 'object') {
+        const list: any[] = bandId
+          ? Array.isArray(parsed[bandId])
+            ? parsed[bandId]
+            : []
+          : Object.values(parsed).flat();
+        if (Array.isArray(list) && list.length > 0) {
+          return deduplicateCatalogReleases<CatalogRelease>(list.map(mapDbRowToRelease), {
+            groupByBand: !bandId,
+          }).deduped;
+        }
       }
     }
   } catch (_) {}
@@ -337,7 +713,9 @@ export async function fetchReleasesFromDatabase(portalType?: 'band' | 'promoter'
       if (local) {
         const parsed = JSON.parse(local);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map(mapDbRowToRelease);
+          const mapped = parsed.map(mapDbRowToRelease);
+          const scoped = bandId ? mapped.filter((r) => r.band_id === bandId) : mapped;
+          return deduplicateCatalogReleases<CatalogRelease>(scoped, { groupByBand: !bandId }).deduped;
         }
       }
     }
@@ -406,6 +784,15 @@ export async function upsertReleaseToDatabase(
       tracks: release.tracks || [],
       formats: release.formats || {},
       digital: release.digital || [],
+      upc: (release as any).upc || null,
+      isrc_batch: (release as any).isrc_batch || (release as any).isrcBatch || null,
+      pressing_plant: (release as any).pressing_plant || (release as any).pressingPlant || null,
+      distributor: (release as any).distributor || null,
+      sync_status: (release as any).sync_status || (release as any).syncStatus || null,
+      price: (release as any).price !== undefined && (release as any).price !== null ? Number((release as any).price) : null,
+      spotify_url: (release as any).spotify_url || (release as any).spotifyUrl || null,
+      apple_music_url: (release as any).apple_music_url || (release as any).appleMusicUrl || null,
+      bandcamp_url: (release as any).bandcamp_url || (release as any).bandcampUrl || null,
       audio_vault_path: release.audio_vault_path || null,
       status: release.status || 'active',
       updated_at: new Date().toISOString()
@@ -877,19 +1264,33 @@ export async function deleteReleaseFromDatabase(
       }
     } catch (_) {}
 
+    const cleanNormTitle = normalizeReleaseTitleKey(releaseTitle, bandIdOrName);
+    const shouldRemoveRelease = (r: any) => {
+      if (!r) return true;
+      if (cleanId && String(r.id || '').trim() === cleanId) return true;
+      if (cleanTitle && r.title && r.title.toLowerCase().trim() === cleanTitle) return true;
+      if (cleanNormTitle && r.title && normalizeReleaseTitleKey(r.title, bandIdOrName) === cleanNormTitle) {
+        if (!cleanBand || String(r.band_id || '').toLowerCase().trim() === cleanBand || String(r.band_name || r.artist || '').toLowerCase().trim() === cleanBand) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     // 1. Delete from local IndexedDB
     try {
       const raw = await labelCatalogStore.getItem('label_catalog_releases');
       if (raw) {
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (Array.isArray(parsed)) {
-          const filtered = parsed.filter((r: any) => {
-            if (!r) return false;
-            if (cleanId && r.id === cleanId) return false;
-            if (cleanTitle && r.title && r.title.toLowerCase().trim() === cleanTitle) return false;
-            return true;
-          });
+          const filtered = parsed.filter((r: any) => !shouldRemoveRelease(r));
           await labelCatalogStore.setItem('label_catalog_releases', JSON.stringify(filtered));
+        } else if (parsed && typeof parsed === 'object') {
+          const nextMap: Record<string, any[]> = {};
+          for (const [k, list] of Object.entries(parsed)) {
+            nextMap[k] = Array.isArray(list) ? list.filter((r: any) => !shouldRemoveRelease(r)) : [];
+          }
+          await labelCatalogStore.setItem('label_catalog_releases', JSON.stringify(nextMap));
         }
       }
     } catch (_) {}
@@ -901,12 +1302,7 @@ export async function deleteReleaseFromDatabase(
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            const filtered = parsed.filter((r: any) => {
-              if (!r) return false;
-              if (cleanId && r.id === cleanId) return false;
-              if (cleanTitle && r.title && r.title.toLowerCase().trim() === cleanTitle) return false;
-              return true;
-            });
+            const filtered = parsed.filter((r: any) => !shouldRemoveRelease(r));
             localStorage.setItem('nexus_core_releases_cache', JSON.stringify(filtered));
           }
         }

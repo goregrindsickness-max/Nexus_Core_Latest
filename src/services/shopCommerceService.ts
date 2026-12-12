@@ -4,6 +4,26 @@ import { inventoryStore } from '../utils/indexedDB';
 export const FREE_SHIPPING_THRESHOLD_PER_BAND = 75;
 export const FLAT_SHIPPING_PER_BAND = 5;
 
+export function getCurrencyShippingDefaults(currency?: string | null): {
+  freeThreshold: number;
+  flatRate: number;
+} {
+  const code = String(currency || 'USD').trim().toUpperCase();
+  if (code === 'JPY') return { freeThreshold: 10000, flatRate: 700 };
+  if (code === 'KRW') return { freeThreshold: 95000, flatRate: 6000 };
+  if (code === 'CLP') return { freeThreshold: 65000, flatRate: 4500 };
+  if (code === 'VND') return { freeThreshold: 1800000, flatRate: 120000 };
+  if (code === 'ISK') return { freeThreshold: 10000, flatRate: 700 };
+  if (code === 'MXN') return { freeThreshold: 1300, flatRate: 95 };
+  if (code === 'SEK' || code === 'NOK' || code === 'DKK') {
+    return { freeThreshold: 750, flatRate: 50 };
+  }
+  return {
+    freeThreshold: FREE_SHIPPING_THRESHOLD_PER_BAND,
+    flatRate: FLAT_SHIPPING_PER_BAND,
+  };
+}
+
 const STOCK_OVERRIDES_KEY = 'nexus_shop_stock_overrides_v1';
 const WISHLIST_KEY = 'nexus_shop_wishlist_v1';
 const LISTING_STATUS_KEY = 'nexus_listing_status_v1';
@@ -79,11 +99,201 @@ function isPlaceholderImage(url?: string): boolean {
   return trimmed.length === 0;
 }
 
+function stripReleaseTitleSuffixes(rawTitle: string, artistCandidates: string[] = []): {
+  baseTitle: string;
+  titleWithoutArtist: string;
+} {
+  let clean = normalizeStoreToken(rawTitle);
+  if (!clean) return { baseTitle: '', titleWithoutArtist: '' };
+
+  for (let pass = 0; pass < 3; pass++) {
+    const prev = clean;
+    clean = clean
+      .replace(
+        /\s*\((?:ep|lp|single|split|demo|vinyl(?:\s+lp)?(?:\s*\/\s*cd)?|cd(?:\s+digipak)?|cassette(?:\s+tape)?|digital(?:\s+master)?|deluxe|reissue|remaster(?:ed)?)\)\s*$/i,
+        ''
+      )
+      .replace(/(?:\s*[-–—:]\s*|\s+)(?:ep|lp|single|split|demo)\s*$/i, '')
+      .trim();
+    if (clean === prev) break;
+  }
+
+  let titleWithoutArtist = clean;
+  for (const artistRaw of artistCandidates) {
+    const artist = normalizeStoreToken(artistRaw);
+    if (!artist) continue;
+    for (const sep of [' - ', ' – ', ' — ', ': ']) {
+      if (titleWithoutArtist.startsWith(artist + sep)) {
+        const stripped = titleWithoutArtist.slice(artist.length + sep.length).trim();
+        if (stripped) {
+          titleWithoutArtist = stripped;
+        }
+        break;
+      }
+    }
+  }
+
+  return { baseTitle: clean, titleWithoutArtist };
+}
+
+export function resolvePhysicalFormatKey(formatLabel?: string | null): 'vinyl' | 'cd' | 'cassette' | 'digital' | null {
+  const lower = String(formatLabel || '').trim().toLowerCase();
+  if (!lower) return null;
+  if (lower.includes('vinyl') || lower.includes('12"') || lower.includes('7"') || /\blp\b/.test(lower)) {
+    return 'vinyl';
+  }
+  if (lower.includes('cd') || lower.includes('digipak') || lower.includes('compact disc')) {
+    return 'cd';
+  }
+  if (lower.includes('cassette') || lower.includes('tape')) {
+    return 'cassette';
+  }
+  if (lower.includes('digital') || lower.includes('mp3') || lower.includes('wav') || lower.includes('flac')) {
+    return 'digital';
+  }
+  return null;
+}
+
+function parsePositivePrice(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function extractReleaseFormatMeta(release: any): {
+  variantStocks?: Record<string, number>;
+  formatPrices: Record<string, number>;
+  totalPhysicalStock?: number;
+  basePrice: number;
+} {
+  const formats = release?.formats && typeof release.formats === 'object' ? release.formats : {};
+  const vinylMeta = formats.vinyl || {};
+  const cdMeta = formats.cd || {};
+  const cassetteMeta = formats.cassette || {};
+  const digitalMeta = formats.digital || {};
+  const relMeta = formats.meta || {};
+
+  const releaseLevelPrice =
+    parsePositivePrice(relMeta.retailPrice) ??
+    parsePositivePrice(release?.retailPrice) ??
+    parsePositivePrice(release?.price);
+
+  const vinylPrice = parsePositivePrice(vinylMeta.price) ?? releaseLevelPrice ?? 25;
+  const cdPrice =
+    parsePositivePrice(cdMeta.price) ??
+    (releaseLevelPrice !== null && releaseLevelPrice < 20
+      ? Math.max(10, Number((releaseLevelPrice * 0.6).toFixed(2)))
+      : 15);
+  const cassettePrice =
+    parsePositivePrice(cassetteMeta.price) ??
+    (releaseLevelPrice !== null && releaseLevelPrice < 20
+      ? Math.max(8, Number((releaseLevelPrice * 0.48).toFixed(2)))
+      : 12);
+  const digitalPrice = parsePositivePrice(digitalMeta.price) ?? 10;
+
+  const formatPrices: Record<string, number> = {
+    'Vinyl LP': vinylPrice,
+    'Vinyl LP (180g)': vinylPrice,
+    'CD Digipak': cdPrice,
+    'Cassette Tape': cassettePrice,
+    'Digital Master': digitalPrice,
+  };
+
+  let vinylStock: number | undefined;
+  if (Array.isArray(vinylMeta.variants) && vinylMeta.variants.length > 0) {
+    vinylStock = vinylMeta.variants.reduce((sum: number, v: any) => sum + Math.max(0, Number(v?.qty ?? v?.stock ?? 0)), 0);
+  } else if (vinylMeta.warehouse_qty !== undefined || vinylMeta.stock !== undefined) {
+    vinylStock = Math.max(0, Number(vinylMeta.warehouse_qty ?? vinylMeta.stock) || 0);
+  }
+
+  const cdStock =
+    cdMeta.warehouse_qty !== undefined || cdMeta.stock !== undefined
+      ? Math.max(0, Number(cdMeta.warehouse_qty ?? cdMeta.stock) || 0)
+      : undefined;
+  const cassetteStock =
+    cassetteMeta.warehouse_qty !== undefined || cassetteMeta.stock !== undefined
+      ? Math.max(0, Number(cassetteMeta.warehouse_qty ?? cassetteMeta.stock) || 0)
+      : undefined;
+
+  const hasAnyExplicitStock =
+    vinylStock !== undefined || cdStock !== undefined || cassetteStock !== undefined;
+
+  if (hasAnyExplicitStock) {
+    const v = vinylStock ?? 0;
+    const c = cdStock ?? 0;
+    const k = cassetteStock ?? 0;
+    const totalPhysicalStock = v + c + k;
+    return {
+      variantStocks: {
+        'Vinyl LP': v,
+        'CD Digipak': c,
+        'Cassette Tape': k,
+      },
+      formatPrices,
+      totalPhysicalStock,
+      basePrice: vinylPrice,
+    };
+  }
+
+  return {
+    formatPrices,
+    basePrice: vinylPrice,
+  };
+}
+
+export function getItemFormatPrice(item: any, selectedSize?: string | null): number {
+  const basePrice =
+    item?.price !== undefined && item?.price !== null && Number.isFinite(Number(item.price))
+      ? Math.max(0, Number(item.price))
+      : 25;
+
+  if (!selectedSize || !item) return basePrice;
+
+  if (item.formatPrices && typeof item.formatPrices === 'object') {
+    const exact = item.formatPrices[selectedSize];
+    if (exact !== undefined && exact !== null && Number.isFinite(Number(exact))) {
+      return Math.max(0, Number(exact));
+    }
+  }
+
+  const fmtKey = resolvePhysicalFormatKey(selectedSize);
+  if (!fmtKey) return basePrice;
+
+  const explicitFmtPrice = parsePositivePrice(item?.formats?.[fmtKey]?.price);
+  if (explicitFmtPrice !== null) return explicitFmtPrice;
+
+  if (item.formatPrices && typeof item.formatPrices === 'object') {
+    const fallbackKey =
+      fmtKey === 'vinyl'
+        ? 'Vinyl LP'
+        : fmtKey === 'cd'
+        ? 'CD Digipak'
+        : fmtKey === 'cassette'
+        ? 'Cassette Tape'
+        : 'Digital Master';
+    const matched = item.formatPrices[fallbackKey];
+    if (matched !== undefined && matched !== null && Number.isFinite(Number(matched))) {
+      return Math.max(0, Number(matched));
+    }
+  }
+
+  if (isPhysicalMediaItem(item)) {
+    if (fmtKey === 'vinyl') return basePrice > 0 ? basePrice : 25;
+    if (fmtKey === 'cd') return basePrice >= 20 ? 15 : Math.max(10, Math.round(basePrice * 0.6));
+    if (fmtKey === 'cassette') return basePrice >= 20 ? 12 : Math.max(8, Math.round(basePrice * 0.48));
+    if (fmtKey === 'digital') return Math.min(basePrice || 10, 10);
+  }
+
+  return basePrice;
+}
+
 /**
  * Deduplicates storefront items across Supabase `shop_merch`, `nexus_shop_items`,
- * Band Inventory (`nexus_master_inventory`), feed `merch_drop` posts, and props/mock items.
- * Collapses duplicate entries sharing an ID, linked `dropId`/`inventoryId`, or identical
- * `(name, seller/artist, price, categoryGroup)` signature while merging richer metadata.
+ * Band Inventory (`nexus_master_inventory`), Band Discography, Master Releases,
+ * feed `merch_drop` posts, and props/mock items.
+ * Collapses duplicate entries sharing an ID, linked `dropId`/`inventoryId`, identical
+ * `(name, seller/artist, price, categoryGroup)` signature, or matching normalized
+ * physical/release title (ignoring trailing `- EP`, `- LP`, `- Single`, `- Split`, etc.).
  */
 export function deduplicateStorefrontItems<T extends Record<string, any>>(items: T[]): T[] {
   if (!Array.isArray(items) || items.length === 0) return [];
@@ -110,13 +320,23 @@ export function deduplicateStorefrontItems<T extends Record<string, any>>(items:
     }
     if (listingId) keys.push(`id:${listingId}`);
 
-    const normName = normalizeStoreToken(item?.name || item?.title);
+    const rawTitle = String(item?.name || item?.title || '');
+    const normName = normalizeStoreToken(rawTitle);
     const normSeller = normalizeStoreToken(
       item?.seller || item?.artist || item?.bandName || item?.band || item?.brand || item?.poster
     );
+    const normBand = normalizeStoreToken(item?.bandName || item?.band_name || item?.band);
     const priceNum = Number(item?.price);
     const priceKey = Number.isFinite(priceNum) ? priceNum.toFixed(2) : '0.00';
     const catGroup = resolveCategoryGroup(item);
+
+    const { baseTitle, titleWithoutArtist } = stripReleaseTitleSuffixes(rawTitle, [
+      normSeller,
+      normBand,
+      String(item?.artist || ''),
+      String(item?.band || ''),
+      String(item?.brand || ''),
+    ]);
 
     if (normName && normSeller) {
       keys.push(`sig:${normName}::${normSeller}::${priceKey}::${catGroup}`);
@@ -126,9 +346,26 @@ export function deduplicateStorefrontItems<T extends Record<string, any>>(items:
 
     // If item carries an explicit band attribution in addition to seller (e.g. posted by pro for a band),
     // also match against band-owned catalog rows of the same name + price + category.
-    const normBand = normalizeStoreToken(item?.bandName || item?.band_name || item?.band);
     if (normName && normBand && normBand !== normSeller) {
       keys.push(`sig:${normName}::${normBand}::${priceKey}::${catGroup}`);
+    }
+
+    // Collapse suffixed release titles (- EP, - LP, - Single, - Split, - Demo, etc.)
+    // across Band Discography, Band Inventory, and Master Releases for media items
+    if (catGroup === 'media' && baseTitle) {
+      const titleVariants = Array.from(new Set([baseTitle, titleWithoutArtist].filter(Boolean)));
+      const ownerVariants = Array.from(new Set([normSeller, normBand].filter(Boolean)));
+      if (ownerVariants.length > 0) {
+        for (const tv of titleVariants) {
+          for (const ov of ownerVariants) {
+            keys.push(`media:${tv}::${ov}`);
+          }
+        }
+      } else {
+        for (const tv of titleVariants) {
+          keys.push(`media:${tv}::`);
+        }
+      }
     }
 
     return keys;
@@ -159,6 +396,18 @@ export function deduplicateStorefrontItems<T extends Record<string, any>>(items:
       }
       if (!target.variantStocks && rawItem.variantStocks) {
         target.variantStocks = rawItem.variantStocks;
+      } else if (target.variantStocks && rawItem.variantStocks) {
+        target.variantStocks = { ...rawItem.variantStocks, ...target.variantStocks };
+      }
+      if (!target.formats && rawItem.formats) {
+        target.formats = rawItem.formats;
+      } else if (target.formats && rawItem.formats) {
+        target.formats = { ...rawItem.formats, ...target.formats };
+      }
+      if (!target.formatPrices && rawItem.formatPrices) {
+        target.formatPrices = rawItem.formatPrices;
+      } else if (target.formatPrices && rawItem.formatPrices) {
+        target.formatPrices = { ...rawItem.formatPrices, ...target.formatPrices };
       }
       if ((!Array.isArray(target.variants) || target.variants.length === 0) && Array.isArray(rawItem.variants) && rawItem.variants.length > 0) {
         target.variants = rawItem.variants;
@@ -189,7 +438,7 @@ export function deduplicateStorefrontItems<T extends Record<string, any>>(items:
         target.expires_at = target.expires_at || rawItem.expires_at;
         target.duration_hours = target.duration_hours || rawItem.duration_hours;
       }
-      if ((!Array.isArray(target.tracks) || target.tracks.length === 0) && Array.isArray(rawItem.tracks) && rawItem.tracks.length > 0) {
+      if (Array.isArray(rawItem.tracks) && rawItem.tracks.length > (Array.isArray(target.tracks) ? target.tracks.length : 0)) {
         target.tracks = rawItem.tracks;
       }
       if (!target.is_real_account && rawItem.is_real_account) {
@@ -555,13 +804,15 @@ export interface BandCartGroupSummary {
 
 export function calculateCartShippingBreakdown(
   cartItems: any[],
-  fulfillmentMap: CartFulfillmentMap = {}
+  fulfillmentMap: CartFulfillmentMap = {},
+  currency?: string | null
 ): {
   groups: BandCartGroupSummary[];
   subtotal: number;
   shippingTotal: number;
   grandTotal: number;
 } {
+  const { freeThreshold, flatRate } = getCurrencyShippingDefaults(currency);
   const map = new Map<string, { displayName: string; items: any[] }>();
   (cartItems || []).forEach((item) => {
     const displayName = String(item?.bandName || item?.seller || item?.brand || 'Nexus Merchant').trim();
@@ -598,7 +849,7 @@ export function calculateCartShippingBreakdown(
 
     const qualifiesFreeShipping = isAllClosetP2P
       ? closetShippingTotal === 0
-      : bandSubtotal >= FREE_SHIPPING_THRESHOLD_PER_BAND;
+      : bandSubtotal >= freeThreshold;
     const shippingFee =
       choice.mode === 'booth_pickup'
         ? 0
@@ -607,16 +858,16 @@ export function calculateCartShippingBreakdown(
         : qualifiesFreeShipping
         ? 0
         : bandSubtotal > 0
-        ? FLAT_SHIPPING_PER_BAND
+        ? flatRate
         : 0;
     const amountToFreeShipping =
       choice.mode === 'booth_pickup' || isAllClosetP2P
         ? 0
-        : Math.max(0, FREE_SHIPPING_THRESHOLD_PER_BAND - bandSubtotal);
+        : Math.max(0, freeThreshold - bandSubtotal);
     const freeShippingProgress =
       choice.mode === 'booth_pickup' || isAllClosetP2P
         ? 100
-        : Math.min(100, Math.round((bandSubtotal / FREE_SHIPPING_THRESHOLD_PER_BAND) * 100));
+        : Math.min(100, Math.round((bandSubtotal / Math.max(1, freeThreshold)) * 100));
 
     subtotal += bandSubtotal;
     shippingTotal += shippingFee;
@@ -1010,3 +1261,192 @@ export function commitShopPurchaseToCollections(params: {
     return newRecords;
   }
 }
+
+export interface BandStorefrontSettings {
+  freeShippingThreshold?: number;
+  flatShippingRate?: number;
+  taxRate?: number;
+}
+
+export function getBandStorefrontConfigKey(bandId?: string | null): string {
+  const cleanId = String(bandId || '').trim();
+  return cleanId ? `nexus_core_${cleanId}_storefront_config` : 'nexus_core_storefront_config';
+}
+
+export function readBandStorefrontConfig(
+  bandId?: string | null,
+  fallbackBand?: any
+): BandStorefrontSettings {
+  const bandMeta = fallbackBand?.storefront_config || fallbackBand?.metadata?.storefront || {};
+  let stored: BandStorefrontSettings = {};
+  if (typeof window !== 'undefined' && bandId) {
+    try {
+      const raw = localStorage.getItem(getBandStorefrontConfigKey(bandId));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          stored = parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  const pickFiniteNonNegative = (a: unknown, b: unknown): number | undefined => {
+    const numA = a !== undefined && a !== null && a !== '' ? Number(a) : NaN;
+    if (Number.isFinite(numA) && numA >= 0) return numA;
+    const numB = b !== undefined && b !== null && b !== '' ? Number(b) : NaN;
+    if (Number.isFinite(numB) && numB >= 0) return numB;
+    return undefined;
+  };
+
+  return {
+    freeShippingThreshold: pickFiniteNonNegative(
+      stored.freeShippingThreshold,
+      bandMeta.freeShippingThreshold
+    ),
+    flatShippingRate: pickFiniteNonNegative(
+      stored.flatShippingRate,
+      bandMeta.flatShippingRate
+    ),
+    taxRate: pickFiniteNonNegative(stored.taxRate, bandMeta.taxRate),
+  };
+}
+
+export function writeBandStorefrontConfig(
+  bandId: string,
+  config: BandStorefrontSettings
+): BandStorefrontSettings {
+  const sanitized: BandStorefrontSettings = {};
+  if (
+    config.freeShippingThreshold !== undefined &&
+    Number.isFinite(Number(config.freeShippingThreshold)) &&
+    Number(config.freeShippingThreshold) >= 0
+  ) {
+    sanitized.freeShippingThreshold = Number(config.freeShippingThreshold);
+  }
+  if (
+    config.flatShippingRate !== undefined &&
+    Number.isFinite(Number(config.flatShippingRate)) &&
+    Number(config.flatShippingRate) >= 0
+  ) {
+    sanitized.flatShippingRate = Number(config.flatShippingRate);
+  }
+  if (
+    config.taxRate !== undefined &&
+    Number.isFinite(Number(config.taxRate)) &&
+    Number(config.taxRate) >= 0
+  ) {
+    sanitized.taxRate = Number(config.taxRate);
+  }
+
+  if (typeof window !== 'undefined' && bandId) {
+    try {
+      localStorage.setItem(getBandStorefrontConfigKey(bandId), JSON.stringify(sanitized));
+    } catch {
+      // ignore quota errors
+    }
+  }
+  return sanitized;
+}
+
+export function buildBandPublicStorefrontUrl(
+  origin: string,
+  band?: any,
+  bandId?: string | null
+): string {
+  const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+  const resolvedId = String(bandId || band?.id || '').trim();
+  const slug = String(band?.custom_slug || band?.handle || '').trim();
+  const params = new URLSearchParams();
+  params.set('store', '1');
+  if (slug) {
+    params.set('band', slug);
+  }
+  if (resolvedId) {
+    params.set('band_id', resolvedId);
+  }
+  return `${cleanOrigin}/?${params.toString()}`;
+}
+
+export function matchesStorefrontCategory(item: any, shopCategory: string): boolean {
+  const key = String(shopCategory || 'all').trim().toLowerCase();
+  if (!key || key === 'all') return true;
+
+  const sub = String(item?.subcategory || item?.item_type || '').toLowerCase();
+  const cat = String(item?.category || '').toLowerCase();
+  const name = String(item?.name || item?.title || '').toLowerCase();
+  const isMedia =
+    cat === 'media' ||
+    cat === 'vinyl' ||
+    sub.includes('vinyl') ||
+    sub.includes('cd') ||
+    sub.includes('cassette') ||
+    sub.includes('tape') ||
+    sub === 'ep' ||
+    sub === 'lp' ||
+    sub === 'album' ||
+    sub === 'single';
+
+  if (key === 'drops' || key === 'limited') {
+    const numericStock = Number(item?.stock);
+    const isLowFiniteStock = Number.isFinite(numericStock) && numericStock > 0 && numericStock <= 15;
+    return Boolean(
+      item?.isLimited ||
+        item?.is_exclusive ||
+        isLowFiniteStock ||
+        cat === 'vinyl' ||
+        sub.includes('vinyl') ||
+        sub.includes('drop')
+    );
+  }
+
+  if (key === 'apparel') {
+    return (
+      !isMedia ||
+      cat === 'apparel' ||
+      cat === 'label' ||
+      sub.includes('shirt') ||
+      sub.includes('tee') ||
+      sub.includes('hoodie') ||
+      sub.includes('longsleeve') ||
+      sub.includes('short') ||
+      sub.includes('apparel') ||
+      sub.includes('hat') ||
+      sub.includes('patch')
+    );
+  }
+
+  if (key === 'media') {
+    return isMedia;
+  }
+
+  if (key === 'label') {
+    return cat === 'label' || sub === 'label' || sub.includes('access') || sub.includes('patch');
+  }
+  if (key === 't-shirts') {
+    return sub.includes('t-shirt') || sub.includes('tee') || name.includes('tee') || name.includes('shirt');
+  }
+  if (key === 'longsleeve') {
+    return sub.includes('longsleeve') || name.includes('longsleeve');
+  }
+  if (key === 'hoodies') {
+    return sub.includes('hoodie') || name.includes('hoodie') || name.includes('pullover');
+  }
+  if (key === 'shorts') {
+    return sub.includes('short') || name.includes('short');
+  }
+  if (key === 'vinyl') {
+    return sub.includes('vinyl') || name.includes('lp') || name.includes('vinyl') || cat === 'media';
+  }
+  if (key === 'cds') {
+    return sub.includes('cd') || name.includes('cd') || name.includes('digipak');
+  }
+  if (key === 'cassettes') {
+    return sub.includes('cassette') || sub.includes('tape') || name.includes('tape');
+  }
+
+  return true;
+}
+

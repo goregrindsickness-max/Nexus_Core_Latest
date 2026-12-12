@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Printer, Copy, Check, Download, FileText, Building2 } from 'lucide-react';
 import { LabelRosterBand } from '../../../../services/labelService';
+import { useLocalePreferences, formatCurrency, normalizeCurrencyCode } from '../../../../utils/localePreferences';
 
 export interface RoyaltyStatementTransaction {
   id: string;
@@ -28,6 +29,7 @@ interface LabelRoyaltyStatementModalProps {
   bandEin?: string;
   transactions: RoyaltyStatementTransaction[];
   showLocalToast?: (msg: string) => void;
+  currency?: string;
 }
 
 export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProps> = ({
@@ -41,7 +43,11 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
   bandEin,
   transactions,
   showLocalToast,
+  currency,
 }) => {
+  const { prefs: localePrefs } = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(currency || localePrefs.currency);
+  const fmtMoney = (val: number) => formatCurrency(val, activeCurrency);
   const [copied, setCopied] = useState(false);
 
   const summary = useMemo(() => {
@@ -69,7 +75,7 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
     const recoupedTotal = Math.max(totalRecoupedFromTxns, Math.max(0, totalAdvance - unrecoupedBalance));
     const pendingPayout = Math.max(0, Number(band.pending_ledger || 0));
 
-    const statementDate = new Date().toLocaleDateString('en-US', {
+    const statementDate = new Date().toLocaleDateString(undefined, {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -107,13 +113,13 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
                 <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-family:monospace;">${t.timestamp}</td>
                 <td style="padding:8px;border-bottom:1px solid #e5e7eb;"><strong>${t.category || t.source}</strong><br/><span style="font-size:11px;color:#666;">${t.id}</span></td>
                 <td style="padding:8px;border-bottom:1px solid #e5e7eb;">${isExp ? 'Recoupable Expense' : `Income (${t.splitPct ?? band.revenue_split}% Split)`}</td>
-                <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-family:monospace;">${isExp ? '-' : '+'}$${amt.toFixed(2)}</td>
+                <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-family:monospace;">${isExp ? '-' : '+'}${fmtMoney(amt)}</td>
                 <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-family:monospace;">${
                   isExp
                     ? 'Added to Advance'
                     : recouped > 0
-                    ? `$${Math.max(0, artistShare - recouped).toFixed(2)} ($${recouped.toFixed(2)} rec.)`
-                    : `$${artistShare.toFixed(2)}`
+                    ? `${fmtMoney(Math.max(0, artistShare - recouped))} (${fmtMoney(recouped)} rec.)`
+                    : `${fmtMoney(artistShare)}`
                 }</td>
               </tr>`;
             })
@@ -141,11 +147,11 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
       ${labelLogoUrl ? `<img src="${labelLogoUrl}" alt="${labelName}" style="width:52px;height:52px;border-radius:8px;object-fit:cover;border:1px solid #e5e7eb;" />` : ''}
       <div>
         <div style="font-size:20px;font-weight:900;letter-spacing:0.04em;text-transform:uppercase;">${labelName}</div>
-        <div style="font-size:11px;color:#4b5563;">${labelLegalEntity.replace(/_/g, ' ')}${labelHeadquarters ? ` · ${labelHeadquarters}` : ''}${labelEin ? ` · EIN ${labelEin}` : ''}</div>
+        <div style="font-size:11px;color:#4b5563;">${labelLegalEntity.replace(/_/g, ' ')}${labelHeadquarters ? ` · ${labelHeadquarters}` : ''}${labelEin ? ` · Tax ID ${labelEin}` : ''}</div>
       </div>
     </div>
     <div style="text-align:right;">
-      <div style="font-size:12px;font-weight:800;color:#ea580c;text-transform:uppercase;letter-spacing:0.08em;">Official Royalty Statement</div>
+      <div style="font-size:12px;font-weight:800;color:#ea580c;text-transform:uppercase;letter-spacing:0.08em;">Official Royalty Statement (${activeCurrency})</div>
       <div style="font-size:12px;color:#374151;margin-top:2px;">Period: ${summary.periodLabel}</div>
       <div style="font-size:11px;color:#6b7280;">Issued: ${summary.statementDate}</div>
     </div>
@@ -160,15 +166,15 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
     <div style="text-align:right;">
       <div class="label">Contract Split Terms</div>
       <div style="font-weight:700;margin-top:2px;">${band.revenue_split}% Physical / ${band.digital_split ?? 70}% Digital</div>
-      <div style="color:#4b5563;">Artist Tax ID / EIN: ${bandEin || 'Not on file'}</div>
+      <div style="color:#4b5563;">Artist Tax ID / VAT / EIN: ${bandEin || 'Not on file'}</div>
     </div>
   </div>
 
   <div class="grid">
-    <div class="card"><div class="label">Gross Revenue</div><div class="val">$${summary.grossIncome.toFixed(2)}</div></div>
-    <div class="card"><div class="label">Advance Recouped</div><div class="val">$${summary.recoupedTotal.toFixed(2)}</div></div>
-    <div class="card"><div class="label">Unrecouped Balance</div><div class="val" style="color:#ea580c;">$${summary.unrecoupedBalance.toFixed(2)}</div></div>
-    <div class="card"><div class="label">Net Payable Due</div><div class="val" style="color:#059669;">$${summary.pendingPayout.toFixed(2)}</div></div>
+    <div class="card"><div class="label">Gross Revenue</div><div class="val">${fmtMoney(summary.grossIncome)}</div></div>
+    <div class="card"><div class="label">Advance Recouped</div><div class="val">${fmtMoney(summary.recoupedTotal)}</div></div>
+    <div class="card"><div class="label">Unrecouped Balance</div><div class="val" style="color:#ea580c;">${fmtMoney(summary.unrecoupedBalance)}</div></div>
+    <div class="card"><div class="label">Net Payable Due</div><div class="val" style="color:#059669;">${fmtMoney(summary.pendingPayout)}</div></div>
   </div>
 
   <table>
@@ -236,21 +242,21 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
 
   const handleCopyTextSummary = async () => {
     const lines = [
-      `OFFICIAL ROYALTY STATEMENT — ${labelName.toUpperCase()}`,
+      `OFFICIAL ROYALTY STATEMENT — ${labelName.toUpperCase()} (${activeCurrency})`,
       `Artist: ${band.name} | Period: ${summary.periodLabel} | Issued: ${summary.statementDate}`,
       `Split Terms: ${band.revenue_split}% Physical / ${band.digital_split ?? 70}% Digital`,
       `----------------------------------------`,
-      `Gross Revenue:      $${summary.grossIncome.toFixed(2)}`,
-      `Artist Share:       $${summary.artistGrossShare.toFixed(2)}`,
-      `Total Advance:      $${summary.totalAdvance.toFixed(2)}`,
-      `Recouped to Date:   $${summary.recoupedTotal.toFixed(2)}`,
-      `Unrecouped Balance: $${summary.unrecoupedBalance.toFixed(2)}`,
-      `Net Payable Due:    $${summary.pendingPayout.toFixed(2)}`,
+      `Gross Revenue:      ${fmtMoney(summary.grossIncome)}`,
+      `Artist Share:       ${fmtMoney(summary.artistGrossShare)}`,
+      `Total Advance:      ${fmtMoney(summary.totalAdvance)}`,
+      `Recouped to Date:   ${fmtMoney(summary.recoupedTotal)}`,
+      `Unrecouped Balance: ${fmtMoney(summary.unrecoupedBalance)}`,
+      `Net Payable Due:    ${fmtMoney(summary.pendingPayout)}`,
       `----------------------------------------`,
       `Ledger Entries (${summary.bandTxns.length}):`,
       ...summary.bandTxns.map(
         (t) =>
-          `• ${t.timestamp} | ${t.category || t.source} | ${t.entryType === 'expense' ? '-' : '+'}$${Math.abs(Number(t.gross || 0)).toFixed(2)}`
+          `• ${t.timestamp} | ${t.category || t.source} | ${t.entryType === 'expense' ? '-' : '+'}${fmtMoney(Math.abs(Number(t.gross || 0)))}`
       ),
     ];
     try {
@@ -321,7 +327,7 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
               <div className="text-[10px] text-zinc-400">
                 {labelLegalEntity.replace(/_/g, ' ')}
                 {labelHeadquarters ? ` · ${labelHeadquarters}` : ''}
-                {labelEin ? ` · EIN ${labelEin}` : ''}
+                {labelEin ? ` · Tax ID ${labelEin}` : ''}
               </div>
             </div>
             <div className="space-y-1 sm:text-right">
@@ -332,7 +338,7 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
                 {band.revenue_split}% Physical / {band.digital_split ?? 70}% Digital
               </div>
               <div className="text-[10px] text-zinc-400">
-                Issued {summary.statementDate} · Tax ID: {bandEin || 'Not on file'}
+                Issued {summary.statementDate} · Tax ID / VAT: {bandEin || 'Not on file'}
               </div>
             </div>
           </div>
@@ -342,25 +348,25 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
             <div className="bg-black border border-zinc-800 rounded-xl p-3">
               <div className="text-[9.5px] text-zinc-500 uppercase tracking-wider">Gross Revenue</div>
               <div className="text-base font-black text-white tabular-nums mt-1">
-                ${summary.grossIncome.toFixed(2)}
+                {fmtMoney(summary.grossIncome)}
               </div>
             </div>
             <div className="bg-black border border-zinc-800 rounded-xl p-3">
               <div className="text-[9.5px] text-zinc-500 uppercase tracking-wider">Recouped</div>
               <div className="text-base font-black text-amber-300 tabular-nums mt-1">
-                ${summary.recoupedTotal.toFixed(2)}
+                {fmtMoney(summary.recoupedTotal)}
               </div>
             </div>
             <div className="bg-black border border-[#f97316]/35 rounded-xl p-3">
               <div className="text-[9.5px] text-zinc-500 uppercase tracking-wider">Unrecouped Adv.</div>
               <div className="text-base font-black text-[#fb923c] tabular-nums mt-1">
-                ${summary.unrecoupedBalance.toFixed(2)}
+                {fmtMoney(summary.unrecoupedBalance)}
               </div>
             </div>
             <div className="bg-black border border-[#10b981]/40 rounded-xl p-3">
               <div className="text-[9.5px] text-zinc-500 uppercase tracking-wider">Net Payable Due</div>
               <div className="text-base font-black text-[#10b981] tabular-nums mt-1">
-                ${summary.pendingPayout.toFixed(2)}
+                {fmtMoney(summary.pendingPayout)}
               </div>
             </div>
           </div>
@@ -405,7 +411,7 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
                             {isExp ? 'Recoupable Expense' : `${t.splitPct ?? band.revenue_split}% Split`}
                           </td>
                           <td className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${isExp ? 'text-rose-400' : 'text-zinc-200'}`}>
-                            {isExp ? '-' : '+'}${amt.toFixed(2)}
+                            {isExp ? '-' : '+'}{fmtMoney(amt)}
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             {isExp ? (
@@ -413,11 +419,11 @@ export const LabelRoyaltyStatementModal: React.FC<LabelRoyaltyStatementModalProp
                             ) : (
                               <div>
                                 <div className="font-bold text-[#10b981]">
-                                  ${Math.max(0, share - rec).toFixed(2)}
+                                  {fmtMoney(Math.max(0, share - rec))}
                                 </div>
                                 {rec > 0 && (
                                   <div className="text-[9px] text-amber-400">
-                                    ${rec.toFixed(2)} recouped
+                                    {fmtMoney(rec)} recouped
                                   </div>
                                 )}
                               </div>

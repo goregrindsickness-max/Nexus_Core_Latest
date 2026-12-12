@@ -37,6 +37,7 @@ import {
 import { InventoryItem, StagedDistroItem } from '../../../types';
 import { syncBandDiscographyToPhysicalAndDigital } from '../../../services/discographySyncService';
 import { MasterAudioUploaderModal } from './MasterAudioUploaderModal';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../utils/localePreferences';
 
 const BANNER_PRESETS = [
   { name: 'Slayer Crimson Gradient', url: 'linear-gradient(135deg, #7a0010 0%, #140003 100%)' },
@@ -94,6 +95,8 @@ export default function DevBandDistroDeck({
   activeBand,
   bandName: propsBandName
 }: DevBandDistroDeckProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency || 'USD';
   const effectiveBandId = activeBandId || activeBand?.id || 'cbddb810-259b-4230-9968-3d402dfdb872';
   const effectiveBandName = activeBand?.name || activeBand?.band_name || propsBandName || 'Virulent Excision';
 
@@ -330,7 +333,7 @@ export default function DevBandDistroDeck({
       type: 'dm',
       senderName: bandName.toUpperCase(),
       senderRole: 'band',
-      timestamp: new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }),
+      timestamp: new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
       message: dmText.trim(),
       status: 'unread',
       replies: []
@@ -354,7 +357,7 @@ export default function DevBandDistroDeck({
       type: 'epk',
       senderName: bandName.toUpperCase(),
       senderRole: 'band',
-      timestamp: new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }),
+      timestamp: new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
       message: epkMessage.trim(),
       genre: epkGenre || 'Death Metal / Industrial',
       epkLink: epkDemoLink,
@@ -997,7 +1000,7 @@ export default function DevBandDistroDeck({
 
   const handleSimCartAdd = (item: StagedDistroItem) => {
     if (triggerNotification) {
-      triggerNotification(`🛒 Mock Checkout Success: Secured ${item?.name} for $${item.storefront_price.toFixed(2)}`);
+      triggerNotification(`🛒 Mock Checkout Success: Secured ${item?.name} for ${formatCurrency(item.storefront_price, activeCurrency)}`);
     }
   };
 
@@ -1148,7 +1151,7 @@ export default function DevBandDistroDeck({
             {featuredItem && (
               <div className="flex items-center gap-3">
                 <span className="text-xs font-mono text-zinc-100 font-bold">
-                  ${featuredItem.storefront_price.toFixed(2)}
+                  {formatCurrency(featuredItem.storefront_price, activeCurrency)}
                 </span>
                 <button
                   type="button"
@@ -1571,7 +1574,7 @@ export default function DevBandDistroDeck({
                               }}
                               className="px-2.5 py-1.5 bg-zinc-905 hover:bg-[#39ff14]/20 text-zinc-300 hover:text-[#39ff14] border border-zinc-850 hover:border-[#39ff14]/30 transition duration-150 font-mono text-[9px] font-bold uppercase rounded-lg shrink-0 cursor-pointer flex items-center gap-1"
                             >
-                              <span>${item.price.toFixed(2)}</span>
+                              <span>{formatCurrency(item.price, activeCurrency)}</span>
                             </button>
                           </div>
                         ))}
@@ -1905,7 +1908,7 @@ export default function DevBandDistroDeck({
                       <div className="flex flex-wrap items-center gap-4 mt-3 pt-3 border-t border-zinc-900">
                         <div className="font-mono">
                           <span className="text-[8px] text-zinc-650 uppercase block font-black">Digital Price</span>
-                          <span className="text-white text-base font-black tracking-wider">$9.99 USD</span>
+                          <span className="text-white text-base font-black tracking-wider">{formatCurrency(9.99, activeCurrency)}</span>
                         </div>
                         <div className="font-mono text-left">
                           <span className="text-[8px] text-zinc-650 uppercase block font-black">Release Quality</span>
@@ -1935,7 +1938,7 @@ export default function DevBandDistroDeck({
                             }}
                             className="w-full sm:w-auto px-6 py-3 bg-[#39ff14] hover:bg-[#32dd10] text-black font-mono text-xs font-black uppercase rounded-2xl transition-all shadow-[0_0_20px_rgba(57,255,20,0.25)] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
                           >
-                            <span>🛒 BUY DIGITAL ALBUM ($9.99 USD)</span>
+                            <span>🛒 BUY DIGITAL ALBUM ({formatCurrency(9.99, activeCurrency)})</span>
                           </button>
                           <p className="text-[9px] font-mono text-zinc-500">
                             * Preview tracks for free in the music client. Buy the full album to unlock physical high definition stem downloads and printable liner assets!
@@ -2798,10 +2801,10 @@ Keep it heavy, keep it loud!
                               <div className="space-y-1 text-left">
                                 <div className="flex justify-between items-center text-[8px] font-mono text-zinc-550 uppercase tracking-widest">
                                   <span>Storefront Listing Price</span>
-                                  <span className="text-[#00ffcc] font-black">${item.storefront_price.toFixed(2)}</span>
+                                  <span className="text-[#00ffcc] font-black">{formatCurrency(item.storefront_price, activeCurrency)}</span>
                                 </div>
                                 <div className="relative">
-                                  <span className="absolute left-2.5 top-1.5 text-[10px] font-mono text-zinc-500">$</span>
+                                  <span className="absolute left-2.5 top-1.5 text-[10px] font-mono text-zinc-500">{getCurrencySymbol(activeCurrency)}</span>
                                   <input
                                     type="number"
                                     step="0.01"

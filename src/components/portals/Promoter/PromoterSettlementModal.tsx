@@ -3,9 +3,22 @@ import { X, DollarSign, CheckCircle2, Receipt, Plus, Trash2, AlertTriangle } fro
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { Offer, UserProfile } from '../../../types';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  formatTimeWithPreference,
+} from '../../../utils/localePreferences';
 
 export type DealTermsType = 'flat_guarantee' | 'door_split' | 'guarantee_vs_split';
-export type SettlementPayMethod = 'Cash' | 'Venmo' | 'Stripe';
+export type SettlementPayMethod =
+  | 'Cash'
+  | 'Bank Transfer / SEPA'
+  | 'PayPal'
+  | 'Interac'
+  | 'Venmo'
+  | 'Stripe';
 
 export interface SettlementBandPayout {
   id: string;
@@ -54,6 +67,7 @@ interface PromoterSettlementModalProps {
   bands?: any[];
   onSettlementSaved?: (eventId: string, record: ShowSettlementRecord) => void;
   triggerNotification?: (msg: string) => void;
+  currency?: string;
 }
 
 export default function PromoterSettlementModal({
@@ -66,7 +80,9 @@ export default function PromoterSettlementModal({
   bands = [],
   onSettlementSaved,
   triggerNotification,
+  currency,
 }: PromoterSettlementModalProps) {
+  const { prefs: localePrefs } = useLocalePreferences();
   const [presaleRevenue, setPresaleRevenue] = useState<number>(0);
   const [walkupCount, setWalkupCount] = useState<number>(0);
   const [walkupPrice, setWalkupPrice] = useState<number>(25);
@@ -82,6 +98,11 @@ export default function PromoterSettlementModal({
   const eventId = String(eventData?.id || orig?.id || '');
   const eventName = eventData?.name || orig?.festival_name || orig?.name || 'Show Settlement';
   const eventDate = eventData?.dateString || orig?.date || new Date().toISOString().split('T')[0];
+  const settlementCurrency = normalizeCurrencyCode(
+    currency || orig?.settlement_currency || orig?.currency || eventData?.currency || localePrefs.currency
+  );
+  const currencySymbol = getCurrencySymbol(settlementCurrency);
+  const fmtMoney = (amount: number) => formatCurrency(amount, settlementCurrency);
 
   // Hydrate live receipts, expenses, and band deal terms whenever modal opens for an event
   useEffect(() => {
@@ -360,12 +381,13 @@ export default function PromoterSettlementModal({
                 category: 'SETTLEMENT',
                 type: 'settlement_paid',
                 title: `Settlement Paid: ${eventName}`,
-                message: `Your payout of $${notifyBand.computed_payout.toLocaleString()} for ${eventName} (${eventDate}) was marked PAID via ${notifyBand.paid_method || 'Cash'} by ${userProfile?.name || 'Promoter'}.`,
+                message: `Your payout of ${fmtMoney(notifyBand.computed_payout)} for ${eventName} (${eventDate}) was marked PAID via ${notifyBand.paid_method || 'Cash'} by ${userProfile?.name || 'Promoter'}.`,
                 reference_id: showUuid,
                 data: {
                   event_id: eventId,
                   event_name: eventName,
                   payout: notifyBand.computed_payout,
+                  currency: settlementCurrency,
                   method: notifyBand.paid_method,
                   paid_at: notifyBand.paid_at,
                 },
@@ -420,7 +442,7 @@ export default function PromoterSettlementModal({
       await persistSettlementRecord(updatedComputed, toggledTarget);
       if (toggledTarget?.paid) {
         triggerNotification?.(
-          `✅ Paid $${toggledTarget.computed_payout.toLocaleString()} to ${toggledTarget.band_name} via ${toggledTarget.paid_method} — receipt saved & band notified.`
+          `✅ Paid ${fmtMoney(toggledTarget.computed_payout)} to ${toggledTarget.band_name} via ${toggledTarget.paid_method} — receipt saved & band notified.`
         );
       } else if (toggledTarget) {
         triggerNotification?.(`Marked ${toggledTarget.band_name} payout as unpaid.`);
@@ -496,20 +518,20 @@ export default function PromoterSettlementModal({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-black border border-zinc-800 rounded-xl p-3">
               <div className="text-[8.5px] text-zinc-500 uppercase font-bold">Gross Receipts</div>
-              <div className="text-base sm:text-lg font-black text-emerald-400 mt-0.5">${grossReceipts.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+              <div className="text-base sm:text-lg font-black text-emerald-400 mt-0.5">{fmtMoney(grossReceipts)}</div>
             </div>
             <div className="bg-black border border-zinc-800 rounded-xl p-3">
               <div className="text-[8.5px] text-zinc-500 uppercase font-bold">Show Expenses</div>
-              <div className="text-base sm:text-lg font-black text-amber-400 mt-0.5">-${totalExpenses.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+              <div className="text-base sm:text-lg font-black text-amber-400 mt-0.5">-{fmtMoney(totalExpenses)}</div>
             </div>
             <div className="bg-black border border-zinc-800 rounded-xl p-3">
               <div className="text-[8.5px] text-zinc-500 uppercase font-bold">Band Payouts</div>
-              <div className="text-base sm:text-lg font-black text-yellow-400 mt-0.5">-${totalBandPayouts.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+              <div className="text-base sm:text-lg font-black text-yellow-400 mt-0.5">-{fmtMoney(totalBandPayouts)}</div>
             </div>
             <div className={`bg-black border rounded-xl p-3 ${promoterNet >= 0 ? 'border-emerald-500/40' : 'border-rose-500/40'}`}>
               <div className="text-[8.5px] text-zinc-500 uppercase font-bold">Promoter Net P/L</div>
               <div className={`text-base sm:text-lg font-black mt-0.5 ${promoterNet >= 0 ? 'text-emerald-300' : 'text-rose-400'}`}>
-                {promoterNet >= 0 ? '+' : '-'}${Math.abs(promoterNet).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                {promoterNet >= 0 ? '+' : '-'}{fmtMoney(Math.abs(promoterNet))}
               </div>
             </div>
           </div>
@@ -517,12 +539,12 @@ export default function PromoterSettlementModal({
           {/* 1. Gross Receipts Reconciliation */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 space-y-3">
             <div className="text-[10px] text-yellow-400 uppercase tracking-widest font-black flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><DollarSign className="w-3.5 h-3.5" /> 1. GROSS RECEIPTS (PRE-SALE + WALK-UP DOOR)</span>
-              <span className="text-emerald-400">Net Door Pool: ${netDoor.toLocaleString()}</span>
+              <span className="flex items-center gap-1.5"><DollarSign className="w-3.5 h-3.5" /> 1. GROSS RECEIPTS (PRE-SALE + WALK-UP DOOR) • {settlementCurrency}</span>
+              <span className="text-emerald-400">Net Door Pool: {fmtMoney(netDoor)}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="text-[9px] text-zinc-500 uppercase font-bold block mb-1">Pre-Sale Ticket Revenue ($)</label>
+                <label className="text-[9px] text-zinc-500 uppercase font-bold block mb-1">Pre-Sale Ticket Revenue ({currencySymbol})</label>
                 <input
                   type="number"
                   min={0}
@@ -542,7 +564,7 @@ export default function PromoterSettlementModal({
                 />
               </div>
               <div>
-                <label className="text-[9px] text-zinc-500 uppercase font-bold block mb-1">Door Price ($ / Ticket)</label>
+                <label className="text-[9px] text-zinc-500 uppercase font-bold block mb-1">Door Price ({currencySymbol} / Ticket)</label>
                 <input
                   type="number"
                   min={0}
@@ -553,7 +575,7 @@ export default function PromoterSettlementModal({
               </div>
             </div>
             <div className="text-[10px] text-zinc-500 flex flex-wrap justify-between gap-2 pt-1 border-t border-zinc-900">
-              <span>Walk-Up Door Gross: <strong className="text-zinc-200">${walkupRevenue.toLocaleString()}</strong> ({walkupCount} @ ${walkupPrice})</span>
+              <span>Walk-Up Door Gross: <strong className="text-zinc-200">{fmtMoney(walkupRevenue)}</strong> ({walkupCount} @ {fmtMoney(walkupPrice)})</span>
               <span>Auto-synced from SALES tiers &amp; Door Crew Terminal</span>
             </div>
           </div>
@@ -578,7 +600,7 @@ export default function PromoterSettlementModal({
                     className="flex-1 min-w-[120px] bg-transparent text-xs text-zinc-200 focus:outline-none"
                   />
                   <div className="flex items-center gap-1.5">
-                    <span className="text-zinc-500 text-xs">$</span>
+                    <span className="text-zinc-500 text-xs">{currencySymbol}</span>
                     <input
                       type="number"
                       min={0}
@@ -625,7 +647,7 @@ export default function PromoterSettlementModal({
                 min={0}
                 value={newExpAmount}
                 onChange={(e) => setNewExpAmount(e.target.value)}
-                placeholder="$0"
+                placeholder={`${currencySymbol}0`}
                 className="w-24 bg-black border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-yellow-400"
               />
               <button
@@ -673,14 +695,14 @@ export default function PromoterSettlementModal({
                           </div>
                           {band.paid && band.paid_at && (
                             <div className="text-[9px] text-zinc-500 mt-0.5">
-                              Receipt stamped: {new Date(band.paid_at).toLocaleString()}
+                              Receipt stamped: {new Date(band.paid_at).toLocaleDateString()} • {formatTimeWithPreference(band.paid_at, localePrefs.timeFormat, orig?.timezone || localePrefs.timezone)}
                             </div>
                           )}
                         </div>
                         <div className="text-right">
                           <div className="text-[8.5px] text-zinc-500 uppercase">COMPUTED PAYOUT</div>
                           <div className="text-base font-black text-yellow-400">
-                            ${band.computed_payout.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                            {fmtMoney(band.computed_payout)}
                           </div>
                         </div>
                       </div>
@@ -703,7 +725,7 @@ export default function PromoterSettlementModal({
                           </select>
                         </div>
                         <div>
-                          <label className="text-[8.5px] text-zinc-500 uppercase block mb-0.5">Guarantee ($)</label>
+                          <label className="text-[8.5px] text-zinc-500 uppercase block mb-0.5">Guarantee ({currencySymbol})</label>
                           <input
                             type="number"
                             min={0}
@@ -738,8 +760,8 @@ export default function PromoterSettlementModal({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-900">
-                        <div className="flex items-center gap-1.5">
-                          {(['Cash', 'Venmo', 'Stripe'] as SettlementPayMethod[]).map((m) => (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(['Cash', 'Bank Transfer / SEPA', 'PayPal', 'Interac', 'Venmo', 'Stripe'] as SettlementPayMethod[]).map((m) => (
                             <button
                               key={m}
                               type="button"

@@ -3,10 +3,17 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   TrendingUp, Users, CloudRain, Megaphone, ShieldCheck, 
   HelpCircle, Edit3, Save, Compass, BarChart2, Star,
-  Lock, Unlock, RefreshCw, AlertTriangle, Check, DollarSign
+  RefreshCw, AlertTriangle, Check, DollarSign
 } from 'lucide-react';
 import { Show, Sale } from '../../../types';
 import InfoTip from '../../InfoTip';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  isZeroDecimalCurrency,
+} from '../../../utils/localePreferences';
+import { convertCurrencyAmount } from '../../../utils/financeHelpers';
 
 interface BookingAdvisorAnalyticsProps {
   shows: Show[];
@@ -25,11 +32,13 @@ export default function BookingAdvisorAnalytics({
   addLog,
   bandName
 }: BookingAdvisorAnalyticsProps) {
-  // Access control states
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const zeroDec = isZeroDecimalCurrency(activeCurrency);
+
+  // Active advisory perspective selector (no hardcoded demo PIN gate)
   const [accessLevel, setAccessLevel] = useState<'manager' | 'band' | 'agency'>('manager');
-  const [authPin, setAuthPin] = useState('');
-  const [isAccessLocked, setIsAccessLocked] = useState(true);
-  const [showPinError, setShowPinError] = useState(false);
 
   // In-line auditing state
   const [editingShowId, setEditingShowId] = useState<string | null>(null);
@@ -68,32 +77,6 @@ export default function BookingAdvisorAnalytics({
     } catch (_) {}
   };
 
-  // Check PIN for current simulated role access
-  const handleUnlock = (e: React.FormEvent) => {
-    e.preventDefault();
-    // Simple mock authentication pin for demonstration
-    // General code is '1312' or role-specific
-    const correctPin = accessLevel === 'manager' ? '1234' : accessLevel === 'agency' ? '7777' : '0000';
-    if (authPin === correctPin || authPin === '1312') {
-      setIsAccessLocked(false);
-      setShowPinError(false);
-      triggerNotification(`Access Granted: logged in as Tour ${accessLevel.toUpperCase()}`);
-      addLog(`Authorized Booking Advisor analytics access level: ${accessLevel}`);
-      triggerTickChime(880);
-    } else {
-      setShowPinError(true);
-      triggerNotification('Security Check Failed: Incorrect authorization code.');
-      triggerTickChime(220);
-    }
-  };
-
-  const handleLock = () => {
-    setIsAccessLocked(true);
-    setAuthPin('');
-    triggerNotification('Security Lock Engaged.');
-    triggerTickChime(350);
-  };
-
   // Group shows and enrich them with sales metrics plus audit states
   const enrichedShows = useMemo(() => {
     return shows.map(show => {
@@ -103,7 +86,10 @@ export default function BookingAdvisorAnalytics({
         return sDate === show.date;
       });
 
-      const merchRevenue = salesOnDate.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0);
+      const merchRevenue = salesOnDate.reduce(
+        (sum, s) => sum + convertCurrencyAmount(s.amount * (s.quantity || 1), s.currency || activeCurrency, activeCurrency),
+        0
+      );
       const itemsSold = salesOnDate.reduce((sum, s) => sum + (s.quantity || 1), 0);
 
       // Extract expected capacity based on existing values
@@ -146,7 +132,7 @@ export default function BookingAdvisorAnalytics({
         combinedRevenue: parseFloat(((computedActualAttendance * computedTicketPrice) + merchRevenue).toFixed(2))
       };
     });
-  }, [shows, sales]);
+  }, [shows, sales, activeCurrency]);
 
   // Optimal Success Factor aggregations
   const optimalStats = useMemo(() => {
@@ -246,7 +232,7 @@ export default function BookingAdvisorAnalytics({
     setEditingShowId(null);
     triggerTickChime(960);
     triggerNotification('Audit Logs updated with verified parameters.');
-    addLog(`Audited parameters of show '${shows.find(s => s.id === showId)?.name}': Attn ${editActualAttendance}, Tix $${editTicketPrice}, Weather ${editWeather}`);
+    addLog(`Audited parameters of show '${shows.find(s => s.id === showId)?.name}': Attn ${editActualAttendance}, Tix ${formatCurrency(editTicketPrice, activeCurrency)}, Weather ${editWeather}`);
   };
 
   // Run dynamic simulation model
@@ -351,9 +337,9 @@ export default function BookingAdvisorAnalytics({
             </span>
             <span className="text-[10px] font-mono text-zinc-550">•</span>
             <div className="flex items-center gap-1 font-mono text-[9.5px]">
-              <span className="text-zinc-500">Access:</span>
-              <span className={`font-bold uppercase ${isAccessLocked ? 'text-rose-500' : 'text-emerald-400'}`}>
-                {isAccessLocked ? 'LOCKED' : `${accessLevel.toUpperCase()} LEVEL`}
+              <span className="text-zinc-500">View:</span>
+              <span className="font-bold uppercase text-emerald-400">
+                {accessLevel.toUpperCase()} MODE
               </span>
             </div>
           </div>
@@ -366,8 +352,7 @@ export default function BookingAdvisorAnalytics({
               bullets={[
                 "AUDIT PAST EVENTS WITH REAL WEATHER, PRICES & MARKETING METRICS.",
                 "SIMULATION ENGINE COMPUTES TURNOUT RATIOS AND MERCH YIELDS AUTOMATICALLY.",
-                "ADJUST SLIDERS FOR TARGET SHOW COORDINATES TO ESTIMATE OUTCOMES.",
-                "RESTRICTED CREDENTIAL CHECKS ENERGIZE COMPLIANCE ACCESS RULES."
+                "ADJUST SLIDERS FOR TARGET SHOW COORDINATES TO ESTIMATE OUTCOMES."
               ]}
               accentColor="#f59e0b"
               position="bottom-left"
@@ -378,93 +363,29 @@ export default function BookingAdvisorAnalytics({
           </p>
         </div>
 
-        {/* Security Access Controller */}
+        {/* Perspective Selector */}
         <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 justify-center">
-          {isAccessLocked ? (
-            <form onSubmit={handleUnlock} className="flex flex-col sm:flex-row gap-1.5 items-stretch sm:items-center bg-zinc-950/90 border border-zinc-800 p-2 rounded-xl w-full sm:w-auto">
-              <select 
-                value={accessLevel}
-                onChange={(e) => { setAccessLevel(e.target.value as any); triggerTickChime(500); }}
-                className="bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-[9.5px] font-mono text-zinc-300 focus:outline-none h-8 sm:h-auto"
-              >
-                <option value="manager">Tour Manager</option>
-                <option value="band">Artist (Owner)</option>
-                <option value="agency">Agency Booker</option>
-              </select>
-              <input 
-                type="password"
-                placeholder="PIN PIN"
-                value={authPin}
-                onChange={(e) => setAuthPin(e.target.value)}
-                className={`bg-zinc-900 border ${showPinError ? 'border-rose-600 animate-pulse' : 'border-zinc-800'} rounded px-2 py-1 text-[9.5px] font-mono text-center text-white w-full sm:w-20 focus:outline-none placeholder:text-zinc-650 h-8 sm:h-auto`}
-                title="Enter custom authorization pin to extract metrics (Hint: try '1234' for Manager, '7777' for Agency or bypass with '1312')"
-              />
-              <button 
-                type="submit"
-                className="bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 hover:border-zinc-600 px-3 py-1 rounded text-[9.5px] font-mono font-bold text-white cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-1 h-8 sm:h-auto"
-              >
-                <Lock className="w-3 h-3 text-amber-500" /> Unlock
-              </button>
-            </form>
-          ) : (
-            <div className="flex items-center justify-between sm:justify-start gap-2.5 bg-zinc-950/90 border border-zinc-800 p-2 rounded-xl w-full sm:w-auto">
-              <div className="flex items-center gap-1 text-[10px] font-mono text-emerald-400 font-bold">
-                <Unlock className="w-3.5 h-3.5" /> AUTHORIZED
-              </div>
-              <div className="h-4 w-[1px] bg-zinc-800" />
-              <button
-                type="button"
-                onClick={handleLock}
-                className="p-1 px-2.5 hover:bg-rose-950/20 border border-zinc-850 hover:border-rose-900/40 rounded text-zinc-400 hover:text-rose-400 text-[9px] font-mono uppercase cursor-pointer"
-              >
-                Sign Lock ×
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-2 bg-zinc-950/90 border border-zinc-800 p-2 rounded-xl w-full sm:w-auto">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <select
+              value={accessLevel}
+              onChange={(e) => { setAccessLevel(e.target.value as any); triggerTickChime(500); }}
+              className="bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 text-[9.5px] font-mono text-zinc-200 focus:outline-none"
+              aria-label="Booking advisor perspective"
+            >
+              <option value="manager">Tour Manager</option>
+              <option value="band">Artist (Owner)</option>
+              <option value="agency">Agency Booker</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      <AnimatePresence mode="wait">
-        {isAccessLocked ? (
-          /* Locked State Placeholder Visual */
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.99 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.99 }}
-            className="border border-dashed border-zinc-850 bg-zinc-950/15 p-12 rounded-2xl flex flex-col items-center justify-center text-center gap-4 py-16"
-          >
-            <div className="w-12 h-12 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 shadow-md">
-              <Lock className="w-5 h-5 text-zinc-400 animate-pulse" />
-            </div>
-            <div className="max-w-md space-y-1.5">
-              <span className="text-[10px] font-mono font-black uppercase text-amber-500 tracking-widest block">
-                PROTECTED DIAGNOSTICS DETECTED
-              </span>
-              <h3 className="text-xs font-black uppercase tracking-wider text-white font-mono">
-                Historical Optimization Log Locked
-              </h3>
-              <p className="text-[9.5px] font-mono text-zinc-550 uppercase leading-relaxed">
-                Tour bookings analysis contains sensitive attendance financials, revenue estimates, and private agency feedback. Please select a user profile role and authorize credentials.
-              </p>
-            </div>
-            <div className="p-3 bg-zinc-950/50 border border-zinc-900 rounded-xl max-w-sm flex flex-col gap-1 items-center">
-              <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wide">💡 Demo Pin Tips</span>
-              <div className="flex gap-2">
-                <span className="text-[9px] font-mono text-zinc-400">Manager: <strong className="text-amber-400">1234</strong></span>
-                <span className="text-[9px] font-mono text-zinc-650">•</span>
-                <span className="text-[9px] font-mono text-zinc-400">Agency: <strong className="text-amber-400">7777</strong></span>
-                <span className="text-[9px] font-mono text-zinc-650">•</span>
-                <span className="text-[9px] font-mono text-zinc-400">Artist: <strong className="text-amber-400">0000</strong></span>
-              </div>
-            </div>
-          </motion.div>
-        ) : (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            className="space-y-6"
-          >
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="space-y-6"
+      >
             {/* 2. Main Analytics Simulator Dashboard Layout (Bento style grid) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               
@@ -506,7 +427,7 @@ export default function BookingAdvisorAnalytics({
                 <div className="space-y-1.5">
                   <div className="flex justify-between font-mono text-[9.5px]">
                     <span className="text-zinc-400">PLANNED TICKET PRICE</span>
-                    <span className="text-emerald-400 font-bold">${simTicketPrice} USD</span>
+                    <span className="text-emerald-400 font-bold">{formatCurrency(simTicketPrice, activeCurrency)} {activeCurrency}</span>
                   </div>
                   <input 
                     type="range" 
@@ -518,9 +439,9 @@ export default function BookingAdvisorAnalytics({
                     className="w-full h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-emerald-500"
                   />
                   <div className="flex justify-between font-mono text-[7.5px] text-zinc-600 uppercase">
-                    <span>$5 (DIY)</span>
-                    <span>$50 (Mid-level)</span>
-                    <span>$150+ (Premium)</span>
+                    <span>{formatCurrency(5, activeCurrency, { maximumFractionDigits: 0 })} (DIY)</span>
+                    <span>{formatCurrency(50, activeCurrency, { maximumFractionDigits: 0 })} (Mid-level)</span>
+                    <span>{formatCurrency(150, activeCurrency, { maximumFractionDigits: 0 })}+ (Premium)</span>
                   </div>
                 </div>
 
@@ -579,11 +500,11 @@ export default function BookingAdvisorAnalytics({
                       onChange={e => { setSimWeather(e.target.value); triggerTickChime(500); }}
                       className="w-full bg-zinc-900 border border-zinc-800/80 rounded px-2.5 py-1.5 font-mono text-zinc-300 text-[10.5px] focus:outline-none focus:border-amber-500"
                     >
-                      <option value="Sunny">☀️ Sunny / Mild</option>
-                      <option value="Rainy">🌧️ Rainy / Wet</option>
-                      <option value="Cold">❄️ Cold / Brisk</option>
-                      <option value="Stormy">⛈️ Stormy/Squalls</option>
-                      <option value="Snowy">🌨️ Snowy / Sleet</option>
+                      <option value="Sunny">Sunny / Mild</option>
+                      <option value="Rainy">Rainy / Wet</option>
+                      <option value="Cold">Cold / Brisk</option>
+                      <option value="Stormy">Stormy / Squalls</option>
+                      <option value="Snowy">Snowy / Sleet</option>
                     </select>
                   </div>
 
@@ -660,10 +581,10 @@ export default function BookingAdvisorAnalytics({
                     <div className="bg-zinc-950/80 border border-zinc-900 p-3 rounded-xl space-y-1 text-center">
                       <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wider block text-center">TICKET SALES REV</span>
                       <span className="text-2xl font-mono font-black text-emerald-400 block tracking-tight text-center">
-                        ${simulationResult.ticketRev.toLocaleString()}
+                        {formatCurrency(simulationResult.ticketRev, activeCurrency)}
                       </span>
                       <span className="text-[8px] block font-mono text-zinc-650 uppercase text-center">
-                        @ ${simTicketPrice} EACH TICKET
+                        @ {formatCurrency(simTicketPrice, activeCurrency)} EACH TICKET
                       </span>
                     </div>
 
@@ -671,10 +592,10 @@ export default function BookingAdvisorAnalytics({
                     <div className="bg-zinc-950/80 border border-zinc-900 p-3 rounded-xl space-y-1 text-center col-span-2 sm:col-span-1">
                       <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wider block">PREDICTED MERCH REV</span>
                       <span className="text-2xl font-mono font-black text-purple-400 block tracking-tight">
-                        ${simulationResult.merchRev.toLocaleString()}
+                        {formatCurrency(simulationResult.merchRev, activeCurrency)}
                       </span>
                       <span className="text-[8px] block font-mono text-zinc-650 uppercase">
-                        @ ${simulationResult.yieldPerHead} PER HEAD
+                        @ {formatCurrency(simulationResult.yieldPerHead, activeCurrency)} PER HEAD
                       </span>
                     </div>
                   </div>
@@ -685,29 +606,29 @@ export default function BookingAdvisorAnalytics({
                       <div>
                         <span className="text-[8px] font-mono text-zinc-500 uppercase block tracking-wider">COMBINED TOTAL NET ESTIMATED REVENUE</span>
                         <span className="text-3xl font-mono font-black text-white tracking-tight block">
-                          ${simulationResult.totalRev.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {formatCurrency(simulationResult.totalRev, activeCurrency)}
                         </span>
                       </div>
                       <span className="p-1 px-2 text-[10px] font-mono font-bold text-emerald-400 bg-emerald-950/15 border border-emerald-500/20 rounded-md">
-                        {simulationResult.totalRev > 10000 ? '⭐ HIGHEST YIELD' : 'NORMAL RANGE'}
+                        {simulationResult.totalRev > 10000 ? 'HIGHEST YIELD' : 'NORMAL RANGE'}
                       </span>
                     </div>
                     {/* Progress tracking visually comparing ticket vs merch */}
                     <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden flex">
                       <div 
                         className="bg-emerald-500 h-full transition-all duration-300" 
-                        style={{ width: `${(simulationResult.ticketRev / simulationResult.totalRev) * 100 || 50}%` }}
-                        title={`Ticket Revenue portion: ${Math.round((simulationResult.ticketRev / simulationResult.totalRev) * 100) || 50}%`}
+                        style={{ width: `${(simulationResult.ticketRev / (simulationResult.totalRev || 1)) * 100 || 50}%` }}
+                        title={`Ticket Revenue portion: ${Math.round((simulationResult.ticketRev / (simulationResult.totalRev || 1)) * 100) || 50}%`}
                       />
                       <div 
                         className="bg-purple-500 h-full transition-all duration-300" 
-                        style={{ width: `${(simulationResult.merchRev / simulationResult.totalRev) * 100 || 50}%` }}
-                        title={`Merch Portion: ${Math.round((simulationResult.merchRev / simulationResult.totalRev) * 100) || 50}%`}
+                        style={{ width: `${(simulationResult.merchRev / (simulationResult.totalRev || 1)) * 100 || 50}%` }}
+                        title={`Merch Portion: ${Math.round((simulationResult.merchRev / (simulationResult.totalRev || 1)) * 100) || 50}%`}
                       />
                     </div>
                     <div className="flex justify-between items-center text-[7.5px] font-mono font-bold text-zinc-550 uppercase">
-                      <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> TICKETS: ${simulationResult.ticketRev.toLocaleString()}</span>
-                      <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-purple-500" /> MERCH: ${simulationResult.merchRev.toLocaleString()}</span>
+                      <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> TICKETS: {formatCurrency(simulationResult.ticketRev, activeCurrency)}</span>
+                      <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-purple-500" /> MERCH: {formatCurrency(simulationResult.merchRev, activeCurrency)}</span>
                     </div>
                   </div>
 
@@ -715,7 +636,7 @@ export default function BookingAdvisorAnalytics({
                   <div className="bg-amber-970/10 border border-amber-500/15 p-4 rounded-xl space-y-2">
                     <div className="flex gap-2 items-center text-amber-500">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span className="text-[10px] font-mono font-black uppercase tracking-wider">AI Booking Advisor Assessment</span>
+                      <span className="text-[10px] font-mono font-black uppercase tracking-wider">Booking Advisor Assessment</span>
                     </div>
                     <p className="text-[10.5px] font-mono text-zinc-300 leading-relaxed uppercase">
                       {simulationResult.advice}
@@ -738,7 +659,7 @@ export default function BookingAdvisorAnalytics({
                 <div className="bg-zinc-950 p-4 border-t border-zinc-900 flex flex-col sm:flex-row justify-between items-center gap-3 text-[9.5px] font-mono text-zinc-500 uppercase font-bold text-center sm:text-left">
                   <div>BEST WEATHER PERFORMANCE: <span className="text-emerald-400 font-black">{optimalStats.bestWeather} ({optimalStats.avgTurnout}% avg)</span></div>
                   <div className="hidden sm:block h-4 w-[1px] bg-zinc-900 shrink-0" />
-                  <div>AVG SPEND/HEAD: <span className="text-purple-400 font-black">${optimalStats.avgYield} USD</span></div>
+                  <div>AVG SPEND/HEAD: <span className="text-purple-400 font-black">{formatCurrency(optimalStats.avgYield, activeCurrency)} {activeCurrency}</span></div>
                 </div>
               </div>
             </div>
@@ -757,7 +678,7 @@ export default function BookingAdvisorAnalytics({
 
               <div className="p-4 space-y-3.5">
                 <p className="text-[9.5px] font-mono text-zinc-450 uppercase leading-none mb-1">
-                  💡 Complete turn-out parameters below to train the Predictor Engine with real road insights.
+                  Complete turn-out parameters below to train the Predictor Engine with real road insights.
                 </p>
 
                 {enrichedShows.length === 0 ? (
@@ -813,13 +734,13 @@ export default function BookingAdvisorAnalytics({
 
                                 {/* Actual Ticket Price */}
                                 <div className="space-y-1">
-                                  <label className="block text-[8px] font-mono text-zinc-500 uppercase font-black">TICKET PRICE (USD)</label>
+                                  <label className="block text-[8px] font-mono text-zinc-500 uppercase font-black">TICKET PRICE ({activeCurrency})</label>
                                   <input 
                                     type="number"
                                     value={editTicketPrice}
                                     onChange={e => setEditTicketPrice(parseInt(e.target.value) || 0)}
                                     className="w-full bg-zinc-900 border border-zinc-805 rounded px-2.5 py-1 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
-                                    placeholder="$ USD"
+                                    placeholder={`${currencySymbol} ${activeCurrency}`}
                                   />
                                 </div>
 
@@ -833,7 +754,7 @@ export default function BookingAdvisorAnalytics({
                                   >
                                     <option value="low">Underperformed</option>
                                     <option value="normal">Normal Attendance</option>
-                                    <option value="sold-out">🚩 SOLD OUT EVENT</option>
+                                    <option value="sold-out">SOLD OUT EVENT</option>
                                   </select>
                                 </div>
 
@@ -845,11 +766,11 @@ export default function BookingAdvisorAnalytics({
                                     onChange={e => setEditWeather(e.target.value)}
                                     className="w-full bg-zinc-900 border border-zinc-805 rounded px-2 py-1 text-xs font-mono text-white focus:outline-none focus:border-amber-500"
                                   >
-                                    <option value="Sunny">☀️ Sunny / Mild</option>
-                                    <option value="Rainy">🌧️ Rainy / Sleet</option>
-                                    <option value="Cold">❄️ Cold</option>
-                                    <option value="Stormy">⛈️ Severe Storm</option>
-                                    <option value="Snowy">🌨️ Snowing</option>
+                                    <option value="Sunny">Sunny / Mild</option>
+                                    <option value="Rainy">Rainy / Sleet</option>
+                                    <option value="Cold">Cold</option>
+                                    <option value="Stormy">Severe Storm</option>
+                                    <option value="Snowy">Snowing</option>
                                   </select>
                                 </div>
                               </div>
@@ -902,18 +823,18 @@ export default function BookingAdvisorAnalytics({
                                   </h4>
                                   <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded leading-none font-black uppercase ${
                                     show.ticketTier === 'sold-out' 
-                                      ? 'bg-rose-950/30 border border-rose-500/20 text-rose-450 animate-pulse' 
+                                      ? 'bg-rose-950/30 border border-rose-500/20 text-rose-400 animate-pulse' 
                                       : 'bg-zinc-900/80 border border-zinc-800 text-zinc-400'
                                   }`}>
-                                    {show.ticketTier === 'sold-out' ? '🔥 SOLD OUT' : show.ticketTier === 'low' ? 'UNDER CAPACITY' : 'NORMAL'}
+                                    {show.ticketTier === 'sold-out' ? 'SOLD OUT' : show.ticketTier === 'low' ? 'UNDER CAPACITY' : 'NORMAL'}
                                   </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-y-1 gap-x-2.5 font-mono text-[9px] text-zinc-500 uppercase">
                                   <span>{new Date(show.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
                                   <span>•</span>
-                                  <span>{show.city || 'Denison'}, {show.state_province || 'TX'}</span>
+                                  <span>{show.city || 'Location TBA'}{show.state_province ? `, ${show.state_province}` : ''}</span>
                                   <span>•</span>
-                                  <span className="text-amber-500">CAPACITY: {show.capacity} LUX</span>
+                                  <span className="text-amber-500">CAPACITY: {show.capacity} PAX</span>
                                 </div>
                               </div>
 
@@ -929,9 +850,9 @@ export default function BookingAdvisorAnalytics({
 
                                 {/* Weather / Promo Pill */}
                                 <div className="text-left sm:text-right space-y-0.5">
-                                  <span className="text-[7.5px] font-mono text-zinc-550 uppercase block">Weather & Promo</span>
-                                  <span className="text-[9px] font-mono text-zinc-350 block uppercase">
-                                    {show.weather === 'Sunny' ? '☀️' : show.weather === 'Rainy' ? '🌧️' : '❄️'} {show.weather} • {show.promoEffort} Promo
+                                  <span className="text-[7.5px] font-mono text-zinc-550 uppercase block">Weather &amp; Promo</span>
+                                  <span className="text-[9px] font-mono text-zinc-300 block uppercase">
+                                    {show.weather} • {show.promoEffort} Promo
                                   </span>
                                 </div>
 
@@ -939,7 +860,7 @@ export default function BookingAdvisorAnalytics({
                                 <div className="text-left sm:text-right space-y-0.5">
                                   <span className="text-[7.5px] font-mono text-zinc-550 uppercase block">Finances (Combined)</span>
                                   <span className="text-[11px] font-mono font-bold text-emerald-400 block">
-                                    ${show.combinedRevenue.toLocaleString()} <span className="text-[8.5px] font-normal text-zinc-550">(${show.yieldPerHead}/head)</span>
+                                    {formatCurrency(show.combinedRevenue, activeCurrency)} <span className="text-[8.5px] font-normal text-zinc-550">({formatCurrency(show.yieldPerHead, activeCurrency)}/head)</span>
                                   </span>
                                 </div>
 
@@ -963,9 +884,7 @@ export default function BookingAdvisorAnalytics({
                 )}
               </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </motion.div>
     </div>
   );
 }

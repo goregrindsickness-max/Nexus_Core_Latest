@@ -45,6 +45,13 @@ import CreativeWorkspaceProtocols from '../Creative/CreativeWorkspaceProtocols';
 import { CreativeServicePackagesView } from '../../creatives/CreativeServicePackagesView';
 import type { Band, Show } from '../../../types';
 import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  formatTimeWithPreference,
+} from '../../../utils/localePreferences';
+import {
   getCreativesContractsKey,
   getCreativesRfpsKey,
   getCreativesFavoritesKey,
@@ -297,6 +304,7 @@ export interface CreativeContract {
   payment_intent_id?: string;
   payout_funded_amount?: number;
   fee: number;
+  currency?: string;
   timeline_days: number;
   enforced_protocols: Record<string, boolean>;
   verified_protocols: Record<string, boolean>;
@@ -331,6 +339,7 @@ export interface CreativeRFP {
   category: 'visual' | 'audio' | 'media';
   description: string;
   budget: number;
+  currency?: string;
   delivery_by: string;
   band_name: string;
   band_id?: string;
@@ -339,6 +348,7 @@ export interface CreativeRFP {
 
 interface StripeHireConfirmFormProps {
   fee: number;
+  currency: string;
   creativeName: string;
   onBack: () => void;
   onConfirmed: (paymentIntentId: string) => Promise<void>;
@@ -346,6 +356,7 @@ interface StripeHireConfirmFormProps {
 
 function StripeHireConfirmForm({
   fee,
+  currency,
   creativeName,
   onBack,
   onConfirmed,
@@ -386,7 +397,9 @@ function StripeHireConfirmForm({
       <div className="bg-black/50 border border-zinc-800 rounded-xl p-3.5 text-xs space-y-1">
         <div className="flex items-center justify-between text-zinc-300">
           <span>Protected Payout Lock ({creativeName})</span>
-          <strong className="text-emerald-400 font-mono tabular-nums">${fee.toFixed(2)}</strong>
+          <strong className="text-emerald-400 font-mono tabular-nums">
+            {formatCurrency(fee, currency)}
+          </strong>
         </div>
         <p className="text-[11px] text-zinc-400">
           Authorize payment below to fund this contract before moving it into active production.
@@ -426,7 +439,7 @@ function StripeHireConfirmForm({
           ) : (
             <>
               <Lock className="w-3.5 h-3.5" />
-              <span>Pay ${fee.toFixed(2)} & Lock Payout</span>
+              <span>Pay {formatCurrency(fee, currency)} & Lock Payout</span>
             </>
           )}
         </button>
@@ -491,6 +504,11 @@ export default function CreativesHubView({
         Boolean(resolvedUserProfile?.creative_metadata),
     };
   }, [resolvedUserProfile]);
+
+  const localePrefs = useLocalePreferences(activeBand || null, resolvedUserProfile);
+  const hubCurrency = normalizeCurrencyCode(
+    (activeBand as any)?.currency || resolvedUserProfile?.currency || localePrefs.currency
+  );
 
   const [activeTab, setActiveTab] = useState<
     'discover' | 'packages' | 'rfp-bulletin' | 'contracts'
@@ -729,7 +747,9 @@ export default function CreativesHubView({
         title_block: `${selfName} · ${label} (You)`,
         skills: resolvedUserProfile.creative_metadata?.skills || ['Freelance Spec'],
         location: resolvedUserProfile.creative_metadata?.base_location || 'Global / Remote',
-        rate_range: resolvedUserProfile.creative_metadata?.day_rate || '$350 / Day',
+        rate_range:
+          resolvedUserProfile.creative_metadata?.day_rate ||
+          `${formatCurrency(350, hubCurrency)} / Day`,
         bio:
           resolvedUserProfile.creative_metadata?.bio ||
           'Ready for upcoming recording, design, or live production work.',
@@ -815,7 +835,9 @@ export default function CreativesHubView({
               rate_range:
                 item.rate_range ||
                 item.day_rate ||
-                (item.base_rate_value ? `$${item.base_rate_value} / Day` : '$300 / delivery'),
+                (item.base_rate_value
+                  ? `${formatCurrency(Number(item.base_rate_value), item.currency || hubCurrency)} / Day`
+                  : `${formatCurrency(300, hubCurrency)} / delivery`),
               bio: item.bio || item.biography || 'Independent production & creative specialist.',
               availability_status: item.availability_status || 'Available',
               quick_broadcast: item.quick_broadcast || item.broadcast_bulletin || undefined,
@@ -976,10 +998,7 @@ export default function CreativesHubView({
       id: `me-${Date.now()}`,
       sender: 'me' as const,
       text: msgText,
-      timestamp: new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
+      timestamp: formatTimeWithPreference(new Date(), localePrefs.timeFormat),
     };
 
     setChatMessages((prev) => ({
@@ -1059,6 +1078,7 @@ export default function CreativesHubView({
       payer_id: hubUserMeta.id,
       created_by: hubUserMeta.id,
       fee: finalAmount,
+      currency: hubCurrency,
       timeline_days: rentalDays,
       enforced_protocols: { 'rental-return-verification': true },
       verified_protocols: {},
@@ -1079,7 +1099,7 @@ export default function CreativesHubView({
     await saveContracts(updated);
 
     triggerNotification?.(
-      `Dry-Hire Rental booked — $${finalAmount.toFixed(2)} protected hold active.`
+      `Dry-Hire Rental booked — ${formatCurrency(finalAmount, hubCurrency)} protected hold active.`
     );
     addLog?.(
       `Booked dry-hire rental: "${rentingGearItem}" from ${rentingCreative.name} for ${rentalDays} days.`
@@ -1106,19 +1126,19 @@ export default function CreativesHubView({
         {
           id: 'standard',
           name: 'Dry-hire Desk Prep',
-          price: '$150',
+          price: formatCurrency(150, hubCurrency),
           desc: 'Basic stems setup and console routing template configuration. 1 review pass, 3-day turnaround.',
         },
         {
           id: 'premium',
           name: 'Tour Engineering',
-          price: '$350',
+          price: formatCurrency(350, hubCurrency),
           desc: 'FOH live mix engineering configuration and master output polish. 3 revisions, priority support.',
         },
         {
           id: 'pro',
           name: 'Pro Retainer',
-          price: '$800/mo',
+          price: `${formatCurrency(800, hubCurrency)}/mo`,
           desc: 'Continuous master engineering & monitor setups across upcoming dates.',
         },
       ];
@@ -1128,19 +1148,19 @@ export default function CreativesHubView({
         {
           id: 'standard',
           name: 'Photo Capture',
-          price: '$150',
+          price: formatCurrency(150, hubCurrency),
           desc: 'Raw digital captures for promotional content with clean color pass. 3-day turn.',
         },
         {
           id: 'premium',
           name: 'Hybrid Shoot',
-          price: '$350',
+          price: formatCurrency(350, hubCurrency),
           desc: 'Color-graded cinematic action captures and print-ready press selects.',
         },
         {
           id: 'pro',
           name: 'Pro Retainer',
-          price: '$800/mo',
+          price: `${formatCurrency(800, hubCurrency)}/mo`,
           desc: 'Multi-location tour filming, editorial coverage, and master reels.',
         },
       ];
@@ -1149,19 +1169,19 @@ export default function CreativesHubView({
       {
         id: 'standard',
         name: 'Standard Run',
-        price: '$150',
+        price: formatCurrency(150, hubCurrency),
         desc: 'Core deliverables, 1 revision round, 3-day turnaround. Ideal for flyers and social graphics.',
       },
       {
         id: 'premium',
         name: 'Premium Package',
-        price: '$350',
+        price: formatCurrency(350, hubCurrency),
         desc: 'Full deliverables, 3 revision rounds, source files included, priority turnaround.',
       },
       {
         id: 'pro',
         name: 'Pro Retainer',
-        price: '$800/mo',
+        price: `${formatCurrency(800, hubCurrency)}/mo`,
         desc: 'Ongoing artwork & merch support across an entire release or tour cycle.',
       },
     ];
@@ -1310,11 +1330,12 @@ export default function CreativesHubView({
     const updated = [finalized, ...contracts];
     await saveContracts(updated);
 
+    const contractCurr = normalizeCurrencyCode(finalized.currency || hubCurrency);
     triggerNotification?.(
-      `Protected payout of $${finalized.fee.toFixed(2)} confirmed for ${finalized.creative_name}.`
+      `Protected payout of ${formatCurrency(finalized.fee, contractCurr)} confirmed for ${finalized.creative_name}.`
     );
     addLog?.(
-      `Created Stripe-funded contract "${finalized.project_title}" with ${finalized.creative_name} ($${finalized.fee.toFixed(2)}).`
+      `Created Stripe-funded contract "${finalized.project_title}" with ${finalized.creative_name} (${formatCurrency(finalized.fee, contractCurr)}).`
     );
 
     setSubmitting(false);
@@ -1347,6 +1368,7 @@ export default function CreativesHubView({
       payer_id: hubUserMeta.id,
       created_by: hubUserMeta.id,
       fee: feeVal,
+      currency: hubCurrency,
       timeline_days: Number(newProjectTimeline) || 5,
       enforced_protocols: newProjectProtocols,
       verified_protocols: {},
@@ -1386,6 +1408,7 @@ export default function CreativesHubView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount: feeVal,
+          currency: hubCurrency,
           contractId: draftContract.id,
           creativeId: hiringCreative.id,
           bandId: resolvedBandId || undefined,
@@ -1466,11 +1489,13 @@ export default function CreativesHubView({
     });
 
     try {
+      const targetCurrency = normalizeCurrencyCode(target.currency || hubCurrency);
       const res = await authFetch('/api/payments/release-payout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount: Number(target.fee) || 250,
+          currency: targetCurrency,
           contractId,
         }),
       });
@@ -1501,10 +1526,10 @@ export default function CreativesHubView({
       await saveContracts(updated);
 
       triggerNotification?.(
-        `Protected payout of $${target.fee.toFixed(2)} released to ${target.creative_name}.`
+        `Protected payout of ${formatCurrency(target.fee, targetCurrency)} released to ${target.creative_name}.`
       );
       addLog?.(
-        `Released protected payout of $${target.fee.toFixed(2)} via Stripe Connect to ${target.creative_name}.`
+        `Released protected payout of ${formatCurrency(target.fee, targetCurrency)} via Stripe Connect to ${target.creative_name}.`
       );
     } catch (err: any) {
       const msg =
@@ -1523,12 +1548,13 @@ export default function CreativesHubView({
           m.id === milestoneId ? { ...m, status: 'released' as const } : m
         );
         const releasedM = c.milestones.find((m) => m.id === milestoneId);
+        const contractCurr = normalizeCurrencyCode(c.currency || hubCurrency);
         if (releasedM) {
           triggerNotification?.(
-            `Milestone "${releasedM.title}" ($${releasedM.amount.toFixed(2)}) marked for disbursement.`
+            `Milestone "${releasedM.title}" (${formatCurrency(releasedM.amount, contractCurr)}) marked for disbursement.`
           );
           addLog?.(
-            `Approved milestone "${releasedM.title}" ($${releasedM.amount.toFixed(2)}) for "${c.project_title}".`
+            `Approved milestone "${releasedM.title}" (${formatCurrency(releasedM.amount, contractCurr)}) for "${c.project_title}".`
           );
         }
         return {
@@ -1555,6 +1581,7 @@ export default function CreativesHubView({
       category: newRfpCategory,
       description: newRfpDesc.trim(),
       budget: Number(newRfpBudget) || 250,
+      currency: hubCurrency,
       delivery_by: newRfpDeliveryBy || '2026-06-30',
       band_name: resolvedBandName,
       band_id: resolvedBandId || undefined,
@@ -1605,7 +1632,7 @@ export default function CreativesHubView({
       title_block: pitch.creative_name,
       skills: [],
       location: 'Remote',
-      rate_range: `$${rfp.budget}`,
+      rate_range: formatCurrency(rfp.budget, rfp.currency || hubCurrency),
       bio: pitch.pitch_text,
     };
 
@@ -1617,7 +1644,7 @@ export default function CreativesHubView({
     const updatedRfps = rfps.filter((r) => r.id !== rfpId);
     saveRFPs(updatedRfps);
     triggerNotification?.(
-      `Accepted pitch from ${pitch.creative_name}. Complete Stripe authorization to lock $${rfp.budget}.`
+      `Accepted pitch from ${pitch.creative_name}. Complete Stripe authorization to lock ${formatCurrency(rfp.budget, rfp.currency || hubCurrency)}.`
     );
   };
 
@@ -2508,7 +2535,9 @@ export default function CreativesHubView({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="space-y-1">
-                      <label className="text-xs text-zinc-400 block">Flat Fee Budget ($ USD) *</label>
+                      <label className="text-xs text-zinc-400 block">
+                        Flat Fee Budget ({getCurrencySymbol(hubCurrency)} {hubCurrency}) *
+                      </label>
                       <input
                         type="number"
                         required
@@ -2589,7 +2618,7 @@ export default function CreativesHubView({
 
                           <div className="text-left sm:text-right shrink-0">
                             <div className="text-base font-mono font-bold tabular-nums text-emerald-400">
-                              ${rfp.budget}
+                              {formatCurrency(rfp.budget, rfp.currency || hubCurrency)}
                             </div>
                             <div className="text-[11px] text-zinc-500">Fixed Budget</div>
                           </div>
@@ -2688,6 +2717,8 @@ export default function CreativesHubView({
                       (k) => !contract.verified_protocols?.[k]
                     ).length;
 
+                    const contractCurr = normalizeCurrencyCode(contract.currency || hubCurrency);
+
                     if (contract.isRental && contract.rental_details) {
                       const rd = contract.rental_details;
                       return (
@@ -2709,10 +2740,10 @@ export default function CreativesHubView({
                             </div>
                             <div className="text-left sm:text-right font-mono tabular-nums">
                               <div className="text-base font-bold text-emerald-400">
-                                ${contract.fee.toFixed(2)}
+                                {formatCurrency(contract.fee, contractCurr)}
                               </div>
                               <div className="text-[11px] text-zinc-400">
-                                Deposit: ${rd.security_deposit} (Refundable)
+                                Deposit: {formatCurrency(rd.security_deposit, contractCurr)} (Refundable)
                               </div>
                             </div>
                           </div>
@@ -2726,7 +2757,7 @@ export default function CreativesHubView({
                               <span className="text-zinc-500 block">Protection</span>
                               <span className="text-zinc-200">
                                 {rd.insurance_active
-                                  ? 'Comprehensive Equipment Insurance ($15/day)'
+                                  ? `Comprehensive Equipment Insurance (${formatCurrency(15, contractCurr)}/day)`
                                   : 'Standard Liability Waiver'}
                               </span>
                             </div>
@@ -2746,13 +2777,13 @@ export default function CreativesHubView({
                               }}
                               className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
                             >
-                              Confirm Gear Return & Release Security Deposit (${rd.security_deposit})
+                              Confirm Gear Return & Release Security Deposit ({formatCurrency(rd.security_deposit, contractCurr)})
                             </button>
                           ) : (
                             <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-300 flex items-center gap-2">
                               <CheckCircle2 className="w-4 h-4 shrink-0" />
                               <span>
-                                Closed — Equipment returned and ${rd.security_deposit} security deposit released.
+                                Closed — Equipment returned and {formatCurrency(rd.security_deposit, contractCurr)} security deposit released.
                               </span>
                             </div>
                           )}
@@ -2803,10 +2834,10 @@ export default function CreativesHubView({
 
                           <div className="text-left sm:text-right font-mono tabular-nums shrink-0">
                             <div className="text-base font-bold text-emerald-400">
-                              ${contract.fee.toFixed(2)}
+                              {formatCurrency(contract.fee, contractCurr)}
                             </div>
                             <div className="text-[11px] text-zinc-400">
-                              Net to creative: ${netPayout.toFixed(2)}
+                              Net to creative: {formatCurrency(netPayout, contractCurr)}
                             </div>
                           </div>
                         </div>
@@ -2835,7 +2866,7 @@ export default function CreativesHubView({
                                         {milestone.title} ({milestone.percent}%)
                                       </div>
                                       <div className="text-emerald-400 font-mono tabular-nums">
-                                        ${milestone.amount.toFixed(2)}
+                                        {formatCurrency(milestone.amount, contractCurr)}
                                       </div>
                                     </div>
                                     {isReleased ? (
@@ -2848,7 +2879,7 @@ export default function CreativesHubView({
                                         onClick={() => handleReleaseMilestone(contract.id, milestone.id)}
                                         className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
                                       >
-                                        Approve ${milestone.amount.toFixed(2)} Phase
+                                        Approve {formatCurrency(milestone.amount, contractCurr)} Phase
                                       </button>
                                     ) : (
                                       <span className="text-xs text-zinc-500">
@@ -2866,7 +2897,7 @@ export default function CreativesHubView({
                           <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-300 flex items-center gap-2">
                             <CheckCircle2 className="w-4 h-4 shrink-0" />
                             <span>
-                              All deliverables verified and ${netPayout.toFixed(2)} net payout released to {contract.creative_name}.
+                              All deliverables verified and {formatCurrency(netPayout, contractCurr)} net payout released to {contract.creative_name}.
                             </span>
                           </div>
                         ) : (
@@ -2886,7 +2917,7 @@ export default function CreativesHubView({
                               verifiedProtocols={contract.verified_protocols || {}}
                               isEditableByBand={false}
                               isReleasing={releasingContractId === contract.id}
-                              releaseLabel={`Complete Work & Release Payout ($${netPayout.toFixed(2)} Net)`}
+                              releaseLabel={`Complete Work & Release Payout (${formatCurrency(netPayout, contractCurr)} Net)`}
                               onCompletedItemsChange={(nextVerified) =>
                                 handleUpdateVerifiedProtocols(contract.id, nextVerified)
                               }
@@ -2953,6 +2984,7 @@ export default function CreativesHubView({
               >
                 <StripeHireConfirmForm
                   fee={pendingPaymentStep.draftContract.fee}
+                  currency={normalizeCurrencyCode(pendingPaymentStep.draftContract.currency || hubCurrency)}
                   creativeName={hiringCreative.name}
                   onBack={() => setPendingPaymentStep(null)}
                   onConfirmed={(piId) =>
@@ -3032,7 +3064,7 @@ export default function CreativesHubView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <label className="text-xs font-semibold text-zinc-300 block">
-                        Flat Fee ($ USD)
+                        Flat Fee ({getCurrencySymbol(hubCurrency)} {hubCurrency})
                       </label>
                       <input
                         type="number"
@@ -3097,15 +3129,15 @@ export default function CreativesHubView({
                       <div className="bg-black/40 border border-zinc-800 rounded-xl p-3.5 space-y-2 text-xs font-mono">
                         <div className="flex justify-between text-zinc-300">
                           <span>Contract Total</span>
-                          <span className="tabular-nums">${grossAmount.toFixed(2)}</span>
+                          <span className="tabular-nums">{formatCurrency(grossAmount, hubCurrency)}</span>
                         </div>
                         <div className="flex justify-between text-zinc-400">
                           <span>Platform Fee (7.77%)</span>
-                          <span className="tabular-nums">-${platformFee.toFixed(2)}</span>
+                          <span className="tabular-nums">-{formatCurrency(platformFee, hubCurrency)}</span>
                         </div>
                         <div className="flex justify-between border-t border-zinc-800 pt-2 text-white font-bold">
                           <span>Creative Net Payout</span>
-                          <span className="text-emerald-400 tabular-nums">${netPayout.toFixed(2)}</span>
+                          <span className="text-emerald-400 tabular-nums">{formatCurrency(netPayout, hubCurrency)}</span>
                         </div>
                       </div>
                     );
@@ -3209,7 +3241,7 @@ export default function CreativesHubView({
                 <label className="text-xs text-zinc-400 mb-1 block">Refundable Security Deposit</label>
                 <div className="bg-black/40 border border-zinc-800 p-3 rounded-xl flex items-center justify-between text-xs font-mono">
                   <span className="text-zinc-400">Refundable Hold</span>
-                  <span className="text-emerald-400 font-bold tabular-nums">${rentalDeposit}</span>
+                  <span className="text-emerald-400 font-bold tabular-nums">{formatCurrency(rentalDeposit, hubCurrency)}</span>
                 </div>
               </div>
             </div>
@@ -3249,7 +3281,7 @@ export default function CreativesHubView({
               />
               <div className="text-xs">
                 <span className="font-semibold text-white block">
-                  Add Comprehensive Equipment Insurance (+$15/day)
+                  Add Comprehensive Equipment Insurance (+{formatCurrency(15, hubCurrency)}/day)
                 </span>
                 <span className="text-zinc-400">Covers accidental damage and transit protection.</span>
               </div>
@@ -3263,22 +3295,22 @@ export default function CreativesHubView({
               return (
                 <div className="bg-black/40 border border-zinc-800 p-3.5 rounded-xl space-y-1.5 text-xs font-mono">
                   <div className="flex justify-between text-zinc-300">
-                    <span>Dry-Hire Fee ({rentalDays}d @ ${rentalDailyRate}/day)</span>
-                    <span className="tabular-nums">${rentalSubtotal.toFixed(2)}</span>
+                    <span>Dry-Hire Fee ({rentalDays}d @ {formatCurrency(rentalDailyRate, hubCurrency)}/day)</span>
+                    <span className="tabular-nums">{formatCurrency(rentalSubtotal, hubCurrency)}</span>
                   </div>
                   {rentalInsurance && (
                     <div className="flex justify-between text-zinc-300">
-                      <span>Equipment Insurance ($15/day)</span>
-                      <span className="tabular-nums">${insuranceCost.toFixed(2)}</span>
+                      <span>Equipment Insurance ({formatCurrency(15, hubCurrency)}/day)</span>
+                      <span className="tabular-nums">{formatCurrency(insuranceCost, hubCurrency)}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-zinc-400">
                     <span>Refundable Security Deposit</span>
-                    <span className="tabular-nums">${rentalDeposit.toFixed(2)}</span>
+                    <span className="tabular-nums">{formatCurrency(rentalDeposit, hubCurrency)}</span>
                   </div>
                   <div className="flex justify-between border-t border-zinc-800 pt-2 text-white font-bold">
                     <span>Total Protected Lease</span>
-                    <span className="text-emerald-400 tabular-nums">${totalDueNow.toFixed(2)}</span>
+                    <span className="text-emerald-400 tabular-nums">{formatCurrency(totalDueNow, hubCurrency)}</span>
                   </div>
                 </div>
               );

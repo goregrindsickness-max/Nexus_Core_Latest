@@ -14,6 +14,12 @@ import {
   MapPin
 } from 'lucide-react';
 import Barcode from 'react-barcode';
+import {
+  formatClockTime,
+  formatCurrency,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../../utils/localePreferences';
 
 export interface TicketEscrowModalProps {
   viewingReceipt: any | null;
@@ -66,6 +72,15 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
   const setRecipientEmail = setTicketRecipientEmail ?? setInternalRecipientEmail;
   const resalePrice = ticketResalePrice ?? internalResalePrice;
   const setResalePrice = setTicketResalePrice ?? setInternalResalePrice;
+  const { preferences: localePrefs } = useLocalePreferences({ userProfile });
+  const receiptCurrency = normalizeCurrencyCode(
+    viewingReceipt?.data?.currency || viewingReceipt?.currency || localePrefs.currency
+  );
+  const mapsQuery =
+    viewingReceipt?.data?.venueAddress ||
+    [viewingReceipt?.data?.venue, viewingReceipt?.data?.city].filter(Boolean).join(', ') ||
+    viewingReceipt?.data?.venue ||
+    '';
   return (
     <>
       {/* Receipt Modal */}
@@ -102,10 +117,10 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                           <span className="w-2 h-2 bg-amber-500 rounded-full animate-ping" />
                           <div className="text-xs">
                             <span className="text-amber-400 font-bold font-mono">Listed for Resale</span>
-                            <span className="text-zinc-400 block text-[10px] font-mono mt-0.5">Attendee Ticket #{ (viewingReceipt.data.resaleAttendeeIdx || 0) + 1 } listed at ${viewingReceipt.data.resellPrice?.toFixed(2)}</span>
+                            <span className="text-zinc-400 block text-[10px] font-mono mt-0.5">Attendee Ticket #{ (viewingReceipt.data.resaleAttendeeIdx || 0) + 1 } listed at {formatCurrency(Number(viewingReceipt.data.resellPrice || 0), receiptCurrency)}</span>
                           </div>
                         </div>
-                        <span className="bg-amber-500/20 px-2 py-0.5 rounded text-[10px] text-amber-300 font-bold font-mono">${viewingReceipt.data.resellPrice?.toFixed(2)}</span>
+                        <span className="bg-amber-500/20 px-2 py-0.5 rounded text-[10px] text-amber-300 font-bold font-mono">{formatCurrency(Number(viewingReceipt.data.resellPrice || 0), receiptCurrency)}</span>
                       </div>
                     )}
 
@@ -135,13 +150,13 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                       )}
                       
                       <div className="text-[10px] text-zinc-400 font-mono flex items-center justify-center gap-2 pt-1">
-                        <Clock className="w-3.5 h-3.5 text-zinc-600" /> {viewingReceipt.data.time || 'Doors 8:00 PM'}
+                        <Clock className="w-3.5 h-3.5 text-zinc-600" /> {viewingReceipt.data.time || `Doors ${formatClockTime('20:00', localePrefs.timeFormat)}`}
                       </div>
 
                       {/* Direction Launchers */}
                       <div className="pt-2.5 mt-2 border-t border-zinc-900/60 flex justify-center gap-2">
                         <a
-                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(viewingReceipt.data.venueAddress || `${viewingReceipt.data.venue} Los Angeles`)}`}
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center gap-1.5 text-[9px] bg-zinc-900 hover:bg-zinc-800 hover:text-white px-3 py-2 rounded-lg border border-zinc-800 font-mono text-zinc-400 transition-colors"
@@ -149,7 +164,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                           Google Maps <ArrowUpRight className="w-2.5 h-2.5 text-rose-500" />
                         </a>
                         <a
-                          href={`https://maps.apple.com/?q=${encodeURIComponent(viewingReceipt.data.venueAddress || `${viewingReceipt.data.venue} Los Angeles`)}`}
+                          href={`https://maps.apple.com/?q=${encodeURIComponent(mapsQuery)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center gap-1.5 text-[9px] bg-zinc-900 hover:bg-zinc-800 hover:text-white px-3 py-2 rounded-lg border border-zinc-800 font-mono text-zinc-400 transition-colors"
@@ -468,7 +483,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                           <div className="text-xs text-zinc-400 mt-0.5">{viewingReceipt.data.band}</div>
                         )}
                         <div className="text-sm text-rose-400 mt-1 font-mono tabular-nums">
-                          ${(viewingReceipt.data.price || 0).toFixed(2)} × {viewingReceipt.quantity}
+                          {formatCurrency(Number(viewingReceipt.data.price || 0), receiptCurrency)} × {viewingReceipt.quantity}
                         </div>
                         {Array.isArray(viewingReceipt.data.sizes) && viewingReceipt.data.sizes.length > 0 && (
                           <div className="text-[11px] font-mono text-zinc-400 mt-1">
@@ -528,8 +543,8 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                         <span className="text-xs text-zinc-500 uppercase tracking-widest font-bold">Fulfillment</span>
                         <span className="text-xs text-zinc-200">
                           {viewingReceipt.data.fulfillmentType === 'booth_pickup'
-                            ? 'Merch Booth Pickup ($0.00)'
-                            : `Tracked Shipping (${viewingReceipt.data.shippingCost ? `$${Number(viewingReceipt.data.shippingCost).toFixed(2)}` : 'FREE'})`}
+                            ? `Merch Booth Pickup (${formatCurrency(0, receiptCurrency)})`
+                            : `Tracked Shipping (${viewingReceipt.data.shippingCost ? formatCurrency(Number(viewingReceipt.data.shippingCost), receiptCurrency) : 'FREE'})`}
                         </span>
                       </div>
                       <div className="flex justify-between items-center pb-2.5 border-b border-zinc-800">
@@ -543,7 +558,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                       <div className="flex justify-between items-center pt-1">
                         <span className="text-xs text-zinc-500 uppercase tracking-widest font-bold">Total</span>
                         <span className="text-lg text-rose-400 font-black">
-                          ${(((viewingReceipt.data.price || 0) * viewingReceipt.quantity) + (Number(viewingReceipt.data.shippingCost) || 0)).toFixed(2)}
+                          {formatCurrency(((viewingReceipt.data.price || 0) * viewingReceipt.quantity) + (Number(viewingReceipt.data.shippingCost) || 0), receiptCurrency)}
                         </span>
                       </div>
                     </div>

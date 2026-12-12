@@ -1,5 +1,6 @@
 import React from 'react';
 import { Trash } from 'lucide-react';
+import { useLocalePreferences, formatCurrency, normalizeCurrencyCode } from '../../../utils/localePreferences';
 
 interface CostItem {
   id: string;
@@ -21,13 +22,17 @@ interface PromoterFinancialsProps {
   items?: CostItem[];
   plannerLineup?: LineupItem[];
   handleRemoveCost?: (id: string) => void;
+  currency?: string;
 }
 
 export default function PromoterFinancials({
   items = [],
   plannerLineup = [],
   handleRemoveCost = () => {},
+  currency,
 }: PromoterFinancialsProps) {
+  const { prefs: localePrefs } = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(currency || localePrefs.currency);
   return (
     <div className="bg-black/40 border border-zinc-800/50 rounded-lg p-3">
       <div className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase mb-3 border-b border-zinc-800 pb-2">
@@ -45,7 +50,7 @@ export default function PromoterFinancials({
                 <span className="text-zinc-600">🎸</span>
                 <span className="text-zinc-400">{actLabel}</span>
               </div>
-              <div className="text-zinc-500">${actFee.toLocaleString()}</div>
+              <div className="text-zinc-500">{formatCurrency(actFee, activeCurrency)}</div>
             </div>
           );
         })}
@@ -68,7 +73,7 @@ export default function PromoterFinancials({
                 <span className="text-zinc-300">{cost.name}</span>
               </div>
               <div className="flex items-center gap-4">
-                <span className="text-yellow-500/80">${cost.amount}</span>
+                <span className="text-yellow-500/80">{formatCurrency(Number(cost.amount) || 0, activeCurrency)}</span>
                 <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button
                     onClick={() => handleRemoveCost(cost.id)}

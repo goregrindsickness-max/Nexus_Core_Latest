@@ -1,12 +1,33 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  ArrowLeft, ChevronLeft, Download, Trash2, Plus, Clock, Eye, Mail, 
-  Settings, ChevronDown, ChevronUp, Upload, X, Check, 
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  ChevronLeft, Download, Plus, Clock, Eye, Mail,
+  Settings, ChevronDown, ChevronUp, Upload, X, Check,
   Coins, BarChart2, FileText, Package, Landmark, RefreshCw,
-  FileSpreadsheet, Sparkles, Sliders, Palette, Calendar, Trash
+  FileSpreadsheet, Sparkles, Sliders, Palette, Trash, Printer, Play, Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Sale, Show, InventoryItem } from '../../../types';
+import { BandExpense, Sale, Show, InventoryItem } from '../../../types';
+import { authFetch } from '../../../utils/apiConfig';
+import {
+  getScheduledExportsStorageKey,
+  computeConvertedTotal,
+  convertCurrencyAmount,
+} from '../../../utils/financeHelpers';
+import {
+  buildCsvString,
+  buildExcelSpreadsheetXml,
+  generateFinancialPdfBlob,
+  triggerSafeFileDownload,
+  triggerReportPrint,
+} from '../../../utils/financeExport';
+import {
+  useLocalePreferences,
+  SUPPORTED_CURRENCIES,
+  groupAmountsByCurrency,
+  formatMultiCurrencyTotals,
+  formatCurrency,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
 
 interface ScheduledExport {
   id: string;
@@ -14,6 +35,8 @@ interface ScheduledExport {
   frequency: string;
   nextRun: string;
   recipients: number;
+  reportType?: 'full_tour' | 'single_show' | 'inventory' | 'financial' | 'tax' | 'reconciliation';
+  exportFormat?: 'PDF' | 'CSV' | 'Excel' | 'JSON';
 }
 
 interface RecentExport {
@@ -28,16 +51,27 @@ interface ExportReportsSetupProps {
   sales: Sale[];
   shows: Show[];
   inventory: InventoryItem[];
+  expenses?: BandExpense[];
+  activeBandId?: string;
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
   bandName: string;
 }
 
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '1 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export default function ExportReportsSetup({
   sales = [],
   shows = [],
   inventory = [],
+  expenses = [],
+  activeBandId,
   onBack,
   triggerNotification,
   addLog,
@@ -71,12 +105,24 @@ export default function ExportReportsSetup({
     return Object.values(customFields).filter(Boolean).length;
   }, [customFields]);
 
+  const { preferences: localePrefs } = useLocalePreferences();
+
   // Advanced Options state
   const [includeCharts, setIncludeCharts] = useState(true);
   const [includeAnalytics, setIncludeAnalytics] = useState(true);
   const [whiteLabel, setWhiteLabel] = useState(false);
-  const [currency, setCurrency] = useState('USD ($)');
+  const [currency, setCurrency] = useState(() => normalizeCurrencyCode(localePrefs.currency));
   const [groupBy, setGroupBy] = useState('No Grouping');
+
+  const revenueByCurrency = useMemo(
+    () =>
+      groupAmountsByCurrency(
+        sales,
+        s => s.amount * (s.quantity || 1),
+        s => s.currency || currency
+      ),
+    [sales, currency]
+  );
 
   // PDF Customization state
   const [logoOption, setLogoOption] = useState<'upload' | 'crest' | 'grid' | 'neon' | 'none'>('crest');
@@ -93,11 +139,39 @@ export default function ExportReportsSetup({
     recent: false
   });
 
-  // Stateful Scheduled Exports list
-  const [schedules, setSchedules] = useState<ScheduledExport[]>([
-    { id: 'sch-1', name: 'Weekly Sales Summary', frequency: 'Every Monday at 9:00 AM', nextRun: 'Mar 24, 2026', recipients: 2 },
-    { id: 'sch-2', name: 'Monthly Financial Report', frequency: '1st of every month', nextRun: 'Apr 1, 2026', recipients: 1 },
-  ]);
+  // Stateful Saved Export Presets (band-scoped in localStorage)
+  const scheduleStorageKey = useMemo(
+    () => getScheduledExportsStorageKey(activeBandId || bandName),
+    [activeBandId, bandName]
+  );
+  const [schedules, setSchedules] = useState<ScheduledExport[]>(() => {
+    try {
+      const raw = localStorage.getItem(getScheduledExportsStorageKey(activeBandId || bandName));
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(scheduleStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSchedules(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setSchedules([]);
+    }
+  }, [scheduleStorageKey]);
+
+  const persistSchedules = (next: ScheduledExport[]) => {
+    setSchedules(next);
+    try {
+      localStorage.setItem(scheduleStorageKey, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
 
   // Stateful Recent Exports history tracker
   const [recentExports, setRecentExports] = useState<RecentExport[]>([]);
@@ -109,14 +183,23 @@ export default function ExportReportsSetup({
 
   // Email state variables
   const [recipientEmail, setRecipientEmail] = useState('');
-  const [emailSubject, setEmailSubject] = useState(`${bandName} Custom Tour Report`);
+  const [emailSubject, setEmailSubject] = useState(`${bandName} Tour Financial Report`);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+
+  useEffect(() => {
+    setEmailSubject(`${bandName} Tour Financial Report`);
+  }, [bandName]);
+
+  // Custom uploaded logo filename / ref
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadedLogoName, setUploadedLogoName] = useState<string>('');
 
   // New Schedule Form state
   const [newScheduleName, setNewScheduleName] = useState('');
   const [newScheduleFrequency, setNewScheduleFrequency] = useState('Every Monday at 9:00 AM');
   const [newScheduleRecipients, setNewScheduleRecipients] = useState('1');
 
-  // Interactive "Exporting loading workflow" simulation
+  // Interactive "Exporting loading workflow"
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
 
@@ -209,10 +292,63 @@ export default function ExportReportsSetup({
     }
   };
 
-  const handleExportSubmit = () => {
+  const expenseSummary = useMemo(
+    () =>
+      computeConvertedTotal(
+        (expenses || []).map((e) => ({
+          amount: Number(e.amount) || 0,
+          currency: e.currency || currency,
+        })),
+        currency
+      ),
+    [expenses, currency]
+  );
+
+  const revenueConverted = useMemo(
+    () =>
+      computeConvertedTotal(
+        (sales || []).map((s) => ({
+          amount: (Number(s.amount) || 0) * (Number(s.quantity) || 1),
+          currency: s.currency || currency,
+        })),
+        currency
+      ),
+    [sales, currency]
+  );
+
+  const buildReportSummaryLines = useMemo(() => {
+    const lines: string[] = [
+      `Band: ${bandName}`,
+      `Report Type: ${reportType.replace(/_/g, ' ').toUpperCase()}`,
+      `Reporting Currency: ${currency}`,
+    ];
+    if (customFields.totalRevenue) {
+      lines.push(`Merch Revenue: ${formatMultiCurrencyTotals(revenueByCurrency, currency)}`);
+      if (revenueByCurrency.length > 1) {
+        lines.push(`Est. Combined Merch (${currency}): ${formatCurrency(revenueConverted.convertedTotal, currency)}`);
+      }
+      lines.push(`Tour Expenses: ${formatCurrency(expenseSummary.convertedTotal, currency)} (${expenses.length} entries)`);
+    }
+    if (customFields.itemsSold) {
+      const sold = sales.reduce((sum, s) => sum + (s.quantity || 1), 0);
+      lines.push(`Units Sold: ${sold} items across ${sales.length} transactions`);
+    }
+    if (customFields.venueName) {
+      lines.push(`Tour Stops Logged: ${shows.length}`);
+    }
+    if (customFields.inventoryChanges) {
+      const unitsOnHand = inventory.reduce((sum, i) => sum + (i.table_stock || 0) + (i.van_stock || 0), 0);
+      lines.push(`Inventory Remaining: ${unitsOnHand} units across ${inventory.length} SKUs`);
+    }
+    return lines;
+  }, [bandName, reportType, currency, customFields, revenueByCurrency, revenueConverted, expenseSummary, expenses.length, sales, shows.length, inventory]);
+
+  const handleExportSubmit = (overrideFormat?: 'PDF' | 'CSV' | 'Excel' | 'JSON', overrideType?: ExportReportsSetupProps['sales'] extends any ? any : never) => {
+    const targetFormat = overrideFormat || exportFormat;
+    const targetType = overrideType || reportType;
     setIsExporting(true);
     setExportProgress(0);
-    triggerNotification('Initiated secure file compilation...');
+    triggerNotification('Compiling financial report deliverable...');
 
     const interval = setInterval(() => {
       setExportProgress(prev => {
@@ -220,101 +356,205 @@ export default function ExportReportsSetup({
           clearInterval(interval);
           setTimeout(() => {
             setIsExporting(false);
-            triggerDownloadPayload();
-          }, 300);
+            void triggerDownloadPayload(targetFormat, targetType);
+          }, 220);
           return 100;
         }
-        return prev + 10;
+        return prev + 20;
       });
-    }, 150);
+    }, 90);
   };
 
-  const triggerDownloadPayload = () => {
-    // Compile actual active configuration data into a nice download
-    const filename = `${bandName.toUpperCase().replace(/\s+/g, '_')}_REPORT_${new Date().toISOString().split('T')[0]}.${exportFormat.toLowerCase()}`;
-    
-    // Check if we are downloading JSON, CSV, Excel text mockup, or simulating doc
-    let blobContent = '';
-    let mimeType = 'text/plain';
+  const triggerDownloadPayload = async (
+    targetFormat: 'PDF' | 'CSV' | 'Excel' | 'JSON' = exportFormat,
+    targetType: string = reportType
+  ) => {
+    const dateStamp = new Date().toISOString().split('T')[0];
+    const slug = (bandName || 'BAND').toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    const extMap: Record<'PDF' | 'CSV' | 'Excel' | 'JSON', string> = {
+      PDF: 'pdf',
+      CSV: 'csv',
+      Excel: 'xls',
+      JSON: 'json',
+    };
+    const filename = `${slug}_REPORT_${dateStamp}.${extMap[targetFormat]}`;
 
-    if (exportFormat === 'JSON') {
-      mimeType = 'application/json';
+    const headers = ['Category', 'Metric / Item', 'Value', 'Currency', 'Details'];
+    const rows: unknown[][] = [
+      ['METADATA', 'Band', bandName, currency, targetType.toUpperCase()],
+      ['METADATA', 'Format', targetFormat, currency, `Generated ${new Date().toISOString()}`],
+      ['METADATA', 'Footer Notice', footerText, currency, logoOption.toUpperCase()],
+    ];
+
+    if (customFields.totalRevenue) {
+      if (revenueByCurrency.length === 0) {
+        rows.push(['REVENUE', 'Total Merch Turnover', 0, currency, 'No sales recorded']);
+      } else {
+        revenueByCurrency.forEach(bucket => {
+          rows.push([
+            'REVENUE',
+            `Merch Turnover (${bucket.currency})`,
+            Number(bucket.total.toFixed(2)),
+            bucket.currency,
+            `${bucket.count} transactions (${formatCurrency(bucket.total, bucket.currency)})`,
+          ]);
+        });
+        if (revenueByCurrency.length > 1) {
+          rows.push([
+            'REVENUE',
+            `FX-Normalized Total (${currency})`,
+            Number(revenueConverted.convertedTotal.toFixed(2)),
+            currency,
+            'Static reference FX conversion',
+          ]);
+        }
+      }
+
+      rows.push([
+        'EXPENSES',
+        `Tour Expenses (${currency} equiv.)`,
+        Number(expenseSummary.convertedTotal.toFixed(2)),
+        currency,
+        `${expenses.length} recorded expenses`,
+      ]);
+      expenses.slice(0, 50).forEach((exp) => {
+        const expCur = normalizeCurrencyCode(exp.currency, currency);
+        rows.push([
+          'EXPENSE LINE',
+          exp.description,
+          Number((Number(exp.amount) || 0).toFixed(2)),
+          expCur,
+          `${exp.category || 'General'} | ${exp.date || dateStamp}`,
+        ]);
+      });
+    }
+
+    if (customFields.itemsSold) {
+      const sold = sales.reduce((sum, s) => sum + (s.quantity || 1), 0);
+      rows.push(['VOLUME', 'Items Sold Count', sold, '', `${sales.length} receipts`]);
+    }
+    if (customFields.venueName) {
+      shows.forEach((show) => {
+        const showCur = normalizeCurrencyCode(show.settlement_currency || show.currency, currency);
+        rows.push([
+          'SHOW STOP',
+          show.festival_name || show.name || 'Show',
+          Number((Number(show.revenue || show.guarantee_amount || 0)).toFixed(2)),
+          showCur,
+          `${show.city || 'TBA'} | ${show.date || ''}`,
+        ]);
+      });
+    }
+    if (customFields.inventoryChanges) {
+      inventory.forEach((item) => {
+        rows.push([
+          'INVENTORY',
+          item.name,
+          (item.table_stock || 0) + (item.van_stock || 0),
+          currency,
+          `Table: ${item.table_stock || 0} | Van: ${item.van_stock || 0}`,
+        ]);
+      });
+    }
+
+    let content: Blob | string = '';
+    let mimeType = 'text/plain;charset=utf-8;';
+    let plainTextFallback = '';
+
+    if (targetFormat === 'JSON') {
+      mimeType = 'application/json;charset=utf-8;';
       const payload = {
+        bandId: activeBandId || null,
         bandName,
         exportDate: new Date().toISOString(),
-        reportType,
+        reportType: targetType,
         configuredCurrency: currency,
         footerText,
         selectedFields: Object.entries(customFields).filter(([_, val]) => val).map(([key]) => key),
         metricsSnapshot: {
           totalSalesRecorded: sales.length,
-          totalRevenue: sales.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0),
+          revenueByCurrency: revenueByCurrency.map(b => ({
+            currency: b.currency,
+            total: Number(b.total.toFixed(2)),
+            formatted: formatCurrency(b.total, b.currency),
+            count: b.count,
+          })),
+          fxNormalizedRevenue: Number(revenueConverted.convertedTotal.toFixed(2)),
+          expensesCount: expenses.length,
+          expensesConvertedTotal: Number(expenseSummary.convertedTotal.toFixed(2)),
           totalShows: shows.length,
           totalInventoryQuantity: inventory.reduce((sum, i) => sum + (i.table_stock + i.van_stock), 0),
-        }
+        },
+        expenses: expenses.map(e => ({
+          id: e.id,
+          description: e.description,
+          category: e.category || 'General',
+          amount: Number(e.amount) || 0,
+          currency: normalizeCurrencyCode(e.currency, currency),
+          date: e.date,
+        })),
       };
-      blobContent = JSON.stringify(payload, null, 2);
+      content = JSON.stringify(payload, null, 2);
+      plainTextFallback = content;
+    } else if (targetFormat === 'CSV') {
+      mimeType = 'text/csv;charset=utf-8;';
+      content = buildCsvString(headers, rows);
+      plainTextFallback = content;
+    } else if (targetFormat === 'Excel') {
+      mimeType = 'application/vnd.ms-excel;charset=utf-8;';
+      content = buildExcelSpreadsheetXml(`${bandName} Report`, headers, rows);
+      plainTextFallback = buildCsvString(headers, rows);
     } else {
-      // CSV & spreadsheet representation
-      mimeType = 'text/csv';
-      const headers = ['Report Category', 'Field Header', 'Calculated Value', 'Detail Notes'];
-      const rows = [
-        ['METADATA', 'Report Type', reportType.toUpperCase(), `Generated for ${bandName}`],
-        ['METADATA', 'File Format', exportFormat, 'Verified output compile'],
-        ['METADATA', 'Footer Notice', footerText, 'License security level'],
-        ['METADATA', 'Logo Motif', logoOption.toUpperCase(), `Primary Hue Used: ${primaryColor}`],
-      ];
-
-      if (customFields.totalRevenue) {
-        const rev = sales.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0);
-        rows.push(['FINANCIALS', 'Total Combined Turnover', `$${rev.toFixed(2)}`, 'All recorded shows aggregate']);
-      }
-      if (customFields.itemsSold) {
-        const sold = sales.reduce((sum, s) => sum + (s.quantity || 1), 0);
-        rows.push(['VOLUME', 'Items Sold Count', sold.toString(), 'Physical merch products']);
-      }
-      if (customFields.venueName) {
-        const cities = shows.map(s => s.city || s.name).join(' | ');
-        rows.push(['MAP', 'Tour Stops List', cities, `${shows.length} official coordinates`]);
-      }
-
-      blobContent = [headers.join(','), ...rows.map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(','))].join('\n');
+      mimeType = 'application/pdf';
+      const showLines = shows.slice(0, 15).map((s) => {
+        const sc = normalizeCurrencyCode(s.settlement_currency || s.currency, currency);
+        return `${s.date || 'TBA'} — ${s.festival_name || s.name} (${s.city || 'TBA'}): ${formatCurrency(Number(s.revenue || s.guarantee_amount || 0), sc)}`;
+      });
+      const expenseLines = expenses.slice(0, 20).map((e) => {
+        const ec = normalizeCurrencyCode(e.currency, currency);
+        return `${e.date || dateStamp} — ${e.description} [${e.category || 'General'}]: ${formatCurrency(Number(e.amount) || 0, ec)} (≈ ${formatCurrency(convertCurrencyAmount(Number(e.amount) || 0, ec, currency), currency)})`;
+      });
+      content = generateFinancialPdfBlob({
+        bandName,
+        reportType: targetType,
+        currency,
+        footerText,
+        whiteLabel,
+        sections: [
+          { title: 'Executive Summary', lines: buildReportSummaryLines },
+          { title: 'Show Revenue Breakdown', lines: showLines },
+          { title: 'Expense Ledger', lines: expenseLines },
+        ],
+      });
+      plainTextFallback = buildReportSummaryLines.join('\n');
     }
 
-    try {
-      const blob = new Blob([blobContent], { type: mimeType });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    } catch {
-      // safe fallback
-    }
+    const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+    await triggerSafeFileDownload({
+      content: blob,
+      filename,
+      mimeType,
+      plainTextFallback,
+      triggerNotification,
+    });
 
-    // Add to stateful history list!
-    const sizeMap = { PDF: '1.2 MB', CSV: '42 KB', Excel: '118 KB', JSON: '14 KB' };
     const newExport: RecentExport = {
       id: `exp-${Date.now()}`,
       filename,
       date: new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-      size: sizeMap[exportFormat],
-      format: exportFormat
+      size: formatByteSize(blob.size),
+      format: targetFormat,
     };
 
     setRecentExports(prev => [newExport, ...prev]);
-    addLog(`Exported full compiled report file: ${filename} as ${exportFormat}`);
-    triggerNotification(`Success! ${exportFormat} compiled and downloaded.`);
+    addLog(`Exported report file: ${filename} (${targetFormat}, ${newExport.size})`);
   };
 
   // Scheduled exporter handle
   const handleAddScheduleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newScheduleName.trim()) {
-      triggerNotification('Please provide a schedule report name');
+      triggerNotification('Please provide a preset report name');
       return;
     }
 
@@ -322,34 +562,82 @@ export default function ExportReportsSetup({
       id: `sch-${Date.now()}`,
       name: newScheduleName.trim(),
       frequency: newScheduleFrequency,
-      nextRun: 'Next execution scheduled in 7 days',
-      recipients: parseInt(newScheduleRecipients) || 1
+      nextRun: 'Manual / Saved Preset',
+      recipients: parseInt(newScheduleRecipients) || 1,
+      reportType,
+      exportFormat,
     };
 
-    setSchedules(prev => [...prev, nSch]);
-    addLog(`Created new automated scheduled task queue sequence: ${nSch.name}`);
-    triggerNotification(`Created automated task for ${nSch.name}`);
+    persistSchedules([...schedules, nSch]);
+    addLog(`Saved export preset: ${nSch.name} (${exportFormat})`);
+    triggerNotification(`Saved export preset: ${nSch.name}`);
     setNewScheduleName('');
     setIsScheduleOpen(false);
   };
 
   const handleDeleteSchedule = (id: string, name: string) => {
-    setSchedules(prev => prev.filter(s => s.id !== id));
-    addLog(`Cancelled automated reporting task queue stream: ${name}`);
-    triggerNotification(`Deleted report schedule: ${name}`);
+    persistSchedules(schedules.filter(s => s.id !== id));
+    addLog(`Deleted saved export preset: ${name}`);
+    triggerNotification(`Removed export preset: ${name}`);
+  };
+
+  const handleDispatchEmail = async () => {
+    const trimmedEmail = recipientEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      triggerNotification('Please enter a valid recipient email address.');
+      return;
+    }
+    setIsSendingEmail(true);
+    try {
+      const response = await authFetch('/api/emails/financial-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bandId: activeBandId,
+          email: trimmedEmail,
+          subject: emailSubject.trim() || `${bandName} Tour Financial Report`,
+          bandName,
+          reportType,
+          exportFormat,
+          currency,
+          summaryLines: buildReportSummaryLines,
+          footerText,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        triggerNotification(data?.error || 'Failed to dispatch financial report email.');
+        return;
+      }
+      addLog(`Dispatched ${exportFormat} financial report email to ${trimmedEmail}`);
+      triggerNotification(data?.message || `Report summary emailed to ${trimmedEmail}`);
+      setIsEmailOpen(false);
+    } catch {
+      triggerNotification('Network error while dispatching report email.');
+    } finally {
+      setIsSendingEmail(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#0c0e12] overflow-y-auto pb-32 flex flex-col font-sans select-none text-white relative">
+    <div className="min-h-screen bg-[#090a0f] overflow-y-auto pb-28 flex flex-col font-sans select-none text-white relative">
       
       {/* HEADER SECTION */}
-      <div className="px-5 py-4 border-b border-[#1c1f26] flex items-center justify-between bg-[#080a0e] sticky top-0 z-40 pl-16 md:pl-20">
-        
-        <h2 className="text-sm font-bold uppercase tracking-widest font-display text-white mt-0.5">
+      <div className="px-4 py-3.5 border-b border-zinc-800/80 flex items-center justify-between bg-[#090a0f]/95 backdrop-blur-md sticky top-0 z-40">
+        <button
+          type="button"
+          onClick={onBack}
+          className="min-h-[44px] px-2.5 -ml-1 rounded-xl flex items-center gap-1.5 text-zinc-300 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
+        >
+          <ChevronLeft className="w-4 h-4 text-[#00ffcc]" />
+          <span className="text-[11px] font-mono uppercase tracking-wider font-bold">Back</span>
+        </button>
+
+        <h2 className="text-sm font-bold uppercase tracking-widest font-display text-white">
           Export Reports
         </h2>
-        
-        <div className="w-10"></div> {/* Spacer balance */}
+
+        <div className="w-14" />
       </div>
 
       {/* QUICK TEMPLATES GRID */}
@@ -708,16 +996,17 @@ export default function ExportReportsSetup({
 
                   {/* Currency Picker */}
                   <div className="space-y-1 pt-1.5">
-                    <label className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 font-bold block">Currency</label>
+                    <label className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 font-bold block">Default Display Currency</label>
                     <select 
                       value={currency} 
-                      onChange={e => setCurrency(e.target.value)}
+                      onChange={e => setCurrency(normalizeCurrencyCode(e.target.value))}
                       className="w-full bg-[#111319] border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none cursor-pointer focus:border-[#00ffcc]/60"
                     >
-                      <option>USD ($)</option>
-                      <option>EUR (€)</option>
-                      <option>GBP (£)</option>
-                      <option>JPY (¥)</option>
+                      {SUPPORTED_CURRENCIES.map(c => (
+                        <option key={c.code} value={c.code}>
+                          {c.code} ({c.symbol}) — {c.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -791,14 +1080,36 @@ export default function ExportReportsSetup({
                     </div>
                   </div>
 
-                  {/* Manual trigger upload mock */}
-                  <div className="border border-dashed border-zinc-800 rounded-xl p-4.5 flex flex-col items-center justify-center gap-1.5 hover:bg-zinc-950/20 hover:border-zinc-700 cursor-pointer transition-all">
-                    <Upload className="w-5 h-5 text-zinc-500" />
+                  {/* Custom Brand Logo Upload */}
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        setUploadedLogoName(file.name);
+                        setLogoOption('upload');
+                        triggerNotification(`Loaded brand logo: ${file.name}`);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="w-full border border-dashed border-zinc-800 rounded-xl p-4.5 flex flex-col items-center justify-center gap-1.5 hover:bg-zinc-950/40 hover:border-[#00ffcc]/40 cursor-pointer transition-all"
+                  >
+                    <Upload className="w-5 h-5 text-zinc-400" />
                     <div>
-                      <span className="text-xs font-bold text-white block text-center">Upload Logo</span>
-                      <span className="text-[10px] text-zinc-500 tracking-tight block text-center mt-0.5">Add your brand logo to reports</span>
+                      <span className="text-xs font-bold text-white block text-center">
+                        {uploadedLogoName ? `Logo Selected: ${uploadedLogoName}` : 'Upload Logo'}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 tracking-tight block text-center mt-0.5">
+                        Add your brand logo to report previews
+                      </span>
                     </div>
-                  </div>
+                  </button>
 
                   {/* Primary Color input selector */}
                   <div className="space-y-1 pt-1">
@@ -843,18 +1154,19 @@ export default function ExportReportsSetup({
         
         {/* BIG EXPORT BUTTON */}
         <button 
-          onClick={handleExportSubmit}
+          type="button"
+          onClick={() => handleExportSubmit()}
           disabled={isExporting}
-          className="w-full py-4 bg-[#25f4d1] hover:bg-[#1fd9b7] disabled:bg-zinc-800 disabled:text-zinc-650 rounded-2xl text-black font-semibold font-mono uppercase text-xs tracking-widest font-black flex items-center justify-center gap-2 relative shadow-lg shadow-[#25f4d1]/5 overflow-hidden cursor-pointer"
+          className="w-full py-4 bg-[#00ffcc] hover:bg-[#00e6b8] disabled:bg-zinc-800 disabled:text-zinc-500 rounded-2xl text-black font-mono uppercase text-xs tracking-widest font-black flex items-center justify-center gap-2 relative shadow-lg shadow-[#00ffcc]/10 overflow-hidden cursor-pointer"
         >
           {isExporting ? (
             <div className="absolute inset-0 bg-[#0e2724] flex items-center justify-center" style={{ width: '100%' }}>
               <div 
-                className="absolute left-0 bottom-0 top-0 bg-[#25f4d1] opacity-20 transition-all duration-150"
+                className="absolute left-0 bottom-0 top-0 bg-[#00ffcc] opacity-20 transition-all duration-150"
                 style={{ width: `${exportProgress}%` }}
               />
-              <span className="text-[#25f4d1] font-mono font-bold tracking-widest text-[11px] uppercase relative z-10 animate-pulse">
-                🔬 COMPILING DELIVERABLE... {exportProgress}%
+              <span className="text-[#00ffcc] font-mono font-bold tracking-widest text-[11px] uppercase relative z-10 animate-pulse">
+                COMPILING DELIVERABLE... {exportProgress}%
               </span>
             </div>
           ) : (
@@ -869,47 +1181,51 @@ export default function ExportReportsSetup({
         <div className="grid grid-cols-3 gap-2 font-mono uppercase text-[9px] font-bold">
           {/* PREVIEW */}
           <button 
+            type="button"
             onClick={() => setIsPreviewOpen(true)}
-            className="py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-850 hover:border-[#25f4d1]/20 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 pr-1.5 cursor-pointer active:scale-95"
+            className="min-h-[44px] py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-[#00ffcc]/30 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 cursor-pointer active:scale-95"
           >
-            <Eye className="w-4 h-4 text-[#25f4d1]" />
+            <Eye className="w-4 h-4 text-[#00ffcc]" />
             <span>Preview</span>
           </button>
 
           {/* EMAIL */}
           <button 
+            type="button"
             onClick={() => setIsEmailOpen(true)}
-            className="py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-850 hover:border-[#25f4d1]/20 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 pr-1.5 cursor-pointer active:scale-95"
+            className="min-h-[44px] py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-[#a855f7]/40 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 cursor-pointer active:scale-95"
           >
-            <Mail className="w-4 h-4 text-purple-400" />
+            <Mail className="w-4 h-4 text-[#a855f7]" />
             <span>Email</span>
           </button>
 
-          {/* SCHEDULE */}
+          {/* SAVE PRESET / SCHEDULE */}
           <button 
+            type="button"
             onClick={() => setIsScheduleOpen(true)}
-            className="py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-850 hover:border-[#25f4d1]/20 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 pr-1.5 cursor-pointer active:scale-95"
+            className="min-h-[44px] py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/30 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 cursor-pointer active:scale-95"
           >
             <Clock className="w-4 h-4 text-amber-400" />
-            <span>Schedule</span>
+            <span>Save Preset</span>
           </button>
         </div>
 
       </div>
 
-      {/* SCHEDULED EXPORTS COLLAPSIBLE */}
+      {/* SAVED EXPORT PRESETS COLLAPSIBLE */}
       <div className="px-5 pb-4">
-        <div className="bg-[#111319]/85 border border-zinc-850/60 rounded-2xl overflow-hidden shadow-lg">
+        <div className="bg-[#0e1117] border border-zinc-800 rounded-2xl overflow-hidden shadow-lg">
           <button 
+            type="button"
             onClick={() => setCollapsed(prev => ({ ...prev, scheduled: !prev.scheduled }))}
-            className="w-full px-4 py-3.5 flex items-center justify-between bg-zinc-900/40 text-left border-b border-zinc-850 cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between bg-zinc-900/40 text-left border-b border-zinc-800 cursor-pointer"
           >
             <div className="flex flex-col">
               <span className="text-xs font-bold uppercase tracking-wider text-white font-display flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-amber-400" />
-                Scheduled Exports
+                Saved Export Presets
               </span>
-              <span className="text-[9px] font-mono text-zinc-500 mt-0.5 ml-6">{schedules.length} active schedules</span>
+              <span className="text-[9px] font-mono text-zinc-500 mt-0.5 ml-6">{schedules.length} saved presets</span>
             </div>
             {collapsed.scheduled ? <ChevronDown className="w-4.5 h-4.5 text-zinc-500" /> : <ChevronUp className="w-4.5 h-4.5 text-zinc-500" />}
           </button>
@@ -923,37 +1239,55 @@ export default function ExportReportsSetup({
                 className="overflow-hidden"
               >
                 <div className="p-4 space-y-2 text-left">
-                  {schedules.map((sch, idx) => (
-                    <div 
-                      key={`${sch.id}-${idx}`}
-                      className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-900/80 flex items-center justify-between"
-                    >
-                      <div>
-                        <span className="text-xs font-bold text-white block">
-                          {sch.name}
-                        </span>
-                        <span className="text-[9.5px] font-mono text-zinc-400 block mt-0.5">
-                          {sch.frequency}
-                        </span>
-                        <div className="flex items-center gap-2 mt-1.5">
-                          <span className="text-[8.5px] font-mono text-zinc-500 block leading-none">
-                            📅 Next run: {sch.nextRun}
+                  {schedules.length === 0 ? (
+                    <div className="text-center py-5 text-[11px] font-mono text-zinc-500">
+                      No saved export presets for {bandName}. Tap Save Preset above to store a configuration.
+                    </div>
+                  ) : (
+                    schedules.map((sch, idx) => (
+                      <div 
+                        key={`${sch.id}-${idx}`}
+                        className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-800/80 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-white block truncate">
+                            {sch.name}
                           </span>
-                          <span className="text-[8.5px] font-mono text-[#00ffcc] leading-none px-1 bg-[#111319] rounded">
-                            ✉️ {sch.recipients} recipient(s)
+                          <span className="text-[9.5px] font-mono text-zinc-400 block mt-0.5">
+                            {sch.frequency} • {sch.exportFormat || 'PDF'}
                           </span>
+                          <div className="flex items-center gap-2 mt-1.5">
+                            <span className="text-[8.5px] font-mono text-zinc-500 block leading-none">
+                              Mode: {sch.nextRun}
+                            </span>
+                            <span className="text-[8.5px] font-mono text-[#00ffcc] leading-none px-1.5 py-0.5 bg-[#0e1117] rounded">
+                              {sch.recipients} recipient(s)
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleExportSubmit(sch.exportFormat || exportFormat, sch.reportType || reportType)}
+                            className="min-h-[44px] px-2.5 bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 border border-[#00ffcc]/30 rounded-lg text-[10px] font-mono font-bold uppercase text-[#00ffcc] flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Run export preset now"
+                          >
+                            <Play className="w-3 h-3" />
+                            Run
+                          </button>
+                          <button 
+                            type="button"
+                            onClick={() => handleDeleteSchedule(sch.id, sch.name)}
+                            className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-red-400 cursor-pointer transition-colors"
+                            title="Delete preset"
+                          >
+                            <Trash className="w-4 h-4" />
+                          </button>
                         </div>
                       </div>
-
-                      <button 
-                        onClick={() => handleDeleteSchedule(sch.id, sch.name)}
-                        className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-red-500 cursor-pointer transition-colors"
-                        title="Delete scheduling"
-                      >
-                        <Trash className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </motion.div>
             )}
@@ -961,8 +1295,8 @@ export default function ExportReportsSetup({
         </div>
       </div>
 
-      {/* RECENT EXPORTS ACCORDION WITH INTEGRATED POLISH */}
-      <div className="px-5 pb-16">
+      {/* RECENT EXPORTS ACCORDION */}
+      <div className="px-5 pb-6">
         <div className="bg-[#111319]/85 border border-zinc-850/60 rounded-2xl overflow-hidden shadow-lg">
           <button 
             onClick={() => setCollapsed(prev => ({ ...prev, recent: !prev.recent }))}
@@ -1038,9 +1372,13 @@ export default function ExportReportsSetup({
               className="w-full max-w-[490px] bg-[#111319] border border-zinc-850 rounded-2xl overflow-hidden shadow-2xl relative max-h-[90vh] flex flex-col text-left"
             >
               {/* Header */}
-              <div className="px-4 py-3 border-b border-zinc-850 flex items-center justify-between bg-zinc-950">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-teal-300">🔍 Live Document Preview</span>
+              <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-950">
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-[#00ffcc]" />
+                  Live Document Preview
+                </span>
                 <button 
+                  type="button"
                   onClick={() => setIsPreviewOpen(false)}
                   className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
                 >
@@ -1055,7 +1393,7 @@ export default function ExportReportsSetup({
                   <div>
                     {logoOption !== 'none' && (
                       <div className="font-mono text-[9px] font-extrabold uppercase p-1 border inline-block rounded mb-2 leading-none" style={{ borderColor: primaryColor, color: primaryColor, backgroundColor: `${primaryColor}0a` }}>
-                        {logoOption === 'crest' ? '✦ Band Crest ✦' : logoOption === 'grid' ? '■ Modern Monolith' : '✸ Symmetric Crown'}
+                        {logoOption === 'crest' ? 'Band Crest' : logoOption === 'grid' ? 'Modern Monolith' : logoOption === 'upload' ? (uploadedLogoName || 'Custom Logo') : 'Symmetric Crown'}
                       </div>
                     )}
                     <h1 className="text-sm font-black uppercase text-zinc-900 tracking-tight leading-none">{bandName} REPORT</h1>
@@ -1083,13 +1421,13 @@ export default function ExportReportsSetup({
                     {customFields.venueName && (
                       <div className="p-2 border border-zinc-100 bg-zinc-50 rounded-lg">
                         <span className="text-[8px] text-zinc-500 font-mono block uppercase">Active Show Stop</span>
-                        <span className="font-bold text-zinc-800 truncate block">{shows[0]?.festival_name || shows[0]?.name || 'Fort Wayne Stadium'}</span>
+                        <span className="font-bold text-zinc-800 truncate block">{shows[0]?.festival_name || shows[0]?.name || 'No Show Scheduled'}</span>
                       </div>
                     )}
                     {customFields.totalRevenue && (
                       <div className="p-2 border border-zinc-100 bg-zinc-50 rounded-lg">
                         <span className="text-[8px] text-zinc-500 font-mono block uppercase">Total Aggregated Revenue</span>
-                        <span className="font-bold text-emerald-600 block">${sales.reduce((sum, s) => sum + (s.amount * (s.quantity || 1)), 0).toFixed(2)}</span>
+                        <span className="font-bold text-emerald-600 block">{formatMultiCurrencyTotals(revenueByCurrency, currency)}</span>
                       </div>
                     )}
                     {customFields.itemsSold && (
@@ -1101,7 +1439,8 @@ export default function ExportReportsSetup({
                   </div>
 
                   <div className="mt-4 p-3 bg-zinc-50 rounded-xl space-y-1 text-[10px]">
-                    <span className="font-bold text-zinc-700 block">Include Charts & Graphs: {includeCharts ? 'YES (Embedded Pie & Sparkline)' : 'NO'}</span>
+                    <span className="font-bold text-zinc-700 block">Tour Expenses Logged: {formatCurrency(expenseSummary.convertedTotal, currency)} ({expenses.length} entries)</span>
+                    <span className="font-bold text-zinc-700 block">Include Charts & Graphs: {includeCharts ? 'YES' : 'NO'}</span>
                     <span className="font-bold text-zinc-700 block">White-Label Mode Activated: {whiteLabel ? 'YES' : 'NO'}</span>
                     <span className="font-bold text-zinc-700 block">Grouping Level: {groupBy}</span>
                     <span className="font-bold text-zinc-700 block">Currency Tag: {currency}</span>
@@ -1115,12 +1454,21 @@ export default function ExportReportsSetup({
               </div>
 
               {/* Action */}
-              <div className="p-4 bg-zinc-950 border-t border-zinc-850 flex gap-2">
-                <button 
-                  onClick={() => setIsPreviewOpen(false)}
-                  className="w-full py-2 bg-zinc-800 hover:bg-zinc-750 text-white rounded-xl text-xs font-mono font-bold uppercase cursor-pointer"
+              <div className="p-4 bg-zinc-950 border-t border-zinc-800 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => triggerReportPrint(triggerNotification)}
+                  className="flex-1 min-h-[44px] py-2 bg-[#00ffcc] hover:bg-[#00e6b8] text-black rounded-xl text-xs font-mono font-bold uppercase cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  Close Document View
+                  <Printer className="w-3.5 h-3.5" />
+                  Print / Save as PDF
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => setIsPreviewOpen(false)}
+                  className="flex-1 min-h-[44px] py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl text-xs font-mono font-bold uppercase cursor-pointer"
+                >
+                  Close View
                 </button>
               </div>
             </motion.div>
@@ -1136,12 +1484,16 @@ export default function ExportReportsSetup({
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="w-full max-w-sm bg-[#111319] border border-zinc-850 rounded-2xl overflow-hidden shadow-2xl relative text-left"
+              className="w-full max-w-sm bg-[#0e1117] border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl relative text-left"
             >
               {/* Header */}
-              <div className="px-4 py-3 border-b border-zinc-850 flex items-center justify-between bg-zinc-950">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-purple-300">✉️ Dispatch Report via Email</span>
+              <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-950">
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-[#a855f7]" />
+                  Dispatch Report via Email
+                </span>
                 <button 
+                  type="button"
                   onClick={() => setIsEmailOpen(false)}
                   className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
                 >
@@ -1157,7 +1509,7 @@ export default function ExportReportsSetup({
                     type="email"
                     value={recipientEmail}
                     onChange={e => setRecipientEmail(e.target.value)}
-                    placeholder="e.g., mail@example.com, manager@band.com"
+                    placeholder="e.g., manager@band.com"
                     className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-purple-500/50"
                   />
                 </div>
@@ -1173,32 +1525,35 @@ export default function ExportReportsSetup({
                   />
                 </div>
 
-                <div className="p-3 bg-zinc-950/40 rounded-xl border border-zinc-850/40 text-[10px] text-zinc-400 font-mono leading-relaxed">
-                  The compiled <span className="text-white font-bold font-sans">{exportFormat} file</span> will be embedded as a secured binary attachment block stream.
+                <div className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-800 text-[10px] text-zinc-400 font-mono leading-relaxed">
+                  Dispatches an executive summary for <span className="text-white font-bold font-sans">{bandName}</span> ({exportFormat} • {currency}) via verified server mail delivery.
                 </div>
               </div>
 
               {/* Action buttons */}
-              <div className="p-4 bg-zinc-950 border-t border-zinc-850 flex gap-2">
+              <div className="p-4 bg-zinc-950 border-t border-zinc-800 flex gap-2">
                 <button 
+                  type="button"
                   onClick={() => setIsEmailOpen(false)}
-                  className="flex-1 py-1.5 bg-zinc-850 text-zinc-300 hover:text-white rounded-xl text-xs font-mono font-bold uppercase cursor-pointer"
+                  disabled={isSendingEmail}
+                  className="flex-1 min-h-[44px] py-1.5 bg-zinc-800 text-zinc-300 hover:text-white rounded-xl text-xs font-mono font-bold uppercase cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button 
-                  onClick={() => {
-                    if (!recipientEmail.includes('@')) {
-                      triggerNotification('Please enter a valid recipient email address!');
-                      return;
-                    }
-                    addLog(`Drafted and dispatched automated reports pack to ${recipientEmail}`);
-                    triggerNotification(`Dispatched! Full pack emailed to ${recipientEmail}`);
-                    setIsEmailOpen(false);
-                  }}
-                  className="flex-1 py-1.5 bg-purple-500 text-black font-semibold rounded-xl text-xs font-mono font-bold uppercase hover:bg-purple-400 cursor-pointer"
+                  type="button"
+                  onClick={() => void handleDispatchEmail()}
+                  disabled={isSendingEmail}
+                  className="flex-1 min-h-[44px] py-1.5 bg-[#a855f7] text-white font-semibold rounded-xl text-xs font-mono font-bold uppercase hover:bg-purple-500 disabled:opacity-60 cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  Dispatch
+                  {isSendingEmail ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Sending
+                    </>
+                  ) : (
+                    'Dispatch'
+                  )}
                 </button>
               </div>
             </motion.div>
@@ -1206,7 +1561,7 @@ export default function ExportReportsSetup({
         )}
       </AnimatePresence>
 
-      {/* MODAL 3: SCHEDULE */}
+      {/* MODAL 3: SCHEDULE / PRESET */}
       <AnimatePresence>
         {isScheduleOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
@@ -1214,12 +1569,16 @@ export default function ExportReportsSetup({
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="w-full max-w-sm bg-[#111319] border border-zinc-850 rounded-2xl overflow-hidden shadow-2xl relative text-left"
+              className="w-full max-w-sm bg-[#0e1117] border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl relative text-left"
             >
               {/* Header */}
-              <div className="px-4 py-3 border-b border-zinc-850 flex items-center justify-between bg-zinc-950">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-300">📅 Add Automated Schedule Task</span>
+              <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-950">
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  Save Export Preset
+                </span>
                 <button 
+                  type="button"
                   onClick={() => setIsScheduleOpen(false)}
                   className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
                 >

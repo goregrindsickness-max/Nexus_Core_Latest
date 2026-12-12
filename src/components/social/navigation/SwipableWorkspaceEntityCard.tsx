@@ -11,7 +11,10 @@ import {
   Disc,
   Lock,
 } from 'lucide-react';
-import { handleImageErrorWithCache } from '../../../services/profileImageCacheService';
+import {
+  handleImageErrorWithCache,
+  getCachedProfileImage,
+} from '../../../services/profileImageCacheService';
 import {
   resolveBandLogo,
   resolveBandHandle,
@@ -24,7 +27,11 @@ import {
   resolveCreativeLogo,
   resolveLabelLogo,
   resolveEffectiveAvatar,
+  isPromoterAvatarUrl,
+  isCreativeAvatarUrl,
+  isLabelAvatarUrl,
 } from '../../../utils/bandProfileUtils';
+import { loadProfileLocalStorageCache } from '../utils/feedCacheUtils';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
 
 export type WorkspaceCardType =
@@ -82,19 +89,86 @@ export interface WorkspaceEntityItem {
   name: string;
   handle: string;
   logoUrl?: string | null;
+  fallbackLogoUrls?: string[];
   subtitle?: string;
   rawEntity?: any;
 }
 
+export function isValidAvatarImageUrl(url?: string | null): url is string {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('undefined') || lower.includes('null')) return false;
+  return (
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:image\//i.test(trimmed) ||
+    /^blob:/i.test(trimmed) ||
+    /^\/(?!\/)/.test(trimmed)
+  );
+}
+
+function isExplicitPersonalAvatarUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('profile-avatar') ||
+    lower.includes('profile_avatar') ||
+    lower.includes('user-avatar') ||
+    lower.includes('user_avatar') ||
+    lower.includes('personal-avatar') ||
+    lower.includes('personal_avatar')
+  );
+}
+
+function isExplicitWorkspaceAssetUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('band-logo') ||
+    lower.includes('band_logo') ||
+    lower.includes('promoter-avatar') ||
+    lower.includes('promoter-logo') ||
+    lower.includes('creative-avatar') ||
+    lower.includes('creative-logo') ||
+    lower.includes('label-avatar') ||
+    lower.includes('label-logo') ||
+    lower.includes('label_avatar') ||
+    lower.includes('nexus%20icon%20circuits') ||
+    isPromoterAvatarUrl(url) ||
+    isCreativeAvatarUrl(url)
+  );
+}
+
 /**
- * Strictly resolves the user's PERSONAL avatar URL for Industry Pro and Fan / Supporter
- * switcher cards, guaranteeing workspace logos (label, band, promoter, creative) never leak in.
+ * Returns an ordered, deduplicated list of clean personal avatar URLs so the switcher card
+ * can seamlessly fall back to the next valid URL if a primary URL fails to load.
  */
-export function resolvePersonalPortalAvatar(
+export function resolvePersonalPortalAvatarCandidates(
   userProfile?: any,
   explicitPersonalAvatarUrl?: string | null,
   activeBand?: any
-): string | null {
+): string[] {
+  const sameLocalUser = (() => {
+    if (typeof window === 'undefined') return false;
+    if (!userProfile?.id && !userProfile?.email) return true;
+    try {
+      const raw = localStorage.getItem('nexus_core_user_profile');
+      if (!raw) return true;
+      const parsed = JSON.parse(raw);
+      if (!parsed) return true;
+      if (parsed.id && userProfile?.id && String(parsed.id).toLowerCase() === String(userProfile.id).toLowerCase()) {
+        return true;
+      }
+      if (parsed.email && userProfile?.email && String(parsed.email).toLowerCase() === String(userProfile.email).toLowerCase()) {
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  })();
+
+  // Only treat URLs as workspace logos if they are NOT explicitly personal avatar uploads
+  // (protects against legacy uploads that wrote a personal profile-avatar URL into workspace keys).
   const workspaceLogoSet = new Set(
     [
       userProfile?.label_avatar,
@@ -109,54 +183,94 @@ export function resolvePersonalPortalAvatar(
       userProfile?.promoter_logo,
       userProfile?.promoter_metadata?.logo_url,
       userProfile?.creative_logo,
+      userProfile?.creative_avatar,
       userProfile?.creative_metadata?.logo_url,
-      typeof window !== 'undefined' ? localStorage.getItem('nexus_label_avatar') : null,
+      userProfile?.creative_metadata?.avatar_url,
+      sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_label_avatar') : null,
+      sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null,
+      sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_creative_avatar') : null,
+      sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_band_logo') : null,
     ]
-      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .filter((v): v is string => isValidAvatarImageUrl(v))
       .map((v) => v.trim())
+      .filter((v) => !isExplicitPersonalAvatarUrl(v))
   );
 
-  const isCleanPersonalUrl = (url?: string | null): boolean => {
-    if (!url || typeof url !== 'string') return false;
+  const isCleanPersonalUrl = (url?: string | null): url is string => {
+    if (!isValidAvatarImageUrl(url)) return false;
     const trimmed = url.trim();
-    if (!trimmed || trimmed.includes('undefined') || trimmed.includes('null')) return false;
-    if (workspaceLogoSet.has(trimmed)) return false;
+    if (isExplicitWorkspaceAssetUrl(trimmed)) return false;
+    if (!isExplicitPersonalAvatarUrl(trimmed)) {
+      if (workspaceLogoSet.has(trimmed)) return false;
+      if (isLabelAvatarUrl(trimmed, userProfile)) return false;
+    }
     return true;
   };
 
-  // 1. Try explicit personal avatar passed by caller (only if it's not a workspace logo)
-  if (isCleanPersonalUrl(explicitPersonalAvatarUrl)) {
-    return explicitPersonalAvatarUrl!.trim();
+  let storedCoreProfile: any = null;
+  let industryCacheAvatar: string | null = null;
+  let fanCacheAvatar: string | null = null;
+  if (typeof window !== 'undefined' && sameLocalUser) {
+    try {
+      const rawCore = localStorage.getItem('nexus_core_user_profile');
+      if (rawCore) storedCoreProfile = JSON.parse(rawCore);
+    } catch {
+      storedCoreProfile = null;
+    }
+    const uid = userProfile?.id || storedCoreProfile?.id;
+    industryCacheAvatar = loadProfileLocalStorageCache('industry_pro', uid)?.profileAvatarUrl || null;
+    fanCacheAvatar = loadProfileLocalStorageCache('fan_only', uid)?.profileAvatarUrl || null;
   }
 
-  // 2. Try dedicated personal fields on userProfile & localStorage
-  const directCandidates = [
+  const rawCandidates: Array<string | null | undefined> = [
+    explicitPersonalAvatarUrl,
     userProfile?.personal_avatar_url,
+    userProfile?.avatar_url,
     userProfile?.user_avatar,
     userProfile?.profile_avatar,
-    typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
-    userProfile?.avatar_url,
+    userProfile?.user_metadata?.avatar_url,
+    userProfile?.user_metadata?.picture,
+    industryCacheAvatar,
+    fanCacheAvatar,
+    sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
     userProfile?.avatar,
-    typeof window !== 'undefined' ? localStorage.getItem('nexus_avatar') : null,
+    sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_avatar') : null,
+    storedCoreProfile?.personal_avatar_url,
+    storedCoreProfile?.avatar_url,
+    storedCoreProfile?.profile_avatar,
+    resolveEffectiveAvatar('industry_pro', null, userProfile, null),
   ];
 
-  for (const cand of directCandidates) {
+  const cleanList: string[] = [];
+  const seen = new Set<string>();
+  for (const cand of rawCandidates) {
     if (isCleanPersonalUrl(cand)) {
-      const checked = resolveEffectiveAvatar('industry_pro', null, userProfile, cand);
-      if (checked && isCleanPersonalUrl(checked)) {
-        return checked;
+      const trimmed = cand.trim();
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        cleanList.push(trimmed);
       }
-      return cand!.trim();
     }
   }
 
-  // 3. Fallback to central personal resolver (already strips promoter/creative/label URLs)
-  const effective = resolveEffectiveAvatar('industry_pro', null, userProfile, null);
-  if (effective && isCleanPersonalUrl(effective)) {
-    return effective;
-  }
+  return cleanList;
+}
 
-  return null;
+/**
+ * Strictly resolves the user's PERSONAL avatar URL for Industry Pro and Fan / Supporter
+ * switcher cards, guaranteeing workspace logos (label, band, promoter, creative) never leak in.
+ */
+export function resolvePersonalPortalAvatar(
+  userProfile?: any,
+  explicitPersonalAvatarUrl?: string | null,
+  activeBand?: any
+): string | null {
+  const candidates = resolvePersonalPortalAvatarCandidates(
+    userProfile,
+    explicitPersonalAvatarUrl,
+    activeBand
+  );
+  return candidates[0] || null;
 }
 
 /**
@@ -330,13 +444,18 @@ export function buildWorkspaceEntityItems(
 
   if (workspaceType === 'industry_pro' || workspaceType === 'fan_only') {
     const identity = resolvePersonalPortalIdentity(userProfile, profileFullLegalName, activeBand);
-    const personalLogo = resolvePersonalPortalAvatar(userProfile, personalAvatarUrl, activeBand);
+    const personalCandidates = resolvePersonalPortalAvatarCandidates(
+      userProfile,
+      personalAvatarUrl,
+      activeBand
+    );
     return [
       {
         id: String(userProfile?.id || `${workspaceType}:personal`),
         name: identity.name,
         handle: identity.handle,
-        logoUrl: personalLogo,
+        logoUrl: personalCandidates[0] || null,
+        fallbackLogoUrls: personalCandidates.slice(1),
         rawEntity: userProfile,
       },
     ];
@@ -714,6 +833,7 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
     return foundIdx >= 0 ? foundIdx : 0;
   });
   const [imgErrorMap, setImgErrorMap] = useState<Record<string, boolean>>({});
+  const [fallbackIndexMap, setFallbackIndexMap] = useState<Record<string, number>>({});
   const touchStartXRef = useRef<number | null>(null);
   const touchDeltaXRef = useRef<number>(0);
   const didSwipeRef = useRef<boolean>(false);
@@ -734,10 +854,13 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
     }
   }, [activeEntityId, entities]);
 
-  // Clear image errors if entity logo URLs change
-  const currentLogoKey = entities.map((e) => `${e.id}:${e.logoUrl || ''}`).join('|');
+  // Clear image errors and fallback index if entity logo URLs change
+  const currentLogoKey = entities
+    .map((e) => `${e.id}:${e.logoUrl || ''}:${(e.fallbackLogoUrls || []).join(',')}`)
+    .join('|');
   useEffect(() => {
     setImgErrorMap({});
+    setFallbackIndexMap({});
   }, [currentLogoKey]);
 
   if (!entities || entities.length === 0) return null;
@@ -806,7 +929,13 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
       .map((part) => part[0]?.toUpperCase() || '')
       .join('') || 'W';
 
-  const showImg = Boolean(currentEntity.logoUrl && !imgErrorMap[currentEntity.id]);
+  const candidateLogos = [
+    ...(currentEntity.logoUrl ? [currentEntity.logoUrl] : []),
+    ...(currentEntity.fallbackLogoUrls || []),
+  ];
+  const activeLogoIdx = fallbackIndexMap[currentEntity.id] || 0;
+  const activeLogoUrl = candidateLogos[activeLogoIdx] || null;
+  const showImg = Boolean(activeLogoUrl && !imgErrorMap[currentEntity.id]);
 
   return (
     <div
@@ -865,19 +994,48 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
           >
             {showImg ? (
               <img
-                src={currentEntity.logoUrl!}
+                key={`${currentEntity.id}:${activeLogoIdx}`}
+                src={activeLogoUrl!}
                 alt={currentEntity.name}
                 referrerPolicy="no-referrer"
                 className={`w-full h-full object-cover ${isLocked ? 'grayscale opacity-70' : ''}`}
                 onError={(e) => {
-                  handleImageErrorWithCache(e, currentEntity.logoUrl!, undefined)
-                    .then(() => {
-                      if (e.currentTarget.style.display === 'none') {
-                        setImgErrorMap((prev) => ({ ...prev, [currentEntity.id]: true }));
+                  // Capture DOM node synchronously before async work (React nullifies e.currentTarget after dispatch)
+                  const imgEl = e.currentTarget;
+                  const failedUrl = activeLogoUrl!;
+                  const entityId = currentEntity.id;
+                  const nextIdx = activeLogoIdx + 1;
+                  const isPersonalCard =
+                    workspaceType === 'industry_pro' || workspaceType === 'fan_only';
+
+                  handleImageErrorWithCache(e, failedUrl, undefined)
+                    .then(async () => {
+                      if (imgEl && imgEl.style.display !== 'none') {
+                        return;
+                      }
+                      // For personal cards, also check the user-scoped IndexedDB avatar key
+                      if (isPersonalCard && entityId && !entityId.includes(':')) {
+                        const cachedByUserId = await getCachedProfileImage(
+                          `profile_avatar_${entityId}`
+                        ).catch(() => null);
+                        if (cachedByUserId && imgEl) {
+                          imgEl.src = cachedByUserId;
+                          imgEl.style.display = 'block';
+                          return;
+                        }
+                      }
+                      if (nextIdx < candidateLogos.length) {
+                        setFallbackIndexMap((prev) => ({ ...prev, [entityId]: nextIdx }));
+                      } else {
+                        setImgErrorMap((prev) => ({ ...prev, [entityId]: true }));
                       }
                     })
                     .catch(() => {
-                      setImgErrorMap((prev) => ({ ...prev, [currentEntity.id]: true }));
+                      if (nextIdx < candidateLogos.length) {
+                        setFallbackIndexMap((prev) => ({ ...prev, [entityId]: nextIdx }));
+                      } else {
+                        setImgErrorMap((prev) => ({ ...prev, [entityId]: true }));
+                      }
                     });
                 }}
               />

@@ -207,6 +207,13 @@ vi.mock('../../server/middleware/auth', () => ({
     req.authUser = { id: String(uid), email: `${uid}@nexuscore.test`, isAdmin: true };
     next();
   },
+  optionalAuth: (req: any, _res: any, next: any) => {
+    const uid = req.headers['x-test-user-id'];
+    if (uid) {
+      req.authUser = { id: String(uid), email: `${uid}@nexuscore.test` };
+    }
+    next();
+  },
 }));
 
 import { showsRouter, isWithinDoorScannerWindow } from '../../server/routes/shows';

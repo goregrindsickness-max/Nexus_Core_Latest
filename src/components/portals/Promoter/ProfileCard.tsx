@@ -28,6 +28,7 @@ import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntitiesSection';
 import { FestivalLineupCard } from '../../social/cards/FestivalLineupCard';
 import { getEntityByIdOrSlug } from '../../../services/networkEntitiesService';
+import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
 
 export type { ListenerMetric };
 export { calculateListenerMetrics };
@@ -127,6 +128,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   feed,
   shows
 }) => {
+  const { prefs: localePrefs } = useLocalePreferences();
   const [liveRoutingStats, setLiveRoutingStats] = React.useState<{ toursCount: number; showsCount: number }>({ toursCount: 0, showsCount: 0 });
   const [showBandBookingModal, setShowBandBookingModal] = React.useState(false);
   const [showSubmitBandModal, setShowSubmitBandModal] = React.useState(false);
@@ -3260,9 +3262,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             return {
                               title: s.festival_name || s.tour_name || s.name || s.title || 'Upcoming Live Show',
                               lineup: lineupStr,
-                              venue: `${s.venue_address || s.venue_name || s.venue || 'Underground Venue'}, ${s.city || 'Chicago IL'}`,
+                              venue: `${s.venue_address || s.venue_name || s.venue || 'Underground Venue'}${s.city ? `, ${s.city}` : ''}`,
                               date: `${s.date || s.show_date || 'TBA'}${s.doors_time ? ` • ${s.doors_time}` : ''}`,
-                              price: s.price ? (String(s.price).startsWith('$') ? String(s.price) : `$${s.price}`) : '$25.00',
+                              currency: s.currency || s.settlement_currency || localePrefs.currency,
+                              price: s.price != null && !isNaN(Number(String(s.price).replace(/[^0-9.]/g, '')))
+                                ? formatCurrency(Number(String(s.price).replace(/[^0-9.]/g, '')), s.currency || s.settlement_currency || localePrefs.currency)
+                                : formatCurrency(25, s.currency || s.settlement_currency || localePrefs.currency),
                               status: s.ticket_status ? String(s.ticket_status).replace('_', ' ').toUpperCase() : 'ON SALE',
                               thumbnail: s.flyer_url || s.image_url || s.cover_url || 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&q=80&w=200'
                             };
@@ -3308,7 +3313,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
                               <button
                                 onClick={() => {
-                                  openCheckout?.('ticket', { id: event.id, showId: event.id, name: event.title, price: parseFloat(String(event.price).replace(/[^0-9.]/g, '')) || 25, venue: event.venue, date: event.date });
+                                  openCheckout?.('ticket', { id: event.id, showId: event.id, name: event.title, price: parseFloat(String(event.price).replace(/[^0-9.]/g, '')) || 25, currency: event.currency || localePrefs.currency, venue: event.venue, date: event.date });
                                 }}
                                 className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg cursor-pointer"
                               >
@@ -3720,7 +3725,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 </div>
                                 <button className="flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-[4px] text-[10px] font-black uppercase tracking-wider transition-colors shadow-lg">
                                   <ShoppingCart className="w-3 h-3" />
-                                  <span>Buy • $9.99</span>
+                                  <span>Buy • {formatCurrency(Number(release.price) || 9.99, release.currency || localePrefs.currency)}</span>
                                 </button>
                               </div>
 

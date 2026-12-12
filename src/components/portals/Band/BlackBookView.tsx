@@ -33,6 +33,7 @@ import {
   filterOffersForBand,
   resolveBandDirectContactEmail,
 } from '../../../utils/routingOffersHelpers';
+import { formatDistanceWithUnit, useLocalePreferences } from '../../../utils/localePreferences';
 
 /**
  * Detect if an existing place record appears to be closed, defunct, or former
@@ -132,6 +133,8 @@ export default function BlackBookView({
   onFocusVenueInBlackBook,
   focusedVenueRequest = null,
 }: BlackBookViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
   const resolvedBandId = activeBandId || activeBand?.id || '';
   const bandScopedOffers = useMemo(
     () => filterOffersForBand(offers, resolvedBandId, blockedPromoters),
@@ -593,7 +596,7 @@ export default function BlackBookView({
     address: '',
     city: '',
     state: '',
-    country: 'USA',
+    country: '',
     website: '',
     lat: '',
     lng: '',
@@ -651,7 +654,7 @@ export default function BlackBookView({
       city: v.city || '',
       state: v.state || v.state_province || '',
       state_province: v.state_province || v.state || '',
-      country: v.country || 'USA',
+      country: v.country || '',
       lat: v.lat,
       lng: v.lng,
       place_type: defaultPlaceType,
@@ -922,7 +925,7 @@ export default function BlackBookView({
             address: v.address || null,
             city: v.city,
             state_province: v.state_province || v.state || null,
-            country: v.country || 'USA',
+            country: v.country || null,
             lat: v.lat || null,
             lng: v.lng || null,
             place_type: v.place_type || 'venue',
@@ -984,7 +987,7 @@ export default function BlackBookView({
                 address: v.address || '',
                 city: v.city,
                 state: v.state_province || '',
-                country: v.country || 'USA',
+                country: v.country || '',
                 lat: v.lat,
                 lng: v.lng,
                 place_type: v.place_type || cls.place_type,
@@ -1053,7 +1056,7 @@ export default function BlackBookView({
             address: v.address || '',
             city: v.city,
             state: v.state_province || '',
-            country: v.country || 'USA',
+            country: v.country || '',
             lat: v.lat,
             lng: v.lng,
             place_type: v.place_type || 'venue',
@@ -1679,7 +1682,7 @@ export default function BlackBookView({
       address: venue.address || '',
       city: venue.city || '',
       state: venue.state || venue.state_province || '',
-      country: venue.country || 'USA',
+      country: venue.country || '',
       website: venue.website || '',
       lat: venue.lat !== undefined && venue.lat !== null ? String(venue.lat) : '',
       lng: venue.lng !== undefined && venue.lng !== null ? String(venue.lng) : '',
@@ -1743,7 +1746,7 @@ export default function BlackBookView({
       city: editVenueForm.city.trim(),
       state: editVenueForm.state.trim(),
       state_province: editVenueForm.state.trim(),
-      country: editVenueForm.country.trim() || 'USA',
+      country: editVenueForm.country.trim() || '',
       website: editVenueForm.website.trim(),
       lat: parsedLat,
       lng: parsedLng,
@@ -2005,7 +2008,7 @@ export default function BlackBookView({
               name: venue.name,
               city: venue.city,
               state_province: venue.state || venue.state_province || null,
-              country: venue.country || 'USA',
+              country: venue.country || null,
               address: venue.address || null,
               place_type: venue.place_type || 'venue',
               capacity: venue.capacity ?? 0,
@@ -2363,7 +2366,7 @@ export default function BlackBookView({
       venue_address: selectedVenue.address || selectedVenue.fullAddress || '',
       city: selectedVenue.city || '',
       state_province: selectedVenue.state || selectedVenue.state_province || '',
-      country: selectedVenue.country || 'USA',
+      country: selectedVenue.country || '',
       date: offerDate,
       show_date: offerDate,
       guarantee_amount: guaranteeNum,
@@ -2655,7 +2658,7 @@ export default function BlackBookView({
         city: osm.city || osm.state || 'Unknown',
         state: osm.state || '',
         state_province: osm.state || '',
-        country: osm.country || 'USA',
+        country: osm.country || '',
         address: osm.address || osm.streetAddress || osm.fullAddress || '',
         full_address: osm.fullAddress || osm.address || '',
         place_type: placeType,
@@ -2755,9 +2758,9 @@ Representing ${activeBandName}`;
       id: venueId,
       name: newVenueForm.name.trim(),
       city: newVenueForm.city.trim(),
-      state: newVenueForm.state.trim() || 'N/A',
-      state_province: newVenueForm.state.trim() || 'N/A',
-      country: newVenueForm.country.trim() || 'USA',
+      state: newVenueForm.state.trim() || '',
+      state_province: newVenueForm.state.trim() || '',
+      country: newVenueForm.country.trim() || '',
       address: newVenueForm.address.trim() || fullAddress,
       full_address: fullAddress,
       street_address: newVenueForm.address.trim() || '',
@@ -3231,7 +3234,9 @@ Representing ${activeBandName}`;
                       <span className="text-emerald-300">Hub: {selectedCityFilter}</span>
                     )}
                     {radiusMiles && (
-                      <span className="text-cyan-300">Radius: {radiusMiles} mi</span>
+                      <span className="text-cyan-300">
+                        Radius: {formatDistanceWithUnit(radiusMiles, localePrefs.distanceUnit)}
+                      </span>
                     )}
                     {standbyFilterOnly && (
                       <span className="text-emerald-300">Stand By Open</span>
@@ -3341,19 +3346,28 @@ Representing ${activeBandName}`;
                           {radiusMiles && (
                             <span className="text-cyan-300 font-bold normal-case">
                               {radiusAnchor
-                                ? `within ${radiusMiles} mi of ${radiusAnchor.label || 'anchor'}`
+                                ? `within ${formatDistanceWithUnit(radiusMiles, localePrefs.distanceUnit)} of ${radiusAnchor.label || 'anchor'}`
                                 : 'Type a city or select a hub to anchor radius'}
                             </span>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
-                          {[
-                            { label: 'All', value: null },
-                            { label: '25 mi', value: 25 },
-                            { label: '50 mi', value: 50 },
-                            { label: '100 mi', value: 100 },
-                            { label: '250 mi', value: 250 },
-                          ].map((opt) => {
+                          {(isMetric
+                            ? [
+                                { label: 'All', value: null },
+                                { label: '40 km', value: 25 },
+                                { label: '80 km', value: 50 },
+                                { label: '160 km', value: 100 },
+                                { label: '400 km', value: 250 },
+                              ]
+                            : [
+                                { label: 'All', value: null },
+                                { label: '25 mi', value: 25 },
+                                { label: '50 mi', value: 50 },
+                                { label: '100 mi', value: 100 },
+                                { label: '250 mi', value: 250 },
+                              ]
+                          ).map((opt) => {
                             const active = radiusMiles === opt.value;
                             return (
                               <button
@@ -3590,7 +3604,7 @@ Representing ${activeBandName}`;
                                 name: activeVenuesList[0] || `${pName} Booking`,
                                 city: promoter.location?.split(',')[0]?.trim() || 'Tour Route',
                                 state: promoter.location?.split(',')[1]?.trim() || '',
-                                country: 'USA',
+                                country: promoter.country || '',
                                 buyers: promoter.name || pName,
                                 talent_buyer: promoter.name || pName,
                                 email: promoter.email || '',
@@ -3757,7 +3771,8 @@ Representing ${activeBandName}`;
                             </div>
                             <div className="text-[11px] font-mono text-zinc-400 truncate mt-0.5 tabular-nums">
                               {osm.fullAddress || [osm.city, osm.state, osm.country].filter(Boolean).join(', ')}
-                              {typeof osm.distanceMiles === 'number' && ` • ${osm.distanceMiles.toFixed(0)} mi`}
+                              {typeof osm.distanceMiles === 'number' &&
+                                ` • ${formatDistanceWithUnit(osm.distanceMiles, localePrefs.distanceUnit)}`}
                             </div>
                           </div>
                         </div>
@@ -4000,15 +4015,15 @@ Representing ${activeBandName}`;
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-1">
                     <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">City <span className="text-teal-400">*</span></label>
-                    <input type="text" value={newVenueForm.city} onChange={e => setNewVenueForm(p => ({ ...p, city: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="Chicago" />
+                    <input type="text" value={newVenueForm.city} onChange={e => setNewVenueForm(p => ({ ...p, city: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="e.g. Chicago / Berlin" />
                   </div>
                   <div>
                     <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">State/Province</label>
-                    <input type="text" value={newVenueForm.state} onChange={e => setNewVenueForm(p => ({ ...p, state: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="IL" />
+                    <input type="text" value={newVenueForm.state} onChange={e => setNewVenueForm(p => ({ ...p, state: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="Region / State" />
                   </div>
                   <div>
                     <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Country</label>
-                    <input type="text" value={newVenueForm.country} onChange={e => setNewVenueForm(p => ({ ...p, country: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="USA" />
+                    <input type="text" value={newVenueForm.country} onChange={e => setNewVenueForm(p => ({ ...p, country: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="US / DE / GB..." />
                   </div>
                 </div>
 

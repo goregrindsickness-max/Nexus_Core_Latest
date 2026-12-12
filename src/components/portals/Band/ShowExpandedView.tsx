@@ -18,11 +18,19 @@ import {
   MessageSquare,
   Send,
   X,
-  Users
+  Users,
+  Layers
 } from 'lucide-react';
 import { Show, Sale } from '../../../types';
 import DaySheetPrintView from './DaySheetPrintView';
 import { getSupabase } from '../../../supabase';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  formatClockTime,
+  formatTimezoneShort,
+} from '../../../utils/localePreferences';
 
 interface ShowExpandedViewProps {
   show: Show;
@@ -36,6 +44,7 @@ interface ShowExpandedViewProps {
   triggerNotification?: (msg: string) => void;
   onOpenOnRouteEssentials?: () => void;
   onOpenPitWall?: () => void;
+  onOpenStagePlot?: () => void;
 }
 
 export default function ShowExpandedView({
@@ -49,8 +58,15 @@ export default function ShowExpandedView({
   bandName = 'Artist',
   triggerNotification = () => {},
   onOpenOnRouteEssentials,
-  onOpenPitWall
+  onOpenPitWall,
+  onOpenStagePlot
 }: ShowExpandedViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const showCurrency = show.settlement_currency || show.currency || localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(showCurrency);
+  const tzShort = formatTimezoneShort(show.timezone);
+  const fmtClock = (t?: string) => (t ? formatClockTime(t, localePrefs.timeFormat) : 'TBA');
+
   const [isDaySheetOpen, setIsDaySheetOpen] = useState(false);
   const [isPitWallOpen, setIsPitWallOpen] = useState(false);
   const [pitWallMessages, setPitWallMessages] = useState<any[]>([]);
@@ -375,7 +391,7 @@ export default function ShowExpandedView({
             {show.name.split(',')[0]}
           </h2>
           <span className="text-[10px] font-mono text-zinc-400 mt-0.5">
-            {show.city || (show.name.includes(',') ? show.name.split(',').slice(1).join(',').trim() : 'Location Unknown')} • {parseDate(show.date)}
+            {show.city || (show.name.includes(',') ? show.name.split(',').slice(1).join(',').trim() : 'Location Unknown')} • {parseDate(show.date)}{tzShort ? ` (${tzShort})` : ''}
           </span>
         </div>
         <button className="p-2 -mr-2 text-[#00ffcc] hover:bg-teal-900/30 rounded-full transition-colors cursor-pointer">
@@ -387,9 +403,9 @@ export default function ShowExpandedView({
         {/* STATS GRID */}
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-1 bg-emerald-950/20 border border-emerald-900/50 rounded-xl p-3 flex flex-col justify-between aspect-square">
-            <span className="text-emerald-500 font-mono text-sm leading-none">$</span>
+            <span className="text-emerald-500 font-mono text-sm leading-none">{currencySymbol}</span>
             <div className="mt-auto">
-              <span className="text-xl font-bold text-white block leading-none mb-1">${stats.revenue.toFixed(0)}</span>
+              <span className="text-xl font-bold text-white block leading-none mb-1">{formatCurrency(stats.revenue, showCurrency, { maximumFractionDigits: 0 })}</span>
               <span className="text-[9px] font-mono font-bold text-emerald-500 uppercase tracking-widest">REVENUE</span>
             </div>
           </div>
@@ -405,7 +421,7 @@ export default function ShowExpandedView({
           <div className="col-span-1 bg-rose-950/20 border border-rose-900/50 rounded-xl p-3 flex flex-col justify-between aspect-square">
             <TrendingDown className="w-4 h-4 text-rose-500" />
             <div className="mt-auto">
-              <span className="text-xl font-bold text-white block leading-none mb-1">${expenses}</span>
+              <span className="text-xl font-bold text-white block leading-none mb-1">{formatCurrency(expenses, showCurrency, { maximumFractionDigits: 0 })}</span>
               <span className="text-[9px] font-mono font-bold text-rose-500 uppercase tracking-widest">EXPENSES</span>
             </div>
           </div>
@@ -447,10 +463,10 @@ export default function ShowExpandedView({
               <div className="flex-1 min-w-0">
                 <span className="text-[11px] font-mono text-zinc-500 block mb-0.5">Venue Address</span>
                 <span className="text-[15px] font-medium text-white block leading-tight">
-                  {show.venue_address || '5629 St Joe Road'}
+                  {show.venue_address || 'Address TBD'}
                 </span>
                 <span className="text-[15px] font-medium text-white block leading-tight mb-2">
-                  {show.city || 'Fort Wayne'}{show.state_province ? `, ${show.state_province}` : ''}{show.country ? ` (${show.country})` : ''}
+                  {[show.city, show.state_province, show.country].filter(Boolean).join(', ') || 'Location TBD'}
                 </span>
 
                 {/* Driving directions shortcuts */}
@@ -528,23 +544,23 @@ export default function ShowExpandedView({
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                   <div className="bg-black/60 border border-zinc-800 rounded p-2">
                     <div className="text-[9px] font-mono text-zinc-500 uppercase">Load-In</div>
-                    <div className="text-xs font-mono font-bold text-amber-300">{syncedDaySheet.load_in_time || 'TBA'}</div>
+                    <div className="text-xs font-mono font-bold text-amber-300">{fmtClock(syncedDaySheet.load_in_time)}</div>
                   </div>
                   <div className="bg-black/60 border border-zinc-800 rounded p-2">
                     <div className="text-[9px] font-mono text-zinc-500 uppercase">Soundcheck</div>
-                    <div className="text-xs font-mono font-bold text-amber-300">{syncedDaySheet.soundcheck_time || 'TBA'}</div>
+                    <div className="text-xs font-mono font-bold text-amber-300">{fmtClock(syncedDaySheet.soundcheck_time)}</div>
                   </div>
                   <div className="bg-black/60 border border-zinc-800 rounded p-2">
                     <div className="text-[9px] font-mono text-zinc-500 uppercase">Doors</div>
-                    <div className="text-xs font-mono font-bold text-white">{syncedDaySheet.doors_time || 'TBA'}</div>
+                    <div className="text-xs font-mono font-bold text-white">{fmtClock(syncedDaySheet.doors_time)}</div>
                   </div>
                   <div className="bg-black/60 border border-zinc-800 rounded p-2">
                     <div className="text-[9px] font-mono text-zinc-500 uppercase">Show</div>
-                    <div className="text-xs font-mono font-bold text-white">{syncedDaySheet.show_start_time || 'TBA'}</div>
+                    <div className="text-xs font-mono font-bold text-white">{fmtClock(syncedDaySheet.show_start_time)}</div>
                   </div>
                   <div className="bg-black/60 border border-zinc-800 rounded p-2 col-span-2 sm:col-span-1">
                     <div className="text-[9px] font-mono text-zinc-500 uppercase">Curfew</div>
-                    <div className="text-xs font-mono font-bold text-rose-300">{syncedDaySheet.curfew_time || 'TBA'}</div>
+                    <div className="text-xs font-mono font-bold text-rose-300">{fmtClock(syncedDaySheet.curfew_time)}</div>
                   </div>
                 </div>
 
@@ -563,7 +579,7 @@ export default function ShowExpandedView({
                             {idx + 1}. {slot.band_name}
                             {slot.stage ? <span className="text-zinc-500 font-normal"> [{slot.stage}]</span> : null}
                           </span>
-                          <span className="text-[#00ffcc]">{slot.set_time || 'TBA'}</span>
+                          <span className="text-[#00ffcc]">{fmtClock(slot.set_time)}</span>
                         </div>
                       ))}
                     </div>
@@ -650,7 +666,9 @@ export default function ShowExpandedView({
                         
                         <div className="flex justify-between items-start gap-4">
                           <div>
-                            <span className="text-xs font-mono font-bold text-[#00ffcc] block">{item.time}</span>
+                            <span className="text-xs font-mono font-bold text-[#00ffcc] block">
+                              {formatClockTime(item.time, localePrefs.timeFormat)}{tzShort ? ` ${tzShort}` : ''}
+                            </span>
                             <span className="text-sm font-medium text-white">{item.activity}</span>
                           </div>
                           
@@ -705,8 +723,8 @@ export default function ShowExpandedView({
                   <span className="text-[9px] text-zinc-500 uppercase block mb-1">Merch cut & Fee</span>
                   <span className="text-zinc-100 block text-[11px] leading-tight">
                     Cut: <strong className="text-[#00ffcc]">{show.venue_cut_percentage !== undefined ? show.venue_cut_percentage : 0}%</strong>
-                    {show.merch_space_fee ? ` • Fee: $${show.merch_space_fee}` : ''}
-                    {show.seller_cost ? ` • Seller: $${show.seller_cost}` : ''}
+                    {show.merch_space_fee ? ` • Fee: ${formatCurrency(show.merch_space_fee, showCurrency)}` : ''}
+                    {show.seller_cost ? ` • Seller: ${formatCurrency(show.seller_cost, showCurrency)}` : ''}
                   </span>
                 </div>
               </div>
@@ -818,7 +836,7 @@ export default function ShowExpandedView({
             className="w-full bg-gradient-to-r from-teal-950/40 to-[#00ffcc]/10 hover:from-[#00ffcc]/10 hover:to-[#00ffcc]/20 border border-[#00ffcc]/20 hover:border-[#00ffcc]/40 text-[#00ffcc] py-3.5 rounded-xl font-display font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_0_15px_rgba(0,255,204,0.1)]"
           >
             <Printer className="w-4.5 h-4.5" />
-            CREATE 8.5x11 DAY-SHEET / PRINT
+            CREATE PRINTABLE DAY-SHEET (A4 / LETTER)
           </button>
 
           <button 
@@ -828,6 +846,17 @@ export default function ShowExpandedView({
             <Music className="w-4 h-4" />
             MANAGE SETLIST
           </button>
+
+          {onOpenStagePlot && (
+            <button
+              type="button"
+              onClick={onOpenStagePlot}
+              className="w-full bg-violet-950/50 hover:bg-violet-900/60 border border-violet-500/50 text-violet-100 py-3.5 rounded-xl font-display font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Layers className="w-4 h-4 text-violet-300" />
+              STAGE PLOT &amp; INPUT LIST
+            </button>
+          )}
           
           <button 
             onClick={onCloseShow}
@@ -902,10 +931,10 @@ export default function ShowExpandedView({
                   </div>
                   <div className="text-right">
                     <span className="block text-[15px] font-bold text-white">
-                      ${(sale.amount * (sale.quantity || 1)).toFixed(2)}
+                      {formatCurrency(sale.amount * (sale.quantity || 1), sale.currency || showCurrency)}
                     </span>
                     <span className="block text-[9px] text-zinc-500 font-mono mt-0.5 uppercase tracking-wide">
-                      {new Date(sale.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} • {sale.payment_method}
+                      {new Date(sale.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: localePrefs.timeFormat !== '24h' })} • {sale.payment_method}
                     </span>
                   </div>
                 </div>

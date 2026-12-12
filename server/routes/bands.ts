@@ -2101,6 +2101,111 @@ Extraction Rules:
 // ============================================================
 const primaryReleasesFile = path.join(dataDir, 'releases_cache.json');
 
+function normalizeServerReleaseTitleKey(rawTitle?: string | null, bandName?: string | null): string {
+  let clean = String(rawTitle || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!clean) return '';
+
+  for (let pass = 0; pass < 3; pass++) {
+    const prev = clean;
+    clean = clean
+      .replace(
+        /\s*\((?:ep|lp|single|split|demo|vinyl(?:\s+lp)?(?:\s*\/\s*cd)?|cd(?:\s+digipak)?|cassette(?:\s+tape)?|digital(?:\s+master)?|deluxe(?:\s+edition)?|re[-\s]?issue|remaster(?:ed)?|explicit|bonus\s+track\s+version)\)\s*$/i,
+        ''
+      )
+      .replace(/(?:\s*[-–—:]\s*|\s+)(?:ep|lp|single|split|demo)\s*$/i, '')
+      .trim();
+    if (clean === prev) break;
+  }
+
+  const bandLower = String(bandName || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (bandLower) {
+    for (const sep of [' - ', ' – ', ' — ', ': ']) {
+      if (clean.startsWith(bandLower + sep)) {
+        const stripped = clean.slice(bandLower.length + sep.length).trim();
+        if (stripped) clean = stripped;
+        break;
+      }
+    }
+  }
+
+  return clean.replace(/[^a-z0-9]/g, '');
+}
+
+function getServerReleaseScore(r: any): number {
+  let score = 0;
+  const cover = String(r?.cover_url || r?.cover_image || r?.coverUrl || r?.coverImage || '').trim();
+  if (cover.includes('audio-vault') || cover.includes('supabase.co/storage')) score += 40;
+  else if (cover.startsWith('http')) score += 15;
+  const tracks = Array.isArray(r?.tracks) ? r.tracks : [];
+  score += Math.min(tracks.length, 30) * 3;
+  score += tracks.filter((t: any) => Boolean(t?.audioUrl || t?.url)).length * 20;
+  if (r?.formats && typeof r.formats === 'object' && Object.keys(r.formats).length > 0) score += 25;
+  if (r?.band_name || r?.band || r?.artist) score += 5;
+  const cat = String(r?.catalog_id || r?.catalogId || '').trim();
+  if (cat && !cat.startsWith('IT-')) score += 5;
+  return score;
+}
+
+function deduplicateServerReleases(list: any[]): any[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const sorted = [...list]
+    .filter((r) => r && r.title)
+    .sort((a, b) => getServerReleaseScore(b) - getServerReleaseScore(a));
+
+  const winners: any[] = [];
+  const keyMap = new Map<string, number>();
+
+  for (const r of sorted) {
+    const idKey = r.id ? `id:${String(r.id).trim()}` : '';
+    const bandScope = String(r.band_id || r.band_name || r.band || r.artist || '').toLowerCase().trim();
+    const normTitle = normalizeServerReleaseTitleKey(r.title, r.band_name || r.band || r.artist);
+    const titleKey = normTitle ? `title:${bandScope}::${normTitle}` : '';
+
+    let matchedIdx: number | undefined;
+    if (idKey && keyMap.has(idKey)) matchedIdx = keyMap.get(idKey);
+    else if (titleKey && keyMap.has(titleKey)) matchedIdx = keyMap.get(titleKey);
+
+    if (matchedIdx !== undefined) {
+      const prev = winners[matchedIdx];
+      const prevTracks = Array.isArray(prev.tracks) ? prev.tracks : [];
+      const curTracks = Array.isArray(r.tracks) ? r.tracks : [];
+      const prevCover = prev.cover_url || prev.cover_image || prev.coverUrl || prev.coverImage || '';
+      const curCover = r.cover_url || r.cover_image || r.coverUrl || r.coverImage || '';
+      const bestCover = prevCover.includes('audio-vault') || !curCover.includes('audio-vault') ? (prevCover || curCover) : curCover;
+      winners[matchedIdx] = {
+        ...r,
+        ...prev,
+        id: prev.id || r.id,
+        band_id: prev.band_id || r.band_id,
+        band_name: prev.band_name || prev.band || prev.artist || r.band_name || r.band || r.artist || null,
+        band: prev.band || prev.band_name || prev.artist || r.band || r.band_name || r.artist || null,
+        artist: prev.artist || prev.band_name || prev.band || r.artist || r.band_name || r.band || null,
+        catalog_id: prev.catalog_id || prev.catalogId || r.catalog_id || r.catalogId || null,
+        cover_url: bestCover,
+        cover_image: bestCover,
+        coverUrl: bestCover,
+        coverImage: bestCover,
+        tracks: prevTracks.length >= curTracks.length ? prevTracks : curTracks,
+        formats: prev.formats && Object.keys(prev.formats).length > 0 ? prev.formats : (r.formats || {}),
+      };
+      if (idKey) keyMap.set(idKey, matchedIdx);
+      if (titleKey) keyMap.set(titleKey, matchedIdx);
+    } else {
+      const idx = winners.length;
+      winners.push(r);
+      if (idKey) keyMap.set(idKey, idx);
+      if (titleKey) keyMap.set(titleKey, idx);
+    }
+  }
+  return winners;
+}
+
 async function loadCachedReleases(): Promise<any[]> {
   if (fs.existsSync(primaryReleasesFile)) {
     try {
@@ -2121,33 +2226,15 @@ async function loadCachedReleases(): Promise<any[]> {
 async function saveCachedReleases(releasesList: any[]): Promise<void> {
   try {
     const existing = await loadCachedReleases();
-    const map = new Map<string, any>();
+    const stampedIncoming = (releasesList || [])
+      .filter((r: any) => r && r.title)
+      .map((r: any) => ({
+        ...r,
+        id: r.id || `rel_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+        updated_at: new Date().toISOString(),
+      }));
 
-    const makeKey = (r: any) => {
-      if (r.id) return String(r.id);
-      return `${(r.band_id || r.band_name || '').toLowerCase()}_${(r.title || '').toLowerCase()}_${r.release_year || r.year || ''}`;
-    };
-
-    existing.forEach((r: any) => {
-      if (r && r.title) map.set(makeKey(r), r);
-    });
-    releasesList.forEach((r: any) => {
-      if (r && r.title) {
-        const key = makeKey(r);
-        const prev = map.get(key) || {};
-        map.set(key, {
-          ...prev,
-          ...r,
-          id:
-            r.id ||
-            prev.id ||
-            `rel_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    });
-
-    const finalArray = Array.from(map.values());
+    const finalArray = deduplicateServerReleases([...stampedIncoming, ...existing]);
     await atomicWriteJsonFile(primaryReleasesFile, finalArray);
   } catch (e) {
     console.error('[SERVER RELEASES] Cache write error:', e);
@@ -2185,16 +2272,7 @@ async function handleGetReleases(req: express.Request, res: express.Response) {
       } catch (_) {}
     }
 
-    const combinedMap = new Map<string, any>();
-    [...cached, ...dbReleases].forEach((r: any) => {
-      if (!r || !r.title) return;
-      const key =
-        r.id ||
-        `${(r.band_id || r.band_name || '').toLowerCase()}_${r.title.toLowerCase()}`;
-      combinedMap.set(key, { ...(combinedMap.get(key) || {}), ...r });
-    });
-
-    let results = Array.from(combinedMap.values());
+    let results = deduplicateServerReleases([...cached, ...dbReleases]);
     if (bandId || bandName) {
       results = results.filter((r: any) => {
         const matchId =

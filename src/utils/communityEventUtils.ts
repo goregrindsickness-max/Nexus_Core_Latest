@@ -385,7 +385,7 @@ export function registerCommunityEvent(
     id: newEventId,
     name: title,
     headliner: title,
-    date: candidate.date?.trim() || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    date: candidate.date?.trim() || new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
     time: candidate.time?.trim() || '8:00 PM',
     venue_name: candidate.venue || candidate.venue_name || candidate.locationName || 'DIY Underground Space',
     venue_address: rawAddress,

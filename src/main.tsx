@@ -9,6 +9,7 @@ import { purgeDeletedAndZombieBands, communityBandManager } from './lib/communit
 import './index.css';
 import './focus-overrides.css';
 import { bugMonitor } from './services/bugMonitorService';
+import { recoverFromChunkLoadError } from './utils/lazyWithRetry';
 
 // Initialize Shake & Instabug autonomous bug observation engine
 try {
@@ -46,6 +47,19 @@ try {
         window.location.reload();
       });
     }
+  }
+} catch (_) {}
+
+// Recover automatically from Vite dynamic module preload failures after a fresh deploy
+try {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('vite:preloadError', (event: Event) => {
+      const preloadEvent = event as Event & { payload?: unknown };
+      event.preventDefault();
+      void recoverFromChunkLoadError(
+        preloadEvent.payload || new Error('Failed to fetch dynamically imported module')
+      );
+    });
   }
 } catch (_) {}
 

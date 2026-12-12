@@ -17,7 +17,16 @@ import TourChecklistView from './TourChecklistView';
 import OnRouteEssentialsView from './OnRouteEssentialsView';
 import TourManagerPackageModule from './TourManagerPackageModule';
 import CreativesHubView from './CreativesHubView';
+import ShowFormModal from './ShowFormModal';
 import { filterOffersForBand } from '../../../utils/routingOffersHelpers';
+import { batchImportShowsFromStops, saveShowFromForm } from '../../../services/showFormPersistence';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  formatTimezoneShort,
+} from '../../../utils/localePreferences';
+import BorderCrossingDrawer, { BorderCrossingAlertPill } from './BorderCrossingDrawer';
+import { BorderCrossingLeg, detectBorderCrossings } from '../../../utils/borderCrossingHelpers';
 
 export default function EventsWorkspace(props: any) {
   const {
@@ -128,6 +137,10 @@ export default function EventsWorkspace(props: any) {
     setSettingsExpandedSection,
   } = props;
 
+  const { preferences: localePrefs, updatePreferences } = useLocalePreferences();
+  const defaultCurrency = activeBand?.currency || localePrefs.currency || 'USD';
+  const nextShowTz = formatTimezoneShort(currentOrNextShow?.timezone);
+
   const isTourManager = props.userProfile?.band_role_mode === 'tour_manager' || props.userProfile?.role?.toLowerCase() === 'tour manager';
   const [showSingleBandCountdownInTM, setShowSingleBandCountdownInTM] = useState(false);
   const [masterPlanningMode, setMasterPlanningMode] = useState<'band' | 'tour_manager'>(() =>
@@ -155,6 +168,7 @@ export default function EventsWorkspace(props: any) {
     }
   });
   const [isSimpleGuestlistOpen, setIsSimpleGuestlistOpen] = useState(false);
+  const [isShowFormModalOpen, setIsShowFormModalOpen] = useState(false);
   const [focusedVenueRequest, setFocusedVenueRequest] = useState<{
     venueName: string;
     venueId?: string;
@@ -163,6 +177,17 @@ export default function EventsWorkspace(props: any) {
   } | null>(null);
 
   const resolvedActiveBandId = activeBand?.id || props.activeBandId || '';
+
+  useEffect(() => {
+    if (props.pendingOpenShowsForm) {
+      setIsShowFormModalOpen(true);
+      props.setPendingOpenShowsForm?.(false);
+    }
+  }, [props.pendingOpenShowsForm]);
+
+  const openUnifiedShowModal = () => {
+    setIsShowFormModalOpen(true);
+  };
   const bandScopedOffers = React.useMemo(
     () => filterOffersForBand(offers, resolvedActiveBandId, props.blockedPromoters || []),
     [offers, resolvedActiveBandId, props.blockedPromoters]
@@ -189,8 +214,7 @@ export default function EventsWorkspace(props: any) {
       subtitle: 'Schedule a show or scan a flyer to populate dates',
       completed: (filteredShows || shows || []).length > 0,
       onClick: () => {
-        setModalType('show');
-        setIsModalOpen(true);
+        openUnifiedShowModal();
       },
     },
     {
@@ -233,6 +257,12 @@ export default function EventsWorkspace(props: any) {
     }
   }, [checklistDismissKey]);
 
+  const [activeBorderLeg, setActiveBorderLeg] = useState<BorderCrossingLeg | null>(null);
+  const borderCrossingSummary = React.useMemo(
+    () => detectBorderCrossings(sortedShows || filteredShows || []),
+    [sortedShows, filteredShows]
+  );
+
   const renderUpcomingCalendarBody = () => (
     <div className="bg-[#0e1014] border-t border-zinc-900 p-4 space-y-3">
       <div className="flex justify-between items-center pb-2 border-b border-zinc-900 relative z-10">
@@ -246,8 +276,7 @@ export default function EventsWorkspace(props: any) {
           <button
             type="button"
             onClick={() => {
-              setModalType('show');
-              setIsModalOpen(true);
+              openUnifiedShowModal();
             }}
             className="p-1 hover:bg-[#00ffcc]/10 text-[#00ffcc] rounded-md transition-colors cursor-pointer"
             title="Add Show Leg"
@@ -279,8 +308,7 @@ export default function EventsWorkspace(props: any) {
               <button
                 type="button"
                 onClick={() => {
-                  setModalType('show');
-                  setIsModalOpen(true);
+                  openUnifiedShowModal();
                 }}
                 className="w-full p-4 bg-black/80 hover:bg-[#10b981]/10 border border-dashed border-[#10b981]/40 hover:border-[#10b981] rounded-xl flex items-center justify-between gap-3 transition-all cursor-pointer group"
               >
@@ -302,8 +330,17 @@ export default function EventsWorkspace(props: any) {
             );
           }
 
-          return upcomingStops.slice(0, 3).map((show: any, index: number) => {
+          const displayedUpcoming = upcomingStops.slice(0, 3);
+          return displayedUpcoming.map((show: any, index: number) => {
             if (show) {
+              const borderLeg = borderCrossingSummary.byNextShowId[show.id];
+              const prevDisplayed = index > 0 ? displayedUpcoming[index - 1] : null;
+              const shouldShowBorderPill =
+                Boolean(borderLeg) &&
+                ((prevDisplayed && prevDisplayed.id === borderLeg.fromShow.id) ||
+                  (index === 0 &&
+                    borderLeg.daysUntilCrossing >= 0 &&
+                    borderLeg.daysUntilCrossing <= 21));
               const { month, day, weekday } = (() => {
                 try {
                   const d = new Date(show.date + 'T00:00:00');
@@ -311,9 +348,9 @@ export default function EventsWorkspace(props: any) {
                     return { month: 'TBD', day: '??', weekday: '' };
                   }
                   return {
-                    month: d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
-                    day: d.toLocaleDateString('en-US', { day: 'numeric' }),
-                    weekday: d.toLocaleDateString('en-US', { weekday: 'short' })
+                    month: d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase(),
+                    day: d.toLocaleDateString(undefined, { day: 'numeric' }),
+                    weekday: d.toLocaleDateString(undefined, { weekday: 'short' })
                   };
                 } catch (e) {
                   return { month: 'TBD', day: '??', weekday: '' };
@@ -348,8 +385,16 @@ export default function EventsWorkspace(props: any) {
                 }
               })();
               return (
+                <React.Fragment key={show.id ? `cal-show-${show.id}-${index}` : `cal-show-${index}`}>
+                {shouldShowBorderPill && borderLeg && (
+                  <BorderCrossingAlertPill
+                    leg={borderLeg}
+                    activeBandId={resolvedActiveBandId}
+                    onClick={(leg) => setActiveBorderLeg(leg)}
+                    compact
+                  />
+                )}
                 <div
-                  key={show.id ? `cal-show-${show.id}-${index}` : `cal-show-${index}`}
                   onClick={() => {
                     setSelectedGuestlistShowId(show.id);
                     setAutoExpandShowId(show.id);
@@ -395,12 +440,15 @@ export default function EventsWorkspace(props: any) {
                     )}
 
                     {show.revenue ? (
-                      <span className="text-[10px] text-[#00ffcc] font-mono font-bold mt-0.5">${show.revenue.toLocaleString()}</span>
+                      <span className="text-[10px] text-[#00ffcc] font-mono font-bold mt-0.5">
+                        {formatCurrency(show.revenue, show.settlement_currency || show.currency || defaultCurrency, { maximumFractionDigits: 0 })}
+                      </span>
                     ) : (
                       <span className="text-[8.5px] font-mono text-zinc-500 tracking-wider">PLANNING</span>
                     )}
                   </div>
                 </div>
+                </React.Fragment>
               );
             }
             return null;
@@ -460,7 +508,7 @@ export default function EventsWorkspace(props: any) {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric'
-              })}
+              })}{nextShowTz ? ` • ${nextShowTz}` : ''}
                                 </span>}
                             </div>
                             <span className="bg-[#181a21]/90 backdrop-blur-sm border border-zinc-700 text-zinc-300 text-[8.5px] px-1.5 py-0.5 rounded font-mono font-semibold uppercase whitespace-nowrap">
@@ -487,6 +535,7 @@ export default function EventsWorkspace(props: any) {
                                       <button type="button" onClick={() => {
                     const next = !isTime24Hour;
                     setIsTime24Hour(next);
+                    updatePreferences({ timeFormat: next ? '24h' : '12h' });
                     localStorage.setItem('tour_time_is_24h', String(next));
                   }} className="text-[8px] font-mono font-bold text-purple-400 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 hover:bg-zinc-800">
                                         Use {isTime24Hour ? "12h" : "24h"} format
@@ -535,6 +584,7 @@ export default function EventsWorkspace(props: any) {
                                         <button type="button" onClick={() => {
                       const nextVal = !isTime24Hour;
                       setIsTime24Hour(nextVal);
+                      updatePreferences({ timeFormat: nextVal ? '24h' : '12h' });
                       localStorage.setItem('tour_time_is_24h', String(nextVal));
                     }} title={`Switch to ${isTime24Hour ? "12" : "24"} hour format`} className="text-[8px] font-mono font-bold text-zinc-400 hover:text-[#00ffcc] bg-zinc-900/30 hover:bg-zinc-800/55 px-1.5 py-0.5 rounded transition-all border border-zinc-800/40">
                                           {isTime24Hour ? "24H" : "12H"}
@@ -557,8 +607,7 @@ export default function EventsWorkspace(props: any) {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setModalType('show');
-                                  setIsModalOpen(true);
+                                  openUnifiedShowModal();
                                 }}
                                 className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#10b981] hover:bg-emerald-400 border border-emerald-400/60 text-black font-mono font-black text-[10.5px] uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.28)]"
                               >
@@ -744,8 +793,7 @@ export default function EventsWorkspace(props: any) {
                             <button
                               type="button"
                               onClick={() => {
-                                setModalType('show');
-                                setIsModalOpen(true);
+                                openUnifiedShowModal();
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10b981]/15 hover:bg-[#10b981]/25 border border-[#10b981]/40 text-[#10b981] text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
                             >
@@ -922,7 +970,7 @@ export default function EventsWorkspace(props: any) {
                           }}
                         >
                           <div className="w-full">
-                            <ShowsView shows={filteredShows} setShows={setShows} sales={filteredSales} triggerNotification={triggerNotification} addLog={addLog} setModalType={setModalType} setIsModalOpen={setIsModalOpen} onBack={() => {}} hideBackButton={true} hideMap={true} disableScrollToTop={true} activeBandId={props.activeBandId || activeBand?.id} bandName={activeBand?.name} activeBand={activeBand} userProfile={props.userProfile} />
+                            <ShowsView shows={filteredShows} setShows={setShows} sales={filteredSales} triggerNotification={triggerNotification} addLog={addLog} setModalType={setModalType} setIsModalOpen={setIsModalOpen} onBack={() => {}} hideBackButton={true} hideMap={true} disableScrollToTop={true} activeBandId={props.activeBandId || activeBand?.id} bandName={activeBand?.name} activeBand={activeBand} userProfile={props.userProfile} initialOpenForm={props.pendingOpenShowsForm} onCloseForm={() => props.setPendingOpenShowsForm?.(false)} />
                           </div>
                         </V2ExpandableCard>
                         <V2ExpandableCard 
@@ -1203,6 +1251,41 @@ export default function EventsWorkspace(props: any) {
                     <div className="h-[15px] w-full shrink-0" />
                     </>
                     )}
+
+      <ShowFormModal
+        isOpen={isShowFormModalOpen}
+        onClose={() => setIsShowFormModalOpen(false)}
+        shows={filteredShows || shows || []}
+        onSubmit={async (payload) => {
+          await saveShowFromForm({
+            payload,
+            activeBandId: resolvedActiveBandId,
+            userId: userProfile?.id,
+            setShows,
+            addLog,
+            triggerNotification,
+          });
+          setIsShowFormModalOpen(false);
+        }}
+        onBatchImportShows={async (stops) => {
+          await batchImportShowsFromStops({
+            selectedStops: stops,
+            activeBandId: resolvedActiveBandId,
+            userId: userProfile?.id,
+            setShows,
+            addLog,
+            triggerNotification,
+          });
+        }}
+      />
+      <BorderCrossingDrawer
+        leg={activeBorderLeg}
+        activeBandId={resolvedActiveBandId}
+        bandName={activeBand?.name || props.bandName || 'Artist'}
+        preferredCurrency={defaultCurrency}
+        onClose={() => setActiveBorderLeg(null)}
+        triggerNotification={triggerNotification}
+      />
                  </div>
   );
 }

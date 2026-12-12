@@ -47,6 +47,8 @@ if (typeof (globalThis as any).window === 'undefined') {
       dispatchEvent: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
+      atob: (str: string) => Buffer.from(str, 'base64').toString('binary'),
+      btoa: (str: string) => Buffer.from(str, 'binary').toString('base64'),
       CustomEvent: class CustomEvent {
         type: string;
         detail: any;

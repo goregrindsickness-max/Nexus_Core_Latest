@@ -12,6 +12,14 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../../utils/apiConfig';
 import { computeResaleBreakdownClient } from '../../utils/eventDiscoveryUtils';
+import {
+  formatCurrency,
+  formatMinorCurrency,
+  fromStripeMinorUnits,
+  isZeroDecimalCurrency,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../utils/localePreferences';
 
 export interface NativeShowTicket {
   id: string;
@@ -22,6 +30,7 @@ export interface NativeShowTicket {
   tier_name: string;
   face_value_cents: number;
   resale_price_cents?: number | null;
+  currency?: string | null;
   status: 'valid' | 'listed_for_resale' | 'checked_in' | 'transferred' | 'refunded';
   qr_secret?: string | null;
   resale_listed_at?: string | null;
@@ -43,6 +52,11 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
   initialTab = 'my_tickets',
   onNotify,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const resolveTicketCurrency = useCallback(
+    (t?: NativeShowTicket | null) => normalizeCurrencyCode(t?.currency || localePrefs.currency, 'USD'),
+    [localePrefs.currency]
+  );
   const [activeSubTab, setActiveSubTab] = useState<'my_tickets' | 'resale_market'>(initialTab);
   const [myTickets, setMyTickets] = useState<NativeShowTicket[]>([]);
   const [resaleListings, setResaleListings] = useState<NativeShowTicket[]>([]);
@@ -90,8 +104,9 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
   const handleConfirmListResale = async () => {
     if (!listingTarget) return;
     const priceNum = Number(resalePriceInput);
+    const targetCurrency = resolveTicketCurrency(listingTarget);
     if (!Number.isFinite(priceNum) || priceNum < 1) {
-      setActionError('Enter a valid resale price ($1 minimum).');
+      setActionError(`Enter a valid resale price (${formatCurrency(1, targetCurrency)} minimum).`);
       return;
     }
     setBusyTicketId(listingTarget.id);
@@ -100,7 +115,7 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
       const res = await authFetch(`/api/tickets/${encodeURIComponent(listingTarget.id)}/list-resale`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resalePrice: priceNum }),
+        body: JSON.stringify({ resalePrice: priceNum, currency: targetCurrency.toLowerCase() }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -139,10 +154,11 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
   const handleBuyResaleTicket = async (ticket: NativeShowTicket) => {
     setBusyTicketId(ticket.id);
     try {
+      const ticketCurrency = resolveTicketCurrency(ticket);
       const res = await authFetch('/api/payments/create-resale-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticketId: ticket.id }),
+        body: JSON.stringify({ ticketId: ticket.id, currency: ticketCurrency.toLowerCase() }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) {
@@ -233,7 +249,7 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
                         {ticket.city ? ` • ${ticket.city}` : ''}
                       </div>
                       <div className="text-[11px] font-mono text-[#A855F7] mt-0.5">
-                        {ticket.show_date || 'Upcoming'} • {ticket.tier_name} • Face ${(ticket.face_value_cents / 100).toFixed(2)}
+                        {ticket.show_date || 'Upcoming'} • {ticket.tier_name} • Face {formatMinorCurrency(ticket.face_value_cents, resolveTicketCurrency(ticket))}
                       </div>
                     </div>
                     <span
@@ -274,7 +290,7 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
                       <div className="text-[11px] text-zinc-300 leading-relaxed">
                         <span className="font-bold text-white">QR Suspended While Listed</span> at{' '}
                         <span className="font-mono text-[#00ffcc] font-bold">
-                          ${((ticket.resale_price_cents || 0) / 100).toFixed(2)}
+                          {formatMinorCurrency(ticket.resale_price_cents || 0, resolveTicketCurrency(ticket))}
                         </span>
                         . Cancel listing anytime before sale to restore a fresh door QR.
                       </div>
@@ -285,7 +301,7 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
                     <div className="bg-[#121216] border border-zinc-800 rounded-xl p-3 flex items-center gap-2 text-xs font-mono text-zinc-400">
                       <CheckCircle2 className="w-4 h-4 text-[#00ffcc]" />
                       <span>
-                        Checked in{ticket.checked_in_at ? ` at ${new Date(ticket.checked_in_at).toLocaleString()}` : ''}
+                        Checked in{ticket.checked_in_at ? ` at ${new Date(ticket.checked_in_at).toLocaleString(undefined, { hour12: localePrefs.timeFormat === '12h' })}` : ''}
                       </span>
                     </div>
                   )}
@@ -296,8 +312,10 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          const ticketCurr = resolveTicketCurrency(ticket);
+                          const majorVal = fromStripeMinorUnits(ticket.face_value_cents, ticketCurr);
                           setListingTarget(ticket);
-                          setResalePriceInput((ticket.face_value_cents / 100).toFixed(2));
+                          setResalePriceInput(isZeroDecimalCurrency(ticketCurr) ? String(Math.round(majorVal)) : majorVal.toFixed(2));
                           setActionError(null);
                         }}
                         className="flex-1 py-2.5 rounded-lg bg-[#121216] hover:bg-zinc-900 border border-[#A855F7]/50 text-purple-300 text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
@@ -353,12 +371,12 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
                       {listing.city ? ` • ${listing.city}` : ''} • {listing.show_date || 'Upcoming'}
                     </div>
                     <div className="text-[11px] font-mono text-zinc-500 mt-0.5">
-                      {listing.tier_name} • Face ${(faceCents / 100).toFixed(2)}
+                      {listing.tier_name} • Face {formatMinorCurrency(faceCents, resolveTicketCurrency(listing))}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <div className="text-lg font-black font-mono tabular-nums text-[#00ffcc]">
-                      ${(resaleCents / 100).toFixed(2)}
+                      {formatMinorCurrency(resaleCents, resolveTicketCurrency(listing))}
                     </div>
                     <div className="text-[10px] font-mono uppercase text-[#A855F7]">
                       {aboveFace ? 'Artist + Promoter Split' : 'Face Value or Less'}
@@ -421,8 +439,8 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
               <div>
                 <div className="text-sm font-bold text-white">{listingTarget.show_title}</div>
                 <div className="text-xs font-mono text-zinc-400">
-                  {listingTarget.tier_name} • Original Face Value: $
-                  {(listingTarget.face_value_cents / 100).toFixed(2)}
+                  {listingTarget.tier_name} • Original Face Value:{' '}
+                  {formatMinorCurrency(listingTarget.face_value_cents, resolveTicketCurrency(listingTarget))}
                 </div>
               </div>
 
@@ -435,13 +453,13 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
 
               <div>
                 <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1.5">
-                  Resale Price (USD)
+                  Resale Price ({resolveTicketCurrency(listingTarget)})
                 </label>
                 <input
                   type="number"
                   min="1"
-                  max="5000"
-                  step="0.50"
+                  max={isZeroDecimalCurrency(resolveTicketCurrency(listingTarget)) ? '500000' : '5000'}
+                  step={isZeroDecimalCurrency(resolveTicketCurrency(listingTarget)) ? '100' : '0.50'}
                   value={resalePriceInput}
                   onChange={(e) => setResalePriceInput(e.target.value)}
                   className="w-full bg-[#18181b] border border-zinc-700 focus:border-[#00ffcc] rounded-xl px-3.5 py-2.5 text-base font-mono font-bold text-white focus:outline-none"
@@ -452,23 +470,23 @@ export const NativeTicketsWallet: React.FC<NativeTicketsWalletProps> = ({
                 <div className="bg-[#09090b] border border-zinc-800 rounded-xl p-3 space-y-1.5 text-xs font-mono tabular-nums">
                   <div className="flex justify-between text-zinc-400">
                     <span>Platform Fee (7.77%)</span>
-                    <span>-${(previewBreakdown.platformFeeCents / 100).toFixed(2)}</span>
+                    <span>-{formatMinorCurrency(previewBreakdown.platformFeeCents, resolveTicketCurrency(listingTarget))}</span>
                   </div>
                   {previewBreakdown.markupCents > 0 && (
                     <>
                       <div className="flex justify-between text-[#A855F7]">
                         <span>Artist Fair-Share (3% of markup)</span>
-                        <span>-${(previewBreakdown.artistCutCents / 100).toFixed(2)}</span>
+                        <span>-{formatMinorCurrency(previewBreakdown.artistCutCents, resolveTicketCurrency(listingTarget))}</span>
                       </div>
                       <div className="flex justify-between text-[#A855F7]">
                         <span>Promoter Fair-Share (2% of markup)</span>
-                        <span>-${(previewBreakdown.promoterCutCents / 100).toFixed(2)}</span>
+                        <span>-{formatMinorCurrency(previewBreakdown.promoterCutCents, resolveTicketCurrency(listingTarget))}</span>
                       </div>
                     </>
                   )}
                   <div className="flex justify-between text-[#00ffcc] font-bold pt-1.5 border-t border-zinc-800">
                     <span>Estimated Seller Payout</span>
-                    <span>${(previewBreakdown.sellerNetCents / 100).toFixed(2)}</span>
+                    <span>{formatMinorCurrency(previewBreakdown.sellerNetCents, resolveTicketCurrency(listingTarget))}</span>
                   </div>
                 </div>
               )}

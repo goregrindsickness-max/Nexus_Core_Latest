@@ -3,6 +3,7 @@ import { X, ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight, Sparkles, Zap
 import { FeedPost } from '../types';
 import { usePinchZoom } from '../../../../hooks/usePinchZoom';
 import { getWishlistIds, toggleWishlistItem, getListingStatus } from '../../../../services/shopCommerceService';
+import { formatCurrency, normalizeCurrencyCode, useLocalePreferences } from '../../../../utils/localePreferences';
 
 interface MerchLightboxModalProps {
   activeMerchLightbox: {
@@ -38,7 +39,11 @@ export const MerchLightboxModal: React.FC<MerchLightboxModalProps> = ({
     reset();
   }, [activeMerchLightbox.activeIndex, reset]);
 
+  const { preferences: localePrefs } = useLocalePreferences();
   const merchData = activeMerchLightbox.post.merchData;
+  const merchCurrency = normalizeCurrencyCode(
+    (merchData as any)?.currency || (activeMerchLightbox.post as any)?.currency || localePrefs.currency
+  );
   const merchItemId = String((merchData as any)?.id || activeMerchLightbox.post.id);
   const [isWishlisted, setIsWishlisted] = useState<boolean>(() => getWishlistIds().includes(merchItemId));
   const [listingStatus, setListingStatusState] = useState<'available' | 'pending' | 'sold'>(() => getListingStatus(merchItemId));
@@ -210,7 +215,7 @@ export const MerchLightboxModal: React.FC<MerchLightboxModalProps> = ({
           <div className="text-right">
             <span className="text-xs font-mono font-bold text-zinc-400 block">TOTAL PRICE</span>
             <span className="text-lg font-mono font-black text-orange-400">
-              ${(merchData?.price || 0).toFixed(2)}
+              {formatCurrency(Number(merchData?.price || 0), merchCurrency)}
             </span>
           </div>
 

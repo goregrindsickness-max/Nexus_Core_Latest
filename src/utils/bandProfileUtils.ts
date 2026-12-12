@@ -742,36 +742,48 @@ export const resolveEffectiveAvatar = (portalRole: string, activeBand: any, user
     return resolvePromoterLogo(userProfile, profileAvatarUrl);
   }
 
+  const isValidPersonalUrl = (url?: string | null): url is string => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    const lower = trimmed.toLowerCase();
+    if (lower.includes('undefined') || lower.includes('null')) return false;
+    return (
+      /^https?:\/\//i.test(trimmed) ||
+      /^data:image\//i.test(trimmed) ||
+      /^blob:/i.test(trimmed) ||
+      /^\/(?!\/)/.test(trimmed)
+    );
+  };
+
   // Personal / Industry Pro / Fan Role candidate filtering:
   if (
-    profileAvatarUrl &&
-    typeof profileAvatarUrl === 'string' &&
-    profileAvatarUrl.trim() &&
+    isValidPersonalUrl(profileAvatarUrl) &&
     !isPromoterAvatarUrl(profileAvatarUrl) &&
     !isCreativeAvatarUrl(profileAvatarUrl) &&
     !isLabelAvatarUrl(profileAvatarUrl, userProfile)
   ) {
-    return profileAvatarUrl;
+    return profileAvatarUrl.trim();
   }
 
   const rawCandidates = [
+    userProfile?.personal_avatar_url,
+    userProfile?.avatar_url,
     userProfile?.profile_avatar,
     userProfile?.user_avatar,
-    userProfile?.avatar_url,
+    userProfile?.user_metadata?.avatar_url,
+    userProfile?.user_metadata?.picture,
+    typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
     userProfile?.avatar,
-    typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null,
+    typeof window !== 'undefined' ? localStorage.getItem('nexus_avatar') : null,
   ];
 
   for (const cand of rawCandidates) {
     if (
-      cand &&
-      typeof cand === 'string' &&
-      cand.trim() &&
+      isValidPersonalUrl(cand) &&
       !isPromoterAvatarUrl(cand) &&
       !isCreativeAvatarUrl(cand) &&
-      !isLabelAvatarUrl(cand, userProfile) &&
-      !cand.includes('undefined') &&
-      !cand.includes('null')
+      !isLabelAvatarUrl(cand, userProfile)
     ) {
       return cand.trim();
     }

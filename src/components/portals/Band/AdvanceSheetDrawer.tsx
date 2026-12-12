@@ -11,11 +11,17 @@ import {
   CheckCircle2,
   FileText,
   Table2,
+  Layers,
 } from 'lucide-react';
 import { Show } from '../../../types';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, generateUUID } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { getMissingAdvanceCheckpoints } from './showsPipelineUtils';
+import {
+  useLocalePreferences,
+  formatClockTime,
+  formatTimezoneShort,
+} from '../../../utils/localePreferences';
 
 export interface ItineraryRow {
   id: string;
@@ -30,6 +36,7 @@ interface AdvanceSheetDrawerProps {
   onClose: () => void;
   onSaveShow: (updatedShow: Show) => Promise<void> | void;
   onItinerariesUpdated?: (showId: string, count: number) => void;
+  onOpenStagePlot?: (show: Show) => void;
   triggerNotification: (msg: string) => void;
 }
 
@@ -38,8 +45,11 @@ export const AdvanceSheetDrawer: React.FC<AdvanceSheetDrawerProps> = ({
   onClose,
   onSaveShow,
   onItinerariesUpdated,
+  onOpenStagePlot,
   triggerNotification,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const tzShort = formatTimezoneShort(show?.timezone);
   const [loadInTime, setLoadInTime] = useState('');
   const [doorsTime, setDoorsTime] = useState('');
   const [setTime, setSetTime] = useState('');
@@ -278,6 +288,11 @@ export const AdvanceSheetDrawer: React.FC<AdvanceSheetDrawerProps> = ({
                 Advance Sheet
               </span>
               <span className="text-xs font-mono text-zinc-400">{show.show_date || show.date}</span>
+              {tzShort && (
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-950/40 border border-purple-500/35 text-purple-300">
+                  {tzShort}
+                </span>
+              )}
             </div>
             <h2 className="text-base font-black text-white uppercase tracking-wide truncate mt-1">
               {show.venue_name || show.venue || show.name}
@@ -286,13 +301,25 @@ export const AdvanceSheetDrawer: React.FC<AdvanceSheetDrawerProps> = ({
               {[show.city, show.state_province, show.country].filter(Boolean).join(', ')}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg bg-[#18181b] border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenStagePlot && (
+              <button
+                type="button"
+                onClick={() => onOpenStagePlot(show)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/50 text-violet-100 text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-violet-300" />
+                <span>Stage Plot</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg bg-[#18181b] border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -333,9 +360,14 @@ export const AdvanceSheetDrawer: React.FC<AdvanceSheetDrawerProps> = ({
 
           {/* Timing Grid */}
           <div className="bg-[#18181b] border border-zinc-800 rounded-xl p-4 space-y-3">
-            <h3 className="text-xs font-mono font-black uppercase tracking-widest text-[#00ffcc] flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5" /> Show Schedule Times
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-mono font-black uppercase tracking-widest text-[#00ffcc] flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5" /> Show Schedule Times
+              </h3>
+              <span className="text-[10px] font-mono text-zinc-400">
+                {localePrefs.timeFormat === '24h' ? '24h' : '12h'}{tzShort ? ` · ${tzShort}` : ''}
+              </span>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">Load-In</label>
@@ -500,7 +532,9 @@ export const AdvanceSheetDrawer: React.FC<AdvanceSheetDrawerProps> = ({
                     className="flex items-center justify-between gap-2 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="text-xs font-mono font-black text-[#00ffcc] shrink-0">{row.time}</span>
+                      <span className="text-xs font-mono font-black text-[#00ffcc] shrink-0">
+                        {formatClockTime(row.time, localePrefs.timeFormat)}
+                      </span>
                       <span className="text-xs text-white truncate">{row.activity}</span>
                     </div>
                     <button

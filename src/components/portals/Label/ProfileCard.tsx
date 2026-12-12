@@ -24,6 +24,7 @@ import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { resolveLabelLogo, resolveLabelCover } from '../../../utils/bandProfileUtils';
 import { getLocalLabelSnapshot, fetchLabelWorkspaceSnapshot } from '../../../services/labelService';
 import { formatCaseSensitiveEntityName } from '../../social/navigation/SwipableWorkspaceEntityCard';
+import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
 
 export type { ListenerMetric };
 export { calculateListenerMetrics };
@@ -122,6 +123,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   setLiveProfileStats,
   feed
 }) => {
+  const localePrefs = useLocalePreferences();
   const [liveRoutingStats, setLiveRoutingStats] = React.useState<{ toursCount: number; showsCount: number }>({ toursCount: 0, showsCount: 0 });
   const [showBandBookingModal, setShowBandBookingModal] = React.useState(false);
   const [isIsolatedStorefrontOpen, setIsIsolatedStorefrontOpen] = React.useState(false);
@@ -3069,7 +3071,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           </p>
                         </div>
                         <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 border border-orange-500/30 px-2 py-1 rounded shrink-0">
-                          {showItem.date ? new Date(showItem.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase() : 'UPCOMING'}
+                          {showItem.date ? new Date(showItem.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase() : 'UPCOMING'}
                         </span>
                       </div>
                     ))}
@@ -3296,7 +3298,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           lineup: "Devourment, Gorgasm, Cephalotripsy, Putrid Pile",
                           venue: "The Palladium, Worcester MA",
                           date: "OCT 24, 2026 • 6:00 PM",
-                          price: "$45.00",
+                          price: formatCurrency(45, localePrefs.currency),
                           status: "Selling Fast",
                           thumbnail: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&q=80&w=200"
                         }
@@ -3561,10 +3563,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 {rel.price != null && Number(rel.price) > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() => openCheckout?.('music', { ...rel, name: rel.title, bandName: rel.artist || effTarget.name, price: Number(rel.price) })}
+                                    onClick={() => openCheckout?.('music', { ...rel, name: rel.title, bandName: rel.artist || effTarget.name, price: Number(rel.price), currency: rel.currency || localePrefs.currency })}
                                     className="px-2.5 py-1.5 bg-orange-500 hover:bg-orange-400 text-black rounded-lg text-[9px] font-black font-mono uppercase shrink-0 cursor-pointer"
                                   >
-                                    ${Number(rel.price).toFixed(2)}
+                                    {formatCurrency(Number(rel.price), rel.currency || localePrefs.currency)}
                                   </button>
                                 )}
                               </div>
@@ -3619,7 +3621,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 </div>
                                 <button className="flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-[4px] text-[10px] font-black uppercase tracking-wider transition-colors shadow-lg">
                                   <ShoppingCart className="w-3 h-3" />
-                                  <span>Buy • $9.99</span>
+                                  <span>Buy • {formatCurrency(Number(release.price || 9.99), release.currency || localePrefs.currency)}</span>
                                 </button>
                               </div>
 

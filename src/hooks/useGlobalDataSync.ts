@@ -196,75 +196,95 @@ export function useGlobalDataSync({
   const commitSaleMutation = (itemsData: Sale | Sale[]) => {
     const mutations = Array.isArray(itemsData) ? itemsData : [itemsData];
 
-    // Filter out zeroed, negative, or blank transactions to protect ledger integrity
+    // Allow $0.00 giveaway comps while rejecting negative or NaN amounts and non-positive quantities
     const validMutations = mutations.filter(m => {
       const amt = Number(m.amount);
       const qty = Number(m.quantity || 1);
-      if (isNaN(amt) || amt <= 0 || isNaN(qty) || qty <= 0) {
-        console.warn('[TRANSACTION LEDGER SECURITY] Rejected zeroed or invalid transaction payload:', m);
+      if (isNaN(amt) || amt < 0 || isNaN(qty) || qty <= 0) {
+        console.warn('[TRANSACTION LEDGER SECURITY] Rejected invalid transaction payload:', m);
         return false;
       }
       return true;
     });
 
     if (validMutations.length === 0) {
-      triggerNotification("Transaction canceled: Total amount must be positive.");
+      triggerNotification("Transaction canceled: Total amount cannot be negative.");
       return;
     }
 
-    hasPendingSyncRef.current = true;
+    const normalizedMutations = validMutations.map(newItemData => {
+      const skipRemoteDbWrite = Boolean((newItemData as any)._skipRemoteDbWrite);
+      const canonicalId =
+        newItemData.id && newItemData.id.length === 36
+          ? newItemData.id
+          : generateUUID();
+      const cleaned: any = { ...newItemData };
+      delete cleaned._skipRemoteDbWrite;
+      return {
+        skipRemoteDbWrite,
+        sale: {
+          ...cleaned,
+          id: canonicalId,
+          client_id: canonicalId,
+          amount: Number(Number(cleaned.amount ?? 0).toFixed(2)),
+          is_synced: skipRemoteDbWrite,
+          local_mutation_timestamp: new Date().toISOString(),
+        } as Sale,
+      };
+    });
+
+    if (normalizedMutations.some(entry => !entry.skipRemoteDbWrite)) {
+      hasPendingSyncRef.current = true;
+    }
 
     setSales(prev => {
       let updated = [...prev];
-      validMutations.forEach(newItemData => {
-        let mutatedItem: any = { ...newItemData };
-        // Ensure ID is a strict 36-character UUID
-        if (!mutatedItem.id || mutatedItem.id.length !== 36) {
-          mutatedItem.id = generateUUID();
-        }
-        mutatedItem.client_id = mutatedItem.id;
-        mutatedItem.is_synced = false;
-        mutatedItem.local_mutation_timestamp = new Date().toISOString();
-        
-        // Standardize currency values
-        mutatedItem.amount = Number(Number(mutatedItem.amount).toFixed(2));
-        
-        const existsIndex = updated.findIndex(item => item.id === mutatedItem.id || item.client_id === mutatedItem.client_id);
+      normalizedMutations.forEach(({ sale: mutatedItem }) => {
+        const existsIndex = updated.findIndex(
+          item => item.id === mutatedItem.id || item.client_id === mutatedItem.client_id
+        );
         if (existsIndex >= 0) updated[existsIndex] = mutatedItem;
         else updated = [mutatedItem, ...updated];
       });
-      posSalesStore.setItem('nexus_master_pos_sales', JSON.stringify(updated)).catch(e => console.warn('Storage limit exceeded during pos_sales commit', e));
-      
-      // Push to Supabase if online
-      const supabase = getSupabase();
-      if (supabase && navigator.onLine) {
-         validMutations.forEach(m => {
-            const dbSale: any = { ...m };
-            // Ensure strict UUID for database
-            if (!dbSale.id || dbSale.id.length !== 36) {
-              dbSale.id = generateUUID();
-            }
-            // Standardize currency values
-            dbSale.amount = Number(Number(dbSale.amount).toFixed(2));
-            
-            // Clean/strip custom frontend keys
-            delete dbSale.cart_items;
-            delete dbSale.image_url;
-            delete dbSale.client_id;
-            delete dbSale.is_synced;
-            delete dbSale.local_mutation_timestamp;
-            delete dbSale._offline_sold_amount;
-            
-            executeWithSchemaResilience(
-              async (p) => await supabase.from('sales').insert([p]),
-              dbSale
-            ).then(({error}) => {
-               if (error) console.warn('Failed to sync sale to DB', error);
-            });
-         });
-      }
+      posSalesStore
+        .setItem('nexus_master_pos_sales', JSON.stringify(updated))
+        .catch(e => console.warn('Storage limit exceeded during pos_sales commit', e));
       return updated;
     });
+
+    // Push unsynced sales to Supabase if online (skip rows already written authoritatively by /api/pos/record-sale)
+    const supabase = getSupabase();
+    if (supabase && navigator.onLine) {
+      normalizedMutations.forEach(({ sale: canonicalSale, skipRemoteDbWrite }) => {
+        if (skipRemoteDbWrite) return;
+        const dbSale: any = { ...canonicalSale };
+        delete dbSale.cart_items;
+        delete dbSale.image_url;
+        delete dbSale.client_id;
+        delete dbSale.is_synced;
+        delete dbSale.local_mutation_timestamp;
+        delete dbSale._offline_sold_amount;
+
+        executeWithSchemaResilience(
+          async (p) => await supabase.from('sales').upsert([p], { onConflict: 'id' }),
+          dbSale
+        ).then(({ error }) => {
+          if (error) {
+            console.warn('Failed to sync sale to DB', error);
+            return;
+          }
+          setSales(curr => {
+            const next = curr.map(s =>
+              s.id === canonicalSale.id ? { ...s, is_synced: true } : s
+            );
+            posSalesStore
+              .setItem('nexus_master_pos_sales', JSON.stringify(next))
+              .catch(() => {});
+            return next;
+          });
+        });
+      });
+    }
   };
 
   const sanitizeFlightForDb = (flight: any): Record<string, any> => {
@@ -491,13 +511,13 @@ export function useGlobalDataSync({
                  // 2. POS SALES ATOMIC DECREMENTS (Inventory)
                  if (tableName === 'inventory') {
                     // deduct the number of units sold offline from the live server stock
-                    // Since we don't have exact "offline_sold" encoded here unless we compute it:
                     if (item._offline_sold_amount) {
-                      payload.table_stock = Math.max(0, cloudData.table_stock - item._offline_sold_amount);
-                      
-                      if (payload.table_stock < 0 || (cloudData.table_stock - item._offline_sold_amount < 0)) {
-                         payload.flags = payload.flags || [];
-                         payload.flags.push('[ STOCK VARIANCE // RECONCILE MANUALLY ]');
+                      const rawRemaining = (Number(cloudData.table_stock) || 0) - Number(item._offline_sold_amount);
+                      payload.table_stock = Math.max(0, rawRemaining);
+                      if (rawRemaining < 0) {
+                        addLog(
+                          `[STOCK VARIANCE] ${item.name || payload.id} offline sales (${item._offline_sold_amount}) exceeded cloud table_stock (${cloudData.table_stock}); clamped to 0.`
+                        );
                       }
                     }
                  }

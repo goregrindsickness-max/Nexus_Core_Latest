@@ -3,10 +3,13 @@ import { X, Upload, Sparkles, Check, Plus, Trash2, MapPin, Calendar, Building2, 
 import { getSupabase } from '../../../supabase';
 import { authFetch } from '../../../utils/apiConfig';
 import {
+  ItineraryDateOrder,
   ParsedItineraryStopDraft,
   matchDraftStopsWithVenues,
   parseItineraryText,
 } from '../../../lib/itineraryImporter';
+import { useLocalePreferences } from '../../../utils/localePreferences';
+import { normalizeCountryCode } from '../../../constants/location';
 
 export type DraftImportedStop = ParsedItineraryStopDraft;
 
@@ -25,6 +28,10 @@ export const ItineraryImporterDrawer: React.FC<ItineraryImporterDrawerProps> = (
   title = 'Import Dates from Text or Flyer',
   triggerNotification = () => {},
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const [dateOrder, setDateOrder] = useState<ItineraryDateOrder>(() =>
+    normalizeCountryCode(localePrefs.country) === 'US' ? 'MDY' : 'DMY'
+  );
   const [rawText, setRawText] = useState('');
   const [drafts, setDrafts] = useState<ParsedItineraryStopDraft[]>([]);
   const [isParsingFlyer, setIsParsingFlyer] = useState(false);
@@ -35,9 +42,9 @@ export const ItineraryImporterDrawer: React.FC<ItineraryImporterDrawerProps> = (
   if (!isOpen) return null;
 
   const handleParseText = async () => {
-    const parsed = parseItineraryText(rawText);
+    const parsed = parseItineraryText(rawText, new Date().getFullYear(), dateOrder);
     if (parsed.length === 0) {
-      triggerNotification('No valid dates/cities recognized. Check line format (e.g. "03/12 - Denver, CO - The Roxy").');
+      triggerNotification('No valid dates/cities recognized. Check line format (e.g. "14 Jun - Berlin, DE - SO36" or "03/12 - Denver, CO - The Roxy").');
       return;
     }
 
@@ -85,6 +92,7 @@ export const ItineraryImporterDrawer: React.FC<ItineraryImporterDrawerProps> = (
         date: s.date || new Date().toISOString().split('T')[0],
         city: s.city || 'TBD',
         state_province: s.state_province || s.stateOrCountry || '',
+        country: s.country ? normalizeCountryCode(s.country) : undefined,
         venue_name: s.venue_name || s.venueName || 'Venue TBD',
         rawLine: `${s.date || ''} - ${s.city || ''} - ${s.venue_name || s.venueName || ''}`,
         matchedVenue: null,
@@ -153,27 +161,51 @@ export const ItineraryImporterDrawer: React.FC<ItineraryImporterDrawerProps> = (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Raw Text Importer */}
             <div className="bg-[#18181b] border border-zinc-800 rounded-xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-mono font-black uppercase tracking-wider text-white flex items-center gap-1.5">
                   <FileText className="w-3.5 h-3.5 text-[#00ffcc]" /> Paste Routing Text
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRawText(
-                      '03/12 - Denver, CO - The Roxy\n03/13 - Salt Lake City, UT - Aces High Saloon\nJun 14 Fort Wayne IN · Century Music Hall'
-                    )
-                  }
-                  className="text-[10px] font-mono text-[#A855F7] hover:underline cursor-pointer"
-                >
-                  Insert Format Example
-                </button>
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-md border border-zinc-800 bg-[#09090b] p-0.5 text-[10px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setDateOrder('MDY')}
+                      className={`px-2 py-0.5 rounded cursor-pointer ${
+                        dateOrder === 'MDY' ? 'bg-[#00ffcc] text-black font-black' : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      MM/DD
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDateOrder('DMY')}
+                      className={`px-2 py-0.5 rounded cursor-pointer ${
+                        dateOrder === 'DMY' ? 'bg-[#00ffcc] text-black font-black' : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      DD/MM
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRawText(
+                        dateOrder === 'DMY'
+                          ? '12.03.2026 - Berlin, DE - SO36\n14 Jun 2026 - London, UK - The Underworld\n2026-06-18 | Paris, FR | Glazart'
+                          : '03/12 - Denver, CO - The Roxy\n14 Jun 2026 - Berlin, DE - SO36\nJun 18 Fort Wayne IN · Century Music Hall'
+                      )
+                    }
+                    className="text-[10px] font-mono text-[#A855F7] hover:underline cursor-pointer"
+                  >
+                    Insert Example
+                  </button>
+                </div>
               </div>
               <textarea
                 rows={5}
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
-                placeholder={'03/12 - Denver, CO - The Roxy\nJun 14 Fort Wayne IN · Century Music Hall\n2026-07-18 | Chicago, IL | Reggies Rock Club'}
+                placeholder={'12.03.2026 - Berlin, DE - SO36\n14 Jun 2026 - London, UK - The Underworld\n03/12 - Denver, CO - The Roxy'}
                 className="w-full bg-[#09090b] border border-zinc-800 rounded-lg p-3 text-xs font-mono text-white focus:outline-none focus:border-[#00ffcc]"
               />
               <button
@@ -298,9 +330,17 @@ export const ItineraryImporterDrawer: React.FC<ItineraryImporterDrawerProps> = (
                     <div className="col-span-5 sm:col-span-1">
                       <input
                         type="text"
-                        value={row.state_province}
-                        onChange={(e) => handleUpdateDraft(row.id, 'state_province', e.target.value)}
-                        placeholder="ST"
+                        value={row.state_province || row.country || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!row.state_province && row.country) {
+                            handleUpdateDraft(row.id, 'country', val.toUpperCase());
+                          } else {
+                            handleUpdateDraft(row.id, 'state_province', val);
+                          }
+                        }}
+                        placeholder="ST / CC"
+                        title={row.country ? `Country: ${row.country}` : 'State / Region or Country Code'}
                         className="w-full bg-[#09090b] border border-zinc-800 rounded px-2 py-1.5 text-xs font-mono uppercase text-white"
                       />
                     </div>

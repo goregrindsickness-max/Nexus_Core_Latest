@@ -48,7 +48,18 @@ async function startServer() {
       })
     );
 
-    app.all(/.*/, (_req, res) => {
+    app.all(/.*/, (req, res) => {
+      const reqPath = req.path || '';
+      if (
+        reqPath.startsWith('/assets/') ||
+        /\.(?:mjs|js|css|map|wasm)$/i.test(reqPath)
+      ) {
+        res.status(404);
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Asset chunk not found');
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');

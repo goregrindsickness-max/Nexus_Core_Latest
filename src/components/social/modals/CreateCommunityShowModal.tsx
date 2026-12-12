@@ -1355,7 +1355,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     const [y, m, d] = date.split('-').map(Number);
     const dt = new Date(y, m - 1, d);
     return {
-      month: dt.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
+      month: dt.toLocaleDateString(undefined, { month: 'short' }).toUpperCase(),
       day: String(d).padStart(2, '0'),
       year: String(y),
     };

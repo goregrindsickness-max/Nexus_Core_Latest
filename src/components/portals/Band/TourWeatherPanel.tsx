@@ -17,6 +17,41 @@ import {
 } from 'lucide-react';
 import WeatherCanvasBackdrop, { WeatherAtmosphericKind } from './WeatherCanvasBackdrop';
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
+import { useLocalePreferences } from '../../../utils/localePreferences';
+
+function toCelsius(tempF: number): number {
+  return Math.round(((tempF - 32) * 5) / 9);
+}
+
+function mphToKmh(mph: number): number {
+  return Math.round(mph * 1.60934);
+}
+
+function formatTempDisplay(tempF: number, isMetric: boolean): string {
+  return isMetric ? `${toCelsius(tempF)}°C` : `${Math.round(tempF)}°F`;
+}
+
+function convertTempString(raw: string, isMetric: boolean): string {
+  if (!raw || raw === '---') return raw;
+  const match = raw.match(/(-?\d+(?:\.\d+)?)\s*°\s*([FC])/i);
+  if (!match) return raw;
+  const val = parseFloat(match[1]);
+  const unit = match[2].toUpperCase();
+  if (isMetric && unit === 'F') return `${toCelsius(val)}°C`;
+  if (!isMetric && unit === 'C') return `${Math.round((val * 9) / 5 + 32)}°F`;
+  return `${Math.round(val)}°${unit}`;
+}
+
+function convertWindString(raw: string, isMetric: boolean): string {
+  if (!raw || raw === '...') return raw;
+  const match = raw.match(/(\d+(?:\.\d+)?)\s*(mph|km\/h|kph)/i);
+  if (!match) return raw;
+  const val = parseFloat(match[1]);
+  const unit = match[2].toLowerCase();
+  if (isMetric && unit === 'mph') return `${mphToKmh(val)} km/h`;
+  if (!isMetric && unit !== 'mph') return `${Math.round(val / 1.60934)} mph`;
+  return raw;
+}
 
 export interface DailyForecastItem {
   day: string;
@@ -120,7 +155,7 @@ function formatPillDate(show: any): string {
     : String(raw);
   const d = new Date(iso);
   if (isNaN(d.getTime())) return String(raw);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function buildStopCityState(show: any): string {
@@ -200,17 +235,23 @@ async function resolveShowLatLng(show: any): Promise<{ lat: number; lng: number;
   return fallback;
 }
 
-function buildFallbackForecast(baseTemp: number, baseIcon: WeatherAtmosphericKind): DailyForecastItem[] {
+function buildFallbackForecast(
+  baseTemp: number,
+  baseIcon: WeatherAtmosphericKind,
+  isMetric = false
+): DailyForecastItem[] {
   const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const todayIdx = new Date().getDay();
   const basePrecip =
     baseIcon === 'thunder' ? 80 : baseIcon === 'rain' ? 65 : baseIcon === 'drizzle' ? 45 : baseIcon === 'snow' ? 60 : 10;
+  const tempUnit = isMetric ? '°C' : '°F';
+  const lowSpread = isMetric ? 6 : 11;
 
   return [1, 2, 3].map((offset) => {
     const day = weekdayNames[(todayIdx + offset) % 7];
-    const delta = offset === 1 ? 3 : offset === 2 ? -2 : 1;
+    const delta = offset === 1 ? (isMetric ? 2 : 3) : offset === 2 ? -2 : 1;
     const maxT = Math.round(baseTemp + delta);
-    const minT = Math.round(baseTemp - 11 - delta / 2);
+    const minT = Math.round(baseTemp - lowSpread - delta / 2);
     const p = Math.max(0, Math.min(95, basePrecip + (offset === 1 ? 5 : offset === 2 ? -10 : 0)));
     const iconType: WeatherAtmosphericKind =
       offset === 2 && baseIcon === 'rain' ? 'cloudy' : baseIcon;
@@ -227,8 +268,8 @@ function buildFallbackForecast(baseTemp: number, baseIcon: WeatherAtmosphericKin
 
     return {
       day,
-      tempMax: `${maxT}°F`,
-      tempMin: `${minT}°F`,
+      tempMax: `${maxT}${tempUnit}`,
+      tempMin: `${minT}${tempUnit}`,
       condition,
       iconType,
       precipChance: p,
@@ -246,6 +287,9 @@ export default function TourWeatherPanel({
   fetchLocalWeather,
   getShowWeatherAndWarnings,
 }: TourWeatherPanelProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
+
   // Build chronological upcoming shows list for the Location Switcher pills
   const upcomingShows = useMemo(() => {
     const base = Array.isArray(sortedShows) && sortedShows.length > 0 ? sortedShows : shows;
@@ -279,7 +323,7 @@ export default function TourWeatherPanel({
       return;
     }
 
-    const showKey = `${selectedShow.id || selectedShow.name}_${getShowIsoDate(selectedShow)}`;
+    const showKey = `${selectedShow.id || selectedShow.name}_${getShowIsoDate(selectedShow)}_${isMetric ? 'c' : 'f'}`;
     if (refreshNonce === 0 && stopForecastCache.has(showKey)) {
       setStopWeather(stopForecastCache.get(showKey)!);
       setStopLoading(false);
@@ -290,6 +334,13 @@ export default function TourWeatherPanel({
     setStopLoading(true);
 
     (async () => {
+      const tempUnit = isMetric ? '°C' : '°F';
+      const windUnit = isMetric ? 'km/h' : 'mph';
+      const defaultTemp = isMetric ? 20 : 68;
+      const defaultMax = isMetric ? 21 : 70;
+      const defaultMin = isMetric ? 11 : 52;
+      const defaultWind = isMetric ? 16 : 10;
+
       try {
         const { lat, lng, label } = await resolveShowLatLng(selectedShow);
         const showIsoDate = getShowIsoDate(selectedShow);
@@ -297,7 +348,9 @@ export default function TourWeatherPanel({
           4
         )}&longitude=${lng.toFixed(
           4
-        )}&current=temperature_2m,apparent_temperature,precipitation_probability,is_day,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,weather_code,precipitation_probability_max,wind_speed_10m_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=14`;
+        )}&current=temperature_2m,apparent_temperature,precipitation_probability,is_day,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,weather_code,precipitation_probability_max,wind_speed_10m_max&temperature_unit=${
+          isMetric ? 'celsius' : 'fahrenheit'
+        }&wind_speed_unit=${isMetric ? 'kmh' : 'mph'}&timezone=auto&forecast_days=14`;
 
         const res = await fetch(url);
         if (!res.ok) throw new Error('Open-Meteo request failed');
@@ -315,8 +368,8 @@ export default function TourWeatherPanel({
         const mapped = mapWmoCode(code);
 
         const tempNum = useDailyMatch
-          ? Math.round(Number(data.daily.temperature_2m_max?.[matchedIdx] ?? current.temperature_2m ?? 68))
-          : Math.round(Number(current.temperature_2m ?? 68));
+          ? Math.round(Number(data.daily.temperature_2m_max?.[matchedIdx] ?? current.temperature_2m ?? defaultTemp))
+          : Math.round(Number(current.temperature_2m ?? defaultTemp));
 
         const feelsNum = useDailyMatch
           ? Math.round(
@@ -329,8 +382,10 @@ export default function TourWeatherPanel({
           : Math.round(Number(current.apparent_temperature ?? current.temperature_2m ?? tempNum));
 
         const windNum = useDailyMatch
-          ? Math.round(Number(data.daily.wind_speed_10m_max?.[matchedIdx] ?? current.wind_speed_10m ?? 10))
-          : Math.round(Number(current.wind_speed_10m ?? 10));
+          ? Math.round(Number(data.daily.wind_speed_10m_max?.[matchedIdx] ?? current.wind_speed_10m ?? defaultWind))
+          : Math.round(Number(current.wind_speed_10m ?? defaultWind));
+
+        const windMphNormalized = isMetric ? Math.round(windNum / 1.60934) : windNum;
 
         const precipNum = useDailyMatch
           ? Math.round(Number(data.daily.precipitation_probability_max?.[matchedIdx] ?? 0))
@@ -354,14 +409,14 @@ export default function TourWeatherPanel({
           const dateObj = new Date(dailyTimes[i] + 'T12:00:00');
           const dayLabel =
             i === matchedIdx
-              ? `${dateObj.toLocaleDateString('en-US', { weekday: 'short' })} · GIG`
-              : dateObj.toLocaleDateString('en-US', { weekday: 'short' });
+              ? `${dateObj.toLocaleDateString(undefined, { weekday: 'short' })} · GIG`
+              : dateObj.toLocaleDateString(undefined, { weekday: 'short' });
 
           forecastDays.push({
             day: dayLabel,
             dateStr: dailyTimes[i],
-            tempMax: `${Math.round(Number(data.daily.temperature_2m_max?.[i] ?? 70))}°F`,
-            tempMin: `${Math.round(Number(data.daily.temperature_2m_min?.[i] ?? 52))}°F`,
+            tempMax: `${Math.round(Number(data.daily.temperature_2m_max?.[i] ?? defaultMax))}${tempUnit}`,
+            tempMin: `${Math.round(Number(data.daily.temperature_2m_min?.[i] ?? defaultMin))}${tempUnit}`,
             condition: dMapped.condition,
             iconType: dMapped.iconType,
             precipChance: Math.round(Number(data.daily.precipitation_probability_max?.[i] ?? 0)),
@@ -369,13 +424,13 @@ export default function TourWeatherPanel({
         }
 
         const payload: StopWeatherPayload = {
-          temp: `${tempNum}°F`,
+          temp: `${tempNum}${tempUnit}`,
           tempValue: tempNum,
-          feelsLike: `${feelsNum}°F`,
+          feelsLike: `${feelsNum}${tempUnit}`,
           feelsLikeValue: feelsNum,
           precipChance: precipNum,
-          wind: `${windNum} mph`,
-          windMph: windNum,
+          wind: `${windNum} ${windUnit}`,
+          windMph: windMphNormalized,
           humidity: `${humNum}%`,
           condition: mapped.condition,
           iconType: mapped.iconType,
@@ -383,7 +438,7 @@ export default function TourWeatherPanel({
           locationHeader: `STOP: ${label.toUpperCase()} · ${formatPillDate(selectedShow).toUpperCase()}`,
           isShowDateMatched: matchedIdx >= 0,
           forecast:
-            forecastDays.length > 0 ? forecastDays : buildFallbackForecast(tempNum, mapped.iconType),
+            forecastDays.length > 0 ? forecastDays : buildFallbackForecast(tempNum, mapped.iconType, isMetric),
         };
 
         stopForecastCache.set(showKey, payload);
@@ -392,14 +447,14 @@ export default function TourWeatherPanel({
         }
       } catch {
         if (!cancelled) {
-          const fallbackTemp = 68;
+          const fallbackTemp = isMetric ? 20 : 68;
           setStopWeather({
-            temp: `${fallbackTemp}°F`,
+            temp: `${fallbackTemp}${tempUnit}`,
             tempValue: fallbackTemp,
-            feelsLike: `${fallbackTemp}°F`,
+            feelsLike: `${fallbackTemp}${tempUnit}`,
             feelsLikeValue: fallbackTemp,
             precipChance: 15,
-            wind: '10 mph',
+            wind: isMetric ? '16 km/h' : '10 mph',
             windMph: 10,
             humidity: '54%',
             condition: 'Partly Cloudy',
@@ -408,7 +463,7 @@ export default function TourWeatherPanel({
             locationHeader: `STOP: ${buildStopCityState(selectedShow).toUpperCase()} · ${formatPillDate(
               selectedShow
             ).toUpperCase()}`,
-            forecast: buildFallbackForecast(fallbackTemp, 'cloudy'),
+            forecast: buildFallbackForecast(fallbackTemp, 'cloudy', isMetric),
           });
         }
       } finally {
@@ -421,7 +476,7 @@ export default function TourWeatherPanel({
     return () => {
       cancelled = true;
     };
-  }, [selectedShow, refreshNonce]);
+  }, [selectedShow, refreshNonce, isMetric]);
 
   // Resolve active display metrics (either Selected Show Stop or Current GPS)
   const activeMetrics: StopWeatherPayload = useMemo(() => {
@@ -433,11 +488,12 @@ export default function TourWeatherPanel({
     const defaultIsNight = hour < 6 || hour >= 20;
 
     if (localWeather) {
-      const parsedTemp =
+      const parsedTempF =
         typeof localWeather.tempValue === 'number'
           ? localWeather.tempValue
           : parseInt(localWeather.temp, 10) || 68;
-      const parsedWind =
+      const displayTempVal = isMetric && !/°C/i.test(localWeather.temp) ? toCelsius(parsedTempF) : parsedTempF;
+      const parsedWindMph =
         typeof localWeather.windMph === 'number'
           ? localWeather.windMph
           : parseInt(localWeather.wind, 10) || 9;
@@ -460,8 +516,8 @@ export default function TourWeatherPanel({
         Array.isArray(localWeather.forecast) && localWeather.forecast.length > 0
           ? localWeather.forecast.map((f) => ({
               day: f.day,
-              tempMax: f.tempMax,
-              tempMin: f.tempMin,
+              tempMax: convertTempString(f.tempMax, isMetric),
+              tempMin: convertTempString(f.tempMin, isMetric),
               condition: f.condition,
               iconType: f.iconType,
               precipChance:
@@ -475,16 +531,19 @@ export default function TourWeatherPanel({
                   ? 55
                   : 0,
             }))
-          : buildFallbackForecast(parsedTemp, iconKind);
+          : buildFallbackForecast(displayTempVal, iconKind, isMetric);
+
+      const convertedTemp = convertTempString(localWeather.temp, isMetric);
+      const convertedFeels = convertTempString(localWeather.feelsLike || localWeather.temp, isMetric);
 
       return {
-        temp: localWeather.temp,
-        tempValue: parsedTemp,
-        feelsLike: localWeather.feelsLike || localWeather.temp,
-        feelsLikeValue: parseInt(localWeather.feelsLike || localWeather.temp, 10) || parsedTemp,
+        temp: convertedTemp,
+        tempValue: displayTempVal,
+        feelsLike: convertedFeels,
+        feelsLikeValue: parseInt(convertedFeels, 10) || displayTempVal,
         precipChance: defaultPrecip,
-        wind: localWeather.wind,
-        windMph: parsedWind,
+        wind: convertWindString(localWeather.wind, isMetric),
+        windMph: parsedWindMph,
         humidity: localWeather.humidity,
         condition: localWeather.condition,
         iconType: iconKind,
@@ -497,13 +556,15 @@ export default function TourWeatherPanel({
     // Fallback when GPS is still loading or blocked
     const fallbackShow = currentOrNextShow || upcomingShows[0];
     const fallbackCity = fallbackShow ? buildStopCityState(fallbackShow) : 'Tour Corridor';
+    const fallbackTempVal = isMetric ? 20 : 68;
+    const fallbackFeelsVal = isMetric ? 19 : 67;
     return {
-      temp: weatherLoading ? '---' : '68°F',
-      tempValue: 68,
-      feelsLike: weatherLoading ? '---' : '67°F',
-      feelsLikeValue: 67,
+      temp: weatherLoading ? '---' : `${fallbackTempVal}${isMetric ? '°C' : '°F'}`,
+      tempValue: fallbackTempVal,
+      feelsLike: weatherLoading ? '---' : `${fallbackFeelsVal}${isMetric ? '°C' : '°F'}`,
+      feelsLikeValue: fallbackFeelsVal,
       precipChance: 10,
-      wind: weatherLoading ? '...' : '11 mph',
+      wind: weatherLoading ? '...' : isMetric ? '18 km/h' : '11 mph',
       windMph: 11,
       humidity: weatherLoading ? '...' : '56%',
       condition: weatherLoading
@@ -518,7 +579,7 @@ export default function TourWeatherPanel({
         : weatherError
         ? `GPS: FALLBACK (${fallbackCity.toUpperCase()})`
         : 'GPS: CURRENT LOCATION',
-      forecast: buildFallbackForecast(68, 'cloudy'),
+      forecast: buildFallbackForecast(fallbackTempVal, 'cloudy', isMetric),
     };
   }, [
     selectedStopKey,
@@ -528,9 +589,10 @@ export default function TourWeatherPanel({
     weatherError,
     currentOrNextShow,
     upcomingShows,
+    isMetric,
   ]);
 
-  // Compute Load-In / Load-Out Window status badge based on outdoor stage, rain/lightning, freezing (<34°F), or high wind (>35 mph)
+  // Compute Load-In / Load-Out Window status badge based on outdoor stage, rain/lightning, freezing (<34°F / <1°C), or high wind (>35 mph / >56 km/h)
   const loadInWindowStatus = useMemo(() => {
     const activeShowObj = selectedShow || currentOrNextShow;
     const showTitle = String(
@@ -556,9 +618,9 @@ export default function TourWeatherPanel({
       };
     }
 
-    if (tempValue < 34 || iconType === 'snow') {
+    if ((isMetric ? tempValue < 1 : tempValue < 34) || iconType === 'snow') {
       return {
-        label: `Freezing Transit (${tempValue}°F) · Ice & Tube Warmup Alert`,
+        label: `Freezing Transit (${activeMetrics.temp}) · Ice & Tube Warmup Alert`,
         tone: 'bg-rose-500/15 border-rose-500/40 text-rose-300',
         isAlert: true,
       };
@@ -566,7 +628,7 @@ export default function TourWeatherPanel({
 
     if (windMph > 35) {
       return {
-        label: `High Crosswind (${windMph} mph) · Van & Trailer Alert`,
+        label: `High Crosswind (${activeMetrics.wind}) · Van & Trailer Alert`,
         tone: 'bg-amber-500/15 border-amber-500/40 text-amber-300',
         isAlert: true,
       };
@@ -587,7 +649,7 @@ export default function TourWeatherPanel({
       tone: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300',
       isAlert: false,
     };
-  }, [activeMetrics, selectedShow, currentOrNextShow]);
+  }, [activeMetrics, selectedShow, currentOrNextShow, isMetric]);
 
   const isRefreshing = selectedStopKey === 'gps' ? weatherLoading : stopLoading;
 
@@ -894,7 +956,7 @@ export default function TourWeatherPanel({
                         </div>
                         <div className="text-right">
                           <span className="text-[10px] font-mono font-black text-emerald-400 tabular-nums">
-                            {weather.temp}°F
+                            {formatTempDisplay(weather.temp, isMetric)}
                           </span>
                           <span className="text-[8.5px] font-mono text-zinc-500 block leading-tight">
                             {weather.conditions}

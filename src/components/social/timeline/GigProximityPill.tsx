@@ -1,6 +1,13 @@
 import React from 'react';
 import { MapPin, Calendar, Ticket, Sparkles, ExternalLink } from 'lucide-react';
 import { calculateShowDistanceMiles } from '../../../utils/showDisplayUtils';
+import {
+  useLocalePreferences,
+  formatDistanceWithUnit,
+  formatCurrency,
+  normalizeCurrencyCode,
+  formatClockTime,
+} from '../../../utils/localePreferences';
 
 export interface GigProximityPillProps {
   post: any;
@@ -15,6 +22,9 @@ export const GigProximityPill: React.FC<GigProximityPillProps> = ({
   onSelectTicketShow,
   onOpenTicketModal,
 }) => {
+  const localePrefs = useLocalePreferences({ userProfile });
+  const activeCurrency = normalizeCurrencyCode(post?.ticketData?.currency || post?.tourData?.currency || localePrefs.currency);
+
   if (!post) return null;
 
   const ticketData = post.ticketData;
@@ -68,8 +78,8 @@ export const GigProximityPill: React.FC<GigProximityPillProps> = ({
       city: bestStop.city || 'Your Area',
       date: bestStop.date || bestStop.rawDate || 'Upcoming',
       rawDate: bestStop.rawDate || bestStop.show_date || bestStop.date || '',
-      time: bestStop.time || '7:00 PM',
-      price: bestStop.price || bestStop.priceRange || '$25',
+      time: bestStop.time ? formatClockTime(bestStop.time, localePrefs.timeFormat) : formatClockTime('19:00', localePrefs.timeFormat),
+      price: bestStop.price || bestStop.priceRange || formatCurrency(25, normalizeCurrencyCode(bestStop.currency || activeCurrency)),
       ticketUrl: resolvedTicketUrl,
       external_ticket_url: resolvedTicketUrl,
       flyer_url: bestStop.flyer_url || bestStop.flyerUrl || tourData.flyerUrl || post.image_url,
@@ -90,8 +100,8 @@ export const GigProximityPill: React.FC<GigProximityPillProps> = ({
       venue: ticketData.venue || 'Local Venue',
       city: ticketData.city || post.location || 'Near You',
       date: ticketData.date || 'Upcoming',
-      time: ticketData.time || '8:00 PM',
-      price: ticketData.price || '$20',
+      time: ticketData.time ? formatClockTime(ticketData.time, localePrefs.timeFormat) : formatClockTime('20:00', localePrefs.timeFormat),
+      price: ticketData.price || formatCurrency(20, normalizeCurrencyCode(ticketData.currency || activeCurrency)),
       ticketUrl: ticketData.ticketUrl || ticketData.external_ticket_url || '',
       external_ticket_url: ticketData.external_ticket_url || ticketData.ticketUrl || '',
       flyer_url: ticketData.flyer_url || post.image_url,
@@ -104,8 +114,8 @@ export const GigProximityPill: React.FC<GigProximityPillProps> = ({
       venue: post.location || 'Main Stage',
       city: post.location || 'Local Area',
       date: 'This Weekend',
-      time: '8:00 PM',
-      price: '$20',
+      time: formatClockTime('20:00', localePrefs.timeFormat),
+      price: formatCurrency(20, activeCurrency),
     };
   }
 
@@ -132,11 +142,13 @@ export const GigProximityPill: React.FC<GigProximityPillProps> = ({
   const externalTicketHref =
     nearestShow.external_ticket_url || nearestShow.ticketUrl || '';
 
+  const maxRadiusMiles = localePrefs.distanceUnit === 'km' ? 4000 / 1.60934 : 2500;
+  const nearAreaMiles = localePrefs.distanceUnit === 'km' ? 25 / 1.60934 : 15;
   const proximityLabel =
-    Number.isFinite(nearestShow.distanceMiles) && nearestShow.distanceMiles < 2500
-      ? nearestShow.distanceMiles < 15
+    Number.isFinite(nearestShow.distanceMiles) && nearestShow.distanceMiles < maxRadiusMiles
+      ? nearestShow.distanceMiles < nearAreaMiles
         ? 'In Your Area'
-        : `${Math.round(nearestShow.distanceMiles)} mi away`
+        : `${formatDistanceWithUnit(nearestShow.distanceMiles, localePrefs.distanceUnit)} away`
       : null;
 
   return (

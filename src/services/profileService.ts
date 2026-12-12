@@ -56,6 +56,15 @@ export const PROFILES_COLUMNS = [
   'birthday_month',
   'birthday_day',
   'show_birthday_shoutout',
+  'preferred_currency',
+  'distance_unit',
+  'time_format',
+  'timezone',
+  'shipping_street',
+  'shipping_city',
+  'shipping_state',
+  'shipping_zip',
+  'shipping_country',
 ];
 
 /**

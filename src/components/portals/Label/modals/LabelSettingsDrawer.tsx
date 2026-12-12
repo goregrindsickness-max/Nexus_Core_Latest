@@ -1,6 +1,7 @@
 import React from 'react';
 import { Settings, X, Upload, Globe, Disc, CreditCard, Banknote } from 'lucide-react';
 import StripeConnectPayoutSection from '../../../StripeConnectPayoutSection';
+import { COUNTRIES, normalizeCountryCode } from '../../../../constants/location';
 
 interface LabelSettingsDrawerProps {
   isOpen: boolean;
@@ -314,20 +315,20 @@ export const LabelSettingsDrawer: React.FC<LabelSettingsDrawerProps> = ({
                   onChange={(e) => setUserProfile({ ...userProfile, label_legal_entity_type: e.target.value })}
                   className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                 >
-                  {['SOLE_PROPRIETORSHIP', 'LLC', 'C_CORP', 'S_CORP', 'PARTNERSHIP'].map((t, tIdx) => (
+                  {['SOLE_PROPRIETORSHIP', 'LLC', 'C_CORP', 'S_CORP', 'LTD', 'GMBH', 'BV', 'SAS_SARL', 'PTY_LTD', 'KK', 'PARTNERSHIP', 'NON_PROFIT', 'OTHER'].map((t, tIdx) => (
                     <option key={`${t}-${tIdx}`} value={t} className="bg-black text-xs">{t.replace(/_/g, ' ')}</option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-1 text-left">
-                <label className="text-[9px] uppercase font-mono tracking-widest text-[#f97316] font-bold">Tax Compliance ID / EIN</label>
+                <label className="text-[9px] uppercase font-mono tracking-widest text-[#f97316] font-bold">Tax ID / VAT / EIN</label>
                 <input
                   type="text"
                   className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                   value={userProfile.label_tax_registration_number || ''}
                   onChange={(e) => setUserProfile({ ...userProfile, label_tax_registration_number: e.target.value })}
-                  placeholder="e.g. 12-3456789"
+                  placeholder="e.g. VAT / GST / EIN / Business Tax ID"
                 />
               </div>
 
@@ -345,29 +346,28 @@ export const LabelSettingsDrawer: React.FC<LabelSettingsDrawerProps> = ({
               </div>
 
               <div className="space-y-1 text-left">
-                <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Shipping Origin Zip / Postal Code</label>
+                <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Shipping Origin Postal / ZIP Code</label>
                 <input
                   type="text"
                   className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                   value={userProfile.label_shipping_postal_code || ''}
                   onChange={(e) => setUserProfile({ ...userProfile, label_shipping_postal_code: e.target.value })}
-                  placeholder="e.g. 90210"
+                  placeholder="e.g. SW1A 1AA, 10115, or 78701"
                 />
               </div>
 
               <div className="space-y-1 text-left">
-                <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Fulfillment Shipping Region</label>
+                <label className="text-[9px] uppercase font-mono tracking-widest text-zinc-400">Fulfillment Shipping Country / Region</label>
                 <select
-                  value={userProfile.label_shipping_country || 'US'}
+                  value={userProfile.label_shipping_country === 'GLOBAL' || userProfile.label_shipping_country === 'EU' ? userProfile.label_shipping_country : normalizeCountryCode(userProfile.label_shipping_country || 'US', 'US')}
                   onChange={(e) => setUserProfile({ ...userProfile, label_shipping_country: e.target.value })}
                   className="w-full bg-[#0c0e12] border border-[#1A1A1A] text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-[#f97316] font-mono text-xs"
                 >
-                  <option value="US" className="bg-black">United States (US)</option>
-                  <option value="UK" className="bg-black">United Kingdom (UK)</option>
+                  <option value="GLOBAL" className="bg-black">Global / Worldwide</option>
                   <option value="EU" className="bg-black">European Union (EU)</option>
-                  <option value="CA" className="bg-black">Canada (CA)</option>
-                  <option value="AU" className="bg-black">Australia (AU)</option>
-                  <option value="GLOBAL" className="bg-black">Global (GLOBAL)</option>
+                  {COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code} className="bg-black">{c.name} ({c.code})</option>
+                  ))}
                 </select>
               </div>
             </div>

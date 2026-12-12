@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { EventLineup } from '../../types';
 import BluetoothHardwareManager from './BluetoothHardwareManager';
+import { useLocalePreferences, formatCurrency } from '../../utils/localePreferences';
 
 interface CrewTerminalProps {
   ticketingEventId: string;
@@ -29,6 +30,10 @@ export default function CrewTerminal({
   triggerNotification,
   isDoorCrewOnly
 }: CrewTerminalProps) {
+
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeLineup = lineups.find(l => l.id === ticketingEventId);
+  const activeCurrency = (activeLineup as any)?.settlement_currency || (activeLineup as any)?.currency || localePrefs.currency || 'USD';
 
   const handleBluetoothTicketScan = (code: string) => {
     const showSales = localSalesList.filter(s => s.show_id === ticketingEventId);
@@ -74,6 +79,7 @@ export default function CrewTerminal({
       item_name: `GA DOOR ACCESS_TICKET`,
       quantity: "1",
       price_paid: amount.toString(),
+      currency: activeCurrency,
       purchased_at: new Date().toISOString(),
       band_name: ''
     };
@@ -89,7 +95,7 @@ export default function CrewTerminal({
     window.dispatchEvent(new Event('storage'));
 
     if (triggerNotification) {
-      triggerNotification(`💳 Cover charge of $${amount.toFixed(2)} processed for ${cardholder}! Ticket synced on gate list.`);
+      triggerNotification(`💳 Cover charge of ${formatCurrency(amount, activeCurrency)} processed for ${cardholder}! Ticket synced on gate list.`);
     }
   };
 

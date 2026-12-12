@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, MapPin, Calendar, Ticket, Music, Navigation, Filter, ExternalLink, ShieldCheck, Sparkles } from 'lucide-react';
+import { formatClockTime, formatCurrency, normalizeCurrencyCode, useLocalePreferences } from '../../../utils/localePreferences';
 
 interface GigMapModalProps {
   isOpen: boolean;
@@ -29,85 +30,31 @@ export const GigMapModal: React.FC<GigMapModalProps> = ({
   triggerNotification,
   liveEvents,
 }) => {
-  const MOCK_MAP_EVENTS = [
-    {
-      id: 'evt_1',
-      title: 'Devourment + Mortician (Live at Reggies)',
-      venue: 'Reggies Rock Club',
-      city: 'Chicago, IL',
-      date: 'Tonight • 8:00 PM',
-      price: '$35',
-      lat: 41.85,
-      lng: -87.62,
-      genre: 'Death Metal / Grind',
-      headliner: 'Devourment',
-      support: ['Mortician', 'Sanguisugabogg'],
-      verified: true,
-      ticketUrl: 'https://reggieschicago.com',
-    },
-    {
-      id: 'evt_2',
-      title: 'Immolation (Close to a World Below Anniv)',
-      venue: 'The Metro',
-      city: 'Chicago, IL',
-      date: 'Tomorrow • 7:30 PM',
-      price: '$42',
-      lat: 41.94,
-      lng: -87.65,
-      genre: 'Death Metal',
-      headliner: 'Immolation',
-      support: ['Incantation', 'Fulci'],
-      verified: true,
-      ticketUrl: 'https://metrochicago.com',
-    },
-    {
-      id: 'evt_3',
-      title: 'Underground DIY Noise Fest III',
-      venue: 'Subterranean',
-      city: 'Chicago, IL',
-      date: 'Sat Jul 29 • 6:00 PM',
-      price: '$20',
-      lat: 41.91,
-      lng: -87.67,
-      genre: 'Hardcore / Punk',
-      headliner: 'Jesus Piece',
-      support: ['Kubbik', 'Jarhead Fertilizer'],
-      verified: false,
-      ticketUrl: '',
-    },
-    {
-      id: 'evt_4',
-      title: 'Cannibal Corpse World Tour',
-      venue: 'Brooklyn Steel',
-      city: 'New York, NY',
-      date: 'Fri Aug 04 • 8:00 PM',
-      price: '$45',
-      lat: 40.71,
-      lng: -73.93,
-      genre: 'Death Metal',
-      headliner: 'Cannibal Corpse',
-      support: ['Mayhem', 'Gorguts'],
-      verified: true,
-      ticketUrl: 'https://bowerypresents.com',
-    },
-  ];
+  const { preferences: localePrefs } = useLocalePreferences({ userProfile });
+  const defaultTime = formatClockTime('20:00', localePrefs.timeFormat);
+  const baseEvents = Array.isArray(liveEvents) ? liveEvents : [];
 
-  const baseEvents = (liveEvents && liveEvents.length > 0) ? liveEvents : MOCK_MAP_EVENTS;
-
-  const normalizedEvents = baseEvents.map((evt: any, idx: number) => ({
-    ...evt,
-    id: evt.id || `gig-${idx}`,
-    title: evt.title || (evt.headliner ? `${evt.headliner} at ${evt.venue || 'Venue'}` : (evt.name || 'Live Show')),
-    venue: evt.venue || evt.venue_name || 'Underground Venue',
-    city: evt.city || 'Chicago, IL',
-    date: evt.date || 'Tonight',
-    price: evt.price || '$20',
-    genre: evt.genre || (evt.micro_genres ? evt.micro_genres.join(' / ') : 'Extreme Metal'),
-    headliner: evt.headliner || evt.name || 'Live Band',
-    support: evt.support || evt.lineup || [],
-    verified: !!evt.verified || !!evt.is_community_submitted,
-    ticketUrl: evt.ticket_url || evt.external_ticket_url || evt.ticketUrl || ''
-  }));
+  const normalizedEvents = baseEvents.map((evt: any, idx: number) => {
+    const evtCurrency = normalizeCurrencyCode(evt.currency || localePrefs.currency);
+    const formattedPrice =
+      typeof evt.price === 'number'
+        ? formatCurrency(evt.price, evtCurrency)
+        : evt.price || formatCurrency(20, evtCurrency);
+    return {
+      ...evt,
+      id: evt.id || `gig-${idx}`,
+      title: evt.title || (evt.headliner ? `${evt.headliner} at ${evt.venue || 'Venue'}` : (evt.name || 'Live Show')),
+      venue: evt.venue || evt.venue_name || 'Underground Venue',
+      city: evt.city || 'Location TBA',
+      date: evt.date || `Upcoming • ${defaultTime}`,
+      price: formattedPrice,
+      genre: evt.genre || (evt.micro_genres ? evt.micro_genres.join(' / ') : 'Extreme Metal'),
+      headliner: evt.headliner || evt.name || 'Live Band',
+      support: evt.support || evt.lineup || [],
+      verified: !!evt.verified || !!evt.is_community_submitted,
+      ticketUrl: evt.ticket_url || evt.external_ticket_url || evt.ticketUrl || ''
+    };
+  });
 
   const uniqueCities = Array.from(new Set(normalizedEvents.map((e: any) => e.city).filter(Boolean)));
 

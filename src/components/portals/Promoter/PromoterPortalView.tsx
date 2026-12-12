@@ -5,6 +5,14 @@ import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { motion, AnimatePresence } from 'motion/react';
 import { hasRegisteredWorkspace } from '../../../types';
 import { resolvePromoterLogo } from '../../../utils/bandProfileUtils';
+import {
+  useLocalePreferences,
+  SUPPORTED_CURRENCIES,
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+} from '../../../utils/localePreferences';
+import { COUNTRIES, normalizeCountryCode } from '../../../constants/location';
 const venueBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 import BillingSettingsView from '../../BillingSettingsView';
 import EventWorkspaceView, { WorkspaceSubmitPayload } from './EventWorkspaceView';
@@ -332,8 +340,16 @@ export default function PromoterPortalView({
     setShowDeleteConfirm(false);
     onLogout();
   };
+  const { prefs: localePrefs } = useLocalePreferences();
+  const defaultPromoterCurrency = normalizeCurrencyCode(
+    userProfile?.promoter_metadata?.currency || userProfile?.preferred_currency || localePrefs.currency
+  );
+  const defaultPromoterCountry = normalizeCountryCode(
+    userProfile?.promoter_metadata?.home_venue?.country || userProfile?.promoter_metadata?.country || userProfile?.country || localePrefs.country,
+    'US'
+  );
   const [loading, setLoading] = useState(false);
-  const [editingRegion, setEditingRegion] = useState(userProfile?.target_region || 'Texas');
+  const [editingRegion, setEditingRegion] = useState(userProfile?.target_region || '');
   const [editingRadius, setEditingRadius] = useState('+100mi');
   const [dismissedBeacons, setDismissedBeacons] = useState<Set<string>>(new Set());
   const [isUpdatingRegion, setIsUpdatingRegion] = useState(false);
@@ -762,12 +778,12 @@ export default function PromoterPortalView({
   const [formAddress, setFormAddress] = useState('');
   const [formCity, setFormCity] = useState('');
   const [formState, setFormState] = useState('');
-  const [formCountry, setFormCountry] = useState('USA');
+  const [formCountry, setFormCountry] = useState(defaultPromoterCountry);
   const [formDate, setFormDate] = useState('');
   const [formGuarantee, setFormGuarantee] = useState('');
   const [formDeposit, setFormDeposit] = useState('');
   const [formDepositDate, setFormDepositDate] = useState('');
-  const [formCurrency, setFormCurrency] = useState('USD');
+  const [formCurrency, setFormCurrency] = useState(defaultPromoterCurrency);
   const [formAgeLimit, setFormAgeLimit] = useState('All Ages');
   const [formLoadIn, setFormLoadIn] = useState('');
   const [formDoorTime, setFormDoorTime] = useState('');
@@ -783,7 +799,7 @@ export default function PromoterPortalView({
   const [formShowLineup, setFormShowLineup] = useState('');
   const [formSoundcheck, setFormSoundcheck] = useState('17:00');
   const [formMerchCall, setFormMerchCall] = useState('18:00');
-  const [formDinnerArrangements, setFormDinnerArrangements] = useState('Buyout ($30/head)');
+  const [formDinnerArrangements, setFormDinnerArrangements] = useState(`Buyout (${getCurrencySymbol(defaultPromoterCurrency)}30/head)`);
   const [formTravelArrangements, setFormTravelArrangements] = useState('');
   const [showQuickTemplates, setShowQuickTemplates] = useState(false);
   const [showDispatchedCollapse, setShowDispatchedCollapse] = useState(true);
@@ -1031,10 +1047,13 @@ export default function PromoterPortalView({
     ''
   );
   const [homeVenueCountry, setHomeVenueCountry] = useState(
-    userProfile?.promoter_metadata?.home_venue?.country || 
-    userProfile?.promoter_metadata?.country ||
-    userProfile?.creative_metadata?.home_venue?.country || 
-    'USA'
+    normalizeCountryCode(
+      userProfile?.promoter_metadata?.home_venue?.country || 
+      userProfile?.promoter_metadata?.country ||
+      userProfile?.creative_metadata?.home_venue?.country || 
+      defaultPromoterCountry,
+      defaultPromoterCountry
+    )
   );
   const [homeVenueCapacity, setHomeVenueCapacity] = useState(
     userProfile?.promoter_metadata?.home_venue?.capacity?.toString() || 
@@ -1823,7 +1842,7 @@ export default function PromoterPortalView({
         venue_address: activeVenue.address || undefined,
         city: activeVenue.city || 'Global',
         state_province: activeVenue.state || undefined,
-        country: 'USA',
+        country: normalizeCountryCode(activeVenue.country || defaultPromoterCountry, defaultPromoterCountry),
         date: isoSelectedStr,
         guarantee_amount: numericGuarantee,
         status: isDraft ? 'draft' : (rawStatus as Offer['status']),
@@ -1833,7 +1852,7 @@ export default function PromoterPortalView({
         show_type: plannerShowType,
         deposit_amount: numericGuarantee ? Math.floor(numericGuarantee * 0.1) : undefined,
         deposit_due_date: isoSelectedStr,
-        currency: 'USD',
+        currency: defaultPromoterCurrency,
         age_restriction: activeVenue.age_restriction || 'All Ages',
         load_in_time: item.load_in_time || activeVenue.load_in_time || '16:00',
         doors_time: resolvedDoors,
@@ -2515,7 +2534,7 @@ export default function PromoterPortalView({
   const [newVenueAddress, setNewVenueAddress] = useState('');
   const [newVenueCity, setNewVenueCity] = useState('');
   const [newVenueState, setNewVenueState] = useState('');
-  const [newVenueCountry, setNewVenueCountry] = useState('USA');
+  const [newVenueCountry, setNewVenueCountry] = useState(defaultPromoterCountry);
   const [newVenueCapacity, setNewVenueCapacity] = useState('');
   const [newVenueLoadIn, setNewVenueLoadIn] = useState('16:00');
   const [newVenueDoors, setNewVenueDoors] = useState('19:00');
@@ -2535,9 +2554,9 @@ export default function PromoterPortalView({
       userProfile?.promoter_agency ||
       userProfile?.promoter_brand ||
       userProfile?.promoter_name ||
-      'Nexus Live Productions'
+      'Promoter Operations'
     );
-    setProfileFormRegion(userProfile?.target_region || userProfile?.promoter_metadata?.region || userProfile?.promoter_region || 'Texas');
+    setProfileFormRegion(userProfile?.target_region || userProfile?.promoter_metadata?.region || userProfile?.promoter_region || '');
     setProfileFormAvatar(resolvePromoterLogo(userProfile));
     setProfileFormRole(userProfile?.promoter_metadata?.title || userProfile?.role || 'Lead Talent Buyer & Production Director');
     setProfileGenreTags(userProfile?.promoter_metadata?.genres || userProfile?.genre_tags || []);
@@ -2570,10 +2589,13 @@ export default function PromoterPortalView({
       ''
     );
     setHomeVenueCountry(
-      userProfile?.promoter_metadata?.home_venue?.country || 
-      userProfile?.promoter_metadata?.country ||
-      userProfile?.creative_metadata?.home_venue?.country || 
-      'USA'
+      normalizeCountryCode(
+        userProfile?.promoter_metadata?.home_venue?.country || 
+        userProfile?.promoter_metadata?.country ||
+        userProfile?.creative_metadata?.home_venue?.country || 
+        defaultPromoterCountry,
+        defaultPromoterCountry
+      )
     );
     setHomeVenueCapacity(
       userProfile?.promoter_metadata?.home_venue?.capacity?.toString() || 
@@ -2938,7 +2960,7 @@ export default function PromoterPortalView({
       address: newVenueAddress.trim(),
       city: newVenueCity.trim(),
       state_province: newVenueState.trim() || undefined,
-      country: newVenueCountry.trim() || 'USA',
+      country: normalizeCountryCode(newVenueCountry.trim() || defaultPromoterCountry, defaultPromoterCountry),
       capacity: newVenueCapacity.trim() || undefined,
       load_in_time: newVenueLoadIn,
       doors_time: newVenueDoors,
@@ -2957,7 +2979,7 @@ export default function PromoterPortalView({
     setNewVenueAddress('');
     setNewVenueCity('');
     setNewVenueState('');
-    setNewVenueCountry('USA');
+    setNewVenueCountry(defaultPromoterCountry);
     setNewVenueCapacity('');
     setNewVenueLoadIn('16:00');
     setNewVenueDoors('19:00');
@@ -3504,7 +3526,7 @@ export default function PromoterPortalView({
       venue_address: formAddress || activeVenueFallback?.address || undefined,
       city: formCity || activeVenueFallback?.city || 'TBD',
       state_province: formState || activeVenueFallback?.state || undefined,
-      country: formCountry || 'USA',
+      country: normalizeCountryCode(formCountry || defaultPromoterCountry, defaultPromoterCountry),
       date: formDate || new Date().toISOString().split('T')[0],
       guarantee_amount: parseFloat(formGuarantee) || 0,
       status: 'draft',
@@ -3552,8 +3574,8 @@ export default function PromoterPortalView({
       triggerNotification?.("Error: Enter the name of the external artist.");
       return;
     }
-    if (!formVenue || !formAddress || !formCity || !formState || !formCountry || !formDate || !formGuarantee) {
-      triggerNotification?.("Error: Populate required Venue, Address, City, State, Country, Date, and Guarantee fields.");
+    if (!formVenue || !formAddress || !formCity || !formCountry || !formDate || !formGuarantee) {
+      triggerNotification?.("Error: Populate required Venue, Address, City, Country, Date, and Guarantee fields.");
       return;
     }
 
@@ -3628,12 +3650,12 @@ export default function PromoterPortalView({
     setFormAddress('');
     setFormCity('');
     setFormState('');
-    setFormCountry('USA');
+    setFormCountry(defaultPromoterCountry);
     setFormDate('');
     setFormGuarantee('');
     setFormDeposit('');
     setFormDepositDate('');
-    setFormCurrency('USD');
+    setFormCurrency(defaultPromoterCurrency);
     setFormAgeLimit('All Ages');
     setFormLoadIn('');
     setFormDoorTime('');
@@ -3641,7 +3663,7 @@ export default function PromoterPortalView({
     setFormCurfewTime('');
     setFormSoundcheck('17:00');
     setFormMerchCall('18:00');
-    setFormDinnerArrangements('Buyout ($30/head)');
+    setFormDinnerArrangements(`Buyout (${getCurrencySymbol(defaultPromoterCurrency)}30/head)`);
     setFormTravelArrangements('');
     setFormExpectedAttendance('300-700');
     setFormRadiusClause('');
@@ -3992,6 +4014,7 @@ export default function PromoterPortalView({
         offers={offers}
         localSalesList={localSalesList}
         bands={bands}
+        currency={settlementEvent?.original?.settlement_currency || settlementEvent?.original?.currency || defaultPromoterCurrency}
         onSettlementSaved={handleSettlementSaved}
         triggerNotification={triggerNotification}
       />
@@ -4552,10 +4575,10 @@ export default function PromoterPortalView({
                       creative_metadata: userProfile?.creative_metadata || {
                         business_name: (userProfile?.name || 'Pro') + ' Studio',
                         booking_email: userProfile?.email,
-                        base_location: userProfile?.target_region || 'Austin, Texas',
+                        base_location: userProfile?.target_region || userProfile?.city || '',
                         portfolio_link: '',
                         bio: 'Creative visual artist, designer, or audio tech.',
-                        day_rate: '$350 / Day',
+                        day_rate: `${getCurrencySymbol(defaultPromoterCurrency)}350 / Day`,
                         pricing_notes: 'Rates available upon request',
                         gear: ['Digital Audio Desk', 'Photoshop CC'],
                         skills: ['Art Direction', 'Audio Post'],
@@ -4880,10 +4903,10 @@ export default function PromoterPortalView({
                       creative_metadata: prev.creative_metadata || {
                         business_name: prev.name + ' Studio',
                         booking_email: prev.email,
-                        base_location: prev.target_region || 'Austin, Texas',
+                        base_location: prev.target_region || prev.city || '',
                         portfolio_link: '',
                         bio: 'Creative visual artist, designer, or audio tech.',
-                        day_rate: '$350 / Day',
+                        day_rate: `${getCurrencySymbol(defaultPromoterCurrency)}350 / Day`,
                         pricing_notes: 'Rates available upon request',
                         gear: ['Digital Audio Desk', 'Photoshop CC'],
                         skills: ['Art Direction', 'Audio Post'],
@@ -6086,7 +6109,7 @@ export default function PromoterPortalView({
                       )}
                       <span className="text-zinc-700">|</span>
                       <span className="text-zinc-400">
-                        {selectedCalendarShow.original?.city || 'Austin'}
+                        {selectedCalendarShow.original?.city || 'City TBA'}
                       </span>
                     </div>
                   </div>
@@ -6100,7 +6123,7 @@ export default function PromoterPortalView({
                       <div className="flex justify-between items-center bg-zinc-950 p-2 rounded">
                         <span className="text-zinc-500">GUARANTEE FEE:</span>
                         <strong className="text-[#00ffcc]">
-                          ${(selectedCalendarShow.guarantee || 0).toLocaleString()} USD
+                          {formatCurrency(selectedCalendarShow.guarantee || 0, selectedCalendarShow.original?.currency || defaultPromoterCurrency)}
                         </strong>
                       </div>
                       <div className="flex justify-between items-center bg-zinc-950 p-2 rounded">
@@ -7578,11 +7601,11 @@ export default function PromoterPortalView({
                     onChange={(e) => setEditingRadius(e.target.value)}
                     className="w-full bg-zinc-950/80 border border-purple-900/50 focus:border-[#00ffcc] focus:shadow-[0_0_10px_rgba(0,255,204,0.15)] focus:outline-none p-2.5 rounded-lg text-xs text-zinc-300 uppercase tracking-wider font-mono transition-all appearance-none cursor-pointer"
                   >
-                    <option value="+25mi" className="bg-zinc-950">Within 25 Miles</option>
-                    <option value="+50mi" className="bg-zinc-950">Within 50 Miles</option>
-                    <option value="+100mi" className="bg-zinc-950">Within 100 Miles</option>
-                    <option value="+250mi" className="bg-zinc-950">Within 250 Miles</option>
-                    <option value="statewide" className="bg-zinc-950">Statewide Wide-Net</option>
+                    <option value="+25mi" className="bg-zinc-950">{localePrefs.distanceUnit === 'km' ? 'Within 40 KM' : 'Within 25 Miles'}</option>
+                    <option value="+50mi" className="bg-zinc-950">{localePrefs.distanceUnit === 'km' ? 'Within 80 KM' : 'Within 50 Miles'}</option>
+                    <option value="+100mi" className="bg-zinc-950">{localePrefs.distanceUnit === 'km' ? 'Within 160 KM' : 'Within 100 Miles'}</option>
+                    <option value="+250mi" className="bg-zinc-950">{localePrefs.distanceUnit === 'km' ? 'Within 400 KM' : 'Within 250 Miles'}</option>
+                    <option value="statewide" className="bg-zinc-950">Regional / Country Wide-Net</option>
                   </select>
                   <div className="absolute right-3 top-3.5 pointer-events-none text-purple-500 text-[10px]">
                     ▼
@@ -8212,7 +8235,7 @@ export default function PromoterPortalView({
                         setFormAddress(v.address || '');
                         setFormCity(v.city || '');
                         setFormState(v.state || '');
-                        setFormCountry(v.country || 'USA');
+                        setFormCountry(normalizeCountryCode(v.country || defaultPromoterCountry, defaultPromoterCountry));
                       } else {
                         triggerNotification?.("No active venue coordinates loaded.");
                       }
@@ -8255,7 +8278,7 @@ export default function PromoterPortalView({
 
               <div className={currentStep === 2 ? 'p-4 space-y-4' : 'hidden'}>
                   <div className="space-y-1.5 bg-zinc-950/40 p-4 border border-emerald-900/30 rounded-xl">
-                    <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block text-center">Guarantee Fee ($)</label>
+                    <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block text-center">Guarantee Fee ({getCurrencySymbol(formCurrency)})</label>
                     <input type="number" value={formGuarantee} onChange={(e) => setFormGuarantee(e.target.value)} placeholder="0.00" className="w-full bg-black/50 border border-emerald-900/30 p-3 rounded-lg text-xl text-center text-emerald-400 font-black uppercase font-mono tracking-wider" required />
                   </div>
 
@@ -8276,14 +8299,18 @@ export default function PromoterPortalView({
                       <input type="text" value={formCity} onChange={(e) => setFormCity(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">State / Province</label>
-                      <input type="text" value={formState} onChange={(e) => setFormState(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">State / Province / Region (Optional)</label>
+                      <input type="text" value={formState} onChange={(e) => setFormState(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Country</label>
-                    <input type="text" value={formCountry} onChange={(e) => setFormCountry(e.target.value)} placeholder="USA" className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
+                    <select value={normalizeCountryCode(formCountry, defaultPromoterCountry)} onChange={(e) => setFormCountry(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required>
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code}>{c.name} ({c.code})</option>
+                      ))}
+                    </select>
                   </div>
               </div>
             </div>
@@ -8309,7 +8336,7 @@ export default function PromoterPortalView({
               <div className={currentStep === 3 ? 'p-4 space-y-4' : 'hidden'}>
                   <div className="space-y-3">
                     <div className="space-y-1.5">
-                      <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">Deposit Amount ($)</label>
+                      <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">Deposit Amount ({getCurrencySymbol(formCurrency)})</label>
                       <input type="number" value={formDeposit} onChange={(e) => setFormDeposit(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" />
                     </div>
                     <div className="space-y-1.5">
@@ -8318,11 +8345,10 @@ export default function PromoterPortalView({
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Currency</label>
-                      <select value={formCurrency} onChange={(e) => setFormCurrency(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono">
-                        <option value="USD">USD ($)</option>
-                        <option value="CAD">CAD ($)</option>
-                        <option value="EUR">EUR (€)</option>
-                        <option value="GBP">GBP (£)</option>
+                      <select value={normalizeCurrencyCode(formCurrency)} onChange={(e) => setFormCurrency(normalizeCurrencyCode(e.target.value))} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono">
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>{c.code} ({c.symbol}) — {c.label}</option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -8356,7 +8382,7 @@ export default function PromoterPortalView({
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Radius / Exclusivity Limits</label>
-                      <textarea rows={2} value={formRadiusClause} onChange={(e) => setFormRadiusClause(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono resize-none" placeholder="e.g., No other local shows within 100mi."></textarea>
+                      <textarea rows={2} value={formRadiusClause} onChange={(e) => setFormRadiusClause(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono resize-none" placeholder={localePrefs.distanceUnit === 'km' ? 'e.g., No other local shows within 160 km.' : 'e.g., No other local shows within 100 mi.'}></textarea>
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Rider & Technical Notes</label>
@@ -8526,7 +8552,7 @@ export default function PromoterPortalView({
                       
                       <div className="text-left sm:text-right flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-center w-full sm:w-auto border-t border-purple-950/40 sm:border-t-0 pt-2 sm:pt-0 shrink-0 gap-1">
                         <p className="text-[8px] text-zinc-600 font-bold uppercase tracking-widest sm:mb-0.5">GUARANTEE</p>
-                        <p className="text-green-400 font-black text-xs tracking-wider">${Number(offer.guarantee_amount || 0).toLocaleString()}</p>
+                        <p className="text-green-400 font-black text-xs tracking-wider">{formatCurrency(Number(offer.guarantee_amount || 0), offer.currency || defaultPromoterCurrency)}</p>
                         {(offer.status === 'draft' || offer.status === 'interested') && (
                           <button
                             type="button"
@@ -8581,13 +8607,13 @@ export default function PromoterPortalView({
                           </p>
                         )}
                         <p className="text-[11px] text-zinc-400">
-                          Proposed Counter Guarantee: <strong className="text-green-400">${offer.guarantee_amount} USD</strong>
+                          Proposed Counter Guarantee: <strong className="text-green-400">{formatCurrency(Number(offer.guarantee_amount || 0), offer.currency || defaultPromoterCurrency)}</strong>
                         </p>
 
                         {renegotiatingId === offer.id ? (
                           <form onSubmit={(e) => handleSubmitCounterPropose(e, offer)} className="space-y-2.5 bg-black/40 p-3 rounded border border-purple-950 text-left mt-2 shadow-inner">
                             <div className="space-y-1">
-                              <label className="text-[9px] text-zinc-500 font-bold block" htmlFor={`counter-amount-${offer.id}`}>NEW OFFER AMOUNT ($)</label>
+                              <label className="text-[9px] text-zinc-500 font-bold block" htmlFor={`counter-amount-${offer.id}`}>NEW OFFER AMOUNT ({getCurrencySymbol(offer.currency || defaultPromoterCurrency)})</label>
                               <input 
                                 id={`counter-amount-${offer.id}`}
                                 type="number" 
@@ -8743,7 +8769,11 @@ export default function PromoterPortalView({
                                       className="bg-[#111319] border border-purple-950 text-xs p-1.5 rounded text-white w-full"
                                     >
                                       <option value="all">All Ages Allowed</option>
+                                      <option value="14+">14+ Policy</option>
+                                      <option value="16+">16+ Policy</option>
                                       <option value="18">18+ Only</option>
+                                      <option value="19+">19+ Policy</option>
+                                      <option value="20+">20+ Policy</option>
                                       <option value="21">21+ Club Policy</option>
                                     </select>
                                   </div>
@@ -9233,14 +9263,16 @@ export default function PromoterPortalView({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
                         <label htmlFor="home-venue-country" className="text-[10px] text-zinc-400 font-mono block">Country</label>
-                        <input
+                        <select
                           id="home-venue-country"
-                          type="text"
-                          placeholder="USA"
-                          value={homeVenueCountry}
+                          value={normalizeCountryCode(homeVenueCountry, defaultPromoterCountry)}
                           onChange={(e) => setHomeVenueCountry(e.target.value)}
                           className="w-full bg-zinc-950/80 border border-zinc-850 focus:border-yellow-500 focus:outline-none p-2.5 rounded-lg text-xs font-mono text-white transition-all"
-                        />
+                        >
+                          {COUNTRIES.map((c) => (
+                            <option key={c.code} value={c.code}>{c.name} ({c.code})</option>
+                          ))}
+                        </select>
                       </div>
                       <div className="space-y-1.5">
                         <label htmlFor="home-venue-capacity" className="text-[10px] text-zinc-400 font-mono block">Default Capacity</label>
@@ -9264,7 +9296,11 @@ export default function PromoterPortalView({
                           className="w-full bg-zinc-950 border border-zinc-850 text-xs text-zinc-300 font-mono p-2.5 rounded-lg cursor-pointer"
                         >
                           <option value="All Ages">All Ages</option>
+                          <option value="14+">14+</option>
+                          <option value="16+">16+</option>
                           <option value="18+">18+</option>
+                          <option value="19+">19+</option>
+                          <option value="20+">20+</option>
                           <option value="21+">21+</option>
                         </select>
                       </div>
@@ -9453,7 +9489,7 @@ export default function PromoterPortalView({
                       <textarea
                         id="venue-additional-notes"
                         rows={2.5}
-                        placeholder="e.g. 1 free guest list spot per band member. Payment via cash or Zelle right after set."
+                        placeholder="e.g. 1 free guest list spot per band member. Payment via cash, bank transfer, or Stripe right after set."
                         value={homeVenueNotes}
                         onChange={(e) => setHomeVenueNotes(e.target.value)}
                         className="w-full bg-zinc-950 border border-zinc-850 text-xs text-white font-mono p-2.5 rounded-lg focus:border-yellow-500 focus:outline-none"
@@ -9626,13 +9662,15 @@ export default function PromoterPortalView({
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <label className="text-[9px] text-zinc-450 font-bold uppercase block leading-none">Country</label>
-                        <input
-                          type="text"
-                          placeholder="USA"
-                          value={newVenueCountry}
+                        <select
+                          value={normalizeCountryCode(newVenueCountry, defaultPromoterCountry)}
                           onChange={(e) => setNewVenueCountry(e.target.value)}
                           className="w-full bg-zinc-950 border border-zinc-850 p-2 rounded-lg text-xs text-white font-mono focus:border-yellow-500 focus:outline-none"
-                        />
+                        >
+                          {COUNTRIES.map((c) => (
+                            <option key={c.code} value={c.code}>{c.name} ({c.code})</option>
+                          ))}
+                        </select>
                       </div>
                       <div className="space-y-1">
                         <label className="text-[9px] text-zinc-450 font-bold uppercase block leading-none">Capacity</label>
@@ -9694,7 +9732,11 @@ export default function PromoterPortalView({
                           className="w-full bg-zinc-950 border border-zinc-850 p-2 rounded-lg text-xs text-zinc-400 font-mono cursor-pointer"
                         >
                           <option value="All Ages">All Ages</option>
+                          <option value="14+">14+</option>
+                          <option value="16+">16+</option>
                           <option value="18+">18+</option>
+                          <option value="19+">19+</option>
+                          <option value="20+">20+</option>
                           <option value="21+">21+</option>
                         </select>
                       </div>

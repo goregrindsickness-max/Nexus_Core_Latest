@@ -24,6 +24,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { InventoryItem } from '../../../types';
 import { generateUUID, uploadInventoryItemImage, resolveInventoryImageUrl, INVENTORY_STORAGE_BUCKET } from '../../../supabase';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol, isZeroDecimalCurrency } from '../../../utils/localePreferences';
 
 interface AddItemViewProps {
   onBack: () => void;
@@ -32,12 +33,16 @@ interface AddItemViewProps {
   triggerNotification: (msg: string) => void;
   initialItem?: InventoryItem;
   isOffline?: boolean;
+  activeBand?: any;
 }
 
-export default function AddItemView({ onBack, onSave, onDelete, triggerNotification, initialItem, isOffline = false }: AddItemViewProps) {
-  const initialResolvedImage = initialItem ? resolveInventoryImageUrl(initialItem) : null;
+export default function AddItemView({ onBack, onSave, onDelete, triggerNotification, initialItem, isOffline = false, activeBand }: AddItemViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences(activeBand);
+  const activeCurrency = initialItem?.currency || localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const initialResolvedImage = initialItem ? resolveInventoryImageUrl(initialItem, '') : '';
   const [photoCount, setPhotoCount] = useState(initialResolvedImage ? 1 : 0);
-  const [itemPhotoUrl, setItemPhotoUrl] = useState<string | null>(initialResolvedImage);
+  const [itemPhotoUrl, setItemPhotoUrl] = useState<string | null>(initialResolvedImage || null);
   const [itemImagePath, setItemImagePath] = useState<string | null>(initialItem?.image_path || null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -88,13 +93,16 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
 
   const applyStandardPresets = () => {
     const standardSizes = ['Small', 'Medium', 'Large', 'XL', '2XL', '3XL'];
+    const existingMap = new Map(
+      variants.map(v => [String(v.size || '').trim().toLowerCase(), v.stock])
+    );
     const newVariants = standardSizes.map((size, index) => ({
       id: `preset_${index}_${Date.now()}`,
       size,
-      stock: ''
+      stock: existingMap.get(size.toLowerCase()) ?? ''
     }));
     setVariants(newVariants);
-    triggerNotification('Standard presets applied (Small, Medium, Large, XL, 2XL, 3XL)!');
+    triggerNotification('Standard presets applied (existing matching size quantities preserved)!');
   };
 
   const generateRandomSku = () => {
@@ -231,7 +239,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
     return [{ id: '1', size: 'Medium', stock: initialItem?.van_stock !== undefined ? String(initialItem.van_stock) : '' }];
   });
   const [lowStockAlert, setLowStockAlert] = useState(initialItem?.low_threshold || 10);
-  const [criticalStockAlert, setCriticalStockAlert] = useState(3);
+  const [criticalStockAlert, setCriticalStockAlert] = useState<number>((initialItem as any)?.critical_threshold || 3);
 
   // Tags
   const availableTags = [
@@ -242,12 +250,17 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
     { label: 'Seasonal', color: 'text-cyan-400', bg: 'bg-cyan-900/40', border: 'border-cyan-600/50' },
     { label: 'Exclusive', color: 'text-pink-400', bg: 'bg-pink-900/40', border: 'border-pink-600/50' }
   ];
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>(() =>
+    Array.isArray((initialItem as any)?.tags) ? (initialItem as any).tags : []
+  );
 
   const totalStartingStock = variants.reduce((sum, v) => sum + (parseInt(v.stock) || 0), 0);
 
-  const [isStorefrontActive, setIsStorefrontActive] = useState<boolean>(initialItem ? ((initialItem as any)?.isStorefrontActive || false) : true);
+  const [isStorefrontActive, setIsStorefrontActive] = useState<boolean>(
+    initialItem ? ((initialItem as any)?.isStorefrontActive !== false && (initialItem as any)?.is_storefront_active !== false) : true
+  );
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmDeletePending, setConfirmDeletePending] = useState(false);
 
   const handleSave = async () => {
     if (!itemName) {
@@ -256,26 +269,32 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
     }
     
     setIsSaving(true);
+    const resolvedBandId = initialItem?.band_id || activeBand?.id || localStorage.getItem('nexus_core_active_band_id') || localStorage.getItem('nexus_active_band_id') || undefined;
     const newItem: Partial<InventoryItem> = {
       ...initialItem,
       id: initialItem?.id || generateUUID(),
+      band_id: resolvedBandId,
       name: itemName,
       price: parseFloat(retailPrice) || 0,
+      currency: activeCurrency,
       item_type: category,
       table_stock: initialItem ? initialItem.table_stock : 0, // Preserve for edit, default to 0 for new
       van_stock: totalStartingStock, // Input represents overall van stock
       low_threshold: lowStockAlert,
+      critical_threshold: criticalStockAlert,
       initial_batch_size: initialBatchSize,
       status: totalStartingStock > lowStockAlert ? 'Healthy' : totalStartingStock > criticalStockAlert ? 'Warning' : 'Critical',
       border_color: initialItem?.border_color || '#00ffcc', // Default new item color
-      image_url: itemPhotoUrl || initialItem?.image_url || 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=200&auto=format&fit=crop',
-      image_path: itemImagePath || initialItem?.image_path || undefined,
+      image_url: itemPhotoUrl || '',
+      image_path: itemImagePath || undefined,
       cost: parseFloat(unitCost) || undefined,
       sku: sku || undefined,
       unit_weight: unitWeight || undefined,
       package_type: packageType || undefined,
       variants,
-      isStorefrontActive
+      tags: selectedTags,
+      isStorefrontActive,
+      is_storefront_active: isStorefrontActive,
     } as any;
 
     try {
@@ -284,7 +303,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
         triggerNotification('Item saved successfully');
         onBack();
       } else {
-        alert("Failed to save to database. Please check connection.");
+        triggerNotification("Failed to save to database. Please check connection.");
       }
     } catch (e: any) {
       const errorStr = String(e.message || e.description || JSON.stringify(e) || e);
@@ -297,7 +316,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
         setPendingItem(newItem);
         setRlsErrorMsg(errorStr);
       } else {
-        alert("Error saving item: " + errorStr);
+        triggerNotification("Error saving item: " + errorStr);
       }
     } finally {
       setIsSaving(false);
@@ -310,26 +329,32 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
       return;
     }
     setIsSaving(true);
+    const resolvedBandId = initialItem?.band_id || activeBand?.id || localStorage.getItem('nexus_core_active_band_id') || localStorage.getItem('nexus_active_band_id') || undefined;
     const newItem: Partial<InventoryItem> = {
       ...initialItem,
       id: generateUUID(), // Force new ID
+      band_id: resolvedBandId,
       name: `${itemName} (Copy)`,
       price: parseFloat(retailPrice) || 0,
+      currency: activeCurrency,
       item_type: category,
       table_stock: 0, // Duplicated items start as new with 0 Table Stock
       van_stock: totalStartingStock,
       low_threshold: lowStockAlert,
+      critical_threshold: criticalStockAlert,
       initial_batch_size: initialBatchSize,
       status: totalStartingStock > lowStockAlert ? 'Healthy' : totalStartingStock > criticalStockAlert ? 'Warning' : 'Critical',
       border_color: initialItem?.border_color || '#00ffcc', // Default new item color
-      image_url: itemPhotoUrl || initialItem?.image_url || 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=200&auto=format&fit=crop',
-      image_path: itemImagePath || initialItem?.image_path || undefined,
+      image_url: itemPhotoUrl || '',
+      image_path: itemImagePath || undefined,
       cost: parseFloat(unitCost) || undefined,
       sku: sku || undefined,
       unit_weight: unitWeight || undefined,
       package_type: packageType || undefined,
       variants: variants.map(v => ({ ...v, id: Date.now().toString() + Math.random().toString() })),
-      isStorefrontActive
+      tags: selectedTags,
+      isStorefrontActive,
+      is_storefront_active: isStorefrontActive,
     } as any;
 
     try {
@@ -338,7 +363,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
         triggerNotification('Item duplicated successfully');
         onBack();
       } else {
-         alert("Failed to duplicate item. Please check connection.");
+        triggerNotification("Failed to duplicate item. Please check connection.");
       }
     } catch (e: any) {
       const errorStr = String(e.message || e.description || JSON.stringify(e) || e);
@@ -351,7 +376,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
         setPendingItem(newItem);
         setRlsErrorMsg(errorStr);
       } else {
-        alert("Error duplicating item: " + errorStr);
+        triggerNotification("Error duplicating item: " + errorStr);
       }
     } finally {
       setIsSaving(false);
@@ -580,27 +605,31 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
               >
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-zinc-300 font-bold text-xs mb-1 block">Retail Price ($) *</label>
+                    <label className="text-zinc-300 font-bold text-xs mb-1 block">Retail Price ({currencySymbol}) *</label>
                     <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#0a84ff] font-bold">$</span>
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#0a84ff] font-bold">{currencySymbol}</span>
                       <input 
                         type="number" 
+                        step={isZeroDecimalCurrency(activeCurrency) ? '1' : '0.01'}
+                        min="0"
                         value={retailPrice}
                         onChange={(e) => setRetailPrice(e.target.value)}
-                        placeholder="0.00"
+                        placeholder={isZeroDecimalCurrency(activeCurrency) ? '0' : '0.00'}
                         className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg py-3 pl-8 pr-3 text-zinc-400 font-sans focus:outline-none focus:border-emerald-700 transition-colors placeholder-zinc-600"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="text-zinc-300 font-bold text-xs mb-1 block">Unit Cost ($) *</label>
+                    <label className="text-zinc-300 font-bold text-xs mb-1 block">Unit Cost ({currencySymbol}) *</label>
                     <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#0a84ff] font-bold">$</span>
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#0a84ff] font-bold">{currencySymbol}</span>
                       <input 
                         type="number" 
+                        step={isZeroDecimalCurrency(activeCurrency) ? '1' : '0.01'}
+                        min="0"
                         value={unitCost}
                         onChange={(e) => setUnitCost(e.target.value)}
-                        placeholder="0.00"
+                        placeholder={isZeroDecimalCurrency(activeCurrency) ? '0' : '0.00'}
                         className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg py-3 pl-8 pr-3 text-zinc-400 font-sans focus:outline-none focus:border-emerald-700 transition-colors placeholder-zinc-600"
                       />
                     </div>
@@ -626,7 +655,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                     <div className="grid grid-cols-3 gap-2 mt-1 division-x border-zinc-800">
                       <div className="flex flex-col">
                         <span className="text-[10px] text-zinc-500 font-sans">Net Profit</span>
-                        <span className="text-white font-mono font-bold text-sm">${profit.toFixed(2)}</span>
+                        <span className="text-white font-mono font-bold text-sm">{formatCurrency(profit, activeCurrency)}</span>
                       </div>
                       <div className="flex flex-col items-center">
                         <span className="text-[10px] text-zinc-500 font-sans">Margin</span>
@@ -672,19 +701,19 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                       <div className="flex flex-col">
                         <span className="text-[10px] text-zinc-500 font-sans font-medium">Min</span>
                         <span className="text-white font-mono font-bold">
-                          ${similarItemsStats ? similarItemsStats.min.toFixed(2) : (category === 'APPAREL' ? '20.00' : category === 'MUSIC' ? '10.00' : category === 'POSTERS' ? '15.00' : '5.00')}
+                          {formatCurrency(similarItemsStats ? similarItemsStats.min : (category === 'APPAREL' ? 20 : category === 'MUSIC' ? 10 : category === 'POSTERS' ? 15 : 5), activeCurrency)}
                         </span>
                       </div>
                       <div className="flex flex-col items-center">
                         <span className="text-[10px] text-zinc-500 font-sans font-medium">Avg</span>
                         <span className="text-white font-mono font-bold">
-                          ${similarItemsStats ? similarItemsStats.avg.toFixed(2) : (category === 'APPAREL' ? '35.00' : category === 'MUSIC' ? '25.00' : category === 'POSTERS' ? '25.00' : '15.00')}
+                          {formatCurrency(similarItemsStats ? similarItemsStats.avg : (category === 'APPAREL' ? 35 : category === 'MUSIC' ? 25 : category === 'POSTERS' ? 25 : 15), activeCurrency)}
                         </span>
                       </div>
                       <div className="flex flex-col items-end">
                         <span className="text-[10px] text-zinc-500 font-sans font-medium">Max</span>
                         <span className="text-white font-mono font-bold">
-                          ${similarItemsStats ? similarItemsStats.max.toFixed(2) : (category === 'APPAREL' ? '60.00' : category === 'MUSIC' ? '50.00' : category === 'POSTERS' ? '40.00' : '30.00')}
+                          {formatCurrency(similarItemsStats ? similarItemsStats.max : (category === 'APPAREL' ? 60 : category === 'MUSIC' ? 50 : category === 'POSTERS' ? 40 : 30), activeCurrency)}
                         </span>
                       </div>
                     </div>
@@ -915,7 +944,7 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                       type="text" 
                       value={unitWeight}
                       onChange={(e) => setUnitWeight(e.target.value)}
-                      placeholder="0.00 lbs"
+                      placeholder={localePrefs.distanceUnit === 'km' ? '0.25 kg' : '0.50 lbs'}
                       className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2.5 text-white font-sans focus:outline-none focus:border-emerald-700 transition-colors placeholder-zinc-600 text-xs"
                     />
                   </div>
@@ -1111,17 +1140,34 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                 <Copy className="w-4 h-4" />
                 Duplicate
               </button>
-              <button 
-                onClick={() => {
-                  if (confirm('Are you sure you want to delete this item?')) {
-                    handleDelete();
-                  }
-                }}
-                className="w-full bg-[#241315] hover:bg-[#2f1418] text-rose-500 border border-rose-900/60 rounded-[18px] py-4 flex items-center justify-center gap-2 font-bold uppercase text-sm tracking-wider transition-colors shadow-sm"
-              >
-                <Trash2 className="w-4 h-4" />
-                Delete
-              </button>
+              {confirmDeletePending ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    className="w-full bg-rose-600 hover:bg-rose-500 text-white border border-rose-500 rounded-[18px] py-4 flex items-center justify-center gap-1.5 font-bold uppercase text-xs tracking-wider transition-colors shadow-sm cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Confirm Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeletePending(false)}
+                    className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700 rounded-[18px] py-4 flex items-center justify-center font-bold uppercase text-xs tracking-wider transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button 
+                  type="button"
+                  onClick={() => setConfirmDeletePending(true)}
+                  className="w-full bg-[#241315] hover:bg-[#2f1418] text-rose-500 border border-rose-900/60 rounded-[18px] py-4 flex items-center justify-center gap-2 font-bold uppercase text-sm tracking-wider transition-colors shadow-sm cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1154,48 +1200,33 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                 </div>
                 
                 <p className="text-xs text-zinc-300 mb-4 leading-relaxed">
-                  Your live Supabase database has Row-Level Security rules enabled on the <code className="bg-[#161a22] text-[#00ffcc] font-mono px-1.5 py-0.5 rounded text-[11px]">inventory</code> table, but lacks public write policies.
+                  Your Supabase database rejected this write under Row-Level Security on the <code className="bg-[#161a22] text-[#00ffcc] font-mono px-1.5 py-0.5 rounded text-[11px]">inventory</code> table. Make sure you are signed in as a member/owner of this band, or save offline to sync once authorized.
                 </p>
 
                 <div className="bg-[#090b0e] border border-[#1b1f28] rounded-xl p-3.5 mb-5 space-y-2 text-left">
                   <h4 className="text-[10px] font-bold font-mono text-zinc-400 uppercase tracking-widest">
-                    🔧 Fix this in Supabase:
+                    Recommended Band-Scoped Access Checks:
                   </h4>
-                  <p className="text-[11px] text-zinc-400 leading-normal">
-                    Copy the SQL commands below, paste them into the <strong>SQL Editor</strong> on your <a href="https://supabase.com" target="_blank" rel="noopener noreferrer" className="text-[#00ffcc] hover:text-[#00d195] underline font-bold">Supabase Dashboard</a>, and click <strong>Run</strong>:
-                  </p>
-                  
-                  <div className="relative">
-                    <pre className="text-[10px] font-mono bg-[#11141b] text-zinc-300 p-3 rounded-lg overflow-x-auto max-h-[140px] border border-[#202735] select-all leading-normal whitespace-pre">
-{`ALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Allow public select of inventory" ON public.inventory;
-DROP POLICY IF EXISTS "Allow public insert of inventory" ON public.inventory;
-DROP POLICY IF EXISTS "Allow public update of inventory" ON public.inventory;
-DROP POLICY IF EXISTS "Allow public delete of inventory" ON public.inventory;
-
-CREATE POLICY "Allow public select of inventory" ON public.inventory FOR SELECT USING (true);
-CREATE POLICY "Allow public insert of inventory" ON public.inventory FOR INSERT WITH CHECK (true);
-CREATE POLICY "Allow public update of inventory" ON public.inventory FOR UPDATE USING (true);
-CREATE POLICY "Allow public delete of inventory" ON public.inventory FOR DELETE USING (true);`}
-                    </pre>
-                  </div>
+                  <ul className="text-[11px] text-zinc-400 leading-relaxed space-y-1.5 list-disc pl-4">
+                    <li>Confirm your Supabase session is authenticated (<code className="text-zinc-300">auth.uid()</code> is active) and assigned to this band.</li>
+                    <li>In Supabase, restrict <code className="text-zinc-300">INSERT</code> / <code className="text-zinc-300">UPDATE</code> policies on <code className="text-zinc-300">public.inventory</code> to verified band members via <code className="text-zinc-300">auth.uid()</code> and <code className="text-zinc-300">band_id</code> ownership.</li>
+                    <li>Never grant unauthenticated public write access to inventory tables.</li>
+                  </ul>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3">
                   <button
+                    type="button"
                     onClick={() => {
-                      const sqlText = `-- Enable RLS & Write permissions globally\nALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;\n\nDROP POLICY IF EXISTS "Allow public select of inventory" ON public.inventory;\nDROP POLICY IF EXISTS "Allow public insert of inventory" ON public.inventory;\nDROP POLICY IF EXISTS "Allow public update of inventory" ON public.inventory;\nDROP POLICY IF EXISTS "Allow public delete of inventory" ON public.inventory;\n\nCREATE POLICY "Allow public select of inventory" ON public.inventory FOR SELECT USING (true);\nCREATE POLICY "Allow public insert of inventory" ON public.inventory FOR INSERT WITH CHECK (true);\nCREATE POLICY "Allow public update of inventory" ON public.inventory FOR UPDATE USING (true);\nCREATE POLICY "Allow public delete of inventory" ON public.inventory FOR DELETE USING (true);`;
-                      navigator.clipboard.writeText(sqlText).catch(() => {
-                        triggerNotification("Failed to copy automatically.");
-                      });
+                      setRlsErrorMsg(null);
+                      setPendingItem(null);
                     }}
                     className="flex-1 bg-[#161a22] hover:bg-[#202633] text-zinc-200 border border-[#2e3646] rounded-xl py-3.5 font-mono text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
-                    <Copy className="w-4 h-4" />
-                    Copy SQL Command
+                    Dismiss
                   </button>
                   <button
+                    type="button"
                     onClick={async () => {
                       if (pendingItem) {
                         const success = await onSave(pendingItem, true); // true = forceOffline mode
@@ -1205,7 +1236,7 @@ CREATE POLICY "Allow public delete of inventory" ON public.inventory FOR DELETE 
                           setPendingItem(null);
                           onBack();
                         } else {
-                          alert("Local-only save failed. Please check app state.");
+                          triggerNotification("Local-only save failed. Please check app state.");
                         }
                       }
                     }}

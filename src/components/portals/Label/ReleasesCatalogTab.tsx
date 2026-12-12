@@ -1,10 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Edit, Trash2, Plus, Play, Pause, Square, Volume2, Radio, Database, ShoppingBag, Truck, Tag, SkipForward, SkipBack, Disc, Star, UploadCloud, CheckCircle2, Music, Layers, FileAudio, Disc3, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Edit, Trash2, Plus, Play, Pause, Square, Volume2, Radio, Database, ShoppingBag, Truck, Tag, SkipForward, SkipBack, Disc, UploadCloud, CheckCircle2, Music, Layers, FileAudio, Disc3, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { universalAudioPlayer, getAudioFileDuration } from '../../../utils/audioEngine';
 import { uploadAudioVault, uploadArtworkToVault } from '../../../lib/storage';
 import { labelCatalogStore } from '../../../utils/indexedDB';
-import { fetchReleasesFromDatabase, upsertReleaseToDatabase, deleteReleaseFromDatabase } from '../../../services/releasesService';
+import {
+  fetchReleasesFromDatabase,
+  upsertReleaseToDatabase,
+  deleteReleaseFromDatabase,
+  deduplicateCatalogReleases,
+  cleanupDuplicateReleasesInDatabase,
+  normalizeReleaseTitleKey,
+} from '../../../services/releasesService';
+import { ensureUUID } from '../../../services/schemaResilienceService';
 import {
   getScopedLabelCatalogKey,
   formatCatalogNumber,
@@ -14,6 +22,7 @@ import {
 import type { UserProfile } from '../../../types';
 import { DiscographyReleaseForm, IngestedWavTrack, TrackItem } from './DiscographyReleaseForm';
 import { VinylCrateCarousel, CarouselReleaseEntry } from './VinylCrateCarousel';
+import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
 
 const getRunningTime = (trackOrId: any): string => {
   if (!trackOrId) return '3:30';
@@ -89,7 +98,11 @@ export default function ReleasesCatalogTab({
   onOpenSyncDiscography,
 ...props
 }: ReleasesCatalogTabProps) {
-  const catalogReleasesStorageKey = getScopedLabelCatalogKey(labelId, 'releases');
+  const localePrefs = useLocalePreferences();
+  const catalogCurrency = (userProfile as any)?.currency || localePrefs.currency;
+  const storageScopeId = labelId || forcedBandId || undefined;
+  const catalogReleasesStorageKey = getScopedLabelCatalogKey(storageScopeId, 'releases');
+  const catalogApparelStorageKey = getScopedLabelCatalogKey(storageScopeId, 'apparel');
   const autoSyncedBandsRef = useRef<Set<string>>(new Set());
 
   const getBandIdKey = (id: string | null | undefined) => {
@@ -169,13 +182,18 @@ export default function ReleasesCatalogTab({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackProgress, setPlaybackProgress] = useState<number>(0);
   const [audioVolume, setAudioVolume] = useState<number>(1);
-  const [trackRatings, setTrackRatings] = useState<Record<string, number>>({});
+  const [selectedPlayerReleaseId, setSelectedPlayerReleaseId] = useState<string>('');
 
-  // Sync releases with Supabase Database on mount, strictly scoped to this label's roster or label_id
+  // Sync releases with Supabase Database on mount, strictly scoped to this band/label roster
   useEffect(() => {
-    const rosterIds = new Set(labelRosterData.map(b => b.id).filter(Boolean));
+    const rosterIds = new Set(
+      [forcedBandId, ...labelRosterData.map(b => b.id)].filter(Boolean)
+    );
     if (rosterIds.size === 0 && !labelId) return;
-    fetchReleasesFromDatabase().then((dbReleases) => {
+    fetchReleasesFromDatabase(
+      isCompactWorkspaceMode ? 'band' : undefined,
+      forcedBandId || undefined
+    ).then((dbReleases) => {
       if (dbReleases && dbReleases.length > 0) {
         const scopedReleases = dbReleases.filter((r: any) => {
           const matchesRoster = r.band_id && rosterIds.has(r.band_id);
@@ -183,24 +201,73 @@ export default function ReleasesCatalogTab({
           return Boolean(matchesRoster || matchesLabel);
         });
         if (scopedReleases.length === 0) return;
+        const collectedDuplicateIds: Array<{ bandId: string; ids: string[] }> = [];
         setCatalogReleases(prev => {
-          const next = { ...prev };
+          const next: Record<string, any[]> = { ...prev };
           scopedReleases.forEach((r: any) => {
-            const bId = r.band_id || (labelId ? `label_${labelId}` : 'label_general');
+            const bId = r.band_id || forcedBandId || (labelId ? `label_${labelId}` : 'label_general');
             if (!next[bId]) next[bId] = [];
-            const idx = next[bId].findIndex(existing => existing.id === r.id);
-            if (idx >= 0) {
-              next[bId][idx] = { ...next[bId][idx], ...r };
-            } else {
-              next[bId].push(r);
+            next[bId].push(r);
+          });
+          Object.keys(next).forEach((bId) => {
+            const rosterBand = labelRosterData.find((b) => b.id === bId);
+            const { deduped, duplicateIds } = deduplicateCatalogReleases(next[bId] || [], {
+              bandName: rosterBand?.name,
+            });
+            next[bId] = deduped;
+            if (duplicateIds.length > 0) {
+              collectedDuplicateIds.push({ bandId: bId, ids: duplicateIds });
             }
           });
           labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(next));
           return next;
         });
+        collectedDuplicateIds.forEach(({ bandId, ids }) => {
+          cleanupDuplicateReleasesInDatabase(
+            ids,
+            isCompactWorkspaceMode ? 'band' : undefined,
+            bandId
+          ).catch(() => {});
+        });
       }
     });
-  }, [labelId, labelRosterData.length, catalogReleasesStorageKey]);
+  }, [labelId, forcedBandId, isCompactWorkspaceMode, labelRosterData.length, catalogReleasesStorageKey]);
+
+  // Automatically collapse any historical duplicate release entries persisted in catalogReleases state
+  useEffect(() => {
+    let hasDuplicates = false;
+    const cleanedMap: Record<string, any[]> = {};
+    const cleanupTargets: Array<{ bandId: string; ids: string[] }> = [];
+
+    for (const [bId, list] of Object.entries(catalogReleases || {})) {
+      const arr = Array.isArray(list) ? list : [];
+      const rosterBand = labelRosterData.find((b) => b.id === bId);
+      const { deduped, duplicateIds } = deduplicateCatalogReleases(arr, {
+        bandName: rosterBand?.name,
+      });
+      if (deduped.length < arr.length) {
+        hasDuplicates = true;
+        cleanedMap[bId] = deduped;
+        if (duplicateIds.length > 0) {
+          cleanupTargets.push({ bandId: bId, ids: duplicateIds });
+        }
+      } else {
+        cleanedMap[bId] = arr;
+      }
+    }
+
+    if (hasDuplicates) {
+      setCatalogReleases(cleanedMap);
+      labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(cleanedMap)).catch(() => {});
+      cleanupTargets.forEach(({ bandId, ids }) => {
+        cleanupDuplicateReleasesInDatabase(
+          ids,
+          isCompactWorkspaceMode ? 'band' : undefined,
+          bandId
+        ).catch(() => {});
+      });
+    }
+  }, [catalogReleases, labelRosterData, catalogReleasesStorageKey, isCompactWorkspaceMode]);
 
   // Silent per-band imprint auto-sync when switching to a specific roster band in CATALOG
   useEffect(() => {
@@ -287,13 +354,17 @@ export default function ReleasesCatalogTab({
   const [newReleaseTitle, setNewReleaseTitle] = useState('');
   const [newReleaseCatalogId, setNewReleaseCatalogId] = useState('');
   const [newReleaseFormatType, setNewReleaseFormatType] = useState<'Album' | 'EP' | 'Demo' | 'Split' | 'Single'>('Album');
-  const [newReleaseVinylQty, setNewReleaseVinylQty] = useState(100);
-  const [newReleaseCdQty, setNewReleaseCdQty] = useState(200);
-  const [newReleaseCassetteQty, setNewReleaseCassetteQty] = useState(150);
+  const [newReleaseVinylQty, setNewReleaseVinylQty] = useState(0);
+  const [newReleaseCdQty, setNewReleaseCdQty] = useState(0);
+  const [newReleaseCassetteQty, setNewReleaseCassetteQty] = useState(0);
   const [newReleaseColor, setNewReleaseColor] = useState('from-zinc-900 to-zinc-950 border-zinc-800');
   const [newReleaseDate, setNewReleaseDate] = useState('');
   const [newReleaseLabel, setNewReleaseLabel] = useState("");
   const [newReleaseGenre, setNewReleaseGenre] = useState("");
+  const [newReleaseUpc, setNewReleaseUpc] = useState("");
+  const [newReleaseSpotifyUrl, setNewReleaseSpotifyUrl] = useState("");
+  const [newReleaseAppleMusicUrl, setNewReleaseAppleMusicUrl] = useState("");
+  const [newReleaseBandcampUrl, setNewReleaseBandcampUrl] = useState("");
   const [newReleaseCoverImage, setNewReleaseCoverImage] = useState<string | null>(null);
   const [newReleaseTracks, setNewReleaseTracks] = useState<TrackItem[]>([]);
 
@@ -318,11 +389,15 @@ export default function ReleasesCatalogTab({
     setNewReleaseDate(release.releaseDate || release.release_date || '');
     setNewReleaseLabel(release.label || '');
     setNewReleaseGenre(release.genre || '');
+    setNewReleaseUpc(release.upc || '');
+    setNewReleaseSpotifyUrl(release.spotify_url || release.spotifyUrl || '');
+    setNewReleaseAppleMusicUrl(release.apple_music_url || release.appleMusicUrl || '');
+    setNewReleaseBandcampUrl(release.bandcamp_url || release.bandcampUrl || '');
     setNewReleaseCoverImage(release.coverImage || release.cover_image || release.cover_url || release.coverUrl || null);
     setNewReleaseColor(release.coverColor || release.cover_color || 'from-zinc-900 to-zinc-950 border-zinc-800');
-    setNewReleaseVinylQty(release.formats?.vinyl?.warehouse_qty ?? 100);
-    setNewReleaseCdQty(release.formats?.cd?.warehouse_qty ?? 200);
-    setNewReleaseCassetteQty(release.formats?.cassette?.warehouse_qty ?? 150);
+    setNewReleaseVinylQty(release.formats?.vinyl?.warehouse_qty ?? release.formats?.vinyl?.stock ?? 0);
+    setNewReleaseCdQty(release.formats?.cd?.warehouse_qty ?? release.formats?.cd?.stock ?? 0);
+    setNewReleaseCassetteQty(release.formats?.cassette?.warehouse_qty ?? release.formats?.cassette?.stock ?? 0);
     
     // Populate tracklist with individual audio uploader states
     if (release.tracks && release.tracks.length > 0) {
@@ -336,6 +411,7 @@ export default function ReleasesCatalogTab({
             num: t.num || (idx + 1).toString(),
             title: t.title || matchingDigital?.title || '',
             duration: t.duration || matchingDigital?.duration || '',
+            isrc: t.isrc || matchingDigital?.isrc || '',
             lyrics: t.lyrics || matchingDigital?.lyrics || '',
             audioUrl: audioUrl || undefined,
             url: audioUrl || undefined,
@@ -427,11 +503,15 @@ export default function ReleasesCatalogTab({
     setNewReleaseDate('');
     setNewReleaseLabel('');
     setNewReleaseGenre('');
+    setNewReleaseUpc('');
+    setNewReleaseSpotifyUrl('');
+    setNewReleaseAppleMusicUrl('');
+    setNewReleaseBandcampUrl('');
     setNewReleaseCoverImage(null);
     setNewReleaseTracks([]);
-    setNewReleaseVinylQty(100);
-    setNewReleaseCdQty(200);
-    setNewReleaseCassetteQty(150);
+    setNewReleaseVinylQty(0);
+    setNewReleaseCdQty(0);
+    setNewReleaseCassetteQty(0);
     setIngestedWavTracks([]);
     setWavUploadLogs([]);
     showLocalToast('SWITCHED TO NEW RELEASE CREATION MODE');
@@ -680,12 +760,21 @@ export default function ReleasesCatalogTab({
       const targetBandId = forcedBandId || selectedCatalogBandId || (labelRosterData.length > 0 ? labelRosterData[0].id : '');
       const activeBand = labelRosterData.find(b => b.id === targetBandId) || labelRosterData[0];
       const releases = catalogReleases[targetBandId || ''] || [];
-      const allDigitalTracks = releases.flatMap(r => ((r.digital && r.digital.length > 0) ? r.digital : (r.tracks || [])).map((t: any) => ({
-        ...t,
-        releaseTitle: r.title,
-        coverColor: r.coverColor,
-        coverImage: r.coverImage || r.coverUrl
-      })));
+      const activeRelease =
+        releases.find(r => r.id === selectedPlayerReleaseId) ||
+        releases.find(r => {
+          const rTracks = (r.digital && r.digital.length > 0) ? r.digital : (r.tracks || []);
+          return rTracks.some((t: any) => t.id === activePlaybackTrackId);
+        }) ||
+        releases[0];
+      const allDigitalTracks = activeRelease
+        ? ((activeRelease.digital && activeRelease.digital.length > 0) ? activeRelease.digital : (activeRelease.tracks || [])).map((t: any) => ({
+            ...t,
+            releaseTitle: activeRelease.title,
+            coverColor: activeRelease.coverColor,
+            coverImage: activeRelease.coverImage || activeRelease.cover_image || activeRelease.cover_url || activeRelease.coverUrl
+          }))
+        : [];
 
       const activeTrack = allDigitalTracks.find(t => t.id === activePlaybackTrackId) || allDigitalTracks[0];
 
@@ -740,7 +829,7 @@ export default function ReleasesCatalogTab({
     } else {
       universalAudioPlayer.pause();
     }
-  }, [isPlaying, activePlaybackTrackId, selectedCatalogBandId, forcedBandId]);
+  }, [isPlaying, activePlaybackTrackId, selectedCatalogBandId, forcedBandId, selectedPlayerReleaseId]);
 
   useEffect(() => {
     universalAudioPlayer.setVolume(audioVolume);
@@ -824,7 +913,7 @@ export default function ReleasesCatalogTab({
     if (isSavingRelease) return;
 
     const isEditMode = Boolean(editingFullReleaseId);
-    const targetReleaseId = editingFullReleaseId || `release_${bandId}_${Date.now()}`;
+    const targetReleaseId = editingFullReleaseId || ensureUUID(`release_${bandId}_${Date.now()}`);
 
     setIsSavingRelease(true);
     showLocalToast(
@@ -856,12 +945,18 @@ export default function ReleasesCatalogTab({
     }
     setNewReleaseTracks(updatedTracks);
 
-    // 2. Construct both digital master arrays and tracklist
+    // 2. Construct both digital master arrays and tracklist using real optional ISRCs and DSP links only
+    const resolvedPlatforms = {
+      ...(newReleaseSpotifyUrl.trim() ? { spotify: newReleaseSpotifyUrl.trim() } : {}),
+      ...(newReleaseAppleMusicUrl.trim() ? { apple: newReleaseAppleMusicUrl.trim() } : {}),
+      ...(newReleaseBandcampUrl.trim() ? { bandcamp: newReleaseBandcampUrl.trim() } : {}),
+    };
+
     const digitalTracks = updatedTracks.length > 0
       ? updatedTracks.map((tr, idx) => ({
           id: tr.id.startsWith('d_') ? tr.id : `d_${Date.now()}_${idx + 1}`,
           title: tr.title || `Track ${idx + 1}`,
-          isrc: `US-NX-AUTO-${Math.floor(10000 + Math.random() * 90000)}`,
+          ...(tr.isrc?.trim() ? { isrc: tr.isrc.trim() } : {}),
           duration: tr.duration?.trim() || '3:30',
           fileName: tr.fileName || `${tr.title || 'Track'}.wav`,
           audioUrl: tr.audioUrl || tr.url,
@@ -874,25 +969,17 @@ export default function ReleasesCatalogTab({
             peakLufs: "-14.0 LUFS"
           },
           createdAt: new Date().toISOString().split('T')[0],
-          platforms: { spotify: true, apple: true, bandcamp: true }
+          ...(Object.keys(resolvedPlatforms).length > 0 ? { platforms: resolvedPlatforms } : {}),
         }))
-      : [
-          {
-            id: `d_${Date.now()}`,
-            title: `${newReleaseTitle} - Ingested Master`,
-            isrc: `US-NX-AUTO-${Math.floor(10000 + Math.random() * 90000)}`,
-            duration: '3:45',
-            createdAt: new Date().toISOString().split('T')[0],
-            platforms: { spotify: true, apple: true, bandcamp: true }
-          }
-        ];
+      : [];
 
-    // Final tracklist synchronization preserving user entered lengths and attachments
+    // Final tracklist synchronization preserving user entered lengths, ISRCs, and attachments
     const finalTracks = updatedTracks.map((t, idx) => ({
       id: t.id || `track_${Date.now()}_${idx + 1}`,
       num: t.num || (idx + 1).toString(),
       title: t.title || `Track ${idx + 1}`,
       duration: t.duration?.trim() || '3:30',
+      ...(t.isrc?.trim() ? { isrc: t.isrc.trim() } : {}),
       audioUrl: t.audioUrl || t.url,
       url: t.audioUrl || t.url,
       fileName: t.fileName,
@@ -929,6 +1016,10 @@ export default function ReleasesCatalogTab({
       releaseDate: newReleaseDate,
       label: newReleaseLabel,
       genre: newReleaseGenre,
+      upc: newReleaseUpc.trim() || undefined,
+      spotify_url: newReleaseSpotifyUrl.trim() || undefined,
+      apple_music_url: newReleaseAppleMusicUrl.trim() || undefined,
+      bandcamp_url: newReleaseBandcampUrl.trim() || undefined,
       coverImage: newReleaseCoverImage,
       coverUrl: newReleaseCoverImage,
       tracks: finalTracks,
@@ -972,9 +1063,10 @@ export default function ReleasesCatalogTab({
       } else {
         updatedList = [newReleaseObj, ...currentList];
       }
+      const bandName = labelRosterData.find(b => b.id === bandId)?.name;
       const next = {
         ...prev,
-        [bandId]: updatedList
+        [bandId]: deduplicateCatalogReleases(updatedList, { bandName }).deduped
       };
       labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(next));
       return next;
@@ -988,11 +1080,15 @@ export default function ReleasesCatalogTab({
     setNewReleaseDate('');
     setNewReleaseLabel('');
     setNewReleaseGenre('');
+    setNewReleaseUpc('');
+    setNewReleaseSpotifyUrl('');
+    setNewReleaseAppleMusicUrl('');
+    setNewReleaseBandcampUrl('');
     setNewReleaseCoverImage(null);
     setNewReleaseTracks([]);
-    setNewReleaseVinylQty(100);
-    setNewReleaseCdQty(200);
-    setNewReleaseCassetteQty(150);
+    setNewReleaseVinylQty(0);
+    setNewReleaseCdQty(0);
+    setNewReleaseCassetteQty(0);
     setIngestedWavTracks([]);
     setWavUploadLogs([]);
 
@@ -1004,15 +1100,39 @@ export default function ReleasesCatalogTab({
   };
 
   const handleDeleteRelease = (bandId: string, releaseId: string, title: string) => {
+    const bandName = labelRosterData.find(b => b.id === bandId)?.name;
+    const targetNorm = normalizeReleaseTitleKey(title, bandName);
+    const extraDupIds: string[] = [];
     setCatalogReleases(prev => {
+      const remaining = (prev[bandId] || []).filter(r => {
+        if (!r) return false;
+        if (r.id === releaseId) return false;
+        if (targetNorm && normalizeReleaseTitleKey(r.title, bandName) === targetNorm) {
+          if (r.id) extraDupIds.push(r.id);
+          return false;
+        }
+        return true;
+      });
       const next = {
         ...prev,
-        [bandId]: (prev[bandId] || []).filter(r => r.id !== releaseId)
+        [bandId]: remaining
       };
       labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(next));
       return next;
     });
-    deleteReleaseFromDatabase(releaseId);
+    deleteReleaseFromDatabase(
+      releaseId,
+      isCompactWorkspaceMode ? 'band' : undefined,
+      bandId,
+      title
+    );
+    if (extraDupIds.length > 0) {
+      cleanupDuplicateReleasesInDatabase(
+        extraDupIds,
+        isCompactWorkspaceMode ? 'band' : undefined,
+        bandId
+      ).catch(() => {});
+    }
     showLocalToast(`REMOVED ${title} FROM CENTRAL CATALOG & DATABASE`);
   };
 
@@ -1031,10 +1151,14 @@ export default function ReleasesCatalogTab({
       sizes: { S: newApparelS, M: newApparelM, L: newApparelL, XL: newApparelXl, '2XL': newApparel2Xl }
     };
 
-    setCatalogApparel(prev => ({
-      ...prev,
-      [bandId]: [...(prev[bandId] || []), newMerch]
-    }));
+    setCatalogApparel(prev => {
+      const next = {
+        ...prev,
+        [bandId]: [...(prev[bandId] || []), newMerch]
+      };
+      labelCatalogStore.setItem(catalogApparelStorageKey, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
 
     setIsAddingApparel(false);
     setNewApparelTitle('');
@@ -1042,10 +1166,14 @@ export default function ReleasesCatalogTab({
   };
 
   const handleDeleteApparel = (bandId: string, apparelId: string, title: string) => {
-    setCatalogApparel(prev => ({
-      ...prev,
-      [bandId]: (prev[bandId] || []).filter(a => a.id !== apparelId)
-    }));
+    setCatalogApparel(prev => {
+      const next = {
+        ...prev,
+        [bandId]: (prev[bandId] || []).filter(a => a.id !== apparelId)
+      };
+      labelCatalogStore.setItem(catalogApparelStorageKey, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
     showLocalToast(`PURGED MERCH "${title}"`);
   };
 
@@ -1113,7 +1241,7 @@ export default function ReleasesCatalogTab({
   };
 
   return (
-    <div className="space-y-6 w-full animate-fade-in text-zinc-300 max-w-4xl mx-auto py-2 relative">
+    <div className={`w-full animate-fade-in text-zinc-300 max-w-4xl mx-auto relative ${isCompactWorkspaceMode ? 'space-y-4 py-1' : 'space-y-6 py-2'}`}>
       {/* 1. STICKY MASTER BAND DROPDOWN SELECTOR (STACKED TO PREVENT MOBILE OVERFLOW) */}
       {!isCompactWorkspaceMode && (
         <div className="sticky top-0 z-40 bg-[#000000] border border-[#1A1A1A] rounded-xl p-4 flex flex-col gap-3 shadow-xl shadow-black/50">
@@ -1203,7 +1331,8 @@ export default function ReleasesCatalogTab({
                 band?.name ||
                 (bandId === defaultGeneralBandId ? labelName || 'LABEL CATALOG' : 'ROSTER ARTIST');
               const bandImprint = band?.imprint?.trim();
-              return (rels || []).map((rel: any, idx: number) => ({
+              const cleanRels = deduplicateCatalogReleases(rels || [], { bandName }).deduped;
+              return cleanRels.map((rel: any, idx: number) => ({
                 release: rel,
                 bandId,
                 bandName,
@@ -1396,7 +1525,7 @@ export default function ReleasesCatalogTab({
                             {card.title}
                           </div>
                           <div className="text-[10px] text-zinc-500 truncate mt-0.5">
-                            {card.bandName} · {card.releaseType} · ${card.price.toFixed(2)}
+                            {card.bandName} · {card.releaseType} · {formatCurrency(card.price, catalogCurrency)}
                           </div>
                         </div>
                         <span className="text-[10px] font-mono font-black text-[#FF9900] tabular-nums whitespace-nowrap shrink-0">
@@ -1418,20 +1547,42 @@ export default function ReleasesCatalogTab({
             (effectiveBandId === defaultGeneralBandId
               ? { id: defaultGeneralBandId, name: 'LABEL CATALOG (GENERAL)', avatar: '' }
               : null);
-          const releases = catalogReleases[effectiveBandId || ''] || [];
+          const rawReleases = catalogReleases[effectiveBandId || ''] || [];
+          const releases = deduplicateCatalogReleases(rawReleases, {
+            bandName: activeBand?.name,
+          }).deduped;
           const apparel = catalogApparel[effectiveBandId || ''] || [];
           if (!activeBand) return <div className="text-zinc-500 font-mono text-center p-8">No Catalog Data Available</div>;
 
-          const allDigitalTracks = releases.flatMap(r => (r.digital || []).map((t: any) => ({
-            ...t,
-            releaseTitle: r.title,
-            coverColor: r.coverColor,
-            coverImage: r.coverImage
-          })));
+          const selectedPlayerRelease =
+            releases.find(r => r.id === selectedPlayerReleaseId) ||
+            releases.find(r => {
+              const rTracks = (r.digital && r.digital.length > 0) ? r.digital : (r.tracks || []);
+              return rTracks.some((t: any) => t.id === activePlaybackTrackId);
+            }) ||
+            releases[0] ||
+            null;
+          const allDigitalTracks = selectedPlayerRelease
+            ? ((selectedPlayerRelease.digital && selectedPlayerRelease.digital.length > 0)
+                ? selectedPlayerRelease.digital
+                : (selectedPlayerRelease.tracks || [])
+              ).map((t: any, tIdx: number) => ({
+                ...t,
+                id: t.id || `rel_${selectedPlayerRelease.id}_trk_${tIdx}`,
+                releaseTitle: selectedPlayerRelease.title,
+                releaseId: selectedPlayerRelease.id,
+                coverColor: selectedPlayerRelease.coverColor,
+                coverImage:
+                  selectedPlayerRelease.coverImage ||
+                  selectedPlayerRelease.cover_image ||
+                  selectedPlayerRelease.cover_url ||
+                  selectedPlayerRelease.coverUrl
+              }))
+            : [];
           const activeTrackObj = allDigitalTracks.find(t => t && t.id === activePlaybackTrackId) || allDigitalTracks.filter(Boolean)[0];
 
           return (
-            <div className="space-y-6 w-full animate-fade-in pb-12">
+            <div className={`w-full animate-fade-in ${isCompactWorkspaceMode ? 'space-y-4 pb-0' : 'space-y-6 pb-12'}`}>
               {/* Deep-Dive Header */}
               {!isCompactWorkspaceMode && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#1A1A1A] pb-4 gap-4">
@@ -1499,9 +1650,17 @@ export default function ReleasesCatalogTab({
                 setNewReleaseCassetteQty={setNewReleaseCassetteQty}
                 newReleaseColor={newReleaseColor}
                 setNewReleaseColor={setNewReleaseColor}
+                newReleaseUpc={newReleaseUpc}
+                setNewReleaseUpc={setNewReleaseUpc}
+                newReleaseSpotifyUrl={newReleaseSpotifyUrl}
+                setNewReleaseSpotifyUrl={setNewReleaseSpotifyUrl}
+                newReleaseAppleMusicUrl={newReleaseAppleMusicUrl}
+                setNewReleaseAppleMusicUrl={setNewReleaseAppleMusicUrl}
+                newReleaseBandcampUrl={newReleaseBandcampUrl}
+                setNewReleaseBandcampUrl={setNewReleaseBandcampUrl}
                 isSavingRelease={isSavingRelease}
                 handleAddFullReleaseSubmit={handleAddFullReleaseSubmit}
-                selectedCatalogBandId={selectedCatalogBandId || effectiveBandId || 'b1'}
+                selectedCatalogBandId={selectedCatalogBandId || effectiveBandId || ''}
               />
 
               {/* BAND-FILTERED SWIPEABLE VINYL CRATE CAROUSEL */}
@@ -1552,21 +1711,28 @@ export default function ReleasesCatalogTab({
                     </div>
                     {/* Album Switcher & Edit Release Button */}
                     <div className="flex items-center gap-2">
-                      {releases.length > 1 && (
+                      {releases.length > 0 && (
                         <div className="flex items-center gap-1.5">
                           <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-widest font-black">ALBUM:</span>
                           <select
-                            className="bg-black border border-zinc-800 text-[#FF9900] text-[9px] font-mono font-bold uppercase rounded-lg px-2 py-1 focus:outline-none cursor-pointer"
+                            className="bg-black border border-zinc-800 text-[#FF9900] text-[9px] font-mono font-bold uppercase rounded-lg px-2 py-1 focus:outline-none cursor-pointer max-w-[160px] truncate"
                             onChange={(e) => {
                               const relId = e.target.value;
+                              setSelectedPlayerReleaseId(relId);
                               const rel = releases.find(r => r.id === relId);
-                              if (rel && rel.digital && rel.digital.length > 0) {
-                                setActivePlaybackTrackId(rel.digital[0].id);
+                              const relTracks = rel ? (rel.digital && rel.digital.length > 0 ? rel.digital : (rel.tracks || [])) : [];
+                              if (rel && relTracks.length > 0) {
+                                setActivePlaybackTrackId(relTracks[0].id || `rel_${rel.id}_trk_0`);
                                 setIsPlaying(true);
                                 showLocalToast(`SWITCHED TO: ${rel.title}`);
+                              } else if (rel) {
+                                setActivePlaybackTrackId(null);
+                                setIsPlaying(false);
+                                setPlaybackProgress(0);
+                                showLocalToast(`SELECTED: ${rel.title}`);
                               }
                             }}
-                            value={releases.find(r => r.digital?.some((t: any) => t.id === activePlaybackTrackId))?.id || ""}
+                            value={selectedPlayerRelease?.id || ""}
                           >
                             {releases.map((r, rIdx) => (
                               <option key={r.id ? `r-${r.id}-${rIdx}` : `r-${rIdx}`} value={r.id}>{r.title.toUpperCase()}</option>
@@ -1576,21 +1742,17 @@ export default function ReleasesCatalogTab({
                       )}
                       
                       {/* Quick Edit Current Release Button */}
-                      {(() => {
-                        const currentRel = releases.find(r => r.digital?.some((t: any) => t.id === activePlaybackTrackId)) || releases[0];
-                        if (!currentRel) return null;
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => handleLoadReleaseIntoForm(currentRel)}
-                            className="text-[8.5px] font-mono font-bold text-amber-400 bg-amber-950/40 hover:bg-amber-900/60 border border-amber-800/50 hover:border-amber-500 px-2.5 py-1 rounded-lg uppercase flex items-center gap-1 transition-all cursor-pointer shadow-sm"
-                            title="Open this release in the Editor Form above"
-                          >
-                            <Edit className="w-2.5 h-2.5" />
-                            <span>Edit Details</span>
-                          </button>
-                        );
-                      })()}
+                      {selectedPlayerRelease && (
+                        <button
+                          type="button"
+                          onClick={() => handleLoadReleaseIntoForm(selectedPlayerRelease)}
+                          className="text-[8.5px] font-mono font-bold text-amber-400 bg-amber-950/40 hover:bg-amber-900/60 border border-amber-800/50 hover:border-amber-500 px-2.5 py-1 rounded-lg uppercase flex items-center gap-1 transition-all cursor-pointer shadow-sm"
+                          title="Open this release in the Editor Form above"
+                        >
+                          <Edit className="w-2.5 h-2.5" />
+                          <span>Edit Details</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1642,34 +1804,10 @@ export default function ReleasesCatalogTab({
                           </span>
                         </div>
 
-                        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-[9px] font-mono text-zinc-555 w-full text-center">
-                          <div className="flex flex-wrap items-center justify-center gap-2">
-                            <span>ALBUM: <span className="text-zinc-400 font-bold uppercase">{activeTrackObj?.releaseTitle || 'N/A'}</span></span>
-                            <span>•</span>
-                            <span>ISRC: <span className="text-zinc-400 font-bold uppercase">{activeTrackObj?.isrc || 'N/A'}</span></span>
-                          </div>
-
-                          {/* Star Rating System */}
-                          <div className="flex items-center justify-center gap-1 bg-black/40 border border-zinc-900 px-2 py-0.5 rounded-lg">
-                            <span className="text-[7.5px] font-black text-zinc-555 uppercase tracking-widest">RATING:</span>
-                            {[1, 2, 3, 4, 5].map((star, idx) => {
-                              const activeTrackId = activeTrackObj?.id || "";
-                              const rating = trackRatings[activeTrackId] || 0;
-                              return (
-                                <button
-                                  key={`star-rating-${star}-${idx}`}
-                                  type="button"
-                                  onClick={() => {
-                                    setTrackRatings(prev => ({ ...prev, [activeTrackId]: star }));
-                                    showLocalToast(`RATED "${activeTrackObj?.title || 'TRACK'}" ${star} STARS`);
-                                  }}
-                                  className="hover:scale-110 transition-transform cursor-pointer"
-                                >
-                                  <Star className={`w-3 h-3 ${star <= rating ? 'fill-amber-400 text-amber-400' : 'text-zinc-700 hover:text-zinc-550'}`} />
-                                </button>
-                              );
-                            })}
-                          </div>
+                        <div className="flex items-center justify-center gap-2 text-[9px] font-mono text-zinc-555 w-full text-center flex-wrap">
+                          <span>ALBUM: <span className="text-zinc-400 font-bold uppercase">{activeTrackObj?.releaseTitle || selectedPlayerRelease?.title || 'N/A'}</span></span>
+                          <span>•</span>
+                          <span>ISRC: <span className="text-zinc-400 font-bold uppercase">{activeTrackObj?.isrc || 'N/A'}</span></span>
                         </div>
                       </div>
 
@@ -1811,41 +1949,47 @@ export default function ReleasesCatalogTab({
                     </div>
                   </div>
 
-                  {/* FULLY DETAILED TRACK LIST DIRECTLY UNDER CONTROLS */}
+                  {/* FULLY DETAILED TRACK LIST STRICTLY FOR SELECTED ALBUM */}
                   <div className="border-t border-zinc-900 pt-3">
                     <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                      {releases.flatMap((release, relIdx) => (release.digital || []).map((track: any, idx) => {
-                        const isCurrent = track.id === activePlaybackTrackId;
-                        const trackDuration = track.duration || getRunningTime(track);
-                        return (
-                          <div 
-                            key={`rel-${release.id || relIdx}-track-${track.id || idx}-${relIdx}-${idx}`} 
-                            onClick={() => {
-                              setActivePlaybackTrackId(track.id);
-                              setIsPlaying(true);
-                            }}
-                            className={`flex items-center justify-between p-2 rounded-lg border transition-all cursor-pointer ${isCurrent ? 'bg-[#FF9900]/10 border-red-600 text-white shadow-[0_0_15px_rgba(220,38,38,0.15)]' : 'bg-black/40 border-zinc-900 hover:border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-950/40'}`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span className={`w-5 h-5 rounded-full flex items-center justify-center font-mono text-[9px] font-bold ${isCurrent ? 'bg-[#FF9900] text-black' : 'bg-zinc-900 border border-zinc-800 text-zinc-500'}`}>
-                                {isCurrent && isPlaying ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
-                              </span>
-                              <div className="min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
-                                <span className={`text-[11px] font-mono font-bold uppercase tracking-wider block ${isCurrent ? 'text-white' : 'text-zinc-300'}`}>{track.title}</span>
-                                <span className="text-[9px] text-zinc-500 font-mono uppercase block">album: {release.title}</span>
+                      {allDigitalTracks.length === 0 ? (
+                        <div className="text-center py-4 text-[10px] font-mono text-zinc-500 uppercase">
+                          No tracks uploaded for {selectedPlayerRelease?.title || 'this release'} yet.
+                        </div>
+                      ) : (
+                        allDigitalTracks.map((track: any, idx: number) => {
+                          const isCurrent = track.id === activePlaybackTrackId;
+                          const trackDuration = track.duration || getRunningTime(track);
+                          return (
+                            <div 
+                              key={`rel-${selectedPlayerRelease?.id || 'album'}-track-${track.id || idx}-${idx}`} 
+                              onClick={() => {
+                                setActivePlaybackTrackId(track.id);
+                                setIsPlaying(true);
+                              }}
+                              className={`flex items-center justify-between p-2 rounded-lg border transition-all cursor-pointer ${isCurrent ? 'bg-[#FF9900]/10 border-red-600 text-white shadow-[0_0_15px_rgba(220,38,38,0.15)]' : 'bg-black/40 border-zinc-900 hover:border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-950/40'}`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className={`w-5 h-5 rounded-full flex items-center justify-center font-mono text-[9px] font-bold shrink-0 ${isCurrent ? 'bg-[#FF9900] text-black' : 'bg-zinc-900 border border-zinc-800 text-zinc-500'}`}>
+                                  {isCurrent && isPlaying ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+                                </span>
+                                <div className="min-w-0 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
+                                  <span className={`text-[11px] font-mono font-bold uppercase tracking-wider truncate ${isCurrent ? 'text-white' : 'text-zinc-300'}`}>{track.title}</span>
+                                  <span className="text-[9px] text-zinc-500 font-mono uppercase truncate">{track.releaseTitle || selectedPlayerRelease?.title}</span>
+                                </div>
                               </div>
+                              <span className="text-[10px] font-mono font-medium text-zinc-400 shrink-0 ml-2">{trackDuration}</span>
                             </div>
-                            <span className="text-[10px] font-mono font-medium text-zinc-400 shrink-0">{trackDuration}</span>
-                          </div>
-                        );
-                      }))}
+                          );
+                        })
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* SECTION 3: PHYSICAL RELEASE INVENTORY (UNDER DIGITAL MUSIC PLAYER, COLLAPSED BY DEFAULT) */}
-              <div className="space-y-4 w-full mt-6 bg-zinc-950/60 p-5 rounded-2xl border border-[#FF9900]/20 shadow-[0_0_15px_rgba(255,153,0,0.05)] transition-all">
+              <div className={`space-y-4 w-full ${isCompactWorkspaceMode ? 'mt-4' : 'mt-6'} bg-zinc-950/60 p-5 rounded-2xl border border-[#FF9900]/20 shadow-[0_0_15px_rgba(255,153,0,0.05)] transition-all`}>
                 <div 
                   onClick={() => setIsPhysicalInventoryExpanded(!isPhysicalInventoryExpanded)}
                   className="flex items-center justify-between cursor-pointer group select-none"
@@ -1879,10 +2023,10 @@ export default function ReleasesCatalogTab({
                   <div className="space-y-6 w-full">
                     {releases.map((release, idx) => {
                       const isEditingThis = editingReleaseId === release.id;
-                      const vinylVariants = release.formats?.vinyl?.variants || [{ id: 'v1', name: 'Standard Black Wax', qty: release.formats?.vinyl?.warehouse_qty ?? 0 }];
-                      const vinylStock = vinylVariants.reduce((sum, v) => sum + v.qty, 0);
-                      const cdStock = release.formats?.cd?.warehouse_qty ?? 0;
-                      const cassetteStock = release.formats?.cassette?.warehouse_qty ?? 0;
+                      const vinylVariants = release.formats?.vinyl?.variants || [{ id: 'v1', name: 'Standard Black Wax', qty: release.formats?.vinyl?.warehouse_qty ?? release.formats?.vinyl?.stock ?? 0 }];
+                      const vinylStock = vinylVariants.reduce((sum, v) => sum + Number(v.qty ?? 0), 0);
+                      const cdStock = release.formats?.cd?.warehouse_qty ?? release.formats?.cd?.stock ?? 0;
+                      const cassetteStock = release.formats?.cassette?.warehouse_qty ?? release.formats?.cassette?.stock ?? 0;
                       const physicalShelfId = release.formats?.vinyl?.shelf_id || `A${release.id.replace(/\D/g, '').substring(0,2) || '24'}`;
                       return (
                         <div 
@@ -1950,11 +2094,28 @@ export default function ReleasesCatalogTab({
                                   type="button"
                                   onClick={() => {
                                     const bandKey = selectedCatalogBandId || effectiveBandId || defaultGeneralBandId;
+                                    const existingFormats = release.formats || {};
+                                    const existingVinylVariants = existingFormats.vinyl?.variants;
                                     const updatedRelease = {
                                       ...release,
                                       title: editReleaseTitle,
                                       catalogId: editReleaseCatalogId,
-                                      formats: { vinyl: { warehouse_qty: editReleaseVinylQty }, cd: { warehouse_qty: editReleaseCdQty }, cassette: { warehouse_qty: editReleaseCassetteQty } }
+                                      formats: {
+                                        ...existingFormats,
+                                        vinyl: {
+                                          ...(existingFormats.vinyl || {}),
+                                          warehouse_qty: editReleaseVinylQty,
+                                          ...(Array.isArray(existingVinylVariants) ? { variants: existingVinylVariants } : {}),
+                                        },
+                                        cd: {
+                                          ...(existingFormats.cd || {}),
+                                          warehouse_qty: editReleaseCdQty,
+                                        },
+                                        cassette: {
+                                          ...(existingFormats.cassette || {}),
+                                          warehouse_qty: editReleaseCassetteQty,
+                                        },
+                                      },
                                     };
                                     setCatalogReleases(prev => {
                                       const next = {
@@ -2030,7 +2191,7 @@ export default function ReleasesCatalogTab({
                                   </button>
                                   <button 
                                     type="button"
-                                    onClick={() => handleDeleteRelease(selectedCatalogBandId!, release.id, release.title)} 
+                                    onClick={() => handleDeleteRelease(selectedCatalogBandId || activeBand.id, release.id, release.title)} 
                                     className="p-1.5 hover:bg-zinc-900 rounded text-zinc-500 hover:text-rose-500 transition-colors"
                                     title="Delete Release"
                                   >

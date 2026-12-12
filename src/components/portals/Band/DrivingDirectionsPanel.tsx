@@ -24,6 +24,11 @@ import InteractiveRoutePreview, {
   computeDrivingRouteTelemetry,
   formatDriveDuration,
 } from './InteractiveRoutePreview';
+import {
+  formatCurrency,
+  getCurrencySymbol,
+  useLocalePreferences,
+} from '../../../utils/localePreferences';
 
 interface DrivingDirectionsPanelProps {
   activeBand: any;
@@ -78,10 +83,20 @@ const PRE_DRIVE_CHECKLIST_ITEMS = [
 ] as const;
 
 const RIG_PRESETS = [
-  { id: 'van_trailer', label: 'Van + Trailer', mpg: '14', vehicleType: 'van' as const },
-  { id: 'sprinter', label: 'Sprinter', mpg: '18', vehicleType: 'car' as const },
-  { id: 'tour_bus', label: 'Tour Bus', mpg: '6', vehicleType: 'bus' as const },
+  { id: 'van_trailer', label: 'Van + Trailer', mpg: '14', lPer100Km: '16.8', vehicleType: 'van' as const },
+  { id: 'sprinter', label: 'Sprinter', mpg: '18', lPer100Km: '13.1', vehicleType: 'car' as const },
+  { id: 'tour_bus', label: 'Tour Bus', mpg: '6', lPer100Km: '39.2', vehicleType: 'bus' as const },
 ] as const;
+
+function mpgToLitersPer100Km(mpg: number): number {
+  if (!Number.isFinite(mpg) || mpg <= 0) return 16.8;
+  return Number((235.214583 / mpg).toFixed(1));
+}
+
+function litersPer100KmToMpg(lPer100: number): number {
+  if (!Number.isFinite(lPer100) || lPer100 <= 0) return 14;
+  return Number((235.214583 / lPer100).toFixed(1));
+}
 
 function parseShowDateMs(show: any): number {
   const raw = show?.date || show?.show_date || '';
@@ -101,7 +116,7 @@ function formatShortShowDate(show: any): string {
     : String(raw);
   const d = new Date(iso);
   if (isNaN(d.getTime())) return String(raw);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function buildShowDestinationText(show: any): string {
@@ -207,6 +222,10 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
     setDriveHoursElapsed,
     triggerNotification,
   } = props;
+
+  const { preferences: localePrefs } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
+  const effectiveIs24Hour = isTime24Hour || localePrefs.timeFormat === '24h';
 
   // Chronological list of all shows & upcoming shows
   const chronologicalShows = useMemo(() => {
@@ -359,7 +378,7 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
       };
     }
     if (!routeTelemetry || routeTelemetry.durationMinutes <= 0) {
-      const loadInFmt = formatMinutesClock(loadInMinutes, isTime24Hour);
+      const loadInFmt = formatMinutesClock(loadInMinutes, effectiveIs24Hour);
       return {
         label: '--',
         sublabel: `Load-in ${loadInFmt.clock}`,
@@ -367,13 +386,13 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
     }
     const BUFFER_MINUTES = 30;
     const departTotal = loadInMinutes - routeTelemetry.durationMinutes - BUFFER_MINUTES;
-    const departFmt = formatMinutesClock(departTotal, isTime24Hour);
-    const loadInFmt = formatMinutesClock(loadInMinutes, isTime24Hour);
+    const departFmt = formatMinutesClock(departTotal, effectiveIs24Hour);
+    const loadInFmt = formatMinutesClock(loadInMinutes, effectiveIs24Hour);
     return {
       label: departFmt.prevDay ? `${departFmt.clock}*` : departFmt.clock,
       sublabel: `${departFmt.prevDay ? 'Prev day · ' : ''}Load-in ${loadInFmt.clock} (-30m)`,
     };
-  }, [hasActiveRoute, selectedShow, routeTelemetry, isTime24Hour]);
+  }, [hasActiveRoute, selectedShow, routeTelemetry, effectiveIs24Hour]);
 
   // External navigation links with Origin + Custom Waypoints
   const { googleNavUrl, appleNavUrl } = useMemo(() => {
@@ -526,13 +545,20 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
   };
 
   // Fuel calculations (strictly zeroed when no route is active)
+  const activeCurrency =
+    selectedShow?.settlement_currency || selectedShow?.currency || localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const distanceMiles = hasActiveRoute ? routeTelemetry?.distanceMiles || 0 : 0;
   const distanceKm = hasActiveRoute ? routeTelemetry?.distanceKm || 0 : 0;
   const durationMinutes = hasActiveRoute ? routeTelemetry?.durationMinutes || 0 : 0;
   const mpgVal = Math.max(parseFloat(customMpg) || 14, 1);
-  const priceVal = Math.max(parseFloat(fuelPrice) || 3.89, 0.1);
+  const litersPer100KmVal = mpgToLitersPer100Km(mpgVal);
+  const [metricFuelPrice, setMetricFuelPrice] = useState<string>('1.75');
+  const pricePerGalVal = Math.max(parseFloat(fuelPrice) || 3.89, 0.1);
+  const pricePerLiterVal = Math.max(parseFloat(metricFuelPrice) || 1.75, 0.05);
   const gallonsNeeded = distanceMiles > 0 ? distanceMiles / mpgVal : 0;
-  const estFuelCost = gallonsNeeded * priceVal;
+  const litersNeeded = distanceKm > 0 ? (distanceKm * litersPer100KmVal) / 100 : 0;
+  const estFuelCost = isMetric ? litersNeeded * pricePerLiterVal : gallonsNeeded * pricePerGalVal;
   const guaranteeAmount =
     hasActiveRoute && selectedShow && Number.isFinite(Number(selectedShow.guarantee_amount))
       ? Math.max(0, Number(selectedShow.guarantee_amount))
@@ -698,11 +724,19 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
               <span>Distance</span>
             </div>
             <p className="mt-1 text-base font-mono font-bold text-white tabular-nums">
-              {hasActiveRoute && distanceMiles > 0 ? `${distanceMiles} mi` : '0 mi'}
+              {isMetric
+                ? hasActiveRoute && distanceKm > 0
+                  ? `${distanceKm} km`
+                  : '0 km'
+                : hasActiveRoute && distanceMiles > 0
+                ? `${distanceMiles} mi`
+                : '0 mi'}
             </p>
             <p className="text-[10px] font-mono text-zinc-500 tabular-nums truncate">
               {hasActiveRoute && distanceKm > 0
-                ? `${distanceKm} km · ${routeTelemetry?.routeSummary || 'Direct'}`
+                ? isMetric
+                  ? `${distanceMiles} mi · ${routeTelemetry?.routeSummary || 'Direct'}`
+                  : `${distanceKm} km · ${routeTelemetry?.routeSummary || 'Direct'}`
                 : 'No destination active'}
             </p>
           </div>
@@ -939,7 +973,9 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                 Fuel Budget
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.5 bg-zinc-900 border border-zinc-800 text-zinc-300 rounded font-bold shrink-0 tabular-nums">
-                {hasActiveRoute && estFuelCost > 0 ? `$${estFuelCost.toFixed(2)}` : '$0.00'}
+                {hasActiveRoute && estFuelCost > 0
+                  ? formatCurrency(estFuelCost, activeCurrency)
+                  : formatCurrency(0, activeCurrency)}
               </span>
             </div>
             {isFuelCalculatorExpanded ? (
@@ -958,7 +994,7 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {RIG_PRESETS.map((preset) => {
-                    const isActive = customMpg === preset.mpg;
+                    const isActive = Math.abs(mpgVal - parseFloat(preset.mpg)) < 0.25;
                     return (
                       <button
                         key={preset.id}
@@ -973,51 +1009,64 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                             : 'bg-black/50 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                         }`}
                       >
-                        {preset.label} · {preset.mpg} MPG
+                        {preset.label} · {isMetric ? `${preset.lPer100Km} L/100km` : `${preset.mpg} MPG`}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Explicit Mini-Labeled Inputs + Dynamic Mileage Capsule */}
+              {/* Explicit Mini-Labeled Inputs + Dynamic Distance Capsule */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest font-bold block">
-                    Fuel ($/Gal)
+                    {isMetric ? `Fuel (${currencySymbol}/L)` : `Fuel (${currencySymbol}/Gal)`}
                   </label>
                   <input
                     type="number"
                     step="0.01"
-                    min="0.1"
-                    value={fuelPrice}
-                    onChange={(e) => setFuelPrice(e.target.value)}
-                    placeholder="3.89"
+                    min="0.05"
+                    value={isMetric ? metricFuelPrice : fuelPrice}
+                    onChange={(e) =>
+                      isMetric ? setMetricFuelPrice(e.target.value) : setFuelPrice(e.target.value)
+                    }
+                    placeholder={isMetric ? '1.75' : '3.89'}
                     className="w-full bg-black/60 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 tabular-nums focus:outline-none focus:border-emerald-500/60"
                   />
                 </div>
 
                 <div className="space-y-1">
                   <label className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest font-bold block">
-                    Vehicle MPG
+                    {isMetric ? 'Consumption (L/100km)' : 'Vehicle MPG'}
                   </label>
                   <input
                     type="number"
-                    step="1"
+                    step={isMetric ? '0.1' : '1'}
                     min="1"
-                    value={customMpg}
-                    onChange={(e) => setCustomMpg(e.target.value)}
-                    placeholder="14"
+                    value={isMetric ? String(litersPer100KmVal) : customMpg}
+                    onChange={(e) => {
+                      if (isMetric) {
+                        const parsed = parseFloat(e.target.value);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          setCustomMpg(String(litersPer100KmToMpg(parsed)));
+                        }
+                      } else {
+                        setCustomMpg(e.target.value);
+                      }
+                    }}
+                    placeholder={isMetric ? '16.8' : '14'}
                     className="w-full bg-black/60 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 tabular-nums focus:outline-none focus:border-emerald-500/60"
                   />
                 </div>
 
                 <div className="space-y-1">
                   <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest font-bold block">
-                    Route Mileage
+                    Route Distance
                   </span>
                   <div className="h-[34px] bg-zinc-900/70 border border-zinc-800 rounded-lg px-3 text-xs font-mono flex items-center justify-between text-emerald-400 tabular-nums">
-                    <span className="font-bold">{distanceMiles} mi</span>
+                    <span className="font-bold">
+                      {isMetric ? `${distanceKm} km` : `${distanceMiles} mi`}
+                    </span>
                     <span className="text-[10px] text-zinc-500">
                       {hasActiveRoute
                         ? routeTelemetry?.source === 'mapbox'
@@ -1038,7 +1087,7 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                       ? `${Math.round(fuelBurnSharePct)}% fuel · ${Math.round(netRetainedPct)}% retained`
                       : hasActiveRoute
                       ? 'No guarantee set on leg'
-                      : 'Standby · $0.00'}
+                      : `Standby · ${formatCurrency(0, activeCurrency)}`}
                   </span>
                 </div>
 
@@ -1048,12 +1097,12 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                       <div
                         className="bg-amber-400 h-full transition-all duration-300"
                         style={{ width: `${fuelBurnSharePct}%` }}
-                        title={`Fuel Burn: $${estFuelCost.toFixed(2)}`}
+                        title={`Fuel Burn: ${formatCurrency(estFuelCost, activeCurrency)}`}
                       />
                       <div
                         className="bg-emerald-500 h-full transition-all duration-300"
                         style={{ width: `${netRetainedPct}%` }}
-                        title={`Net Retained: $${Math.max(0, netAfterFuel).toFixed(2)}`}
+                        title={`Net Retained: ${formatCurrency(Math.max(0, netAfterFuel), activeCurrency)}`}
                       />
                     </>
                   ) : null}
@@ -1063,16 +1112,16 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                   <div>
                     <span className="text-[9px] font-mono text-zinc-500 uppercase block">Fuel Burn</span>
                     <span className="font-mono font-bold text-amber-400 tabular-nums">
-                      ${estFuelCost.toFixed(2)}
+                      {formatCurrency(estFuelCost, activeCurrency)}
                     </span>
                     <span className="text-[9px] font-mono text-zinc-600 block tabular-nums">
-                      {gallonsNeeded.toFixed(1)} gal
+                      {isMetric ? `${litersNeeded.toFixed(1)} L` : `${gallonsNeeded.toFixed(1)} gal`}
                     </span>
                   </div>
                   <div>
                     <span className="text-[9px] font-mono text-zinc-500 uppercase block">Guarantee</span>
                     <span className="font-mono font-bold text-zinc-200 tabular-nums">
-                      ${guaranteeAmount.toFixed(2)}
+                      {formatCurrency(guaranteeAmount, activeCurrency)}
                     </span>
                   </div>
                   <div className="text-right">
@@ -1087,8 +1136,8 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
                       }`}
                     >
                       {hasActiveRoute
-                        ? `${netAfterFuel < 0 ? '-' : ''}$${Math.abs(netAfterFuel).toFixed(2)}`
-                        : '$0.00'}
+                        ? `${netAfterFuel < 0 ? '-' : ''}${formatCurrency(Math.abs(netAfterFuel), activeCurrency)}`
+                        : formatCurrency(0, activeCurrency)}
                     </span>
                   </div>
                 </div>

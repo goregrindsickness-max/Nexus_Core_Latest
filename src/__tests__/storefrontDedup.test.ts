@@ -2,8 +2,18 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   deduplicateStorefrontItems,
   decrementPurchasedInventory,
+  extractReleaseFormatMeta,
   getItemAvailableStock,
+  getItemFormatPrice,
+  matchesStorefrontCategory,
+  buildBandPublicStorefrontUrl,
+  readBandStorefrontConfig,
+  writeBandStorefrontConfig,
 } from '../services/shopCommerceService';
+import {
+  deduplicateCatalogReleases,
+  normalizeReleaseTitleKey,
+} from '../services/releasesService';
 
 describe('Storefront Deduplication & Linked Band Inventory Sync', () => {
   beforeEach(() => {
@@ -128,6 +138,115 @@ describe('Storefront Deduplication & Linked Band Inventory Sync', () => {
     expect(deduped).toHaveLength(2);
   });
 
+  it('collapses suffixed release titles (- EP, (EP), artist-prefixed) across discography and master releases into 1 card', () => {
+    const primaryRelease = {
+      id: 'rel_100',
+      name: 'Drug-Induced Psychosis',
+      price: 25,
+      category: 'media',
+      subcategory: 'Vinyl LP / CD',
+      seller: 'Virulent Excision',
+      artist: 'Virulent Excision',
+      bandName: 'Virulent Excision',
+      formatPrices: { 'Vinyl LP': 25, 'CD Digipak': 15 },
+      variantStocks: { 'Vinyl LP': 100 },
+      tracks: [
+        { id: 't1', num: '1', title: 'Track 1', duration: '3:10' },
+        { id: 't2', num: '2', title: 'Track 2', duration: '3:20' },
+      ],
+    };
+
+    const suffixedEp = {
+      id: 'rel_101',
+      name: 'Drug-Induced Psychosis - EP',
+      price: 15,
+      category: 'media',
+      subcategory: 'EP',
+      seller: 'Virulent Excision',
+      artist: 'Virulent Excision',
+      formatPrices: { 'Cassette Tape': 12 },
+      variantStocks: { 'CD Digipak': 200, 'Cassette Tape': 150 },
+      tracks: [
+        { id: 't1', num: '1', title: 'Track 1', duration: '3:10' },
+        { id: 't2', num: '2', title: 'Track 2', duration: '3:20' },
+        { id: 't3', num: '3', title: 'Track 3', duration: '4:05' },
+        { id: 't4', num: '4', title: 'Track 4', duration: '3:45' },
+        { id: 't5', num: '5', title: 'Track 5', duration: '5:00' },
+      ],
+    };
+
+    const artistPrefixedEp = {
+      id: 'inv_102',
+      name: 'Virulent Excision - Drug-Induced Psychosis (EP)',
+      price: 18,
+      category: 'media',
+      subcategory: 'Cassette',
+      seller: 'Virulent Excision',
+      bandName: 'Virulent Excision',
+    };
+
+    const deduped = deduplicateStorefrontItems<any>([
+      primaryRelease,
+      suffixedEp,
+      artistPrefixedEp,
+    ]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].tracks).toHaveLength(5);
+    expect(deduped[0].formatPrices).toMatchObject({
+      'Vinyl LP': 25,
+      'CD Digipak': 15,
+      'Cassette Tape': 12,
+    });
+    expect(deduped[0].variantStocks).toMatchObject({
+      'Vinyl LP': 100,
+      'CD Digipak': 200,
+      'Cassette Tape': 150,
+    });
+  });
+
+  it('extracts format prices & per-format warehouse stock from release formats', () => {
+    const release = {
+      id: 'rel_format_test',
+      title: 'Drug-Induced Psychosis',
+      category: 'media',
+      formats: {
+        vinyl: { price: 25, warehouse_qty: 100 },
+        cd: { price: 15, warehouse_qty: 200 },
+        cassette: { price: 12, warehouse_qty: 150 },
+        digital: { price: 10 },
+      },
+    };
+
+    const meta = extractReleaseFormatMeta(release);
+    expect(meta.basePrice).toBe(25);
+    expect(meta.totalPhysicalStock).toBe(450);
+    expect(meta.variantStocks).toEqual({
+      'Vinyl LP': 100,
+      'CD Digipak': 200,
+      'Cassette Tape': 150,
+    });
+
+    const storefrontItem = {
+      ...release,
+      name: release.title,
+      price: meta.basePrice,
+      stock: meta.totalPhysicalStock,
+      variantStocks: meta.variantStocks,
+      formatPrices: meta.formatPrices,
+      sizes: ['Vinyl LP', 'CD Digipak', 'Cassette Tape'],
+    };
+
+    expect(getItemFormatPrice(storefrontItem, 'Vinyl LP')).toBe(25);
+    expect(getItemFormatPrice(storefrontItem, 'CD Digipak')).toBe(15);
+    expect(getItemFormatPrice(storefrontItem, 'Cassette Tape')).toBe(12);
+    expect(getItemFormatPrice(storefrontItem, 'Digital Master')).toBe(10);
+
+    expect(getItemAvailableStock(storefrontItem, 'Vinyl LP').variantStock).toBe(100);
+    expect(getItemAvailableStock(storefrontItem, 'CD Digipak').variantStock).toBe(200);
+    expect(getItemAvailableStock(storefrontItem, 'Cassette Tape').variantStock).toBe(150);
+  });
+
   it('decrements linked Band Inventory SKU when a pro-posted merch drop is purchased', async () => {
     const initialInventory = [
       {
@@ -173,5 +292,141 @@ describe('Storefront Deduplication & Linked Band Inventory Sync', () => {
     const stockCheckDrop = getItemAvailableStock({ id: 'merch_drop_999', stock: 25 }, 'L');
     expect(stockCheckDrop.totalStock).toBe(22);
     expect(stockCheckDrop.variantStock).toBe(9);
+  });
+
+  it('collapses 10x duplicate Physical Release Inventory records of the same album into 1 canonical entry and returns superseded duplicate IDs', () => {
+    const bandId = 'cbddb810-259b-4230-9968-3d402dfdb872';
+    const richWinnerId = '7a1cbe50-f294-46d8-8a1c-be50f29436d8';
+    const dupEntries: any[] = [
+      {
+        id: 'rel_sync_1',
+        band_id: bandId,
+        title: 'Drug-Induced Psychosis',
+        formats: { vinyl: { warehouse_qty: 0 }, cd: { warehouse_qty: 0 }, cassette: { warehouse_qty: 0 } },
+        tracks: [],
+      },
+      {
+        id: '98ea99b0-36fc-4e5f-8256-4963e0d389f8',
+        band_id: bandId,
+        title: 'Drug-Induced Psychosis - EP',
+        catalog_id: 'IT-1523193776',
+        cover_url: 'https://is1-ssl.mzstatic.com/image/thumb/art.jpg',
+        tracks: [{ id: 't1', title: 'Ephemeral Eradication', duration: '3:35' }],
+      },
+      {
+        id: richWinnerId,
+        band_id: bandId,
+        band_name: 'Virulent Excision',
+        title: 'Drug-Induced Psychosis',
+        cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/cover.jpg',
+        formats: {
+          vinyl: { warehouse_qty: 100 },
+          cd: { warehouse_qty: 200 },
+          cassette: { warehouse_qty: 150 },
+        },
+        tracks: [
+          { id: 'trk-1', title: 'Ephemeral Eradication', duration: '3:35', audioUrl: 'https://cdn.example.com/1.wav' },
+          { id: 'trk-2', title: 'Psychoactive Pathogenesis', duration: '2:50', audioUrl: 'https://cdn.example.com/2.wav' },
+          { id: 'trk-3', title: 'Visceral Hallucinations', duration: '3:34' },
+          { id: 'trk-4', title: 'Deranged Rampage', duration: '2:32' },
+          { id: 'trk-5', title: 'Apocalyptic Transcendence', duration: '3:42' },
+        ],
+      },
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `release_${bandId}_170000000${i}`,
+        band_id: bandId,
+        title: i % 2 === 0 ? 'Virulent Excision - Drug-Induced Psychosis (EP)' : 'Drug-Induced Psychosis - EP',
+        formats: {},
+        tracks: [],
+      })),
+    ];
+
+    expect(dupEntries).toHaveLength(10);
+    expect(normalizeReleaseTitleKey('Virulent Excision - Drug-Induced Psychosis (EP)', 'Virulent Excision')).toBe(
+      'druginducedpsychosis'
+    );
+
+    const { deduped, duplicateIds } = deduplicateCatalogReleases(dupEntries, {
+      bandName: 'Virulent Excision',
+    });
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].id).toBe(richWinnerId);
+    expect(deduped[0].formats.vinyl.warehouse_qty).toBe(100);
+    expect(deduped[0].tracks).toHaveLength(5);
+    expect(deduped[0].cover_url).toContain('audio-vault');
+    expect(duplicateIds).toHaveLength(9);
+    expect(duplicateIds).not.toContain(richWinnerId);
+  });
+
+  it('filters storefront items cleanly across All, Drops, Apparel, and Media categories', () => {
+    const shirt = {
+      id: 'item_shirt',
+      name: 'Xenomorph Tour Tee',
+      category: 'apparel',
+      subcategory: 't-shirts',
+      stock: 40,
+      isLimited: false,
+    };
+    const hoodieDrop = {
+      id: 'item_drop',
+      name: 'Blood Moon Limited Hoodie',
+      category: 'apparel',
+      subcategory: 'hoodies',
+      stock: 8,
+      isLimited: true,
+    };
+    const vinylRelease = {
+      id: 'item_vinyl',
+      name: 'Drug-Induced Psychosis',
+      category: 'media',
+      subcategory: 'vinyl',
+      stock: 100,
+      isLimited: true,
+    };
+
+    expect(matchesStorefrontCategory(shirt, 'all')).toBe(true);
+    expect(matchesStorefrontCategory(shirt, 'apparel')).toBe(true);
+    expect(matchesStorefrontCategory(shirt, 'media')).toBe(false);
+    expect(matchesStorefrontCategory(shirt, 'drops')).toBe(false);
+
+    expect(matchesStorefrontCategory(hoodieDrop, 'drops')).toBe(true);
+    expect(matchesStorefrontCategory(hoodieDrop, 'apparel')).toBe(true);
+    expect(matchesStorefrontCategory(hoodieDrop, 'media')).toBe(false);
+
+    expect(matchesStorefrontCategory(vinylRelease, 'media')).toBe(true);
+    expect(matchesStorefrontCategory(vinylRelease, 'drops')).toBe(true);
+    expect(matchesStorefrontCategory(vinylRelease, 'apparel')).toBe(false);
+  });
+
+  it('builds shareable public storefront URLs and scopes shipping/tax config per activeBand.id', () => {
+    const url = buildBandPublicStorefrontUrl(
+      'https://nexuscore.app',
+      { id: 'band_ve_1', custom_slug: 'virulent-excision' },
+      'band_ve_1'
+    );
+    expect(url).toBe('https://nexuscore.app/?store=1&band=virulent-excision&band_id=band_ve_1');
+
+    writeBandStorefrontConfig('band_ve_1', {
+      freeShippingThreshold: 100,
+      flatShippingRate: 8,
+      taxRate: 8.25,
+    });
+    writeBandStorefrontConfig('band_other_2', {
+      freeShippingThreshold: 50,
+      flatShippingRate: 4,
+      taxRate: 0,
+    });
+
+    expect(readBandStorefrontConfig('band_ve_1')).toEqual({
+      freeShippingThreshold: 100,
+      flatShippingRate: 8,
+      taxRate: 8.25,
+    });
+    expect(readBandStorefrontConfig('band_other_2')).toEqual({
+      freeShippingThreshold: 50,
+      flatShippingRate: 4,
+      taxRate: 0,
+    });
   });
 });

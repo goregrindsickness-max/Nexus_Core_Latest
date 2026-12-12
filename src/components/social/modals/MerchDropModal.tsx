@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, ShoppingCart, Tag, Flame, Clock, Shirt, Plus, Check, Layers, Package, Handshake, AlertCircle, Trash2, Image as ImageIcon, Star, Upload, Link as LinkIcon, Sparkles, Loader2, Users } from 'lucide-react';
 import { compressImageInSocialFeed } from '../../../utils/socialFeedUtils';
+import { getCurrencySymbol, isZeroDecimalCurrency, useLocalePreferences } from '../../../utils/localePreferences';
 
 export interface MerchDropModalProps {
   isOpen: boolean;
@@ -89,6 +90,9 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
   setMerchDropInventoryId,
   triggerNotification,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = localePrefs.currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const [newVariantInput, setNewVariantInput] = useState('');
   const [imageUrlInput, setImageUrlInput] = useState('');
   const [showUrlInput, setShowUrlInput] = useState(false);
@@ -306,18 +310,18 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-[10px] font-black uppercase text-zinc-400 tracking-wide mb-1 font-mono">
-                    Price ($USD) <span className="text-rose-500">*</span>
+                    Price ({activeCurrency}) <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <span className="absolute left-3 top-2 text-xs font-mono text-zinc-500">$</span>
+                    <span className="absolute left-3 top-2 text-xs font-mono text-zinc-500">{currencySymbol}</span>
                     <input
                       type="number"
-                      step="0.01"
+                      step={isZeroDecimalCurrency(activeCurrency) ? '1' : '0.01'}
                       min="0"
                       value={merchDropPrice}
                       onChange={(e) => setMerchDropPrice(e.target.value)}
-                      placeholder="25"
-                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-rose-500/60 rounded-xl pl-6 pr-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-all font-mono"
+                      placeholder={isZeroDecimalCurrency(activeCurrency) ? '3500' : '25'}
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-rose-500/60 rounded-xl pl-7 pr-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-all font-mono"
                     />
                   </div>
                 </div>

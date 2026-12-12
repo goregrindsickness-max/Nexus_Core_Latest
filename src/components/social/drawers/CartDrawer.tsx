@@ -7,6 +7,11 @@ import {
   FREE_SHIPPING_THRESHOLD_PER_BAND,
   type CartFulfillmentMap,
 } from '../../../services/shopCommerceService';
+import {
+  formatCurrency,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../../utils/localePreferences';
 
 export interface CartDrawerProps {
   isCartOpen: boolean;
@@ -35,6 +40,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [internalFulfillmentMap, setInternalFulfillmentMap] = useState<CartFulfillmentMap>({});
   const fulfillmentMap = propFulfillmentMap ?? internalFulfillmentMap;
   const setFulfillmentMap = propSetFulfillmentMap ?? setInternalFulfillmentMap;
+  const { preferences: localePrefs } = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(
+    cartItems.find((i: any) => i?.currency)?.currency || localePrefs.currency
+  );
 
   const { groups, subtotal, shippingTotal, grandTotal } = calculateCartShippingBreakdown(
     cartItems,
@@ -100,7 +109,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             {group.bandName}
                           </span>
                           <span className="text-xs font-mono tabular-nums text-zinc-300 font-semibold shrink-0">
-                            ${group.subtotal.toFixed(2)}
+                            {formatCurrency(group.subtotal, activeCurrency)}
                           </span>
                         </div>
 
@@ -153,7 +162,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           {isBoothPickup && upcomingShows.length > 0 ? (
                             <div className="space-y-1">
                               <label className="block text-[10px] text-emerald-400 font-medium">
-                                Free Merch Booth Pickup ($0.00 shipping)
+                                Free Merch Booth Pickup ({formatCurrency(0, activeCurrency)} shipping)
                               </label>
                               <select
                                 value={group.fulfillment.showId || upcomingShows[0].id}
@@ -185,8 +194,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                               <div className="flex items-center justify-between text-[10px] font-mono">
                                 <span className="text-zinc-400">
                                   {group.amountToFreeShipping > 0
-                                    ? `Add $${group.amountToFreeShipping.toFixed(2)} more for free shipping`
-                                    : `Free shipping unlocked ($${FREE_SHIPPING_THRESHOLD_PER_BAND}+)`}
+                                    ? `Add ${formatCurrency(group.amountToFreeShipping, activeCurrency)} more for free shipping`
+                                    : `Free shipping unlocked (${formatCurrency(FREE_SHIPPING_THRESHOLD_PER_BAND, activeCurrency)}+)`}
                                 </span>
                                 <span
                                   className={
@@ -195,7 +204,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                       : 'text-zinc-300'
                                   }
                                 >
-                                  {group.shippingFee === 0 ? 'FREE' : `$${group.shippingFee.toFixed(2)}`}
+                                  {group.shippingFee === 0 ? 'FREE' : formatCurrency(group.shippingFee, activeCurrency)}
                                 </span>
                               </div>
                               <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
@@ -305,7 +314,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                       </button>
                                     </div>
                                     <span className="font-mono tabular-nums text-sm text-white font-bold">
-                                      ${((Number(item.price) || 0) * (Number(item.quantity) || 1)).toFixed(2)}
+                                      {formatCurrency((Number(item.price) || 0) * (Number(item.quantity) || 1), item.currency || activeCurrency)}
                                     </span>
                                   </div>
                                 </div>
@@ -325,17 +334,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <div className="space-y-2 mb-4 text-xs font-mono tabular-nums">
                   <div className="flex justify-between text-zinc-400">
                     <span>Subtotal</span>
-                    <span>${subtotal.toFixed(2)}</span>
+                    <span>{formatCurrency(subtotal, activeCurrency)}</span>
                   </div>
                   <div className="flex justify-between text-zinc-400">
                     <span>Shipping</span>
                     <span className={shippingTotal === 0 ? 'text-emerald-400 font-bold' : ''}>
-                      {shippingTotal === 0 ? 'FREE' : `$${shippingTotal.toFixed(2)}`}
+                      {shippingTotal === 0 ? 'FREE' : formatCurrency(shippingTotal, activeCurrency)}
                     </span>
                   </div>
                   <div className="flex justify-between text-white font-bold text-sm pt-2 border-t border-zinc-800">
                     <span>Total</span>
-                    <span className="text-rose-400">${grandTotal.toFixed(2)}</span>
+                    <span className="text-rose-400">{formatCurrency(grandTotal, activeCurrency)}</span>
                   </div>
                 </div>
                 <button
@@ -346,7 +355,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   }}
                   className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-rose-950/45 cursor-pointer"
                 >
-                  <CreditCard className="w-4 h-4" /> Express Checkout (${grandTotal.toFixed(2)})
+                  <CreditCard className="w-4 h-4" /> Express Checkout ({formatCurrency(grandTotal, activeCurrency)})
                 </button>
               </div>
             )}

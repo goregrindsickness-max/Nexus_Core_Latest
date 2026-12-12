@@ -851,6 +851,105 @@ authRouter.post('/api/emails/vip-loyalty', requireAuth, emailLimiter, async (req
   }
 });
 
+authRouter.post('/api/emails/financial-report', requireAuth, emailLimiter, async (req, res) => {
+  const {
+    email,
+    subject: customSubject,
+    bandName,
+    bandId,
+    reportType = 'full_tour',
+    exportFormat = 'PDF',
+    currency = 'USD',
+    summaryLines = [],
+    footerText = 'Confidential - For Internal Use Only',
+  } = req.body || {};
+
+  const fromLine = 'Nexus Core App <reports@thenexuscoreapp.com>';
+  const safeBandLabel = String(bandName || 'Touring Artist').replace(/[\r\n]/g, '').trim();
+  const subject = String(customSubject || `${safeBandLabel} Financial Report (${String(exportFormat).toUpperCase()})`).replace(/[\r\n]/g, '');
+  const appUrl = resolveSafeAppOrigin(req);
+
+  try {
+    if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return res.status(400).json({ error: 'A valid recipient email address is required.' });
+    }
+
+    const targetEntityId = bandId || req.body?.entityId;
+    if (!req.authUser!.isAdmin) {
+      if (!targetEntityId) {
+        return res.status(403).json({
+          error: 'Forbidden: A verified bandId or entityId is required to send financial reports.',
+        });
+      }
+      const ownsBand = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, String(targetEntityId));
+      if (!ownsBand) {
+        return res.status(403).json({
+          error: 'Forbidden: You are not authorized to dispatch financial reports for this entity.',
+        });
+      }
+    }
+
+    const cleanEmail = email.trim();
+    const resend = getResend();
+    if (!resend) {
+      recordEmailLog('financial-report', cleanEmail, fromLine, subject, 'SIMULATED', {
+        error: 'No RESEND_API_KEY config',
+      });
+      return res.json({
+        success: true,
+        simulated: true,
+        message: 'Financial report email queued in simulated mode (no RESEND_API_KEY configured).',
+      });
+    }
+
+    const safeLines = Array.isArray(summaryLines)
+      ? summaryLines.slice(0, 25).map((line: any) => escapeHtml(String(line || '')))
+      : [];
+
+    const rawHtml = `
+      <h2 style="color: #00ffcc; font-size: 18px; font-weight: 800; margin-top: 0; margin-bottom: 14px; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase;">
+        [ Tour Financial Report ]
+      </h2>
+      <p style="margin: 0 0 18px 0; color: #d4d4d8; line-height: 1.6;">
+        Attached below is the financial summary compiled for <strong>${escapeHtml(safeBandLabel)}</strong> (${escapeHtml(String(reportType).replace(/_/g, ' ').toUpperCase())} • ${escapeHtml(String(exportFormat).toUpperCase())} • ${escapeHtml(String(currency).toUpperCase())}).
+      </p>
+      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #171d29; border: 1px solid #232c3f; border-radius: 8px; margin-bottom: 20px; border-collapse: collapse;">
+        <tr>
+          <td style="padding: 16px 20px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #e4e4e7;">
+            ${
+              safeLines.length > 0
+                ? safeLines.map((l) => `<div style="margin-bottom: 6px;">${l}</div>`).join('')
+                : '<div>Summary metrics compiled for this reporting period.</div>'
+            }
+          </td>
+        </tr>
+      </table>
+      <p style="margin: 0; font-size: 11px; color: #71717a;">
+        ${escapeHtml(String(footerText || ''))}
+      </p>
+    `;
+
+    const { data, error } = await resend.emails.send({
+      from: fromLine,
+      to: cleanEmail,
+      subject,
+      html: getNexusEmailWrapper(rawHtml, `${safeBandLabel} financial report summary`, appUrl),
+    });
+
+    if (error) {
+      recordEmailLog('financial-report', cleanEmail, fromLine, subject, 'FAILED', error);
+      return res.status(400).json({ error: error.message || 'Failed to dispatch financial report email.' });
+    }
+
+    recordEmailLog('financial-report', cleanEmail, fromLine, subject, 'SUCCESS', data);
+    return res.json({ success: true, data });
+  } catch (e: any) {
+    console.error('Financial Report Email Error:', e);
+    recordEmailLog('financial-report', email || '', fromLine, subject, 'FAILED', { message: e.message });
+    return res.status(500).json({ error: e.message || 'Failed to dispatch financial report email.' });
+  }
+});
+
 // ============================================================
 // BUG REPORTS & BETA FEEDBACK PERSISTENCE API
 // ============================================================

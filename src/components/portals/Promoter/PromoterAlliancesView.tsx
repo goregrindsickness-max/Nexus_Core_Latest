@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../../../types';
 import { getSupabase } from '../../../supabase';
 import { X, Send, Plus, MessageSquare } from 'lucide-react';
+import { useLocalePreferences, formatTimeWithPreference } from '../../../utils/localePreferences';
 
 interface PromoterAlliancesViewProps {
   userProfile: UserProfile;
@@ -45,6 +46,7 @@ export default function PromoterAlliancesView({
   triggerNotification,
   addLog
 }: PromoterAlliancesViewProps) {
+  const { prefs: localePrefs } = useLocalePreferences();
   const [alliances, setAlliances] = useState<any[]>(() => {
     try {
       const saved = localStorage.getItem('nexus_core_promoter_alliances');
@@ -419,7 +421,7 @@ export default function PromoterAlliancesView({
                           text: newMessage.trim(),
                           sender: userProfile?.id || 'promoter-lead-soren',
                           senderName: "You",
-                          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' })
+                          timestamp: formatTimeWithPreference(new Date(), localePrefs.timeFormat, localePrefs.timezone)
                         };
                         const updatedAlliances = alliances.map(a => {
                           if (a.id === selectedAlliance.id) {
@@ -444,7 +446,7 @@ export default function PromoterAlliancesView({
                         text: newMessage.trim(),
                         sender: userProfile?.id || 'promoter-lead-soren',
                         senderName: "You",
-                        timestamp: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' })
+                        timestamp: formatTimeWithPreference(new Date(), localePrefs.timeFormat, localePrefs.timezone)
                       };
                       const updatedAlliances = alliances.map(a => {
                         if (a.id === selectedAlliance.id) {

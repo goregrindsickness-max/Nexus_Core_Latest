@@ -47,6 +47,11 @@ import {
   getEffectiveShowEndDate,
   getEffectiveShowStartDate,
 } from '../../../utils/showDisplayUtils';
+import {
+  useLocalePreferences,
+  formatClockTime,
+  formatTimezoneShort,
+} from '../../../utils/localePreferences';
 
 type PitCategory = 'chat' | 'set_times' | 'merch' | 'meetup' | 'pit';
 
@@ -133,6 +138,11 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
   onDeleteGig,
   triggerNotification
 }) => {
+  const localePrefs = useLocalePreferences({ userProfile });
+  const eventTimezoneLabel = formatTimezoneShort(
+    activeEventData?.timezone || activeEventData?.venue_timezone || localePrefs.timezone
+  );
+
   // RSVP State
   const [rsvpStatus, setRsvpStatus] = useState<'going' | 'maybe' | 'cant_make' | null>(null);
   const [rsvpCounts, setRsvpCounts] = useState<{ going: number; maybe: number; cant_make: number }>({
@@ -879,7 +889,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                       onClick={() => {
                         setPinDraftText(
                           pinnedNotice?.text ||
-                            `Doors: ${formatTimeTo12h(activeEventData?.doors_time || activeEventData?.time || '7:00 PM')} • Lineup: ${fullLineup.slice(0, 3).join(' / ')}`
+                            `Doors: ${formatClockTime(activeEventData?.doors_time || activeEventData?.time || '19:00', localePrefs.timeFormat)}${eventTimezoneLabel ? ` ${eventTimezoneLabel}` : ''} • Lineup: ${fullLineup.slice(0, 3).join(' / ')}`
                         );
                         setIsEditingPin(prev => !prev);
                       }}
@@ -958,7 +968,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                 ) : (
                   <div className="px-3 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 flex items-center justify-between text-[10px] font-mono text-zinc-400">
                     <span className="truncate">
-                      ⏱️ Doors: <strong className="text-zinc-200">{formatTimeTo12h(activeEventData?.doors_time || activeEventData?.time || '7:00 PM')}</strong> • Lineup: <strong className="text-zinc-200">{fullLineup.slice(0, 3).join(', ')}</strong>
+                      ⏱️ Doors: <strong className="text-zinc-200">{formatClockTime(activeEventData?.doors_time || activeEventData?.time || '19:00', localePrefs.timeFormat)}{eventTimezoneLabel ? ` (${eventTimezoneLabel})` : ''}</strong> • Lineup: <strong className="text-zinc-200">{fullLineup.slice(0, 3).join(', ')}</strong>
                     </span>
                   </div>
                 )}
@@ -1583,8 +1593,13 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   <div className="bg-[#0b0d10] p-3 rounded-2xl border border-zinc-900 text-left font-mono">
                     <Clock className="w-4 h-4 text-rose-500 mb-1" />
                     <div className="text-[8px] text-zinc-500 uppercase tracking-widest font-black">Gate Schedule</div>
-                    <div className="text-xs text-white font-black mt-1.5">
-                      {formatTimeTo12h(activeEventData.time || 'Doors 8:00 PM')}
+                    <div className="text-xs text-white font-black mt-1.5 flex items-center gap-1.5 flex-wrap">
+                      <span>{formatClockTime(activeEventData.time || activeEventData.doors_time || 'Doors 20:00', localePrefs.timeFormat)}</span>
+                      {eventTimezoneLabel && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                          {eventTimezoneLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="bg-[#0b0d10] p-3 rounded-2xl border border-zinc-900 text-left font-mono">

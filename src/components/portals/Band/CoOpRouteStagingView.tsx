@@ -54,6 +54,12 @@ import { tourPackageManager } from '../../../lib/tourPackageManager';
 import { useOffersManagement } from '../../../hooks/useOffersManagement';
 import ItineraryImporterDrawer, { DraftImportedStop } from './ItineraryImporterDrawer';
 import { ensureUUID, getSupabase } from '../../../supabase';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  getCurrencySymbol,
+  formatDistanceWithUnit,
+} from '../../../utils/localePreferences';
 
 type ActivePackageTab = 'route' | 'lineup' | 'backline' | 'fuel';
 
@@ -79,12 +85,14 @@ function generateCoOpShowContractDoc({
   bands,
   guaranteeBasis,
   gearAssets,
+  currency = 'USD',
 }: {
   tourName: string;
   node: any;
   bands: any[];
   guaranteeBasis: 'PER_SHOW' | 'FULL_RUN';
   gearAssets: any[];
+  currency?: string;
 }) {
   const dateStr = node.date || 'Date Pending';
   const venueStr = node.venue || 'Venue Pending';
@@ -93,7 +101,7 @@ function generateCoOpShowContractDoc({
 
   const bandGuaranteesText = bands
     .map((b: any) => {
-      return `- ${b.name || 'Unnamed Band'}: $${Number(b.guarantee) || 0} USD (${guaranteeBasis === 'PER_SHOW' ? 'Per-Show Base Guarantee' : 'Consolidated Tour Split'})`;
+      return `- ${b.name || 'Unnamed Band'}: ${formatCurrency(Number(b.guarantee) || 0, currency)} ${currency} (${guaranteeBasis === 'PER_SHOW' ? 'Per-Show Base Guarantee' : 'Consolidated Tour Split'})`;
     })
     .join('\n');
 
@@ -104,7 +112,7 @@ function generateCoOpShowContractDoc({
 
   const supportText =
     supportBands.length > 0
-      ? supportBands.map((s: any) => `- ${s.name || 'Local Support'} (Local Support): $${Number(s.guarantee) || 0} USD`).join('\n')
+      ? supportBands.map((s: any) => `- ${s.name || 'Local Support'} (Local Support): ${formatCurrency(Number(s.guarantee) || 0, currency)} ${currency}`).join('\n')
       : '- None (Core tour package lineup executes full bill)';
 
   const gearText =
@@ -135,7 +143,7 @@ City: ${cityStr}
 Section 1: FINANCIAL ALLOCATIONS & GUARANTEES
 -------------------------------------------------------------------
 The promoter at ${venueStr} guarantees a combined package sum of
-$${totalContractVal} USD for this event.
+${formatCurrency(totalContractVal, currency)} ${currency} for this event.
 
 Itemized Tour Package Splits:
 ${bandGuaranteesText}
@@ -209,6 +217,11 @@ export default function CoOpRouteStagingView({
   onCreateBatchOffers,
   onCommitImportedShows,
 }: CoOpRouteStagingViewProps) {
+  const { preferences: localePrefs, updatePreferences } = useLocalePreferences();
+  const isMetric = localePrefs.distanceUnit === 'km';
+  const activeCurrency = localePrefs.currency || 'USD';
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+
   const [tourName, setTourName] = useState('');
   const [transportType, setTransportType] = useState('Shared Van & Trailer');
   const [isLive, setIsLive] = useState(false);
@@ -246,8 +259,11 @@ export default function CoOpRouteStagingView({
     }
   }, [activeBandHomebase, hasEditedStartCity, startCity]);
 
-  // Time format toggle (12hr vs 24hr)
-  const [use24Hour, setUse24Hour] = useState(true);
+  // Time format toggle (12hr vs 24hr) synced with locale preferences
+  const [use24Hour, setUse24Hour] = useState(() => localePrefs.timeFormat === '24h');
+  useEffect(() => {
+    setUse24Hour(localePrefs.timeFormat === '24h');
+  }, [localePrefs.timeFormat]);
 
   // Venue Directory autocomplete
   const [venueDatabase, setVenueDatabase] = useState<any[]>([]);
@@ -299,6 +315,7 @@ export default function CoOpRouteStagingView({
 
   // Gas & Transit estimation states
   const [gasPrice, setGasPrice] = useState<number>(3.65);
+  const [metricFuelPrice, setMetricFuelPrice] = useState<number>(1.75);
   const [openedContractNodeId, setOpenedContractNodeId] = useState<string | null>(null);
   const [copiedContractNodeId, setCopiedContractNodeId] = useState<{ [nodeId: string]: boolean }>({});
 
@@ -864,6 +881,7 @@ export default function CoOpRouteStagingView({
   };
 
   const activeRigMPG = getRigMPG(transportType);
+  const activeRigLPer100Km = activeRigMPG > 0 ? 235.214583 / activeRigMPG : 16.8;
 
   const totalTourDistance = useMemo(() => {
     let total = 0;
@@ -875,7 +893,12 @@ export default function CoOpRouteStagingView({
     return total;
   }, [nodes]);
 
-  const estimatedFuelCost = activeRigMPG > 0 ? (totalTourDistance / activeRigMPG) * gasPrice : 0;
+  const totalTourDistanceKm = Math.round(totalTourDistance * 1.60934);
+  const litersNeeded = totalTourDistanceKm > 0 ? (totalTourDistanceKm * activeRigLPer100Km) / 100 : 0;
+  const gallonsNeeded = activeRigMPG > 0 ? totalTourDistance / activeRigMPG : 0;
+  const estimatedFuelCost = isMetric
+    ? litersNeeded * metricFuelPrice
+    : gallonsNeeded * gasPrice;
   const fuelSplitPerBand = estimatedFuelCost / (bands.length || 1);
 
   const formatTime = (timeStr: string, is24h: boolean) => {
@@ -1458,8 +1481,10 @@ export default function CoOpRouteStagingView({
                   <button
                     type="button"
                     onClick={() => {
-                      setUse24Hour(!use24Hour);
-                      triggerNotification(`Time format set to ${!use24Hour ? '24H' : '12H'}.`);
+                      const next = !use24Hour;
+                      setUse24Hour(next);
+                      updatePreferences({ timeFormat: next ? '24h' : '12h' });
+                      triggerNotification(`Time format set to ${next ? '24H' : '12H'}.`);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-mono font-bold uppercase cursor-pointer transition-colors whitespace-nowrap"
                     title="Toggle 24-Hour / 12-Hour Clock"
@@ -1489,13 +1514,13 @@ export default function CoOpRouteStagingView({
                     Guarantee / {guaranteeBasis === 'PER_SHOW' ? 'Show' : 'Run'}
                   </span>
                   <span className="text-xs sm:text-sm font-mono font-bold text-emerald-400 tabular-nums">
-                    ${currentPackagePrice.toLocaleString()}
+                    {formatCurrency(currentPackagePrice, activeCurrency, { maximumFractionDigits: 0 })}
                   </span>
                 </div>
                 <div className="min-w-0">
                   <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 block">Est. Fuel Split</span>
                   <span className="text-xs sm:text-sm font-mono font-bold text-purple-300 tabular-nums">
-                    ${fuelSplitPerBand.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}/band
+                    {formatCurrency(fuelSplitPerBand, activeCurrency, { maximumFractionDigits: 0 })}/band
                   </span>
                 </div>
               </div>
@@ -1598,7 +1623,7 @@ export default function CoOpRouteStagingView({
                     </button>
                   </div>
                   <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
-                    {startCity ? `Origin: ${startCity}` : 'Origin not set'} · Max {ceilingMiles} mi/leg
+                    {startCity ? `Origin: ${startCity}` : 'Origin not set'} · Max {formatDistanceWithUnit(ceilingMiles, localePrefs.distanceUnit)}/leg
                   </span>
                 </div>
 
@@ -1640,7 +1665,7 @@ export default function CoOpRouteStagingView({
                             <div className="flex flex-wrap items-center gap-2 tabular-nums">
                               {legValidation && legValidation.distanceMiles > 0 ? (
                                 <>
-                                  <span>{legValidation.distanceMiles} mi</span>
+                                  <span>{formatDistanceWithUnit(legValidation.distanceMiles, localePrefs.distanceUnit)}</span>
                                   <span className="text-zinc-600">·</span>
                                   <span>~{legValidation.estimatedHours} hrs</span>
                                   <span className="text-zinc-600">·</span>
@@ -2023,7 +2048,7 @@ export default function CoOpRouteStagingView({
                                           className="bg-black border border-zinc-800 focus:border-purple-400 text-white px-2.5 py-1.5 text-xs outline-none flex-1 rounded-lg font-mono"
                                         />
                                         <div className="flex items-center bg-black border border-zinc-800 focus-within:border-emerald-400 px-2.5 w-28 rounded-lg h-[34px]">
-                                          <span className="text-emerald-400 text-xs font-mono font-bold">$</span>
+                                          <span className="text-emerald-400 text-xs font-mono font-bold">{currencySymbol}</span>
                                           <input
                                             type="number"
                                             placeholder="0"
@@ -2047,11 +2072,12 @@ export default function CoOpRouteStagingView({
                                     <div className="pt-2 border-t border-zinc-800/80 flex justify-between items-center text-[10px] font-mono text-zinc-400 tabular-nums">
                                       <span>Show Guarantee Total (Core + Local)</span>
                                       <span className="text-emerald-400 font-bold">
-                                        $
-                                        {(
+                                        {formatCurrency(
                                           originalPackagePrice +
-                                          node.localSupports.reduce((sum: number, s: any) => sum + (Number(s.guarantee) || 0), 0)
-                                        ).toLocaleString()}
+                                            node.localSupports.reduce((sum: number, s: any) => sum + (Number(s.guarantee) || 0), 0),
+                                          activeCurrency,
+                                          { maximumFractionDigits: 0 }
+                                        )}
                                       </span>
                                     </div>
                                   </div>
@@ -2151,18 +2177,22 @@ export default function CoOpRouteStagingView({
                                     let desc = 'Opening stop of the tour package. Serves as your routing launch point.';
 
                                     if (legDistance > 0) {
-                                      const yieldRatio = totalShowGuarantees / legDistance;
-                                      if (yieldRatio >= 8) {
+                                      const yieldRatioMiles = totalShowGuarantees / legDistance;
+                                      const displayDist = isMetric ? legDistance * 1.60934 : legDistance;
+                                      const yieldRatioDisplay = totalShowGuarantees / displayDist;
+                                      const unitSuffix = isMetric ? 'km' : 'mi';
+                                      const formattedYield = `${formatCurrency(yieldRatioDisplay, activeCurrency, { maximumFractionDigits: 1 })}/${unitSuffix}`;
+                                      if (yieldRatioMiles >= 8) {
                                         toneClass = 'bg-emerald-950/15 border-emerald-500/25 text-emerald-300';
-                                        label = `Strong Payout Yield ($${yieldRatio.toFixed(1)}/mi)`;
+                                        label = `Strong Payout Yield (${formattedYield})`;
                                         desc = 'High guarantee density relative to drive distance and fuel spend.';
-                                      } else if (yieldRatio >= 3) {
+                                      } else if (yieldRatioMiles >= 3) {
                                         toneClass = 'bg-amber-950/15 border-amber-500/25 text-amber-300';
-                                        label = `Viable Transit Leg ($${yieldRatio.toFixed(1)}/mi)`;
-                                        desc = 'Balanced guarantee-to-mileage ratio for standard routing.';
+                                        label = `Viable Transit Leg (${formattedYield})`;
+                                        desc = 'Balanced guarantee-to-distance ratio for standard routing.';
                                       } else {
                                         toneClass = 'bg-rose-950/15 border-rose-500/25 text-rose-300';
-                                        label = `Heavy Transit Overhead ($${yieldRatio.toFixed(1)}/mi)`;
+                                        label = `Heavy Transit Overhead (${formattedYield})`;
                                         desc = 'Long drive relative to guarantee. Consider raising the ask or adding an interim stop.';
                                       }
                                     }
@@ -2218,6 +2248,7 @@ export default function CoOpRouteStagingView({
                                           bands,
                                           guaranteeBasis,
                                           gearAssets,
+                                          currency: activeCurrency,
                                         });
                                         navigator.clipboard.writeText(text);
                                         setCopiedContractNodeId((prev) => ({ ...prev, [node.id]: true }));
@@ -2248,6 +2279,7 @@ export default function CoOpRouteStagingView({
                                       bands,
                                       guaranteeBasis,
                                       gearAssets,
+                                      currency: activeCurrency,
                                     })}
                                     className="w-full bg-[#07080b] text-[11px] text-zinc-300 p-3 border border-zinc-800 rounded-lg font-mono focus:outline-none focus:border-purple-400 resize-y whitespace-pre"
                                   />
@@ -2519,15 +2551,15 @@ export default function CoOpRouteStagingView({
                         Baseline Minimum Payout
                       </span>
                       <div className="text-lg font-black text-white font-mono tabular-nums mt-0.5">
-                        ${originalPackagePrice.toLocaleString()}{' '}
+                        {formatCurrency(originalPackagePrice, activeCurrency, { maximumFractionDigits: 0 })}{' '}
                         <span className="text-xs text-emerald-400 font-bold">
-                          USD {guaranteeBasis === 'PER_SHOW' ? 'per show' : 'full tour run'}
+                          {activeCurrency} {guaranteeBasis === 'PER_SHOW' ? 'per show' : 'full tour run'}
                         </span>
                       </div>
                     </div>
                     {negotiationStatus === 'ACCEPTED' ? (
                       <span className="bg-emerald-500/15 border border-emerald-500/40 px-3 py-1.5 text-[10px] text-emerald-300 uppercase font-mono font-bold rounded-lg">
-                        Terms Locked at ${promoterProposedPrice.toLocaleString()}
+                        Terms Locked at {formatCurrency(promoterProposedPrice, activeCurrency, { maximumFractionDigits: 0 })}
                       </span>
                     ) : (
                       <span className="text-[11px] text-zinc-500 max-w-xs">
@@ -2536,7 +2568,7 @@ export default function CoOpRouteStagingView({
                     )}
                   </div>
 
-                  {/* Itemized Guarantees (Left-aligned $ inputs) */}
+                  {/* Itemized Guarantees */}
                   <div className="space-y-2.5">
                     <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 block">
                       Itemized Guarantees
@@ -2548,7 +2580,7 @@ export default function CoOpRouteStagingView({
                             {b.name || (b.isHost ? 'Host Band' : `Partner #${bIdx}`)}
                           </span>
                           <div className="flex items-center bg-zinc-950 border border-zinc-800 focus-within:border-emerald-400 px-2.5 py-1.5 rounded-lg">
-                            <span className="text-emerald-400 text-xs font-mono font-bold">$</span>
+                            <span className="text-emerald-400 text-xs font-mono font-bold">{currencySymbol}</span>
                             <input
                               type="number"
                               value={b.guarantee}
@@ -2663,7 +2695,7 @@ export default function CoOpRouteStagingView({
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-[11px] font-mono text-zinc-400">
                           <span>Average Ticket Price</span>
-                          <span className="text-purple-300 font-bold tabular-nums">${avgTicketPrice}</span>
+                          <span className="text-purple-300 font-bold tabular-nums">{formatCurrency(avgTicketPrice, activeCurrency, { maximumFractionDigits: 0 })}</span>
                         </div>
                         <input
                           type="range"
@@ -2683,13 +2715,13 @@ export default function CoOpRouteStagingView({
                       let statusText = '';
                       let tone = '';
                       if (grossSales >= originalPackagePrice * 1.8) {
-                        statusText = `Strong profit buffer (+$${promoterMargin.toLocaleString()} above package guarantee). Attractive deal for regional promoters.`;
+                        statusText = `Strong profit buffer (+${formatCurrency(promoterMargin, activeCurrency, { maximumFractionDigits: 0 })} above package guarantee). Attractive deal for regional promoters.`;
                         tone = 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300';
                       } else if (grossSales >= originalPackagePrice) {
-                        statusText = `Marginal buffer (+$${promoterMargin.toLocaleString()} above guarantee). Room margins will be tight.`;
+                        statusText = `Marginal buffer (+${formatCurrency(promoterMargin, activeCurrency, { maximumFractionDigits: 0 })} above guarantee). Room margins will be tight.`;
                         tone = 'bg-amber-950/20 border-amber-500/30 text-amber-300';
                       } else {
-                        statusText = `High risk ($${Math.abs(promoterMargin).toLocaleString()} short of guarantee). Promoters will likely counter lower.`;
+                        statusText = `High risk (${formatCurrency(Math.abs(promoterMargin), activeCurrency, { maximumFractionDigits: 0 })} short of guarantee). Promoters will likely counter lower.`;
                         tone = 'bg-rose-950/20 border-rose-500/30 text-rose-300';
                       }
                       return (
@@ -2697,8 +2729,8 @@ export default function CoOpRouteStagingView({
                           <div className="flex flex-wrap justify-between items-baseline gap-2 font-mono">
                             <span className="text-xs text-zinc-400">Projected Gross Door Revenue</span>
                             <span className="text-sm font-black text-white tabular-nums">
-                              {estimatedAttendance} × ${avgTicketPrice} ={' '}
-                              <span className="text-emerald-400">${grossSales.toLocaleString()}</span>
+                              {estimatedAttendance} × {formatCurrency(avgTicketPrice, activeCurrency, { maximumFractionDigits: 0 })} ={' '}
+                              <span className="text-emerald-400">{formatCurrency(grossSales, activeCurrency, { maximumFractionDigits: 0 })}</span>
                             </span>
                           </div>
                           <p className={`p-2.5 rounded-lg border text-xs leading-relaxed ${tone}`}>{statusText}</p>
@@ -2715,7 +2747,7 @@ export default function CoOpRouteStagingView({
                         <span className="text-[10px] text-zinc-400">Pending</span>
                       </div>
                       <p className="text-xs text-zinc-300">
-                        A promoter has counter-offered <strong className="text-white">${promoterProposedPrice.toLocaleString()}</strong>.
+                        A promoter has counter-offered <strong className="text-white">{formatCurrency(promoterProposedPrice, activeCurrency, { maximumFractionDigits: 0 })}</strong>.
                       </p>
                       <div className="flex gap-2 font-mono">
                         <button
@@ -3006,26 +3038,40 @@ export default function CoOpRouteStagingView({
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  {/* Left: Rig Cards & $/Gal Slider */}
+                  {/* Left: Rig Cards & Fuel Benchmark Slider */}
                   <div className="space-y-4 bg-black/50 border border-zinc-800/80 p-4 rounded-xl">
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-mono uppercase font-bold text-zinc-400">
-                          Fuel Benchmark ($/Gal)
+                          {isMetric ? `Fuel Benchmark (${currencySymbol}/L)` : `Fuel Benchmark (${currencySymbol}/Gal)`}
                         </span>
                         <span className="text-xs font-mono font-bold text-emerald-400 bg-zinc-950 border border-zinc-800 px-2.5 py-0.5 rounded tabular-nums">
-                          ${gasPrice.toFixed(2)} / gal
+                          {isMetric
+                            ? `${formatCurrency(metricFuelPrice, activeCurrency)} / L`
+                            : `${formatCurrency(gasPrice, activeCurrency)} / gal`}
                         </span>
                       </div>
-                      <input
-                        type="range"
-                        min="2.50"
-                        max="6.50"
-                        step="0.05"
-                        value={gasPrice}
-                        onChange={(e) => setGasPrice(Number(e.target.value))}
-                        className="w-full accent-emerald-400 bg-zinc-800 h-1.5 rounded-lg appearance-none cursor-pointer"
-                      />
+                      {isMetric ? (
+                        <input
+                          type="range"
+                          min="0.80"
+                          max="3.50"
+                          step="0.05"
+                          value={metricFuelPrice}
+                          onChange={(e) => setMetricFuelPrice(Number(e.target.value))}
+                          className="w-full accent-emerald-400 bg-zinc-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                        />
+                      ) : (
+                        <input
+                          type="range"
+                          min="2.50"
+                          max="6.50"
+                          step="0.05"
+                          value={gasPrice}
+                          onChange={(e) => setGasPrice(Number(e.target.value))}
+                          className="w-full accent-emerald-400 bg-zinc-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                        />
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -3035,13 +3081,15 @@ export default function CoOpRouteStagingView({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {FLEET_CONFIGS.map((cfg) => {
                           const isSelected = transportType === cfg.name;
+                          const metricRating = (235.214583 / cfg.mpg).toFixed(1);
+                          const ratingLabel = isMetric ? `${metricRating} L/100km` : `${cfg.mpg} MPG`;
                           return (
                             <button
                               key={cfg.name}
                               type="button"
                               onClick={() => {
                                 setTransportType(cfg.name);
-                                triggerNotification(`Rig set to ${cfg.name} (${cfg.mpg} MPG).`);
+                                triggerNotification(`Rig set to ${cfg.name} (${ratingLabel}).`);
                               }}
                               className={`p-3 rounded-lg border text-left transition-colors cursor-pointer space-y-0.5 ${
                                 isSelected
@@ -3052,7 +3100,7 @@ export default function CoOpRouteStagingView({
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[11px] font-bold">{cfg.name}</span>
                                 <span className="text-[10px] font-mono font-bold text-emerald-400 tabular-nums">
-                                  {cfg.mpg} MPG
+                                  {ratingLabel}
                                 </span>
                               </div>
                               <p className="text-[10px] text-zinc-500">{cfg.detail}</p>
@@ -3063,11 +3111,11 @@ export default function CoOpRouteStagingView({
                     </div>
                   </div>
 
-                  {/* Right: Live Chained-Mileage Fuel Split Breakdown */}
+                  {/* Right: Live Chained-Distance Fuel Split Breakdown */}
                   <div className="bg-black/50 border border-zinc-800/80 p-4 rounded-xl flex flex-col justify-between gap-4 font-mono">
                     <div className="space-y-2.5">
                       <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-400 block border-b border-zinc-800/80 pb-2">
-                        Chained Mileage Breakdown
+                        Chained Distance Breakdown
                       </span>
 
                       <div className="space-y-2 text-xs tabular-nums">
@@ -3077,16 +3125,22 @@ export default function CoOpRouteStagingView({
                         </div>
                         <div className="flex justify-between">
                           <span className="text-zinc-400">Estimated Total Distance</span>
-                          <span className="text-purple-300 font-bold">{totalTourDistance.toLocaleString()} miles</span>
+                          <span className="text-purple-300 font-bold">
+                            {isMetric ? `${totalTourDistanceKm.toLocaleString()} km` : `${totalTourDistance.toLocaleString()} miles`}
+                          </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-zinc-400">Active Rig Rating</span>
-                          <span className="text-zinc-200">{activeRigMPG} MPG</span>
+                          <span className="text-zinc-200">
+                            {isMetric ? `${activeRigLPer100Km.toFixed(1)} L/100km` : `${activeRigMPG} MPG`}
+                          </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-zinc-400">Estimated Fuel Volume</span>
                           <span className="text-zinc-200">
-                            {totalTourDistance > 0 ? `${(totalTourDistance / activeRigMPG).toFixed(1)} gal` : '0.0 gal'}
+                            {isMetric
+                              ? `${litersNeeded.toFixed(1)} L`
+                              : `${gallonsNeeded.toFixed(1)} gal`}
                           </span>
                         </div>
                       </div>
@@ -3096,7 +3150,7 @@ export default function CoOpRouteStagingView({
                       <div className="flex justify-between items-baseline">
                         <span className="text-[11px] text-zinc-400 uppercase font-bold">Total Estimated Fuel</span>
                         <span className="text-lg font-black text-white">
-                          ${estimatedFuelCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {formatCurrency(estimatedFuelCost, activeCurrency)}
                         </span>
                       </div>
                       <div className="flex justify-between items-baseline text-xs">
@@ -3104,7 +3158,7 @@ export default function CoOpRouteStagingView({
                           Split ({bands.length} {bands.length === 1 ? 'Band' : 'Bands'})
                         </span>
                         <span className="text-emerald-400 font-black">
-                          ${fuelSplitPerBand.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / band
+                          {formatCurrency(fuelSplitPerBand, activeCurrency)} / band
                         </span>
                       </div>
                     </div>

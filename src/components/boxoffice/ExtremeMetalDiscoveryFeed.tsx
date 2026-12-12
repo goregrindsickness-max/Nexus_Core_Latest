@@ -19,6 +19,14 @@ import {
   groupShowsByAttraction,
   normalizeExtremeMetalGenre,
 } from '../../utils/eventDiscoveryUtils';
+import { COUNTRIES, normalizeCountryCode } from '../../constants/location';
+import {
+  formatClockTime,
+  formatCurrency,
+  formatTimezoneShort,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+} from '../../utils/localePreferences';
 
 interface ExtremeMetalDiscoveryFeedProps {
   shows: any[];
@@ -33,7 +41,12 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
   onSelectShowForTickets,
   onNotify,
 }) => {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
+  const [selectedCountry, setSelectedCountry] = useState<string>(() => {
+    const normalized = normalizeCountryCode(localePrefs.country);
+    return normalized && normalized !== 'OTHER' ? normalized : 'ALL';
+  });
   const [dateRange, setDateRange] = useState<DiscoveryDateRange>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedSlugs, setExpandedSlugs] = useState<Set<string>>(new Set());
@@ -57,14 +70,18 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
       const genre = normalizeExtremeMetalGenre(s.genre, `${s.headliner || ''} ${s.name || ''} ${s.festival_name || ''}`);
       if (selectedGenre !== 'all' && genre !== selectedGenre) return false;
       if (!matchesDiscoveryDateRange(s.rawDate || s.date || s.show_date, dateRange)) return false;
+      if (selectedCountry !== 'ALL' && s.country) {
+        const showCountry = normalizeCountryCode(s.country);
+        if (showCountry && showCountry !== 'OTHER' && showCountry !== selectedCountry) return false;
+      }
       if (q) {
-        const hay = `${s.headliner || ''} ${s.name || ''} ${s.venue || ''} ${s.city || ''} ${s.state_province || ''} ${genre} ${s.tour_name || ''}`.toLowerCase();
+        const hay = `${s.headliner || ''} ${s.name || ''} ${s.venue || ''} ${s.city || ''} ${s.state_province || ''} ${s.country || ''} ${genre} ${s.tour_name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
     return groupShowsByAttraction(filtered);
-  }, [mergedShows, selectedGenre, dateRange, searchQuery]);
+  }, [mergedShows, selectedGenre, selectedCountry, dateRange, searchQuery]);
 
   const toggleGroupExpand = (slug: string) => {
     setExpandedSlugs((prev) => {
@@ -81,7 +98,9 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
       const res = await authFetch('/api/shows/sync-discovery', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          countryCode: selectedCountry === 'ALL' ? undefined : selectedCountry,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -104,7 +123,7 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
     } finally {
       setIsSyncing(false);
     }
-  }, [onNotify, onSyncedShows]);
+  }, [onNotify, onSyncedShows, selectedCountry]);
 
   return (
     <div className="space-y-3.5">
@@ -128,8 +147,8 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
           </button>
         </div>
 
-        {/* Search + Date Range Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {/* Search + Country + Date Range Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
           <div className="relative sm:col-span-2">
             <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -140,6 +159,19 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
               className="w-full bg-[#18181b] border border-zinc-800 focus:border-[#00ffcc] rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none"
             />
           </div>
+          <select
+            value={selectedCountry}
+            onChange={(e) => setSelectedCountry(e.target.value)}
+            aria-label="Filter by country or region"
+            className="w-full bg-[#18181b] border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none [color-scheme:dark]"
+          >
+            <option value="ALL">All Countries / Global</option>
+            {COUNTRIES.filter((c) => c.code !== 'OTHER').map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.code})
+              </option>
+            ))}
+          </select>
           <select
             value={dateRange}
             onChange={(e) => setDateRange(e.target.value as DiscoveryDateRange)}
@@ -233,7 +265,9 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
                     </div>
                     <div className="text-right shrink-0 font-mono">
                       <div className="text-sm font-black text-[#00ffcc] tabular-nums">
-                        {nextStop?.price || '$25'}
+                        {typeof nextStop?.price === 'number'
+                          ? formatCurrency(nextStop.price, normalizeCurrencyCode(nextStop?.currency || localePrefs.currency))
+                          : nextStop?.price || formatCurrency(25, normalizeCurrencyCode(nextStop?.currency || localePrefs.currency))}
                       </div>
                       <div className="text-[10px] text-zinc-500 uppercase">Next Stop</div>
                     </div>
@@ -251,7 +285,11 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
                       </div>
                       <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
                         {nextStop?.rawDate || nextStop?.date || 'Date TBA'}
-                        {nextStop?.doors_time ? ` • Doors ${nextStop.doors_time}` : ''}
+                        {nextStop?.doors_time
+                          ? ` • Doors ${formatClockTime(nextStop.doors_time, localePrefs.timeFormat)}${
+                              nextStop?.timezone ? ` ${formatTimezoneShort(nextStop.timezone)}` : ''
+                            }`
+                          : ''}
                       </div>
                     </div>
                     <button

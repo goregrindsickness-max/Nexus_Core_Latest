@@ -6,6 +6,13 @@ import { PLATFORM_TRANSACTION_FEES } from '../../constants/fees';
 import { motion, AnimatePresence } from 'motion/react';
 import { getSupabase } from '../../supabase';
 import { issueTicketPassesForOrder, EventTicketPass } from '../../services/ticketPassService';
+import {
+  formatCurrency,
+  isZeroDecimalCurrency,
+  normalizeCurrencyCode,
+  toStripeMinorUnits,
+  useLocalePreferences,
+} from '../../utils/localePreferences';
 
 const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID || '';
 
@@ -14,6 +21,7 @@ interface CustomerPayViewProps {
 }
 
 export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
+  const { preferences: localePrefs } = useLocalePreferences();
   const [params, setParams] = useState<any>(null);
   const [paymentState, setPaymentState] = useState<'pending' | 'processing' | 'success' | 'error'>('pending');
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -102,6 +110,8 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
     const bandId = searchParams.get('band_id') || 'unlinked';
     const bandName = searchParams.get('band_name') || 'Venue Partner Concert';
     const imageUrl = searchParams.get('image_url') || '';
+    const currencyParam = searchParams.get('currency') || '';
+    const checkoutModeParam = searchParams.get('checkout_mode');
     
     let urlCartItems: any[] = [];
     const cartItemsRaw = searchParams.get('cart_items');
@@ -113,54 +123,65 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
       }
     }
 
+    const isMerchSelfPay =
+      checkoutModeParam === 'merch' ||
+      (urlCartItems.length > 0 && itemType !== 'TICKET' && !itemName.toLowerCase().includes('ticket'));
+
     setParams({
       id,
       amount,
       itemName,
-      itemType,
+      itemType: isMerchSelfPay ? (itemType === 'TICKET' ? 'MERCH' : itemType) : itemType,
       quantity,
       showId,
       skuParam,
       bandId,
       bandName,
       imageUrl,
-      cartItems: urlCartItems
+      currency: currencyParam || undefined,
+      cartItems: urlCartItems,
+      checkoutMode: isMerchSelfPay ? 'merch' : 'ticket',
     });
 
-    // Load available packages from localStorage for this show
-    try {
-      const savedStr = localStorage.getItem('nexus_storefront_tickets_list');
-      if (savedStr) {
-        const allItems = JSON.parse(savedStr);
-        const filtered = allItems.filter((i: any) => i.show_id === showId);
-        setStoreItems(filtered);
-
-        // Prepopulate cart
-        const initialCart: Record<string, number> = {};
-        const initialOptions: Record<string, string> = {};
-        
-        filtered.forEach((item: any) => {
-          if (item.options && item.options.length > 0) {
-            initialOptions[item.sku] = item.options[0]; // select first option default
-          }
-        });
-
-        if (skuParam) {
-          if ((filtered || []).some((i: any) => i.sku === skuParam)) {
-            initialCart[skuParam] = 1;
-          }
-        } else if (amount > 0 && itemName) {
-          // Do not force select catalog
-        } else {
-          if (filtered.length > 0) {
-            initialCart[filtered[0].sku] = 1;
-          }
-        }
-        setCart(initialCart);
-        setSelectedOptions(initialOptions);
-      }
-    } catch (_) {
+    // Load available ticket packages from localStorage only for ticket storefront mode
+    if (isMerchSelfPay) {
       setStoreItems([]);
+      setCart({});
+    } else {
+      try {
+        const savedStr = localStorage.getItem('nexus_storefront_tickets_list');
+        if (savedStr) {
+          const allItems = JSON.parse(savedStr);
+          const filtered = allItems.filter((i: any) => i.show_id === showId);
+          setStoreItems(filtered);
+
+          // Prepopulate cart
+          const initialCart: Record<string, number> = {};
+          const initialOptions: Record<string, string> = {};
+          
+          filtered.forEach((item: any) => {
+            if (item.options && item.options.length > 0) {
+              initialOptions[item.sku] = item.options[0]; // select first option default
+            }
+          });
+
+          if (skuParam) {
+            if ((filtered || []).some((i: any) => i.sku === skuParam)) {
+              initialCart[skuParam] = 1;
+            }
+          } else if (amount > 0 && itemName) {
+            // Do not force select catalog
+          } else {
+            if (filtered.length > 0) {
+              initialCart[filtered[0].sku] = 1;
+            }
+          }
+          setCart(initialCart);
+          setSelectedOptions(initialOptions);
+        }
+      } catch (_) {
+        setStoreItems([]);
+      }
     }
 
     // Resolve server-authoritative pricing from public.inventory so client URL ?amount= cannot tamper prices
@@ -231,28 +252,42 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
   const finalAmount = compactCart.length > 0 ? cartTotalAmount : (params ? params.amount : 0);
   const finalQty = compactCart.length > 0 ? cartTotalQty : (params ? params.quantity : 1);
 
-  // Calculate 8.25% sales tax on enabled items
-  const taxRate = 0.0825;
+  // Resolve dynamic show/item tax rate (0% default if not configured) and VAT/GST inclusive flag
+  const matchedCheckoutShow = activeTourShows.find((s) => s.id === params?.showId);
+  const defaultShowTaxRatePct = Number(matchedCheckoutShow?.tax_rate ?? 0);
+  const isTaxInclusive = Boolean(matchedCheckoutShow?.tax_inclusive);
   const taxAmount = compactCart.reduce((sum, item) => {
     const dbItem = storeItems.find(x => x.sku === item.sku);
     if (dbItem?.chargeTax) {
-      return sum + (item.price as number) * (item.quantity as number) * taxRate;
+      const itemPct = Number(dbItem?.taxRate ?? defaultShowTaxRatePct);
+      const rate = Number.isFinite(itemPct) && itemPct > 0 ? itemPct / 100 : 0;
+      if (rate <= 0) return sum;
+      const lineTotal = (item.price as number) * (item.quantity as number);
+      return sum + (isTaxInclusive ? lineTotal - lineTotal / (1 + rate) : lineTotal * rate);
     }
     return sum;
   }, 0);
 
-  
-  const isTicketItem = compactCart.length === 0 || (compactCart || []).some(item => {
-    const dbItem = storeItems.find(x => x.sku === item.sku);
-    return !dbItem || dbItem.category === 'TICKET' || item?.name.toLowerCase().includes('ticket');
-  });
+  const isMerchMode = params?.checkoutMode === 'merch';
+  const isTicketItem = isMerchMode
+    ? false
+    : compactCart.length === 0 || (compactCart || []).some(item => {
+        const dbItem = storeItems.find(x => x.sku === item.sku);
+        return !dbItem || dbItem.category === 'TICKET' || item?.name.toLowerCase().includes('ticket');
+      });
 
   const platformFee = isTicketItem
     ? (finalAmount * PLATFORM_TRANSACTION_FEES.ticketing.percentage) + (PLATFORM_TRANSACTION_FEES.ticketing.fixed * finalQty)
     : (finalAmount * PLATFORM_TRANSACTION_FEES.merchandise.percentage);
 
-  const totalWithTax = finalAmount + taxAmount + platformFee;
+  const totalWithTax = finalAmount + (isTaxInclusive ? 0 : taxAmount) + platformFee;
   const isCheckoutEnabled = finalAmount > 0;
+  const activeCurrency = normalizeCurrencyCode(
+    params?.currency || matchedCheckoutShow?.settlement_currency || matchedCheckoutShow?.currency || storeItems[0]?.currency || localePrefs.currency
+  );
+  const stripeCurrency = activeCurrency.toLowerCase();
+  const formatPayPalValue = (val: number) =>
+    isZeroDecimalCurrency(activeCurrency) ? String(Math.round(val)) : val.toFixed(2);
 
   if (!params) {
     return (
@@ -271,13 +306,57 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
     const emailOnAccount = details.payer?.email_address || 'buyer@nexus-payment.net';
     const payId = details.id || params.id;
     
-    const finalizedName = buyerName.trim() || nameOnAccount || 'Will-Call Guest';
+    const finalizedName = buyerName.trim() || nameOnAccount || (isMerchMode ? 'Merch Guest' : 'Will-Call Guest');
     const finalizedEmail = buyerEmail.trim() || emailOnAccount;
     
     setBuyerName(finalizedName);
     setTransactionId(payId);
 
-    // Build standard database entry payload
+    // Merch Table Self-Pay Checkout: delegate authoritative persistence & payout ledger to backend route
+    if (isMerchMode) {
+      const merchItems =
+        Array.isArray(params.cartItems) && params.cartItems.length > 0
+          ? params.cartItems
+          : [
+              {
+                name: params.itemName || 'Merch Table Order',
+                price: params.amount || 0,
+                quantity: finalQty || 1,
+                variantName: params.itemType || 'Standard',
+              },
+            ];
+
+      try {
+        await fetch('/api/pos/public-merch-checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: params.id,
+            bandId: params.bandId === 'unlinked' ? '' : params.bandId,
+            bandName: params.bandName,
+            showId: params.showId === 'unlinked' ? null : params.showId,
+            currency: activeCurrency,
+            items: merchItems,
+            itemName: params.itemName || merchItems.map((i: any) => `${i.quantity}x ${i.name}`).join(', '),
+            itemType: params.itemType || 'MERCH',
+            quantity: finalQty,
+            amount: totalWithTax,
+            customerEmail: finalizedEmail,
+            customerName: finalizedName,
+            deliveryMethod: 'VENUE_PICKUP',
+            paypalCaptureId: details?.id || null,
+          }),
+        });
+      } catch (err) {
+        console.warn('[CustomerPayView] Public merch checkout sync warning:', err);
+      }
+
+      setIssuedPasses([]);
+      setPaymentState('success');
+      return;
+    }
+
+    // Build standard ticket/storefront database entry payload
     const salePayload = {
       id: params.id,
       created_at: new Date().toISOString(),
@@ -290,6 +369,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
       quantity: finalQty,
       item_type: 'TICKET',
       amount: totalWithTax,
+      currency: activeCurrency,
       payment_method: 'PAYPAL',
       customer_email: finalizedEmail,
       customer_name: finalizedName,
@@ -362,8 +442,8 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
         const { error: saleError } = await supabase.from('sales').upsert([salePayload], { onConflict: 'id' });
         if (saleError) console.error('[Supabase checkout record error]:', saleError);
 
-        // Compute standardized 7.77% platform fee / 92.23% net payout
-        const grossCents = Math.max(0, Math.round(totalWithTax * 100));
+        // Compute standardized 7.77% platform fee / 92.23% net payout (zero-decimal safe)
+        const grossCents = Math.max(0, toStripeMinorUnits(totalWithTax, activeCurrency));
         const platformFeeCents = Math.max(0, Math.round(grossCents * 0.0777));
         const netCents = Math.max(0, grossCents - platformFeeCents);
 
@@ -393,7 +473,10 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
             );
             if (matchedSplit) {
               wroteSplitPayouts = true;
-              const lineGrossCents = Math.max(0, Math.round(Number(cartItem.price) * Number(cartItem.quantity) * 100));
+              const lineGrossCents = Math.max(
+                0,
+                toStripeMinorUnits(Number(cartItem.price) * Number(cartItem.quantity), activeCurrency)
+              );
               const lineFeeCents = Math.max(0, Math.round(lineGrossCents * 0.0777));
               const lineNetCents = Math.max(0, lineGrossCents - lineFeeCents);
               const labelShareCents = Math.round(lineNetCents * Number(matchedSplit.label_percentage || 0));
@@ -413,7 +496,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                   gross_cents: Math.round(lineGrossCents * Number(matchedSplit.label_percentage || 0)),
                   platform_fee_cents: Math.round(lineFeeCents * Number(matchedSplit.label_percentage || 0)),
                   net_cents: labelShareCents,
-                  currency: 'usd',
+                  currency: stripeCurrency,
                 });
               }
               if (artistShareCents > 0 && params.bandId && params.bandId !== 'unlinked') {
@@ -429,7 +512,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                   gross_cents: Math.round(lineGrossCents * Number(matchedSplit.artist_percentage || 1)),
                   platform_fee_cents: Math.round(lineFeeCents * Number(matchedSplit.artist_percentage || 1)),
                   net_cents: artistShareCents,
-                  currency: 'usd',
+                  currency: stripeCurrency,
                 });
               }
               if (payoutRows.length > 0) {
@@ -453,7 +536,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
               gross_cents: grossCents,
               platform_fee_cents: platformFeeCents,
               net_cents: netCents,
-              currency: 'usd',
+              currency: stripeCurrency,
             },
           ]);
         }
@@ -504,7 +587,9 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
       <header className="px-6 py-5 border-b border-zinc-900/60 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400">CONTACTLESS SECURE BOX OFFICE</span>
+          <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400">
+            {isMerchMode ? 'CONTACTLESS MERCH CHECKOUT' : 'CONTACTLESS SECURE BOX OFFICE'}
+          </span>
         </div>
         <div className="flex items-center gap-1.5 text-zinc-400 font-mono text-[10px] bg-zinc-950 px-2 py-1 rounded border border-zinc-900">
           <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />
@@ -591,7 +676,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                                 )}
 
                                 <span className="absolute top-2.5 right-2.5 z-10 bg-black/85 backdrop-blur border border-zinc-805 text-[#00ffcc] font-mono font-black text-xs px-2.5 py-1 rounded-md shadow-md">
-                                  ${item.price.toFixed(2)}
+                                  {formatCurrency(item.price, item.currency || activeCurrency)}
                                 </span>
 
                                 {displayImgUrl ? (
@@ -685,7 +770,12 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
 
                                     {/* Secondary details */}
                                     <div className="flex items-center justify-between text-[8px] font-mono text-zinc-550 border-t border-zinc-900/30 pt-2 shrink-0">
-                                      <span>Tax Code: {item.chargeTax ? 'GST Enabled (+8.25%)' : 'Tax-Excused'}</span>
+                                      <span>
+                                        Tax / VAT:{' '}
+                                        {item.chargeTax && (Number(item.taxRate ?? defaultShowTaxRatePct) > 0)
+                                          ? `${Number(item.taxRate ?? defaultShowTaxRatePct)}% ${isTaxInclusive ? '(Included)' : '(Added)'}`
+                                          : 'No Extra Tax'}
+                                      </span>
                                       <span>Inv Slots: {remCount} available</span>
                                     </div>
 
@@ -832,8 +922,8 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                               <input type="text" placeholder="Street Address" value={shippingAddress.street} onChange={e => setShippingAddress({...shippingAddress, street: e.target.value})} className="w-full bg-black border border-zinc-850 text-white rounded-lg px-2.5 py-1.5 text-xs font-sans placeholder-zinc-700 outline-none focus:border-indigo-400" />
                               <div className="flex gap-2">
                                 <input type="text" placeholder="City" value={shippingAddress.city} onChange={e => setShippingAddress({...shippingAddress, city: e.target.value})} className="w-flex-1 bg-black border border-zinc-850 text-white rounded-lg px-2.5 py-1.5 text-xs font-sans placeholder-zinc-700 outline-none focus:border-indigo-400" />
-                                <input type="text" placeholder="State" value={shippingAddress.state} onChange={e => setShippingAddress({...shippingAddress, state: e.target.value})} className="w-16 bg-black border border-zinc-850 text-white rounded-lg px-2.5 py-1.5 text-xs font-sans placeholder-zinc-700 outline-none focus:border-indigo-400" />
-                                <input type="text" placeholder="Zip" value={shippingAddress.zip} onChange={e => setShippingAddress({...shippingAddress, zip: e.target.value})} className="w-20 bg-black border border-zinc-850 text-white rounded-lg px-2.5 py-1.5 text-xs font-sans placeholder-zinc-700 outline-none focus:border-indigo-400" />
+                                <input type="text" placeholder="Region" value={shippingAddress.state} onChange={e => setShippingAddress({...shippingAddress, state: e.target.value})} className="w-20 bg-black border border-zinc-850 text-white rounded-lg px-2.5 py-1.5 text-xs font-sans placeholder-zinc-700 outline-none focus:border-indigo-400" />
+                                <input type="text" placeholder="Postal" value={shippingAddress.zip} onChange={e => setShippingAddress({...shippingAddress, zip: e.target.value})} className="w-24 bg-black border border-zinc-850 text-white rounded-lg px-2.5 py-1.5 text-xs font-sans placeholder-zinc-700 outline-none focus:border-indigo-400" />
                               </div>
                             </div>
                           )}
@@ -875,11 +965,11 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                               <div className="min-w-0 pr-2">
                                 <p className="font-bold text-zinc-200 truncate">{cartItem.name}</p>
                                 <p className="text-[9px] font-mono text-indigo-400 mt-0.5">
-                                  {cartItem.quantity}x @ ${cartItem.price.toFixed(2)} • [Choice: {cartItem.variantName}]
+                                  {cartItem.quantity}x @ {formatCurrency(cartItem.price, activeCurrency)} • [Choice: {cartItem.variantName}]
                                 </p>
                               </div>
                               <span className="font-mono font-bold text-white shrink-0">
-                                ${(cartItem.price * cartItem.quantity).toFixed(2)}
+                                {formatCurrency(cartItem.price * cartItem.quantity, activeCurrency)}
                               </span>
                             </div>
                           ))
@@ -894,29 +984,32 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                       <div className="space-y-1.5 border-t border-zinc-900 pt-3 font-mono">
                         <div className="flex justify-between text-xs text-zinc-500 sans">
                           <span>Subtotal amount due:</span>
-                          <span className="text-zinc-300">${finalAmount.toFixed(2)}</span>
+                          <span className="text-zinc-300">{formatCurrency(finalAmount, activeCurrency)}</span>
                         </div>
                         {taxAmount > 0 && (
                           <div className="flex justify-between text-xs text-emerald-400">
-                            <span>Surtax (+8.25%):</span>
-                            <span>+ ${taxAmount.toFixed(2)}</span>
+                            <span>{isTaxInclusive ? 'VAT / GST (Included):' : 'Tax / VAT:'}</span>
+                            <span>
+                              {isTaxInclusive
+                                ? `(${formatCurrency(taxAmount, activeCurrency)})`
+                                : `+ ${formatCurrency(taxAmount, activeCurrency)}`}
+                            </span>
                           </div>
                         )}
                         <div className="flex justify-between text-xs text-rose-400">
                           <span>Platform Fee:</span>
-                          <span>+ ${platformFee.toFixed(2)}</span>
+                          <span>+ {formatCurrency(platformFee, activeCurrency)}</span>
                         </div>
                         
                         <div className="flex items-center justify-between pt-2 border-t border-zinc-850">
                           <div className="flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-emerald-500" />
                             <p className="text-[10px] text-zinc-450 uppercase font-black tracking-widest">
-                              TOTAL USD CHARGED
+                              TOTAL {activeCurrency} CHARGED
                             </p>
                           </div>
                           <div className="text-2xl font-black text-white flex items-center gap-0.5">
-                            <span className="text-sm font-black text-[#00ffcc]">$</span>
-                            {totalWithTax.toFixed(2)}
+                            {formatCurrency(totalWithTax, activeCurrency)}
                           </div>
                         </div>
                       </div>
@@ -950,7 +1043,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                         </div>
                       ) : (
                         <div className="paypal-customer-buttons-container min-h-[50px] relative z-40">
-                          <PayPalScriptProvider options={{ clientId: PAYPAL_CLIENT_ID, currency: "USD" }}>
+                          <PayPalScriptProvider options={{ clientId: PAYPAL_CLIENT_ID, currency: activeCurrency }}>
                             <PayPalButtons
                               style={{ layout: "vertical", color: "gold", shape: "rect", label: "paypal" }}
                               createOrder={(data, actions) => {
@@ -959,8 +1052,8 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                                   purchase_units: [
                                     {
                                       amount: {
-                                        currency_code: "USD",
-                                        value: totalWithTax.toFixed(2),
+                                        currency_code: activeCurrency,
+                                        value: formatPayPalValue(totalWithTax),
                                       },
                                       description: `${params.bandName} POS Checkout. Items: ${compactCart.map(c => {
                                         return `${c.quantity}x ${c.name} (${c.variantName})`;
@@ -1004,11 +1097,11 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                   <div className="border border-zinc-900 bg-gradient-to-br from-[#111319] to-transparent p-5 rounded-2xl text-center space-y-3 relative overflow-hidden shadow-2xl">
                     <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/5 rounded-full blur-3xl" />
                     <span className="text-[9.5px] font-mono text-indigo-400 uppercase font-black tracking-widest block bg-indigo-500/10 px-3 py-1 rounded-full w-max mx-auto border border-indigo-500/20">
-                      OFFICIAL EVENT CHECKOUT
+                      {isMerchMode ? 'OFFICIAL MERCH TABLE CHECKOUT' : 'OFFICIAL EVENT CHECKOUT'}
                     </span>
                     <div className="space-y-1">
                       <h2 className="text-sm font-semibold text-zinc-400 uppercase font-mono tracking-widest leading-none">
-                        Attributing Box Office
+                        {isMerchMode ? 'Merch Table Partner' : 'Attributing Box Office'}
                       </h2>
                       <p className="text-lg font-black text-white uppercase font-sans tracking-tight">
                         {params.bandName}
@@ -1019,31 +1112,55 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                   <div className="bg-[#0c0e12] border border-zinc-900 rounded-2xl p-5 space-y-4 text-left">
                     <div className="flex items-center justify-between border-b border-zinc-850 pb-3 font-mono">
                       <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
-                        <ShoppingBag className="w-3.5 h-3.5 text-indigo-400" /> SINGLE GA PASS
+                        <ShoppingBag className="w-3.5 h-3.5 text-indigo-400" /> {isMerchMode ? 'MERCH CART ITEMS' : 'SINGLE GA PASS'}
                       </span>
                       <span className="text-[10px] text-zinc-500 uppercase">
-                        BOX OFFICE GUARANTEE
+                        {isMerchMode ? 'INSTANT BOOTH PICKUP' : 'BOX OFFICE GUARANTEE'}
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center text-xs">
-                      <div className="text-left font-sans">
-                        <h4 className="font-bold text-white uppercase text-xs font-mono">{params.itemName}</h4>
-                        <span className="block text-[9.5px] font-mono text-zinc-500 uppercase mt-1">{params.itemType} PASS</span>
+                    {isMerchMode && Array.isArray(params.cartItems) && params.cartItems.length > 0 ? (
+                      <div className="space-y-2.5">
+                        {params.cartItems.map((ci: any, idx: number) => (
+                          <div key={`merch-ci-${idx}`} className="flex justify-between items-center text-xs border-b border-zinc-900/60 pb-2 last:border-0 last:pb-0">
+                            <div className="text-left min-w-0 pr-2">
+                              <h4 className="font-bold text-white uppercase text-xs font-mono truncate">{ci.name}</h4>
+                              <span className="block text-[9.5px] font-mono text-zinc-500 uppercase mt-0.5">
+                                {ci.quantity || 1}x {ci.variantName ? `• ${ci.variantName}` : ''}
+                              </span>
+                            </div>
+                            <span className="font-mono font-black text-[#00ffcc] text-sm shrink-0">
+                              {formatCurrency((Number(ci.price) || 0) * (Number(ci.quantity) || 1), activeCurrency)}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                      <span className="font-mono font-black text-[#00ffcc] text-sm shrink-0">
-                        ${params.amount.toFixed(2)}
-                      </span>
-                    </div>
+                    ) : (
+                      <div className="flex justify-between items-center text-xs">
+                        <div className="text-left font-sans">
+                          <h4 className="font-bold text-white uppercase text-xs font-mono">{params.itemName}</h4>
+                          <span className="block text-[9.5px] font-mono text-zinc-500 uppercase mt-1">
+                            {isMerchMode ? `${params.quantity}x MERCH ITEM` : `${params.itemType} PASS`}
+                          </span>
+                        </div>
+                        <span className="font-mono font-black text-[#00ffcc] text-sm shrink-0">
+                          {formatCurrency(params.amount, activeCurrency)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Secure Customer Contact block for Single Ticket */}
+                  {/* Secure Customer Contact block */}
                   <div className="bg-[#0b0c10]/80 border border-zinc-900 rounded-2xl p-4 sm:p-5 space-y-4 text-left relative z-10 shadow-xl">
-                    <span className="text-[10px] font-black text-indigo-400 font-mono uppercase tracking-widest block border-b border-zinc-900 pb-2">📂 BUYER REGISTRATION INFO</span>
+                    <span className="text-[10px] font-black text-indigo-400 font-mono uppercase tracking-widest block border-b border-zinc-900 pb-2">
+                      {isMerchMode ? 'RECEIPT DETAILS (OPTIONAL)' : '📂 BUYER REGISTRATION INFO'}
+                    </span>
                     
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <label htmlFor="b_name" className="text-[9.5px] text-zinc-500 font-bold uppercase font-mono block">Will-Call Full Ticket Name</label>
+                        <label htmlFor="b_name" className="text-[9.5px] text-zinc-500 font-bold uppercase font-mono block">
+                          {isMerchMode ? 'Customer Name' : 'Will-Call Full Ticket Name'}
+                        </label>
                         <input 
                           id="b_name"
                           type="text"
@@ -1075,8 +1192,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                     <div className="flex items-center justify-between pt-1 border-b border-zinc-900 pb-2">
                       <span className="text-xs font-mono text-zinc-400 font-bold uppercase">FINAL DUE</span>
                       <div className="text-2xl font-black text-white flex items-center gap-0.5 font-mono">
-                        <span className="text-sm text-[#00ffcc]">$</span>
-                        {totalWithTax.toFixed(2)}
+                        {formatCurrency(totalWithTax, activeCurrency)}
                       </div>
                     </div>
 
@@ -1096,15 +1212,19 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                             }
                             className="w-full py-3 px-4 bg-amber-500 hover:bg-amber-400 text-black font-mono text-[11px] font-black uppercase tracking-widest rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 shadow-lg"
                           >
-                            <Ticket className="w-4 h-4" />
-                            COMPLETE ORDER & GENERATE QR PASS{finalQty > 1 ? `ES (${finalQty})` : ''}
+                            <ShoppingBag className="w-4 h-4" />
+                            {isMerchMode
+                              ? `COMPLETE MERCH PAYMENT (${formatCurrency(totalWithTax, activeCurrency)})`
+                              : `COMPLETE ORDER & GENERATE QR PASS${finalQty > 1 ? `ES (${finalQty})` : ''}`}
                           </button>
                           <p className="text-[9px] text-zinc-500 font-mono text-center">
-                            Instant contactless pass issuance synced directly to the venue door scanner.
+                            {isMerchMode
+                              ? 'Instant contactless checkout synced directly to the merch booth.'
+                              : 'Instant contactless pass issuance synced directly to the venue door scanner.'}
                           </p>
                         </div>
                       ) : (
-                        <PayPalScriptProvider options={{ clientId: PAYPAL_CLIENT_ID, currency: "USD" }}>
+                        <PayPalScriptProvider options={{ clientId: PAYPAL_CLIENT_ID, currency: activeCurrency }}>
                           <PayPalButtons
                             style={{ layout: "vertical", color: "gold", shape: "rect", label: "paypal" }}
                             createOrder={(data, actions) => {
@@ -1113,8 +1233,8 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                                 purchase_units: [
                                   {
                                     amount: {
-                                      currency_code: "USD",
-                                      value: totalWithTax.toFixed(2),
+                                      currency_code: activeCurrency,
+                                      value: formatPayPalValue(totalWithTax),
                                     },
                                     description: `${params.bandName} POS Checkout: ${params.itemName}`
                                   },
@@ -1183,7 +1303,15 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
               <div className="space-y-1 text-center">
                 <h3 className="font-display font-bold text-white uppercase tracking-wider text-sm">Payment Approved</h3>
                 <p className="text-zinc-350 text-xs text-center">
-                  Thank you, <strong className="text-white">{buyerName}</strong>! Your scannable door pass{issuedPasses.length > 1 ? 'es are' : ' is'} active now.
+                  {isMerchMode ? (
+                    <>
+                      Thank you, <strong className="text-white">{buyerName}</strong>! Show this confirmation screen at the merch booth to pick up your items.
+                    </>
+                  ) : (
+                    <>
+                      Thank you, <strong className="text-white">{buyerName}</strong>! Your scannable door pass{issuedPasses.length > 1 ? 'es are' : ' is'} active now.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -1276,28 +1404,36 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
                   </div>
 
                   <div className="pt-2.5 border-t border-zinc-900/80 mt-1.5 space-y-1">
-                    <span className="text-[#00ffcc] text-[9.5px] font-black uppercase tracking-wider block">🙋 WILL-CALL GATE LIST INFO</span>
+                    <span className="text-[#00ffcc] text-[9.5px] font-black uppercase tracking-wider block">
+                      {isMerchMode ? 'MERCH BOOTH PICKUP CONFIRMATION' : '🙋 WILL-CALL GATE LIST INFO'}
+                    </span>
                     <div className="text-[11px] text-zinc-300 font-sans">
-                      Gate Guest List: <strong className="text-white">{buyerName}</strong>
+                      {isMerchMode ? 'Customer: ' : 'Gate Guest List: '}<strong className="text-white">{buyerName}</strong>
                     </div>
                     <div className="text-[10px] text-zinc-400 font-sans">
-                      Receipt Copy Sent to: {buyerEmail || "buyer@paypal.com"}
+                      Receipt Email: {buyerEmail || "buyer@paypal.com"}
                     </div>
                     <p className="text-[9px] text-[#00ffcc] italic leading-snug mt-1">
-                      Present your QR pass above at the venue door camera for instant check-in.
+                      {isMerchMode
+                        ? 'Your merch order has been logged with the booth staff for immediate handoff.'
+                        : 'Present your QR pass above at the venue door camera for instant check-in.'}
                     </p>
                   </div>
 
                   <div className="flex justify-between items-center text-xs border-t border-zinc-900/60 pt-2 mt-1.5">
                     <span className="text-zinc-400 font-bold">Total Charged:</span>
-                    <span className="font-mono font-bold text-[#00ffcc]">${totalWithTax.toFixed(2)}</span>
+                    <span className="font-mono font-bold text-[#00ffcc]">{formatCurrency(totalWithTax, activeCurrency)}</span>
                   </div>
                 </div>
               </div>
 
               <div className="text-[10px] text-zinc-500 font-mono flex items-center gap-1 justify-center mt-1 text-center mx-auto">
                 <Clock className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
-                <span>The venue box office has synced this record automatically.</span>
+                <span>
+                  {isMerchMode
+                    ? 'The merch booth POS has synced this payment automatically.'
+                    : 'The venue box office has synced this record automatically.'}
+                </span>
               </div>
             </motion.div>
           )}

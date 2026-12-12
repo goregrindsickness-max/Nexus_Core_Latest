@@ -50,6 +50,7 @@ import {
 } from '../../services/shopCommerceService';
 import { AddMarketplaceItemModal, SCENE_EXCHANGE_SUBCATEGORIES } from '../profile/AddMarketplaceItemModal';
 import { ShopOrdersConfirmationPanel } from './ShopOrdersConfirmationPanel';
+import { useLocalePreferences, formatCurrency, normalizeCurrencyCode, getCurrencySymbol } from '../../utils/localePreferences';
 
 type ChatType = any;
 type ActiveShopLane = 'official' | 'exchange' | 'everything';
@@ -199,6 +200,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     bands = [],
     feed = [],
   } = props;
+
+  const localePrefs = useLocalePreferences({ userProfile });
 
   // One Roof, Two Lanes switcher (Default: Official Drops)
   const [activeLane, setActiveLane] = useState<ActiveShopLane>('official');
@@ -1451,14 +1454,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       <div className="space-y-1 pt-1 border-t border-zinc-800/60 font-mono tabular-nums">
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="text-sm font-black text-[#00ffcc]">
-                            ${Number(item.price || 0).toFixed(2)}
+                            {formatCurrency(Number(item.price || 0), normalizeCurrencyCode(item.currency || localePrefs.currency))}
                           </span>
                           <span className="text-[10px] truncate text-zinc-400">
                             {isCloset ? (
                               isLocalOnly ? (
                                 <span className="text-purple-300">Local Pickup</span>
                               ) : shippingNum > 0 ? (
-                                `+$${shippingNum.toFixed(2)} ship`
+                                `+${formatCurrency(shippingNum, normalizeCurrencyCode(item.currency || localePrefs.currency))} ship`
                               ) : (
                                 <span className="text-emerald-400">Free Ship</span>
                               )
@@ -1661,14 +1664,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
                       <div className="flex items-center gap-3 mt-2 font-mono tabular-nums">
                         <span className="text-2xl font-black text-[#00ffcc]">
-                          ${Number(selectedShopItem.price || 0).toFixed(2)}
+                          {formatCurrency(Number(selectedShopItem.price || 0), normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))}
                         </span>
                         {modalIsCloset && (
                           <span className="text-xs text-zinc-400">
                             {selectedShopItem.shipping_scope === 'Local Pick-up Only'
                               ? 'Local Pickup Only'
                               : Number(selectedShopItem.shipping_price || 0) > 0
-                                ? `+$${Number(selectedShopItem.shipping_price).toFixed(2)} shipping`
+                                ? `+${formatCurrency(Number(selectedShopItem.shipping_price), normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))} shipping`
                                 : 'Free Shipping'}
                           </span>
                         )}
@@ -1678,7 +1681,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         <div className="mt-2.5 p-2.5 rounded-xl bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-xs text-[#00ffcc] flex items-start gap-2">
                           <MapPin className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>
-                            $0 Merch Booth Pickup available at {modalUpcomingShows[0].venue} ({modalUpcomingShows[0].date})
+                            {formatCurrency(0, normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))} Merch Booth Pickup available at {modalUpcomingShows[0].venue} ({modalUpcomingShows[0].date})
                           </span>
                         </div>
                       )}
@@ -1866,7 +1869,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-[10px] font-mono uppercase text-zinc-500 block mb-1">Offer ($)</label>
+                            <label className="text-[10px] font-mono uppercase text-zinc-500 block mb-1">
+                              Offer ({getCurrencySymbol(normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))})
+                            </label>
                             <input
                               type="number"
                               min="1"
@@ -1898,6 +1903,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           type="button"
                           onClick={() => {
                             const amt = Math.max(1, Number(offerAmountInput) || Number(selectedShopItem.price) || 1);
+                            const offerCurrency = normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency);
+                            const formattedOffer = formatCurrency(amt, offerCurrency);
                             const buyer =
                               userProfile?.full_name || userProfile?.console_handle || userProfile?.name || 'Member';
                             const seller = selectedShopItem.seller_name || selectedShopItem.seller || 'Seller';
@@ -1911,11 +1918,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                               fulfillmentPreference: offerFulfillmentPref,
                             });
                             setListingOffersMap(getListingOffersMap());
-                            triggerNotification?.(`Submitted $${amt} offer to ${seller}.`);
+                            triggerNotification?.(`Submitted ${formattedOffer} offer to ${seller}.`);
                             openChatWithUser(
                               seller,
                               'Seller',
-                              `Offer: $${amt} for "${selectedShopItem.name}" (${
+                              `Offer: ${formattedOffer} for "${selectedShopItem.name}" (${
                                 offerFulfillmentPref === 'local_meetup' ? 'Local Pickup' : 'Protected Shipping'
                               })${offerTradeInput ? ` — Note: ${offerTradeInput}` : ''}`
                             );

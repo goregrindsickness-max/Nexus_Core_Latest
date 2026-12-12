@@ -8,6 +8,8 @@ import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
 import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from '../../../supabase';
 import { MASTER_GENRES } from '../../../constants/genres';
 import { formatCleanLocation, resolvePromoterLogo } from '../../../utils/bandProfileUtils';
+import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
+import { useLocalePreferences, formatCurrency, getCurrencySymbol, normalizeCurrencyCode } from '../../../utils/localePreferences';
 
 import PromoterSettingsTab from './PromoterSettingsTab';
 import PromoterPortalView from "./PromoterPortalView";
@@ -651,14 +653,19 @@ export default function PromoterDashboardViewV2({
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   // Profile fields state
+  const { prefs: localePrefs } = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode(
+    userProfile.promoter_metadata?.currency || userProfile.preferred_currency || localePrefs.currency
+  );
+  const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
   const resolvedPromoterLogo = resolvePromoterLogo(userProfile);
-  const [displayName, setDisplayName] = useState(userProfile.name || 'Miguel Goregrinder Medina');
+  const [displayName, setDisplayName] = useState(userProfile.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Promoter User'));
   const [avatarUrl, setAvatarUrl] = useState(resolvedPromoterLogo);
-  const [businessName, setBusinessName] = useState(userProfile.promoter_metadata?.brand_name || userProfile.promoter_metadata?.agency_name || userProfile.promoter_metadata?.business_name || userProfile.promoter_agency || 'Nexus Live Productions');
-  const [bookingEmail, setBookingEmail] = useState(userProfile.promoter_metadata?.booking_email || userProfile.promoter_booking_email || userProfile.email || 'goregrindsickness@gmail.com');
+  const [businessName, setBusinessName] = useState(userProfile.promoter_metadata?.brand_name || userProfile.promoter_metadata?.agency_name || userProfile.promoter_metadata?.business_name || userProfile.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations'));
+  const [bookingEmail, setBookingEmail] = useState(userProfile.promoter_metadata?.booking_email || userProfile.promoter_booking_email || userProfile.email || (isOwnerMiguel ? 'goregrindsickness@gmail.com' : ''));
   const [baseLocation, setBaseLocation] = useState(() => {
     const pm = userProfile.promoter_metadata;
-    return formatCleanLocation(pm?.city || pm?.base_location, pm?.state || userProfile.state_province || (userProfile as any)?.state) || 'Denison, TX';
+    return formatCleanLocation(pm?.city || pm?.base_location, pm?.state || userProfile.state_province || (userProfile as any)?.state) || (isOwnerMiguel ? 'Denison, TX' : '');
   });
   const [portfolioLink, setPortfolioLink] = useState(userProfile.promoter_metadata?.portfolio_link || '');
   const [bio, setBio] = useState(userProfile.promoter_metadata?.bio || userProfile.promoter_bio || 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.');
@@ -764,14 +771,14 @@ export default function PromoterDashboardViewV2({
     try {
       const stored = localStorage.getItem(`nexus_core_promoter_pitch_templates_${userProfile?.id || 'default'}`);
       return stored ? JSON.parse(stored) : [
-        { id: 't1', title: 'Standard Illustration Pitch', content: 'Hi! Stoked on your LP vision. My rates are $450/front shirt, which includes fully print-separated vector assets and 2 design revision rounds. View my designer profile for samples!' },
-        { id: 't2', title: 'Premium Multi-Asset Campaign', content: 'Hey there. I can bundle the Gatefold cover design, custom typography logo, and 3 shirt illustrations for $1,200. I operate on high-speed turnarounds to meet factory press schedules. Let me know if we can sync up!' },
+        { id: 't1', title: 'Standard Illustration Pitch', content: `Hi! Stoked on your LP vision. My rates are ${getCurrencySymbol(activeCurrency)}450/front shirt, which includes fully print-separated vector assets and 2 design revision rounds. View my designer profile for samples!` },
+        { id: 't2', title: 'Premium Multi-Asset Campaign', content: `Hey there. I can bundle the Gatefold cover design, custom typography logo, and 3 shirt illustrations for ${getCurrencySymbol(activeCurrency)}1,200. I operate on high-speed turnarounds to meet factory press schedules. Let me know if we can sync up!` },
         { id: 't3', title: 'Urgent Promo / Web Flyers', content: 'Yo! Can deliver high-impact web promos/tour flyers within 24-48 hours flat. Fully layered .PSD and web-ready formats. Hit me up to lock this in.' }
       ];
     } catch (_) {
       return [
-        { id: 't1', title: 'Standard Illustration Pitch', content: 'Hi! Stoked on your LP vision. My rates are $450/front shirt, which includes fully print-separated vector assets and 2 design revision rounds. View my designer profile for samples!' },
-        { id: 't2', title: 'Premium Multi-Asset Campaign', content: 'Hey there. I can bundle the Gatefold cover design, custom typography logo, and 3 shirt illustrations for $1,200. I operate on high-speed turnarounds to meet factory press schedules. Let me know if we can sync up!' },
+        { id: 't1', title: 'Standard Illustration Pitch', content: `Hi! Stoked on your LP vision. My rates are ${getCurrencySymbol(activeCurrency)}450/front shirt, which includes fully print-separated vector assets and 2 design revision rounds. View my designer profile for samples!` },
+        { id: 't2', title: 'Premium Multi-Asset Campaign', content: `Hey there. I can bundle the Gatefold cover design, custom typography logo, and 3 shirt illustrations for ${getCurrencySymbol(activeCurrency)}1,200. I operate on high-speed turnarounds to meet factory press schedules. Let me know if we can sync up!` },
         { id: 't3', title: 'Urgent Promo / Web Flyers', content: 'Yo! Can deliver high-impact web promos/tour flyers within 24-48 hours flat. Fully layered .PSD and web-ready formats. Hit me up to lock this in.' }
       ];
     }
@@ -1084,7 +1091,7 @@ export default function PromoterDashboardViewV2({
                            c.promoter_category === 'audio' ? 'FOH Playback Mix Support & EQ check' : 'Promotional Tour Video Teaser',
               deadline: `${c.timeline_days || 5} Days`,
               description: c.project_title || 'Direct hired promoter contract with quality control protocols.',
-              proposedFee: `$${c.fee || 250} USD`,
+              proposedFee: formatCurrency(Number(c.fee) || 250, c.currency || activeCurrency),
               status: 'accepted' as const
             }));
 
@@ -1176,12 +1183,12 @@ export default function PromoterDashboardViewV2({
   // Synchronize state from userProfile object changes (database reload)
   useEffect(() => {
     if (userProfile) {
-      setDisplayName(userProfile.name || userProfile.full_name || 'Miguel Goregrinder Medina');
+      setDisplayName(userProfile.name || userProfile.full_name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Promoter User'));
       setAvatarUrl(resolvePromoterLogo(userProfile));
-      setBusinessName(userProfile.promoter_metadata?.brand_name || userProfile.promoter_metadata?.agency_name || userProfile.promoter_metadata?.business_name || userProfile.promoter_agency || 'Nexus Live Productions');
-      setBookingEmail(userProfile.promoter_metadata?.booking_email || userProfile.promoter_booking_email || userProfile.email || 'goregrindsickness@gmail.com');
+      setBusinessName(userProfile.promoter_metadata?.brand_name || userProfile.promoter_metadata?.agency_name || userProfile.promoter_metadata?.business_name || userProfile.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations'));
+      setBookingEmail(userProfile.promoter_metadata?.booking_email || userProfile.promoter_booking_email || userProfile.email || (isOwnerMiguel ? 'goregrindsickness@gmail.com' : ''));
       const pm = userProfile.promoter_metadata;
-      setBaseLocation(formatCleanLocation(pm?.city || pm?.base_location, pm?.state || userProfile.state_province || (userProfile as any)?.state) || 'Denison, TX');
+      setBaseLocation(formatCleanLocation(pm?.city || pm?.base_location, pm?.state || userProfile.state_province || (userProfile as any)?.state) || (isOwnerMiguel ? 'Denison, TX' : ''));
       setPortfolioLink(userProfile.promoter_metadata?.portfolio_link || '');
       setBio(userProfile.promoter_metadata?.bio || userProfile.promoter_bio || 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.');
       setDayRate(String(userProfile.promoter_metadata?.day_rate || '350'));

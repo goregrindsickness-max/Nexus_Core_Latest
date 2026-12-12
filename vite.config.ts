@@ -43,6 +43,11 @@ function nexusBuildVersionPlugin(version: string): Plugin {
           res.end(versionPayload);
           return;
         }
+        if (cleanPath === '/sw.js' || cleanPath === '/' || cleanPath === '/index.html') {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+        }
         next();
       });
     },

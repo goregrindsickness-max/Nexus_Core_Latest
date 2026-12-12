@@ -645,6 +645,8 @@ showsRouter.post(
         status = 'settled',
         finalize = true,
         recipientUserIds = [],
+        currency: bodyCurrency,
+        settlement_currency: bodySettlementCurrency,
       } = req.body || {};
 
       const resolvedShowId = String(show_id || showId || '').trim();
@@ -684,17 +686,21 @@ showsRouter.post(
         });
       }
       let resolvedTitle = String(show_title || showTitle || '').trim();
+      let resolvedCurrency = String(bodySettlementCurrency || bodyCurrency || '').trim().toUpperCase();
 
       if (sb) {
         const { data: showRow } = await sb
           .from('shows')
-          .select('id, show_name, headliner, creator_id, promoter_id, owner_id, band_id')
+          .select('id, show_name, headliner, creator_id, promoter_id, owner_id, band_id, currency, settlement_currency')
           .eq('id', resolvedShowId)
           .maybeSingle();
 
         if (showRow) {
           if (!resolvedTitle) {
             resolvedTitle = showRow.show_name || showRow.headliner || 'Live Show';
+          }
+          if (!resolvedCurrency) {
+            resolvedCurrency = String(showRow.settlement_currency || showRow.currency || '').trim().toUpperCase();
           }
           if (!authUser.isAdmin) {
             const ownedIds = await getUserOwnedEntityIds(sb, authUser);
@@ -725,12 +731,30 @@ showsRouter.post(
         }
       }
 
+      if (!/^[A-Z]{3}$/.test(resolvedCurrency)) {
+        resolvedCurrency = 'USD';
+      }
+      const formatPayoutAmount = (amount: number, curr: string) => {
+        const zeroDecimal = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK']).has(curr);
+        try {
+          return new Intl.NumberFormat('en-US', {
+            style: 'currency',
+            currency: curr,
+            minimumFractionDigits: zeroDecimal ? 0 : 2,
+            maximumFractionDigits: zeroDecimal ? 0 : 2,
+          }).format(amount);
+        } catch {
+          return `${curr} ${zeroDecimal ? Math.round(amount) : amount.toFixed(2)}`;
+        }
+      };
+
       if (targetRecipientIds.size === 0) {
         targetRecipientIds.add(authUser.id);
       }
 
       const notifTitle = `💰 Settlement Locked${resolvedTitle ? `: ${resolvedTitle}` : ''}`;
-      const notifBody = `Show settlement finalized. Net band payout: $${settlementPayload.band_net_payout.toFixed(2)}.`;
+      const formattedPayout = formatPayoutAmount(settlementPayload.band_net_payout, resolvedCurrency);
+      const notifBody = `Show settlement finalized. Net band payout: ${formattedPayout}.`;
 
       if (sb) {
         for (const uid of targetRecipientIds) {
@@ -1558,10 +1582,15 @@ const tourPackagesCacheFile = path.join(dataDir, 'tour_packages_cache.json');
 
 function isServerCommunityTour(t: any): boolean {
   if (!t) return false;
-  const title = (t.title || '').toLowerCase();
-  const headliner = (t.headlinerClientName || t.headliner_client_name || '').toLowerCase();
-  const id = (t.id || '').toLowerCase();
+  const title = (t.title || '').toLowerCase().trim();
+  const headliner = (t.headlinerClientName || t.headliner_client_name || '').toLowerCase().trim();
+  const id = (t.id || '').toLowerCase().trim();
   if (
+    id === 'tour-pkg-europe-summer' ||
+    id === 'tour-pkg-fall-2026' ||
+    title === 'european festival & club siege 2026' ||
+    title.includes('european festival & club siege') ||
+    title === 'west coast heavy package 2026' ||
     title.includes('us and canada') ||
     title.includes('canada tour') ||
     headliner.includes('dying fetus') ||
@@ -1584,7 +1613,8 @@ function isServerCommunityTour(t: any): boolean {
     t.stops.some(
       (s: any) =>
         s.is_community_submitted === true ||
-        (typeof s.id === 'string' && (s.id.includes('df000') || s.id.includes('sh_comm_'))) ||
+        (typeof s.id === 'string' &&
+          (s.id.includes('df000') || s.id.includes('sh_comm_') || s.id.toLowerCase() === 'pkg-eu1')) ||
         (typeof s.venueName === 'string' && s.venueName.toLowerCase().includes('dying fetus')) ||
         (typeof s.name === 'string' && s.name.toLowerCase().includes('dying fetus'))
     )
@@ -3264,7 +3294,15 @@ showsRouter.post('/api/shows/sync-discovery', requireAdmin, apiMutationLimiter, 
 
     const tmApiKey = String(process.env.TICKETMASTER_API_KEY || '').trim();
     const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 80) : '';
-    const countryCode = typeof req.body?.countryCode === 'string' ? req.body.countryCode.trim().slice(0, 2).toUpperCase() : 'US';
+    const rawCountry = typeof req.body?.countryCode === 'string' ? req.body.countryCode.trim().toUpperCase() : '';
+    const COUNTRY_ALIAS_MAP: Record<string, string> = {
+      USA: 'US', GBR: 'GB', UK: 'GB', CAN: 'CA', DEU: 'DE', FRA: 'FR', AUS: 'AU', JPN: 'JP',
+      MEX: 'MX', NLD: 'NL', CHE: 'CH', ESP: 'ES', SWE: 'SE', NOR: 'NO', FIN: 'FI', DNK: 'DK',
+      BEL: 'BE', AUT: 'AT', POL: 'PL', ITA: 'IT', IRL: 'IE', PRT: 'PT', CZE: 'CZ', BRA: 'BR', NZL: 'NZ',
+    };
+    const mappedCountry = COUNTRY_ALIAS_MAP[rawCountry] || rawCountry;
+    const isAllCountries = !mappedCountry || mappedCountry === 'ALL' || mappedCountry === 'GLOBAL';
+    const countryCode = !isAllCountries && /^[A-Z]{2}$/.test(mappedCountry) ? mappedCountry : '';
     let syncedExternalCount = 0;
     const externalShows: any[] = [];
 
@@ -3276,7 +3314,9 @@ showsRouter.post('/api/shows/sync-discovery', requireAdmin, apiMutationLimiter, 
         tmUrl.searchParams.set('apikey', tmApiKey);
         tmUrl.searchParams.set('classificationName', 'music');
         tmUrl.searchParams.set('keyword', kw);
-        tmUrl.searchParams.set('countryCode', countryCode || 'US');
+        if (countryCode) {
+          tmUrl.searchParams.set('countryCode', countryCode);
+        }
         tmUrl.searchParams.set('size', '25');
         tmUrl.searchParams.set('sort', 'date,asc');
         if (city) tmUrl.searchParams.set('city', city);
@@ -3306,7 +3346,28 @@ showsRouter.post('/api/shows/sync-discovery', requireAdmin, apiMutationLimiter, 
             const slug = buildTourGroupSlug(attractionName, attractionName);
             const normalizedGenre = normalizeExtremeMetalGenre(classificationText, `${attractionName} ${kw}`);
             const minPrice = Number(evt.priceRanges?.[0]?.min);
-            const faceValueCents = Number.isFinite(minPrice) && minPrice > 0 ? Math.round(minPrice * 100) : 2500;
+            const eventCurrency = String(evt.priceRanges?.[0]?.currency || 'USD').toUpperCase();
+            const isZeroDecimal = ['JPY', 'KRW', 'VND', 'CLP', 'ISK'].includes(eventCurrency);
+            const faceValueCents =
+              Number.isFinite(minPrice) && minPrice > 0
+                ? isZeroDecimal
+                  ? Math.round(minPrice)
+                  : Math.round(minPrice * 100)
+                : isZeroDecimal
+                  ? 3500
+                  : 2500;
+            let formattedPrice = 'TBA';
+            if (Number.isFinite(minPrice) && minPrice > 0) {
+              try {
+                formattedPrice = new Intl.NumberFormat('en', {
+                  style: 'currency',
+                  currency: eventCurrency,
+                  maximumFractionDigits: isZeroDecimal ? 0 : 2,
+                }).format(minPrice);
+              } catch {
+                formattedPrice = `${eventCurrency} ${Math.round(minPrice)}`;
+              }
+            }
 
             externalShows.push({
               id: `tm_${evt.id}`,
@@ -3318,7 +3379,9 @@ showsRouter.post('/api/shows/sync-discovery', requireAdmin, apiMutationLimiter, 
               country: venueObj?.country?.countryCode || countryCode || 'US',
               venue_address: venueObj?.address?.line1 || '',
               doors_time: evt.dates?.start?.localTime ? String(evt.dates.start.localTime).slice(0, 5) : '19:00',
-              price: Number.isFinite(minPrice) && minPrice > 0 ? `$${Math.round(minPrice)}` : '$25',
+              timezone: evt.dates?.timezone || venueObj?.timezone || '',
+              currency: eventCurrency,
+              price: formattedPrice,
               face_value_cents: faceValueCents,
               external_ticket_url: evt.url || '',
               ticket_url: evt.url || '',
@@ -3747,11 +3810,7 @@ showsRouter.post('/api/tickets/:ticketId/list-resale', requireAuth, apiMutationL
 
     const ticketId = String(req.params.ticketId || '').trim();
     const userId = req.authUser!.id;
-    const rawPriceDollars = Number(req.body?.resalePrice);
-    if (!Number.isFinite(rawPriceDollars) || rawPriceDollars < 1 || rawPriceDollars > 5000) {
-      return res.status(400).json({ error: 'Resale price must be between $1 and $5,000.' });
-    }
-    const resalePriceCents = Math.round(rawPriceDollars * 100);
+    const rawPriceMajor = Number(req.body?.resalePrice);
 
     const { data: ticket, error: fetchErr } = await sb
       .from('show_tickets')
@@ -3770,6 +3829,18 @@ showsRouter.post('/api/tickets/:ticketId/list-resale', requireAuth, apiMutationL
         error: `Only valid, unscanned tickets can be listed for resale (current status: ${ticket.status}).`,
       });
     }
+
+    const rawCurrency = String(ticket.currency || req.body?.currency || 'USD').trim().toUpperCase();
+    const ticketCurrency = /^[A-Z]{3}$/.test(rawCurrency) ? rawCurrency : 'USD';
+    const isZeroDecimal = ['JPY', 'KRW', 'VND', 'CLP', 'ISK', 'UGX', 'RWF', 'PYG', 'GNF', 'XAF', 'XOF', 'XPF'].includes(ticketCurrency);
+    const minResale = isZeroDecimal ? 100 : 1;
+    const maxResale = isZeroDecimal ? 500000 : 5000;
+    if (!Number.isFinite(rawPriceMajor) || rawPriceMajor < minResale || rawPriceMajor > maxResale) {
+      return res.status(400).json({
+        error: `Resale price must be between ${minResale.toLocaleString()} and ${maxResale.toLocaleString()} ${ticketCurrency}.`,
+      });
+    }
+    const resalePriceCents = isZeroDecimal ? Math.round(rawPriceMajor) : Math.round(rawPriceMajor * 100);
 
     // Anti-scalp: immediately rotate/invalidate the seller's old QR secret
     const revokedSecret = generateCryptoSecret('revoked_resale_');
@@ -3804,8 +3875,9 @@ showsRouter.post('/api/tickets/:ticketId/list-resale', requireAuth, apiMutationL
     return res.json({
       success: true,
       qrInvalidated: true,
-      ticket: { ...updated, qr_secret: null },
+      ticket: { ...updated, currency: ticketCurrency, qr_secret: null },
       breakdown: {
+        currency: ticketCurrency,
         faceValueCents,
         resalePriceCents,
         markupCents,

@@ -6,19 +6,34 @@ import {
   Trash2, RotateCw, Type, Palette, Star, Smartphone, HelpCircle, 
   AlertTriangle, Flame, ShieldAlert, Award, Hash, Check,
   QrCode, UserPlus, Users, CheckCircle2, Ticket, FileText, Copy, Plus, Search,
-  ChevronDown, ChevronUp, ShoppingBag, Globe, MapPin
+  ChevronDown, ChevronUp, ShoppingBag, Globe, MapPin,
+  Maximize2, X, SlidersHorizontal, Phone, Mail, FileSpreadsheet, Percent, Shield
 } from 'lucide-react';
-import { InventoryItem, LoyaltyMember, StagedDistroItem } from '../../../types';
-import { getSupabase } from '../../../supabase';
+import { Band, InventoryItem, LoyaltyMember, StagedDistroItem } from '../../../types';
+import { enqueueOfflineAction, generateUUID, getSupabase } from '../../../supabase';
 import DevBandDistroDeck from './DevBandDistroDeck';
 import { authFetch } from '../../../utils/apiConfig';
 import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
+import {
+  BandVipOfferConfig,
+  VIP_LIFETIME_OPTIONS,
+  VIP_OFFER_CONFIG_EVENT,
+  VIP_WELCOME_OPTIONS,
+  buildVipKioskUrl,
+  buildVipVoucherCode,
+  getDeterministicMemberPassNumber,
+  readBandVipOfferConfig,
+  verifyVipVoucherCode,
+  writeBandVipOfferConfig,
+} from '../../../utils/salesPosHelpers';
+import { useLocalePreferences } from '../../../utils/localePreferences';
 
 interface PromoHubViewProps {
   inventory: InventoryItem[];
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
+  activeBandId?: string;
   activeBandName: string;
   loyaltyMembers?: LoyaltyMember[];
   setLoyaltyMembers?: React.Dispatch<React.SetStateAction<LoyaltyMember[]>>;
@@ -30,6 +45,7 @@ interface PromoHubViewProps {
   setStagedDistroItems: React.Dispatch<React.SetStateAction<StagedDistroItem[]>>;
   subTabMode?: 'stories_only' | 'loyalty_only' | 'all';
   onCollapse?: () => void;
+  activeBand?: Band | null;
 }
 
 export default function PromoHubView({
@@ -37,6 +53,7 @@ export default function PromoHubView({
   onBack,
   triggerNotification,
   addLog,
+  activeBandId,
   activeBandName,
   loyaltyMembers: propLoyaltyMembers,
   setLoyaltyMembers: propSetLoyaltyMembers,
@@ -47,12 +64,81 @@ export default function PromoHubView({
   stagedDistroItems,
   setStagedDistroItems,
   subTabMode = 'all',
-  onCollapse
+  onCollapse,
+  activeBand,
 }: PromoHubViewProps) {
-  // Setup loyalty backups if undefined
+  const { preferences: localePrefs, formatCurrency: formatBandCurrency } = useLocalePreferences(activeBand);
+  // Setup loyalty backups if undefined & scope strictly to activeBandId
   const [internalLoyaltyMembers, setInternalLoyaltyMembers] = useState<LoyaltyMember[]>([]);
-  const loyaltyMembers = propLoyaltyMembers || internalLoyaltyMembers;
+  const rawLoyaltyMembers = propLoyaltyMembers || internalLoyaltyMembers;
+  const loyaltyMembers = activeBandId
+    ? rawLoyaltyMembers.filter((m) => !m.band_id || m.band_id === activeBandId)
+    : rawLoyaltyMembers;
   const setLoyaltyMembers = propSetLoyaltyMembers || setInternalLoyaltyMembers;
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+
+  const [vipOfferConfig, setVipOfferConfig] = useState<BandVipOfferConfig>(() =>
+    readBandVipOfferConfig(activeBandId, activeBand)
+  );
+  const [showFullscreenQr, setShowFullscreenQr] = useState(false);
+  const [isExportingTent, setIsExportingTent] = useState(false);
+  const qrBannerRef = useRef<HTMLDivElement>(null);
+
+  // Quick Add inline fan enrollment state
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [quickName, setQuickName] = useState('');
+  const [quickEmail, setQuickEmail] = useState('');
+  const [quickPhone, setQuickPhone] = useState('');
+  const [quickPin, setQuickPin] = useState('');
+  const [quickOptIn, setQuickOptIn] = useState(true);
+
+  useEffect(() => {
+    setVipOfferConfig(readBandVipOfferConfig(activeBandId, activeBand));
+  }, [activeBandId, activeBand?.vip_welcome_discount_pct, activeBand?.vip_lifetime_discount_pct]);
+
+  useEffect(() => {
+    const handleConfigEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ bandId?: string; config?: BandVipOfferConfig }>).detail;
+      if (!detail || !detail.config) return;
+      if (!activeBandId || detail.bandId === activeBandId || detail.bandId === 'default') {
+        setVipOfferConfig(detail.config);
+      }
+    };
+    window.addEventListener(VIP_OFFER_CONFIG_EVENT, handleConfigEvent);
+    return () => window.removeEventListener(VIP_OFFER_CONFIG_EVENT, handleConfigEvent);
+  }, [activeBandId]);
+
+  const handleUpdateVipOfferConfig = async (patch: Partial<BandVipOfferConfig>) => {
+    const next = writeBandVipOfferConfig(activeBandId, { ...vipOfferConfig, ...patch });
+    setVipOfferConfig(next);
+    triggerNotification(
+      `VIP offers updated: ${next.welcomeDiscountPct}% Welcome / ${next.lifetimeDiscountPct}% Lifetime`
+    );
+    const supabase = getSupabase();
+    if (supabase && activeBandId && navigator.onLine) {
+      try {
+        const { error } = await supabase
+          .from('bands')
+          .update({
+            vip_welcome_discount_pct: next.welcomeDiscountPct,
+            vip_lifetime_discount_pct: next.lifetimeDiscountPct,
+          })
+          .eq('id', activeBandId);
+        if (error && !/column/i.test(String(error.message || ''))) {
+          console.warn('[PromoHubView] Band VIP config sync warning:', error.message);
+        }
+      } catch {
+        // Optional column fallback already preserved in band-scoped localStorage
+      }
+    }
+  };
+
+  const vipKioskUrl = buildVipKioskUrl(window.location.origin, {
+    bandId: activeBandId,
+    bandName: activeBandName,
+    welcomeDiscountPct: vipOfferConfig.welcomeDiscountPct,
+    lifetimeDiscountPct: vipOfferConfig.lifetimeDiscountPct,
+  });
 
   const [activeSubTab, setActiveSubTab] = useState<'distro' | 'stories' | 'loyalty' | 'street_team'>(() => {
     if (subTabMode === 'stories_only') return 'stories';
@@ -101,7 +187,9 @@ export default function PromoHubView({
 
   // Story state controls
   const [headline, setHeadline] = useState('LIMITED RUN EXCLUSIVE');
-  const [customPrice, setCustomPrice] = useState(selectedItem ? `$${selectedItem.price}` : '$25.00');
+  const [customPrice, setCustomPrice] = useState(
+    selectedItem ? formatBandCurrency(selectedItem.price) : formatBandCurrency(25)
+  );
   const [bottomCallToAction, setBottomCallToAction] = useState('TAP CARD / ASK AT BOX OFFICE');
   const [stickerType, setStickerType] = useState<'LOW_STOCK' | 'TOUR_ONLY' | 'LAST_CHANCE' | 'NONE'>('LOW_STOCK');
   const [linkSticker, setLinkSticker] = useState(true);
@@ -153,7 +241,9 @@ export default function PromoHubView({
   const activeShowsList = (shows && shows.length > 0) ? shows : defaultSimulatedShows;
   const [selectedShow, setSelectedShow] = useState<any>(activeShowsList[0] || null);
   const [showBadge, setShowBadge] = useState<'NONE' | 'SELLING_FAST' | 'LOW_TICKETS' | 'TONIGHT' | 'SOLD_OUT'>('SELLING_FAST');
-  const [showTicketPrice, setShowTicketPrice] = useState('$15 ADV / $20 DOS');
+  const [showTicketPrice, setShowTicketPrice] = useState(
+    `${formatBandCurrency(15)} ADV / ${formatBandCurrency(20)} DOS`
+  );
   const [isCopywriterOpen, setIsCopywriterOpen] = useState(false);
 
   // Text formatting dynamic classes and inline styles helper
@@ -352,9 +442,9 @@ export default function PromoHubView({
   // Update item price when product selection changes
   useEffect(() => {
     if (selectedItem) {
-      setCustomPrice(`$${selectedItem.price}`);
+      setCustomPrice(formatBandCurrency(selectedItem.price));
     }
-  }, [selectedItem]);
+  }, [selectedItem, formatBandCurrency]);
 
   // Background presets
   const gradients = [
@@ -396,20 +486,56 @@ export default function PromoHubView({
     triggerNotification('📲 Compiled & saved Instagram Story to device gallery!');
   };
 
-  const copyCaptionToClipboard = () => {
-    navigator.clipboard.writeText(generatedCaption);
+  const copyTextWithFallback = async (text: string): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fallback below for sandboxed WebViews / iframes
+      }
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
   };
 
-  // Loyalty handler functions
+  const formatMemberJoinDate = (createdAt?: string): string => {
+    if (!createdAt) return 'Recent';
+    const d = new Date(createdAt);
+    if (Number.isNaN(d.getTime())) return 'Recent';
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        timeZone: localePrefs.timezone,
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      }).format(d);
+    } catch {
+      return d.toLocaleDateString();
+    }
+  };
+
   const handleRegisterFan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fanName.trim() || !fanEmail.trim() || !fanPhone.trim() || !fanCity.trim() || !fanState.trim() || !fanPin.trim()) {
+    if (!fanName.trim() || !fanEmail.trim() || !fanPhone.trim() || !fanCity.trim() || !fanPin.trim()) {
       triggerNotification('Please fill in all requested contact fields!');
       return;
     }
     const cleanPhone = fanPhone.replace(/\D/g, '');
-    if (cleanPhone.length < 9) {
-      triggerNotification('Please enter a valid telephone number!');
+    if (cleanPhone.length < 7) {
+      triggerNotification('Please enter a valid telephone number (at least 7 digits)!');
       return;
     }
     if (fanPin.length !== 4 || isNaN(Number(fanPin))) {
@@ -417,59 +543,115 @@ export default function PromoHubView({
       return;
     }
 
-    const uniqueCodeSuffix = Math.floor(Math.random() * 9000 + 1000);
-    const firstName = fanName.split(' ')[0].replace(/[^a-zA-Z]/g, '').toUpperCase();
-    const immediateCode = `VIP20-${firstName || 'MEMBER'}`;
+    const immediateCode = buildVipVoucherCode(fanName, fanPin, vipOfferConfig.welcomeDiscountPct);
 
-    const newMember: LoyaltyMember = {
-      id: `loyalty_${Date.now()}`,
+    let savedMember: LoyaltyMember = {
+      id: generateUUID(),
+      band_id: activeBandId || undefined,
       created_at: new Date().toISOString(),
-      name: fanName,
-      city: fanCity,
-      state: fanState,
-      country: fanCountry,
-      email: fanEmail,
+      name: fanName.trim(),
+      city: fanCity.trim(),
+      state: fanState.trim(),
+      country: fanCountry.trim(),
+      email: fanEmail.trim().toLowerCase(),
       phone: cleanPhone,
       pin: fanPin,
       opt_in_promotions: fanOptIn,
-      lifetime_discount_uses: 0
+      lifetime_discount_uses: 0,
+      scans_count: 1,
+      points: 100,
+      scanned_shows: [],
+      welcome_discount_pct: vipOfferConfig.welcomeDiscountPct,
+      lifetime_discount_pct: vipOfferConfig.lifetimeDiscountPct,
     };
 
-    try {
-      const response = await authFetch('/api/emails/vip-loyalty', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          email: fanEmail,
-          fanName: fanName,
-          bandName: activeBandName,
-          discountCode: immediateCode
-        })
-      });
-
-      const result = await response.json();
-      
-      if (!response.ok) {
-        console.error("Failed to send VIP welcome email:", result.error);
-        triggerNotification(`Email warning: ${result.error?.message || result.error || 'Failed to send welcome email'}`);
-      } else {
-        if (result.simulated) {
-          console.log("VIP Email simulated locally.");
-        } else {
-          triggerNotification(`Sent welcome email to ${fanEmail}!`);
+    // Persist band-scoped VIP registration on backend
+    let syncedRemote = false;
+    if (activeBandId && navigator.onLine) {
+      try {
+        const signupResp = await fetch('/api/vip/public-signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bandId: activeBandId,
+            name: savedMember.name,
+            email: savedMember.email,
+            phone: cleanPhone,
+            city: savedMember.city,
+            state: savedMember.state,
+            country: savedMember.country,
+            pin: fanPin,
+            optInPromotions: fanOptIn,
+            welcomeDiscountPct: vipOfferConfig.welcomeDiscountPct,
+          }),
+        });
+        const signupData = await signupResp.json().catch(() => null);
+        if (signupResp.ok && signupData?.member) {
+          syncedRemote = true;
+          savedMember = {
+            ...savedMember,
+            ...signupData.member,
+            band_id: signupData.member.band_id || activeBandId,
+          };
         }
+      } catch (err) {
+        console.warn('[PromoHubView] VIP backend sync fallback to offline queue:', err);
       }
-    } catch (e) {
-      console.error("Error calling VIP email API:", e);
-      // We still proceed to register the fan locally
     }
 
-    setLoyaltyMembers(prev => [newMember, ...prev]);
-    addLog(`Loyalty signup: ${fanName} joined the club! Received discount code ${immediateCode}`);
-    triggerNotification(`⭐ VIP Card Registered for ${fanName}!`);
-    setSubmittedFanCard(newMember);
+    if (!syncedRemote && activeBandId) {
+      const { welcome_discount_pct: _w, lifetime_discount_pct: _l, ...dbSafeMember } = savedMember;
+      enqueueOfflineAction({
+        id: `vip_upsert_${savedMember.id}_${Date.now()}`,
+        table: 'loyalty_members',
+        action: 'insert',
+        payload: dbSafeMember,
+        eqFilters: [],
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (navigator.onLine) {
+      try {
+        const response = await authFetch('/api/emails/vip-loyalty', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            bandId: activeBandId,
+            email: savedMember.email,
+            fanName: savedMember.name,
+            bandName: activeBandName,
+            discountCode: immediateCode
+          })
+        });
+
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          console.error('Failed to send VIP welcome email:', result?.error);
+          triggerNotification(`Email warning: ${result?.error?.message || result?.error || 'Failed to send welcome email'}`);
+        } else if (!result?.simulated) {
+          triggerNotification(`Sent welcome email to ${savedMember.email}!`);
+        }
+      } catch (e) {
+        console.error('Error calling VIP email API:', e);
+      }
+    }
+
+    setLoyaltyMembers(prev => {
+      const deduped = prev.filter(
+        (m) => m.id !== savedMember.id && !(m.phone === savedMember.phone && (!activeBandId || !m.band_id || m.band_id === activeBandId))
+      );
+      return [savedMember, ...deduped];
+    });
+    addLog(`Loyalty signup: ${savedMember.name} joined the club! Received discount code ${immediateCode}`);
+    triggerNotification(
+      syncedRemote
+        ? `VIP Card Registered for ${savedMember.name} (${immediateCode})`
+        : `VIP Card saved offline for ${savedMember.name} (${immediateCode}) — queued to sync`
+    );
+    setSubmittedFanCard(savedMember);
 
     // Clear main inputs except location for layout ease
     setFanName('');
@@ -478,31 +660,372 @@ export default function PromoHubView({
     setFanPin('');
   };
 
-  const handleDeleteLoyaltyMember = async (id: string, name: string) => {
-    if (window.confirm(`Are you sure you want to remove ${name} from the loyalty register?`)) {
-      setLoyaltyMembers(prev => prev.filter(m => m.id !== id));
-      const supabase = getSupabase();
-      if (supabase && navigator.onLine) {
+  const handleQuickAddFan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = quickName.trim();
+    const trimmedEmail = quickEmail.trim().toLowerCase();
+    const cleanPhone = quickPhone.replace(/\D/g, '');
+    const cleanPin = quickPin.replace(/\D/g, '');
+
+    if (!trimmedName) {
+      triggerNotification('Enter a fan name to quick-add.');
+      return;
+    }
+    if (!trimmedEmail && cleanPhone.length < 7) {
+      triggerNotification('Provide an email address or a valid phone number (7+ digits).');
+      return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      triggerNotification('Please enter a valid email address.');
+      return;
+    }
+    if (cleanPin && cleanPin.length !== 4) {
+      triggerNotification('Custom PIN must be exactly 4 digits (or leave blank to auto-generate).');
+      return;
+    }
+
+    const finalPin = cleanPin || String(Math.floor(1000 + Math.random() * 9000));
+    const voucherCode = buildVipVoucherCode(trimmedName, finalPin, vipOfferConfig.welcomeDiscountPct);
+    const nowIso = new Date().toISOString();
+
+    let newMember: LoyaltyMember = {
+      id: generateUUID(),
+      band_id: activeBandId || undefined,
+      created_at: nowIso,
+      name: trimmedName,
+      city: localePrefs.country || '',
+      state: '',
+      country: localePrefs.country || '',
+      email: trimmedEmail,
+      phone: cleanPhone,
+      pin: finalPin,
+      opt_in_promotions: quickOptIn,
+      lifetime_discount_uses: 0,
+      scans_count: 1,
+      points: 100,
+      scanned_shows: [],
+      welcome_discount_pct: vipOfferConfig.welcomeDiscountPct,
+      lifetime_discount_pct: vipOfferConfig.lifetimeDiscountPct,
+    };
+
+    let syncedRemote = false;
+    if (activeBandId && navigator.onLine) {
+      if (trimmedEmail && cleanPhone.length >= 7) {
         try {
-          await supabase.from('loyalty_members').delete().eq('id', id);
-        } catch (e) {
-          console.error('Failed to remote remove loyalty member:', e);
+          const resp = await fetch('/api/vip/public-signup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              bandId: activeBandId,
+              name: newMember.name,
+              email: newMember.email,
+              phone: newMember.phone,
+              city: newMember.city,
+              state: newMember.state,
+              country: newMember.country,
+              pin: finalPin,
+              optInPromotions: quickOptIn,
+              welcomeDiscountPct: vipOfferConfig.welcomeDiscountPct,
+            }),
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data?.member) {
+            syncedRemote = true;
+            newMember = {
+              ...newMember,
+              ...data.member,
+              band_id: data.member.band_id || activeBandId,
+            };
+          }
+        } catch {
+          // Fallback to Supabase / offline queue below
         }
       }
-      addLog(`Removed loyalty VIP register for ${name}`);
-      triggerNotification('Loyalty membership deleted');
+
+      if (!syncedRemote) {
+        const supabase = getSupabase();
+        if (supabase) {
+          try {
+            const { welcome_discount_pct: _w, lifetime_discount_pct: _l, ...dbRow } = newMember;
+            const { error } = await supabase.from('loyalty_members').insert([dbRow]);
+            if (!error) {
+              syncedRemote = true;
+            }
+          } catch {
+            // Queue offline below
+          }
+        }
+      }
     }
+
+    if (!syncedRemote && activeBandId) {
+      const { welcome_discount_pct: _w, lifetime_discount_pct: _l, ...dbRow } = newMember;
+      enqueueOfflineAction({
+        id: `vip_quickadd_${newMember.id}_${Date.now()}`,
+        table: 'loyalty_members',
+        action: 'insert',
+        payload: dbRow,
+        eqFilters: [],
+        timestamp: nowIso,
+      });
+    }
+
+    setLoyaltyMembers((prev) => {
+      const deduped = prev.filter(
+        (m) =>
+          m.id !== newMember.id &&
+          !(
+            cleanPhone &&
+            m.phone === cleanPhone &&
+            (!activeBandId || !m.band_id || m.band_id === activeBandId)
+          )
+      );
+      return [newMember, ...deduped];
+    });
+
+    addLog(`Quick-added VIP fan ${newMember.name} (${voucherCode}, PIN ${finalPin})`);
+    triggerNotification(
+      syncedRemote
+        ? `Added ${newMember.name} · PIN ${finalPin} · ${voucherCode}`
+        : `Saved ${newMember.name} offline (PIN ${finalPin}) — queued to sync`
+    );
+
+    setQuickName('');
+    setQuickEmail('');
+    setQuickPhone('');
+    setQuickPin('');
+    setQuickOptIn(true);
+    setShowQuickAdd(false);
   };
 
-  const handleExportEmails = () => {
-    const optInList = loyaltyMembers.filter(m => m.opt_in_promotions);
+  const handleConfirmDeleteLoyaltyMember = async (id: string, name: string) => {
+    setConfirmingDeleteId(null);
+    setLoyaltyMembers(prev => prev.filter(m => m.id !== id));
+    const supabase = getSupabase();
+    let deletedRemotely = false;
+    if (supabase && navigator.onLine) {
+      try {
+        const { error } = await supabase.from('loyalty_members').delete().eq('id', id);
+        if (!error) {
+          deletedRemotely = true;
+        } else {
+          console.error('Failed to remote remove loyalty member:', error);
+        }
+      } catch (e) {
+        console.error('Failed to remote remove loyalty member:', e);
+      }
+    }
+    if (!deletedRemotely) {
+      enqueueOfflineAction({
+        id: `vip_delete_${id}_${Date.now()}`,
+        table: 'loyalty_members',
+        action: 'delete',
+        payload: {},
+        eqFilters: [{ column: 'id', value: id }],
+        timestamp: new Date().toISOString(),
+      });
+      triggerNotification(`Removed ${name} locally — cloud delete queued for sync`);
+    } else {
+      triggerNotification(`Removed ${name} from VIP roster`);
+    }
+    addLog(`Removed loyalty VIP register for ${name}`);
+  };
+
+  const handleExportEmails = async () => {
+    const optInList = loyaltyMembers.filter(m => m.opt_in_promotions && Boolean(m.email && m.email.trim()));
     if (optInList.length === 0) {
-      triggerNotification('No opt-in customers found!');
+      triggerNotification('No opt-in VIP email addresses found!');
       return;
     }
     const emailStr = optInList.map(m => `"${m.name}" <${m.email}>`).join(', ');
-    navigator.clipboard.writeText(emailStr);
-    addLog(`Copied ${optInList.length} promotional club emails for newsletter broadcast.`);
+    const copied = await copyTextWithFallback(emailStr);
+    if (copied) {
+      addLog(`Copied ${optInList.length} promotional club emails for newsletter broadcast.`);
+      triggerNotification(`Copied ${optInList.length} opt-in VIP emails to clipboard`);
+    } else {
+      triggerNotification('Clipboard access blocked — use Export CSV to download member contacts.');
+    }
+  };
+
+  const handleExportPhones = async () => {
+    const optInPhones = loyaltyMembers.filter(m => m.opt_in_promotions && Boolean(m.phone && m.phone.trim()));
+    if (optInPhones.length === 0) {
+      triggerNotification('No opt-in VIP phone numbers found!');
+      return;
+    }
+    const phoneStr = optInPhones.map(m => m.phone.trim()).join(', ');
+    const copied = await copyTextWithFallback(phoneStr);
+    if (copied) {
+      addLog(`Copied ${optInPhones.length} opt-in VIP phone numbers.`);
+      triggerNotification(`Copied ${optInPhones.length} opt-in VIP phone numbers`);
+    } else {
+      triggerNotification('Clipboard access blocked — use Export CSV to download member contacts.');
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (loyaltyMembers.length === 0) {
+      triggerNotification('No VIP members to export yet.');
+      return;
+    }
+    const sanitizeCsvCell = (raw: unknown): string => {
+      let str = String(raw ?? '').replace(/\r?\n/g, ' ').trim();
+      if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+      }
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      'Name',
+      'Email',
+      'Phone',
+      'City',
+      'State',
+      'Country',
+      'OptIn',
+      'Scans',
+      'Points',
+      'VoucherCode',
+      'JoinedDate',
+    ];
+    const rows = loyaltyMembers.map((m) =>
+      [
+        m.name,
+        m.email,
+        m.phone,
+        m.city,
+        m.state,
+        m.country,
+        m.opt_in_promotions ? 'Yes' : 'No',
+        m.scans_count || 1,
+        m.points || 0,
+        buildVipVoucherCode(m.name, m.pin, vipOfferConfig.welcomeDiscountPct),
+        formatMemberJoinDate(m.created_at),
+      ]
+        .map(sanitizeCsvCell)
+        .join(',')
+    );
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const bandSlug = (activeBandName || 'band').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'band';
+    link.href = url;
+    link.download = `${bandSlug}-vip-roster.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    addLog(`Exported ${loyaltyMembers.length} VIP members to CSV.`);
+    triggerNotification(`Exported ${loyaltyMembers.length} VIP members to CSV`);
+  };
+
+  const handleDownloadTableTent = async () => {
+    const svgEl = qrBannerRef.current?.querySelector('svg');
+    if (!svgEl) {
+      triggerNotification('QR code preview is not ready yet.');
+      return;
+    }
+    setIsExportingTent(true);
+    try {
+      const svgData = new XMLSerializer().serializeToString(svgEl);
+      const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+      const svgUrl = URL.createObjectURL(svgBlob);
+
+      const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = (err) => reject(err);
+        img.src = svgUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 1000;
+      canvas.height = 1400;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unsupported');
+
+      // Dark obsidian card
+      ctx.fillStyle = '#090a0f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Outer border & top accent bar
+      ctx.strokeStyle = '#6d28d9';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(36, 36, canvas.width - 72, canvas.height - 72);
+
+      const accentGrad = ctx.createLinearGradient(80, 0, canvas.width - 80, 0);
+      accentGrad.addColorStop(0, '#8b5cf6');
+      accentGrad.addColorStop(0.5, '#10b981');
+      accentGrad.addColorStop(1, '#8b5cf6');
+      ctx.fillStyle = accentGrad;
+      ctx.fillRect(80, 80, canvas.width - 160, 8);
+
+      // Band header
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#a78bfa';
+      ctx.font = 'bold 28px monospace';
+      ctx.fillText('OFFICIAL MERCH TABLE VIP CLUB', canvas.width / 2, 160);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 56px sans-serif';
+      ctx.fillText((activeBandName || 'BAND').toUpperCase().slice(0, 26), canvas.width / 2, 240);
+
+      // Dynamic discount headline
+      ctx.fillStyle = '#10b981';
+      ctx.font = 'bold 42px monospace';
+      ctx.fillText(
+        `SCAN FOR ${vipOfferConfig.welcomeDiscountPct}% OFF TONIGHT`,
+        canvas.width / 2,
+        325
+      );
+      ctx.fillStyle = '#d4d4d8';
+      ctx.font = '26px sans-serif';
+      ctx.fillText(
+        `Plus ${vipOfferConfig.lifetimeDiscountPct}% Lifetime VIP Discount on Future Tour Dates`,
+        canvas.width / 2,
+        378
+      );
+
+      // White QR card backing
+      const qrBoxSize = 560;
+      const qrBoxX = (canvas.width - qrBoxSize) / 2;
+      const qrBoxY = 445;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize);
+      ctx.drawImage(qrImg, qrBoxX + 36, qrBoxY + 36, qrBoxSize - 72, qrBoxSize - 72);
+      URL.revokeObjectURL(svgUrl);
+
+      // Instructions footer
+      ctx.fillStyle = '#c4b5fd';
+      ctx.font = 'bold 30px monospace';
+      ctx.fillText('POINT CAMERA TO JOIN IN 30 SECONDS', canvas.width / 2, 1085);
+
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = '24px monospace';
+      ctx.fillText('SHOW YOUR PASS AT THE MERCH COUNTER TO REDEEM', canvas.width / 2, 1140);
+
+      ctx.fillStyle = '#52525b';
+      ctx.font = '20px monospace';
+      ctx.fillText(vipKioskUrl.slice(0, 74), canvas.width / 2, 1280);
+
+      const pngUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      const bandSlug = (activeBandName || 'band').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'band';
+      link.href = pngUrl;
+      link.download = `${bandSlug}-vip-table-tent.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      addLog(`Downloaded printable VIP table tent PNG for ${activeBandName}`);
+      triggerNotification('Downloaded printable VIP table tent PNG');
+    } catch (err) {
+      console.error('Table tent export failed:', err);
+      triggerNotification('Unable to render table tent PNG in this browser.');
+    } finally {
+      setIsExportingTent(false);
+    }
   };
 
   const handleSimulateTicketScan = async (memberIdOrCode: string) => {
@@ -511,19 +1034,17 @@ export default function PromoHubView({
       return;
     }
     
-    // Check if it's a code, phone, or id
-    let matched = loyaltyMembers.find(m => m.id === memberIdOrCode || m.phone === memberIdOrCode);
-    if (!matched && memberIdOrCode.toUpperCase().startsWith('VIP20-')) {
-      // Decode code pattern VIP20-FIRSTNAME-PIN
-      const parts = memberIdOrCode.split('-');
-      if (parts.length >= 3) {
-        const checkPin = parts[2];
-        matched = loyaltyMembers.find(m => m.pin === checkPin);
+    // Check direct id/phone first, then strict voucher verification (VIP<pct>-NAME-PIN / QUIZ50-*)
+    let matched = loyaltyMembers.find(m => m.id === memberIdOrCode || m.phone === memberIdOrCode.replace(/\D/g, ''));
+    if (!matched) {
+      const check = verifyVipVoucherCode(memberIdOrCode, loyaltyMembers, activeBandId);
+      if (check.matched && check.member) {
+        matched = check.member;
       }
     }
 
     if (!matched) {
-      triggerNotification('❌ TICKET SCAN ERROR: Profile lookup mismatch.');
+      triggerNotification('TICKET SCAN ERROR: Profile lookup mismatch.');
       return;
     }
 
@@ -537,22 +1058,36 @@ export default function PromoHubView({
       points: nextPoints
     };
 
-    setLoyaltyMembers(prev => prev.map(m => m.id === matched.id ? updated : m));
+    setLoyaltyMembers(prev => prev.map(m => m.id === matched!.id ? updated : m));
     setScannedSuccessOverlay(updated);
-    triggerNotification(`🎫 FOH Scanner validated ticket for ${matched.name}!`);
+    triggerNotification(`FOH Scanner validated ticket for ${matched.name}!`);
     addLog(`FOH Ticket validated for ${matched.name}. XP: ${nextPoints}, Gigs: ${nextScans}`);
 
-    // Update database
+    // Update database with offline fallback
     const supabase = getSupabase();
-    if (supabase) {
+    let syncedRemote = false;
+    if (supabase && navigator.onLine) {
       try {
-        await supabase.from('loyalty_members').update({
+        const { error } = await supabase.from('loyalty_members').update({
           scans_count: nextScans,
           points: nextPoints
         }).eq('id', matched.id);
+        if (!error) {
+          syncedRemote = true;
+        }
       } catch (e) {
         console.error('Failed to sync ticket validation checkpoint:', e);
       }
+    }
+    if (!syncedRemote) {
+      enqueueOfflineAction({
+        id: `vip_scan_${matched.id}_${Date.now()}`,
+        table: 'loyalty_members',
+        action: 'update',
+        payload: { scans_count: nextScans, points: nextPoints },
+        eqFilters: [{ column: 'id', value: matched.id }],
+        timestamp: new Date().toISOString(),
+      });
     }
   };
 
@@ -622,29 +1157,66 @@ export default function PromoHubView({
 
           {/* Action Button positioned under the header text, centered */}
           {activeSubTab === 'loyalty' && (
-            <div className="flex justify-center z-20 mt-2">
+            <div className="flex flex-wrap justify-center gap-2 z-20 mt-2">
               <button
+                type="button"
                 onClick={handleExportEmails}
-                className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-mono font-bold py-2 px-4 rounded-xl transition duration-150 uppercase tracking-wider flex items-center gap-2 cursor-pointer h-9 shadow-[0_0_20px_rgba(147,51,234,0.15)] active:scale-95"
+                className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-mono font-bold py-2 px-3.5 rounded-xl transition duration-150 uppercase tracking-wider flex items-center gap-2 cursor-pointer min-h-[38px] shadow-[0_0_20px_rgba(147,51,234,0.15)] active:scale-95"
               >
-                <Copy className="w-3.5 h-3.5" />
-                Copy Promo Mailing List
+                <Mail className="w-3.5 h-3.5" />
+                Copy Emails
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPhones}
+                className="bg-zinc-900 hover:bg-zinc-800 border border-purple-500/30 text-purple-200 text-xs font-mono font-bold py-2 px-3.5 rounded-xl transition duration-150 uppercase tracking-wider flex items-center gap-2 cursor-pointer min-h-[38px] active:scale-95"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                Copy Phones
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-mono font-bold py-2 px-3.5 rounded-xl transition duration-150 uppercase tracking-wider flex items-center gap-2 cursor-pointer min-h-[38px] active:scale-95"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Export CSV
               </button>
             </div>
           )}
         </div>
       ) : activeSubTab === 'loyalty' ? (
-        <div className="flex justify-end z-20 mb-4 bg-zinc-950/40 p-3 rounded-xl border border-zinc-900 items-center justify-between">
-          <span className="text-[11px] font-mono text-zinc-400">
-            ✉️ MAILING LIST ACTIONS:
+        <div className="flex flex-wrap gap-2.5 z-20 mb-4 bg-zinc-950/60 p-3 rounded-xl border border-zinc-800/80 items-center justify-between">
+          <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+            <Copy className="w-3.5 h-3.5 text-purple-400" />
+            Roster Exports
           </span>
-          <button
-            onClick={handleExportEmails}
-            className="bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-mono font-bold py-1.5 px-3 rounded-lg transition duration-150 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95"
-          >
-            <Copy className="w-3 h-3" />
-            Copy Promo Emails
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportEmails}
+              className="bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-mono font-bold py-2 px-3 rounded-lg transition duration-150 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer min-h-[36px] active:scale-95"
+            >
+              <Mail className="w-3 h-3" />
+              Copy Emails
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPhones}
+              className="bg-zinc-900 hover:bg-zinc-800 border border-purple-500/30 text-purple-200 text-[10px] font-mono font-bold py-2 px-3 rounded-lg transition duration-150 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer min-h-[36px] active:scale-95"
+            >
+              <Phone className="w-3 h-3" />
+              Copy Phones
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-bold py-2 px-3 rounded-lg transition duration-150 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer min-h-[36px] active:scale-95"
+            >
+              <FileSpreadsheet className="w-3 h-3" />
+              Export CSV
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -968,7 +1540,7 @@ export default function PromoHubView({
                       'bottom-4 left-1/2 -translate-x-1/2'
                     } z-20 bg-white p-1 rounded-lg border border-black/20 shadow-md`}>
                       <QRCode 
-                        value={qrOverlayUrl || `${window.location.origin}?signup=vip`} 
+                        value={qrOverlayUrl || vipKioskUrl} 
                         size={storyFormat === 'landscape' ? Math.min(30, qrOverlayScale) : qrOverlayScale} 
                         bgColor="#ffffff" 
                         fgColor="#000000" 
@@ -1487,7 +2059,7 @@ export default function PromoHubView({
                         onChange={(e) => {
                           const val = e.target.value;
                           if (val === 'vip') {
-                            setQrOverlayUrl(`${window.location.origin}?signup=vip`);
+                            setQrOverlayUrl(vipKioskUrl);
                           } else {
                             setQrOverlayUrl(`${window.location.origin}`);
                           }
@@ -1561,7 +2133,10 @@ export default function PromoHubView({
                     </button>
                     <button
                       type="button"
-                      onClick={copyCaptionToClipboard}
+                      onClick={async () => {
+                        const copied = await copyTextWithFallback(generatedCaption);
+                        triggerNotification(copied ? 'Caption copied to clipboard' : 'Select caption text to copy');
+                      }}
                       className="bg-indigo-600 hover:bg-indigo-505 text-white transition px-3 py-1.5 rounded-lg text-[10px] uppercase font-mono tracking-wider font-bold cursor-pointer hover:shadow-[0_0_15px_rgba(79,70,229,0.3)]"
                     >
                       Copy Captions
@@ -1602,44 +2177,76 @@ export default function PromoHubView({
           <div className="flex flex-col gap-6">
             
             {/* Table QR sign preview (card on the table concept) */}
-            <div className="bg-[#1a122e]/40 border-2 border-purple-900/50 rounded-[28px] p-6 text-center flex flex-col justify-between items-center relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-purple-500/5 rounded-full blur-2xl" />
+            <div className="bg-[#0d0e15] border border-purple-500/30 rounded-[24px] p-6 text-center flex flex-col justify-between items-center relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-24 h-24 bg-purple-500/10 rounded-full blur-2xl pointer-events-none" />
               
-              <div className="space-y-2 mt-2 w-full text-center">
-                <span className="text-[9px] font-mono font-bold text-purple-400 bg-purple-400/10 border border-purple-400/20 px-2 py-1 rounded-full uppercase tracking-widest inline-block">
+              <div className="space-y-2 mt-1 w-full text-center">
+                <span className="text-[9px] font-mono font-bold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2.5 py-1 rounded-md uppercase tracking-widest inline-block">
                   TABLE MARKETING STAND BANNER
                 </span>
                 <h2 className="text-xl font-display font-black text-white tracking-tight uppercase">
-                  JOIN the {activeBandName} VIP Merch Club!
+                  JOIN the {activeBandName} VIP Merch Club
                 </h2>
-                <p className="text-xs text-purple-200/70 font-sans max-w-md mx-auto">
-                  Scan this table’s QR code to enter your info. Instantly unlock a 20% off merch code for tonight and get a lifetime 10% off VIP checkout pass!
+                <p className="text-xs text-zinc-300 font-sans max-w-md mx-auto">
+                  Scan this table&apos;s QR code to enter your info. Instantly unlock a{' '}
+                  <strong className="text-emerald-400">{vipOfferConfig.welcomeDiscountPct}% off</strong> merch code for tonight and get a lifetime{' '}
+                  <strong className="text-purple-300">{vipOfferConfig.lifetimeDiscountPct}% off</strong> VIP checkout pass.
                 </p>
               </div>
 
               {/* Large Code Graphic Card Mock */}
-              <div className="bg-zinc-950/80 border border-purple-900/50 p-5 rounded-2xl w-48 h-48 my-6 flex flex-col items-center justify-center space-y-3 shadow-inner relative">
-                {/* Working QR block layout */}
-                <div className="bg-white p-2 rounded-xl relative cursor-pointer" onClick={() => { setSubmittedFanCard(null); setShowSignupKiosk(true); }}>
-                  <QRCode value={window.location.origin + "?signup=vip"} size={135} bgColor="#ffffff" fgColor="#000000" />
+              <div
+                ref={qrBannerRef}
+                className="bg-zinc-950/90 border border-purple-500/35 p-5 rounded-2xl w-48 h-48 my-5 flex flex-col items-center justify-center space-y-2.5 shadow-inner relative"
+              >
+                <div
+                  className="bg-white p-2 rounded-xl relative cursor-pointer"
+                  onClick={() => {
+                    setSubmittedFanCard(null);
+                    setShowSignupKiosk(true);
+                  }}
+                >
+                  <QRCode value={vipKioskUrl} size={135} bgColor="#ffffff" fgColor="#000000" />
                 </div>
-                
                 <span className="text-[9px] font-mono text-purple-300 font-bold tracking-widest uppercase">
                   SCAN FOR VIP VOUCHERS
                 </span>
               </div>
 
-              {/* Action Button: scanner mockup */}
-              <button
-                onClick={() => {
-                  setSubmittedFanCard(null);
-                  setShowSignupKiosk(true);
-                }}
-                className="w-full max-w-sm bg-purple-600 hover:bg-purple-500 text-white py-3 px-4 rounded-xl text-[11px] uppercase font-mono font-black tracking-wider flex items-center justify-center gap-2 cursor-pointer transition shadow-[0_4px_15px_rgba(147,51,234,0.3)] hover:scale-[1.02]"
-              >
-                <Smartphone className="w-4 h-4" />
-                📲 Simulate Table QR Scan (Open Sign-Up)
-              </button>
+              {/* Primary + Merch Table Stand Actions */}
+              <div className="w-full max-w-lg space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedFanCard(null);
+                    setShowSignupKiosk(true);
+                  }}
+                  className="w-full bg-purple-600 hover:bg-purple-500 text-white min-h-[44px] py-3 px-4 rounded-xl text-[11px] uppercase font-mono font-black tracking-wider flex items-center justify-center gap-2 cursor-pointer transition shadow-[0_4px_15px_rgba(147,51,234,0.3)]"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  Open Interactive Sign-Up Kiosk
+                </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowFullscreenQr(true)}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-purple-500/30 text-purple-200 text-[10px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5 text-purple-400" />
+                    Fullscreen Table Display
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadTableTent}
+                    disabled={isExportingTent}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    {isExportingTent ? 'Rendering PNG...' : 'Download Table Tent'}
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Quick Metrics */}
@@ -1647,36 +2254,38 @@ export default function PromoHubView({
               
               {/* SIDE BY SIDE METRICS */}
               <div className="grid grid-cols-2 gap-4">
-                <div className="bg-zinc-950/80 border border-zinc-850 p-4 rounded-2xl flex flex-col justify-between">
+                <div className="bg-zinc-950/80 border border-zinc-800/80 p-4 rounded-2xl flex flex-col justify-between">
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-[9px] font-mono text-zinc-500 uppercase font-black">AUDIENCE</span>
                     <Users className="w-3.5 h-3.5 text-purple-400" />
                   </div>
                   <div>
                     <span className="text-2xl font-mono font-black text-white">{loyaltyMembers.length}</span>
-                    <span className="block text-[8px] text-zinc-500 font-mono uppercase mt-0.5" style={{ lineHeight: '10px' }}>Lifetime Members</span>
+                    <span className="block text-[8px] text-zinc-500 font-mono uppercase mt-0.5 leading-tight">Lifetime Members</span>
                   </div>
                 </div>
 
-                <div className="bg-zinc-950/80 border border-zinc-850 p-4 rounded-2xl flex flex-col justify-between">
+                <div className="bg-zinc-950/80 border border-zinc-800/80 p-4 rounded-2xl flex flex-col justify-between">
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-[9px] font-mono text-zinc-500 uppercase font-black">OPT-IN</span>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                   </div>
                   <div>
                     <span className="text-2xl font-mono font-black text-white">
-                      {Math.round((loyaltyMembers.filter(m => m.opt_in_promotions).length / Math.max(1, loyaltyMembers.length)) * 100)}%
+                      {loyaltyMembers.length > 0
+                        ? Math.round((loyaltyMembers.filter(m => m.opt_in_promotions).length / loyaltyMembers.length) * 100)
+                        : 0}%
                     </span>
-                    <span className="block text-[8px] text-zinc-500 font-mono uppercase mt-0.5" style={{ lineHeight: '10px' }}>
+                    <span className="block text-[8px] text-zinc-500 font-mono uppercase mt-0.5 leading-tight">
                       Subscribed
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* LOYALTY FANS DIRECTORY TABLE (Moved up into the column) */}
-              <div className="bg-[#111319]/80 border border-purple-900/40 rounded-2xl p-4 flex flex-col h-[300px] overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-purple-900/30 pb-3 mb-3 shrink-0">
+              {/* LOYALTY FANS DIRECTORY TABLE */}
+              <div className="bg-[#0c0e14] border border-purple-500/25 rounded-2xl p-4 flex flex-col min-h-[300px] max-h-[440px] overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-purple-900/30 pb-3 mb-3 shrink-0">
                   <div className="flex items-center gap-2">
                     <FileText className="w-4 h-4 text-purple-400" />
                     <h3 className="text-[11px] font-mono font-bold text-white uppercase tracking-wider">
@@ -1684,22 +2293,101 @@ export default function PromoHubView({
                     </h3>
                   </div>
                   
-                  {/* Dynamic search input */}
-                  <div className="relative bg-zinc-950 rounded-xl px-3 py-1.5 border border-purple-900/30 flex items-center gap-2 w-full max-w-[200px]">
-                    <Search className="w-3 h-3 text-purple-400/50" />
-                    <input
-                      type="text"
-                      placeholder="Filter roster..."
-                      value={loyaltySearch}
-                      onChange={(e) => setLoyaltySearch(e.target.value)}
-                      className="bg-transparent border-none text-[10px] font-mono text-zinc-300 placeholder-zinc-600 focus:outline-none w-full"
-                    />
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                    <div className="relative bg-zinc-950 rounded-xl px-3 py-1.5 border border-purple-900/40 flex items-center gap-2 flex-1 sm:flex-initial sm:w-[190px]">
+                      <Search className="w-3 h-3 text-purple-400/60 shrink-0" />
+                      <input
+                        type="text"
+                        placeholder="Filter roster..."
+                        value={loyaltySearch}
+                        onChange={(e) => setLoyaltySearch(e.target.value)}
+                        className="bg-transparent border-none text-[10px] font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none w-full"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAdd((prev) => !prev)}
+                      className={`min-h-[34px] px-3 py-1.5 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition border ${
+                        showQuickAdd
+                          ? 'bg-purple-600 text-white border-purple-400'
+                          : 'bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border-purple-500/35'
+                      }`}
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      {showQuickAdd ? 'Close' : '+ Quick Add'}
+                    </button>
                   </div>
                 </div>
 
+                {/* Inline + Quick Add Enrollment Bar */}
+                {showQuickAdd && (
+                  <form
+                    onSubmit={handleQuickAddFan}
+                    className="mb-3 p-3 rounded-xl bg-zinc-950 border border-purple-500/30 space-y-2.5 shrink-0"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] font-mono font-black text-purple-300 uppercase tracking-wider">
+                        Fast Manual Enrollment (Offline Safe)
+                      </span>
+                      <span className="text-[8.5px] font-mono text-zinc-500">
+                        Leave PIN blank to auto-generate
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={quickName}
+                        onChange={(e) => setQuickName(e.target.value)}
+                        placeholder="Fan name *"
+                        className="bg-black border border-zinc-800 focus:border-purple-500 rounded-lg px-2.5 py-2 text-[11px] font-mono text-white placeholder-zinc-600 focus:outline-none"
+                      />
+                      <input
+                        type="email"
+                        value={quickEmail}
+                        onChange={(e) => setQuickEmail(e.target.value)}
+                        placeholder="Email (or phone below)"
+                        className="bg-black border border-zinc-800 focus:border-purple-500 rounded-lg px-2.5 py-2 text-[11px] font-mono text-white placeholder-zinc-600 focus:outline-none"
+                      />
+                      <input
+                        type="tel"
+                        value={quickPhone}
+                        onChange={(e) => setQuickPhone(e.target.value)}
+                        placeholder="Phone (e.g. +44... or 312...)"
+                        className="bg-black border border-zinc-800 focus:border-purple-500 rounded-lg px-2.5 py-2 text-[11px] font-mono text-white placeholder-zinc-600 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        maxLength={4}
+                        value={quickPin}
+                        onChange={(e) => setQuickPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder="4-digit PIN (auto)"
+                        className="bg-black border border-zinc-800 focus:border-emerald-400 rounded-lg px-2.5 py-2 text-[11px] font-mono text-emerald-300 placeholder-zinc-600 focus:outline-none tracking-widest"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <label className="flex items-center gap-2 text-[10px] font-mono text-zinc-400 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={quickOptIn}
+                          onChange={(e) => setQuickOptIn(e.target.checked)}
+                          className="rounded border-zinc-700 bg-black text-purple-600"
+                        />
+                        Opt-in to tour &amp; merch updates
+                      </label>
+                      <button
+                        type="submit"
+                        className="min-h-[36px] px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer transition"
+                      >
+                        Save Member
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="overflow-x-auto overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-purple-900/50">
                   <table className="w-full text-left text-[10px] font-mono whitespace-nowrap">
-                    <thead className="sticky top-0 bg-[#0c0e12] z-10 text-[9px] uppercase tracking-wider text-purple-400 font-bold border-b border-purple-900/50">
+                    <thead className="sticky top-0 bg-[#090a0f] z-10 text-[9px] uppercase tracking-wider text-purple-400 font-bold border-b border-purple-900/50">
                       <tr>
                         <th className="py-2.5 px-3">Member Name</th>
                         <th className="py-2.5 px-3">Contact Info</th>
@@ -1713,17 +2401,19 @@ export default function PromoHubView({
                           <tr key={`${member.id}-${idx}`} className="hover:bg-purple-900/10 transition-colors">
                             <td className="py-2.5 px-3">
                               <span className="font-bold text-white block">{member?.name}</span>
-                              <span className="text-[9px] text-purple-300">Joined: {new Date(member.created_at).toLocaleDateString()}</span>
+                              <span className="text-[9px] text-purple-300">
+                                Joined: {formatMemberJoinDate(member.created_at)}
+                              </span>
                             </td>
                             <td className="py-2.5 px-3">
-                              <span className="block text-zinc-300">{member.email}</span>
-                              <span className="text-[9px] text-zinc-500">
-                                {member.phone.substring(0, 3)}-{member.phone.substring(3, 6)}-{member.phone.substring(6)}
+                              <span className="block text-zinc-300">{member.email || '—'}</span>
+                              <span className="text-[9px] text-zinc-400">
+                                {member.phone ? member.phone : '—'}
                               </span>
                             </td>
                             <td className="py-2.5 px-2 text-center">
                               {member.opt_in_promotions ? (
-                                <span className="inline-block bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[8.5px] px-1.5 py-0.5 rounded-md uppercase font-bold shadow-[0_0_8px_rgba(16,185,129,0.15)]">
+                                <span className="inline-block bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[8.5px] px-1.5 py-0.5 rounded-md uppercase font-bold">
                                   Opt-In
                                 </span>
                               ) : (
@@ -1733,19 +2423,67 @@ export default function PromoHubView({
                               )}
                             </td>
                             <td className="py-2.5 px-2 text-right">
-                              <button
-                                onClick={() => handleDeleteLoyaltyMember(member.id, member?.name)}
-                                className="p-1 hover:bg-red-500/20 border border-transparent hover:border-red-900/60 text-zinc-500 hover:text-red-400 rounded transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {confirmingDeleteId === member.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConfirmDeleteLoyaltyMember(member.id, member?.name)}
+                                    className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white text-[9px] font-mono font-bold uppercase rounded transition cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmingDeleteId(null)}
+                                    className="px-1.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[9px] font-mono uppercase rounded transition cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmingDeleteId(member.id)}
+                                  className="p-1.5 hover:bg-red-500/20 border border-transparent hover:border-red-900/60 text-zinc-500 hover:text-red-400 rounded transition cursor-pointer"
+                                  title="Remove member"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-purple-400/50 italic text-[10px]">
-                            No loyalty program club members found.
+                          <td colSpan={4} className="py-8 px-4 text-center">
+                            <div className="flex flex-col items-center justify-center gap-3">
+                              <p className="text-[11px] font-mono text-zinc-400">
+                                {loyaltySearch.trim()
+                                  ? 'No VIP members match your current filter.'
+                                  : 'No VIP club members enrolled for this band yet.'}
+                              </p>
+                              <div className="flex flex-wrap items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowQuickAdd(true)}
+                                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+                                >
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                  + Quick Add Fan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSubmittedFanCard(null);
+                                    setShowSignupKiosk(true);
+                                  }}
+                                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+                                >
+                                  <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                                  Open Kiosk
+                                </button>
+                              </div>
+                            </div>
                           </td>
                         </tr>
                       )}
@@ -1757,37 +2495,150 @@ export default function PromoHubView({
             </div>
           </div>
 
-          {/* LIFETIME PERKS (Moved to bottom) */}
-          <div className="bg-[#1c122e]/40 border border-purple-900/40 p-6 rounded-[24px] text-left space-y-4">
-            <h4 className="text-[11px] font-mono font-black text-purple-300 uppercase tracking-widest flex items-center gap-1.5 border-b border-purple-900/30 pb-3">
-              <Award className="w-4 h-4 text-purple-400" /> Lifetime VIP perks
-            </h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-zinc-950/60 p-4 rounded-xl border border-purple-900/20">
-                <span className="text-2xl mb-2 block">🎟️</span>
-                <span className="text-[10px] uppercase font-mono font-bold text-white block mb-1">Signup Voucher</span>
-                <span className="text-[10px] text-zinc-400 font-sans leading-relaxed">20% direct checkout deduction via initial signup voucher code.</span>
+          {/* COMPACT PER-BAND VIP OFFER SETTINGS PANEL */}
+          <div className="bg-[#0d0e15] border border-purple-500/25 p-5 rounded-[20px] text-left space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-900/30 pb-3">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-purple-400" />
+                <h4 className="text-[11px] font-mono font-black text-purple-200 uppercase tracking-widest">
+                  VIP Offer Settings
+                </h4>
               </div>
-              <div className="bg-zinc-950/60 p-4 rounded-xl border border-purple-900/20">
-                <span className="text-2xl mb-2 block">✨</span>
-                <span className="text-[10px] uppercase font-mono font-bold text-white block mb-1">Permanent Promo</span>
-                <span className="text-[10px] text-zinc-400 font-sans leading-relaxed">10% permanent lifetime coupon on next tour merch stops.</span>
+              <span className="text-[9px] font-mono text-zinc-500 uppercase">
+                Scoped to {activeBandName} · Syncs to QR &amp; POS
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-zinc-950/90 border border-zinc-800/80 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono font-bold text-white uppercase flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5 text-emerald-400" />
+                    First-Order Welcome Discount
+                  </span>
+                  <span className="text-[11px] font-mono font-black text-emerald-400">
+                    {vipOfferConfig.welcomeDiscountPct}% OFF
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {VIP_WELCOME_OPTIONS.map((pct) => {
+                    const active = vipOfferConfig.welcomeDiscountPct === pct;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => handleUpdateVipOfferConfig({ welcomeDiscountPct: pct })}
+                        className={`min-h-[38px] rounded-lg text-[11px] font-mono font-black transition cursor-pointer border ${
+                          active
+                            ? 'bg-emerald-500 text-black border-emerald-400'
+                            : 'bg-black/60 text-zinc-400 hover:text-white border-zinc-800 hover:border-zinc-700'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="bg-zinc-950/60 p-4 rounded-xl border border-purple-900/20">
-                <span className="text-2xl mb-2 block">🔐</span>
-                <span className="text-[10px] uppercase font-mono font-bold text-white block mb-1">PIN Security</span>
-                <span className="text-[10px] text-zinc-400 font-sans leading-relaxed">Lookup via Telephone Number with encrypted PIN security.</span>
+
+              <div className="bg-zinc-950/90 border border-zinc-800/80 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono font-bold text-white uppercase flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                    Lifetime VIP Return Discount
+                  </span>
+                  <span className="text-[11px] font-mono font-black text-purple-300">
+                    {vipOfferConfig.lifetimeDiscountPct}% OFF
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {VIP_LIFETIME_OPTIONS.map((pct) => {
+                    const active = vipOfferConfig.lifetimeDiscountPct === pct;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => handleUpdateVipOfferConfig({ lifetimeDiscountPct: pct })}
+                        className={`min-h-[38px] rounded-lg text-[11px] font-mono font-black transition cursor-pointer border ${
+                          active
+                            ? 'bg-purple-600 text-white border-purple-400'
+                            : 'bg-black/60 text-zinc-400 hover:text-white border-zinc-800 hover:border-zinc-700'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="bg-zinc-950/60 p-4 rounded-xl border border-purple-900/20">
-                <span className="text-2xl mb-2 block">📡</span>
-                <span className="text-[10px] uppercase font-mono font-bold text-white block mb-1">Resilience</span>
-                <span className="text-[10px] text-zinc-400 font-sans leading-relaxed">Provides offline client database backup resilience during drops.</span>
-              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 pt-1 text-[10px] font-mono text-zinc-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 text-purple-400" />
+                4-Digit PIN &amp; Phone Lookup Security
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Percent className="w-3.5 h-3.5 text-emerald-400" />
+                Active Voucher Format: <strong className="text-zinc-200">VIP{vipOfferConfig.welcomeDiscountPct}-NAME-PIN</strong>
+              </span>
             </div>
           </div>
 
         </div>
       )}
+
+      {/* FULLSCREEN TABLE DISPLAY OVERLAY */}
+      <AnimatePresence>
+        {showFullscreenQr && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[70] bg-[#090a0f] flex flex-col items-center justify-between p-6 md:p-10 text-center overflow-y-auto"
+          >
+            <div className="w-full max-w-2xl flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-purple-300 font-bold">
+                MERCH TABLE STANDEE MODE
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFullscreenQr(false)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                Close
+              </button>
+            </div>
+
+            <div className="my-auto py-6 flex flex-col items-center space-y-5 max-w-xl">
+              <h2 className="text-3xl md:text-5xl font-display font-black text-white uppercase tracking-tight">
+                {activeBandName}
+              </h2>
+              <p className="text-base md:text-xl font-mono font-bold text-emerald-400 uppercase tracking-wide">
+                SCAN FOR {vipOfferConfig.welcomeDiscountPct}% OFF MERCH TONIGHT
+              </p>
+
+              <div className="bg-white p-5 rounded-3xl shadow-[0_0_50px_rgba(139,92,246,0.35)] border-4 border-purple-500/40">
+                <QRCode value={vipKioskUrl} size={260} bgColor="#ffffff" fgColor="#000000" />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-sm font-sans text-zinc-300">
+                  Plus <strong className="text-purple-300">{vipOfferConfig.lifetimeDiscountPct}% Lifetime VIP Discount</strong> on future tour dates
+                </p>
+                <p className="text-[11px] font-mono text-zinc-500 uppercase tracking-widest">
+                  Point your phone camera at the QR code to join in 30 seconds
+                </p>
+              </div>
+            </div>
+
+            <div className="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">
+              Active Band: {activeBandName}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* REACTIONAL SIMULATED SIGNUP KIOSK CONTAINER MODAL */}
       <AnimatePresence>
@@ -1797,14 +2648,14 @@ export default function PromoHubView({
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-zinc-950 border-2 border-purple-900/80 rounded-[40px] w-full max-w-sm overflow-hidden shadow-[2xl] flex flex-col relative"
+              className="bg-zinc-950 border-2 border-purple-900/80 rounded-[40px] w-full max-w-sm overflow-hidden shadow-2xl flex flex-col relative"
             >
               
               {/* Phone Status bar mock */}
               <div className="bg-black/90 px-6 py-2 flex justify-between items-center border-b border-purple-950 font-mono text-[9px] text-zinc-500">
                 <span>VIP_KIOSK_MODE</span>
                 <span className="w-16 h-3.5 bg-zinc-900 rounded-full border border-zinc-800" />
-                <span>100% 🔋</span>
+                <span>READY</span>
               </div>
 
               {/* Header inside phone mockup */}
@@ -1820,11 +2671,12 @@ export default function PromoHubView({
                 </div>
                 
                 <button
+                  type="button"
                   onClick={() => {
                     setShowSignupKiosk(false);
                     setSubmittedFanCard(null);
                   }}
-                  className="bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white px-2.5 py-1 text-[9px] font-mono uppercase tracking-wider rounded border border-zinc-800"
+                  className="bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white px-2.5 py-1 text-[9px] font-mono uppercase tracking-wider rounded border border-zinc-800 cursor-pointer"
                 >
                   Exit
                 </button>
@@ -1837,10 +2689,11 @@ export default function PromoHubView({
                   <form onSubmit={handleRegisterFan} className="space-y-4">
                     
                     <div className="text-center space-y-1.5 pb-2 border-b border-zinc-900">
-                      <span className="text-[10px] font-mono text-purple-400 block font-bold uppercase tracking-widest select-none">🚨 30-Second Rapid Setup</span>
+                      <span className="text-[10px] font-mono text-purple-400 block font-bold uppercase tracking-widest select-none">30-Second Rapid Setup</span>
                       <h4 className="text-sm font-black text-white uppercase font-display leading-tight">Unlock Your Merch Savings</h4>
                       <p className="text-[10px] text-zinc-400 font-sans leading-relaxed">
-                        Enter details to earn **20% off merch** tonight, plus **10% lifetime off** on future concert dates!
+                        Enter details to earn <strong>{vipOfferConfig.welcomeDiscountPct}% off merch</strong> tonight, plus{' '}
+                        <strong>{vipOfferConfig.lifetimeDiscountPct}% lifetime off</strong> on future concert dates.
                       </p>
                     </div>
 
@@ -1895,10 +2748,9 @@ export default function PromoHubView({
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="text-[9px] text-zinc-500 uppercase tracking-wide block">State/Province</label>
+                          <label className="text-[9px] text-zinc-500 uppercase tracking-wide block">State/Province (Optional)</label>
                           <input
                             type="text"
-                            required
                             value={fanState}
                             onChange={(e) => setFanState(e.target.value)}
                             placeholder="Pest"
@@ -1942,7 +2794,7 @@ export default function PromoHubView({
                           className="mt-0.5 rounded border-purple-950 bg-black text-purple-600 focus:ring-purple-500 cursor-pointer text-xs"
                         />
                         <label htmlFor="optin-promo-chk" className="text-[8.5px] text-zinc-500 hover:text-zinc-300 leading-tight cursor-pointer font-sans">
-                          Yes! I explicitly agree to earn discounts in trade for subscribing to {activeBandName} newsletter emails, exclusive touring dates updates, limit merch release alerts!
+                          Yes! I explicitly agree to earn discounts in trade for subscribing to {activeBandName} newsletter emails, exclusive touring dates updates, and merch release alerts.
                         </label>
                       </div>
 
@@ -1952,7 +2804,7 @@ export default function PromoHubView({
                       type="submit"
                       className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-mono text-xs uppercase font-bold py-3 rounded-xl tracking-wider cursor-pointer shadow-lg hover:shadow-purple-500/20 border border-purple-500/40"
                     >
-                      Complete Sign-up & Claim Code 🚀
+                      Complete Sign-up &amp; Claim Code
                     </button>
 
                   </form>
@@ -1967,35 +2819,47 @@ export default function PromoHubView({
                       <span className="text-[9px] font-mono text-[#00ffcc] uppercase leading-none">VIP LOYALTY CARD REGISTERED!</span>
                     </div>
 
-                    {/* Highly aesthetic Member pass card */}
+                    {/* Member pass card */}
                     <div className="bg-gradient-to-b from-purple-950/60 to-zinc-950 p-5 rounded-2xl border border-purple-800 text-center space-y-4 relative overflow-hidden shadow-2xl">
-                      {/* Grid background mask decorator */}
                       <div className="absolute inset-0 bg-[linear-gradient(rgba(0,0,0,0)_95%,#000_100%)] pointer-events-none" />
                       
                       <div className="flex justify-between items-center border-b border-purple-900/60 pb-2">
                         <span className="text-[9px] font-mono text-zinc-500 uppercase">OFFICIAL VIP DRIP PASS</span>
-                        <span className="text-[10px] font-mono font-black text-purple-400">#NC-{Math.floor(Math.random() * 900 + 100)}</span>
+                        <span className="text-[10px] font-mono font-black text-purple-400">
+                          #NC-{getDeterministicMemberPassNumber(submittedFanCard.id)}
+                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-widest block font-bold">MEMBER</span>
                         <div className="text-base font-display font-black text-white uppercase">{submittedFanCard.name}</div>
-                        <span className="text-[9px] font-mono text-purple-300 font-medium">Origin: {submittedFanCard.city}, {submittedFanCard.state}</span>
+                        <span className="text-[9px] font-mono text-purple-300 font-medium">
+                          Origin: {[submittedFanCard.city, submittedFanCard.state].filter(Boolean).join(', ') || submittedFanCard.country || 'VIP Guest'}
+                        </span>
                       </div>
 
-                      {/* 20% Off coupon code block */}
+                      {/* Dynamic % Off coupon code block */}
                       <div className="bg-black/80 border border-[#00ffcc]/30 p-3 rounded-xl space-y-1 relative">
-                        <span className="text-[9px] font-mono text-[#00ffcc] font-black uppercase tracking-widest block">🎟️ TONIGHT'S 20% COUPON</span>
+                        <span className="text-[9px] font-mono text-[#00ffcc] font-black uppercase tracking-widest block">
+                          TONIGHT&apos;S {vipOfferConfig.welcomeDiscountPct}% COUPON
+                        </span>
                         <div className="text-lg font-mono font-black text-white tracking-wider select-all">
-                          VIP20-{submittedFanCard.name.split(' ')[0].replace(/[^a-zA-Z]/g, '').toUpperCase() || 'MEMBER'}-{submittedFanCard.pin}
+                          {buildVipVoucherCode(
+                            submittedFanCard.name,
+                            submittedFanCard.pin,
+                            vipOfferConfig.welcomeDiscountPct
+                          )}
                         </div>
                         <span className="text-[8px] font-mono text-zinc-500 block leading-none">TAP CODE TO HIGHLIGHT / REVEAL DISCOUNTS</span>
                       </div>
 
                       <div className="space-y-2 border-t border-purple-900/40 pt-4 text-left">
                         <div className="flex gap-2 items-center text-[10px] text-zinc-300 font-sans leading-relaxed">
-                          <div className="w-1.5 h-1.5 bg-purple-500 rounded-full shrink-0 animate-ping" />
-                          <span>Show this badge mockup or supply your Telephone Number + PIN code at checked registers to apply <strong>10% Lifetime Off</strong> future merch table checkouts!</span>
+                          <div className="w-1.5 h-1.5 bg-purple-500 rounded-full shrink-0" />
+                          <span>
+                            Show this badge or supply your Telephone Number + PIN at checkout to apply{' '}
+                            <strong>{vipOfferConfig.lifetimeDiscountPct}% Lifetime Off</strong> future merch table purchases.
+                          </span>
                         </div>
                       </div>
 
@@ -2005,6 +2869,7 @@ export default function PromoHubView({
                     </div>
 
                     <button
+                      type="button"
                       onClick={() => {
                         setSubmittedFanCard(null);
                       }}
@@ -2020,7 +2885,7 @@ export default function PromoHubView({
 
               {/* Pad block mock bottom */}
               <div className="bg-zinc-950 p-4 border-t border-purple-950/40 text-center">
-                <span className="text-[8px] font-mono text-zinc-600 block uppercase font-bold">🎯 Nexus Core Loyalty Kiosk Station</span>
+                <span className="text-[8px] font-mono text-zinc-600 block uppercase font-bold">Nexus Core Loyalty Kiosk Station</span>
               </div>
               
             </motion.div>

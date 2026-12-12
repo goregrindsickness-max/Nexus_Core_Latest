@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatCatalogNumber } from '../../../services/labelService';
+import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
 
 export interface VinylVariantSpec {
   id: string;
@@ -191,7 +192,7 @@ export function getVinylVariants(release: any): VinylVariantSpec[] {
       qty: Math.max(0, Number(v.qty ?? 0)),
     }));
   }
-  const qty = Math.max(0, Number(release?.formats?.vinyl?.warehouse_qty ?? 0));
+  const qty = Math.max(0, Number(release?.formats?.vinyl?.warehouse_qty ?? release?.formats?.vinyl?.stock ?? 0));
   return [
     {
       id: 'v-default',
@@ -272,6 +273,8 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
   selectedReleaseId: controlledReleaseId,
   onSelectReleaseId,
 }) => {
+  const localePrefs = useLocalePreferences();
+  const formatMoney = (val: number) => formatCurrency(val, localePrefs.currency);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const rafRef = useRef<number | null>(null);
@@ -348,8 +351,8 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
     const rel = activeEntry.release;
     const variants = getVinylVariants(rel);
     const vQty = variants.reduce((sum, v) => sum + v.qty, 0);
-    const cdQty = Number(rel?.formats?.cd?.warehouse_qty ?? 0);
-    const tapeQty = Number(rel?.formats?.cassette?.warehouse_qty ?? 0);
+    const cdQty = Number(rel?.formats?.cd?.warehouse_qty ?? rel?.formats?.cd?.stock ?? 0);
+    const tapeQty = Number(rel?.formats?.cassette?.warehouse_qty ?? rel?.formats?.cassette?.stock ?? 0);
 
     if (vQty > 0) setActiveFormat('vinyl');
     else if (cdQty > 0) setActiveFormat('cd');
@@ -465,8 +468,8 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
     const rel = activeEntry.release;
     const variants = getVinylVariants(rel);
     const vinylQty = variants.reduce((sum, v) => sum + v.qty, 0);
-    const cdQty = Math.max(0, Number(rel?.formats?.cd?.warehouse_qty ?? 0));
-    const cassetteQty = Math.max(0, Number(rel?.formats?.cassette?.warehouse_qty ?? 0));
+    const cdQty = Math.max(0, Number(rel?.formats?.cd?.warehouse_qty ?? rel?.formats?.cd?.stock ?? 0));
+    const cassetteQty = Math.max(0, Number(rel?.formats?.cassette?.warehouse_qty ?? rel?.formats?.cassette?.stock ?? 0));
     const totalPhysicalStock = vinylQty + cdQty + cassetteQty;
     const bandApparel = catalogApparel[activeEntry.bandId] || [];
     const apparelStock = bandApparel.reduce(
@@ -837,12 +840,12 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
     <div className="space-y-4 w-full">
       {/* CAROUSEL HEADER & CHEVRON NAVIGATION */}
       <div className="bg-[#000000] border border-[#1A1A1A] rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-mono font-black text-[#FF9900] uppercase tracking-widest truncate">
+            <h2 className="text-xs sm:text-sm font-mono font-black text-[#FF9900] uppercase tracking-widest">
               Vinyl Crate Carousel
             </h2>
-            <p className="text-[10px] font-mono text-zinc-500 mt-0.5 truncate">
+            <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
               Swipe or select a pressing to inspect stock, pricing &amp; runout data
             </p>
           </div>
@@ -1302,29 +1305,50 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
 
         {/* REMAINING STOCK / PRESSING RUN PROGRESS BAR */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
             <span className="text-zinc-400 uppercase font-bold">
-              Remaining Stock / Pressing Run ({activeFormat === 'vinyl' ? '12" LP' : activeFormat.toUpperCase()})
+              {activeFormat === 'digital' && activeTelemetry.totalPhysicalStock === 0
+                ? 'Digital Release Status'
+                : `Physical Stock (${activeFormat === 'vinyl' ? '12" LP' : activeFormat.toUpperCase()})`}
             </span>
-            <span
-              className={`font-black tabular-nums whitespace-nowrap ${
-                activeTelemetry.isSoldOut || activeTelemetry.isLowStock
-                  ? 'text-rose-400'
-                  : 'text-[#FF9900]'
-              }`}
-            >
-              {activeTelemetry.totalPhysicalStock.toLocaleString()} /{' '}
-              {activeTelemetry.pressingRunTotal.toLocaleString()} remaining ({activeTelemetry.remainingPct}%)
-            </span>
+            {activeFormat === 'digital' && activeTelemetry.totalPhysicalStock === 0 ? (
+              <span className="font-black tabular-nums text-[#FF9900]">
+                Digital Master · {(activeEntry.release?.digital?.length || activeEntry.release?.tracks?.length || 0)} Tracks
+              </span>
+            ) : (
+              <span
+                className={`font-black tabular-nums whitespace-nowrap ${
+                  activeTelemetry.isSoldOut || activeTelemetry.isLowStock
+                    ? 'text-rose-400'
+                    : 'text-[#FF9900]'
+                }`}
+              >
+                {activeTelemetry.totalPhysicalStock.toLocaleString()} /{' '}
+                {activeTelemetry.pressingRunTotal.toLocaleString()} units ({activeTelemetry.remainingPct}%)
+                {activeTelemetry.totalPhysicalStock > 0 && (
+                  <span className="text-zinc-400 font-normal ml-2">
+                    [V:{activeTelemetry.vinylQty} · CD:{activeTelemetry.cdQty} · CS:{activeTelemetry.cassetteQty}]
+                  </span>
+                )}
+              </span>
+            )}
           </div>
           <div className="w-full h-2.5 bg-zinc-950 border border-zinc-800 rounded-full overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${
-                activeTelemetry.isSoldOut || activeTelemetry.isLowStock
+                activeFormat === 'digital' && activeTelemetry.totalPhysicalStock === 0
+                  ? 'bg-[#FF9900]'
+                  : activeTelemetry.isSoldOut || activeTelemetry.isLowStock
                   ? 'bg-rose-500'
                   : 'bg-[#FF9900]'
               }`}
-              style={{ width: `${activeTelemetry.remainingPct}%` }}
+              style={{
+                width: `${
+                  activeFormat === 'digital' && activeTelemetry.totalPhysicalStock === 0
+                    ? 100
+                    : activeTelemetry.remainingPct
+                }%`,
+              }}
             />
           </div>
         </div>
@@ -1336,9 +1360,9 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
               Retail / Wholesale
             </div>
             <div className="text-sm sm:text-base font-mono font-black text-white tabular-nums mt-1">
-              ${activeTelemetry.retailPrice.toFixed(2)}{' '}
+              {formatMoney(activeTelemetry.retailPrice)}{' '}
               <span className="text-xs text-zinc-400 font-bold">
-                / ${activeTelemetry.wholesalePrice.toFixed(2)}
+                / {formatMoney(activeTelemetry.wholesalePrice)}
               </span>
             </div>
           </div>
@@ -1368,7 +1392,7 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
               Gross Revenue
             </div>
             <div className="text-sm sm:text-base font-mono font-black text-emerald-400 tabular-nums mt-1">
-              ${activeTelemetry.grossRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {formatMoney(activeTelemetry.grossRevenue)}
             </div>
           </div>
         </div>
@@ -1388,7 +1412,7 @@ export const VinylCrateCarousel: React.FC<VinylCrateCarouselProps> = ({
                   <div className="min-w-0">
                     <div className="font-bold text-white truncate">{item.title}</div>
                     <div className="text-[10px] text-zinc-500">
-                      {item.type} · ${Number(item.price || 0).toFixed(2)}
+                      {item.type} · {formatMoney(Number(item.price || 0))}
                     </div>
                   </div>
                   <span className="text-[#FF9900] font-black tabular-nums whitespace-nowrap shrink-0">

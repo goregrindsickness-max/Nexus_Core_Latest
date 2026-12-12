@@ -7,6 +7,13 @@ import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../supa
 import { invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
 import CrewTerminal from './CrewTerminal';
 import DoorCrewWorkspace from '../portals/Promoter/DoorCrewWorkspace';
+import {
+  useLocalePreferences,
+  formatCurrency,
+  normalizeCurrencyCode,
+  getCurrencySymbol,
+  isZeroDecimalCurrency,
+} from '../../utils/localePreferences';
 
 export interface StorefrontSelectableEvent {
   id: string;
@@ -104,6 +111,10 @@ export default function PublicStorefront({
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
   const selectedEventObj = availableEvents.find((ev) => ev.id === ticketingEventId) || null;
+  const localePrefs = useLocalePreferences();
+  const activeCurrency = normalizeCurrencyCode((selectedEventObj as any)?.currency || localePrefs.currency);
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const isZeroDecimal = isZeroDecimalCurrency(activeCurrency);
 
   // Persist event ticket tiers & breakeven expenses to Supabase (schema-resilient)
   const persistEventTicketingToSupabase = async (
@@ -554,7 +565,7 @@ export default function PublicStorefront({
       return;
     }
     const band = affiliateBands.find(b => b.band_id === selectedBandId);
-    let link = `${window.location.origin}/pay?show_id=${ticketingEventId}`;
+    let link = `${window.location.origin}/pay?show_id=${ticketingEventId}&currency=${encodeURIComponent(activeCurrency.toLowerCase())}`;
     if (band) {
       link += `&band_id=${band.band_id}&band_name=${encodeURIComponent(band.band_name)}`;
     }
@@ -737,7 +748,7 @@ export default function PublicStorefront({
                                 <span className="text-[9px] text-zinc-550 uppercase tracking-wider mt-0.5">{item.sku}</span>
                               </div>
                             </td>
-                            <td className="py-1.5 px-1.5 text-right font-bold text-yellow-400/90">${item.price}</td>
+                            <td className="py-1.5 px-1.5 text-right font-bold text-yellow-400/90">{formatCurrency(item.price, activeCurrency)}</td>
                             <td className="py-1.5 px-1.5 text-center font-bold">
                               <div className="inline-flex items-center gap-1.5">
                                 <span className="text-zinc-300">{item.sold || 0}</span>
@@ -761,7 +772,7 @@ export default function PublicStorefront({
                                 )}
                               </div>
                             </td>
-                            <td className="py-1.5 px-1.5 text-right font-black text-yellow-500">${((item.sold || 0) * item.price).toLocaleString()}</td>
+                            <td className="py-1.5 px-1.5 text-right font-black text-yellow-500">{formatCurrency((item.sold || 0) * item.price, activeCurrency)}</td>
                           </tr>
                         );
                       })
@@ -795,7 +806,7 @@ export default function PublicStorefront({
                   </p>
                 </div>
                 <div className="flex items-center gap-2 bg-zinc-950 border border-zinc-850 px-3 py-1.5 rounded font-mono">
-                  <span className="text-zinc-500 text-xs font-bold">BUDGET $</span>
+                  <span className="text-zinc-500 text-xs font-bold">BUDGET {currencySymbol}</span>
                   <input 
                     type="number"
                     value={estExpenses || ''}
@@ -809,12 +820,12 @@ export default function PublicStorefront({
               {promoterViewMode === 'simple' && (
                 <div className="flex items-center justify-between text-[11px] font-mono bg-black/40 border border-zinc-900 rounded-lg px-3 py-2">
                   <span className="text-zinc-400">
-                    Invoiced Receipts: <strong className="text-white">${ticketRevenue.toLocaleString()}</strong>
+                    Invoiced Receipts: <strong className="text-white">{formatCurrency(ticketRevenue, activeCurrency)}</strong>
                   </span>
                   <span className="text-zinc-400">
                     {isBreakedEven ? 'Net Profit:' : 'Remaining to Breakeven:'}{' '}
                     <strong className={isBreakedEven ? 'text-emerald-400' : 'text-amber-500'}>
-                      {isBreakedEven ? `+$${surplusAmount.toLocaleString()}` : `$${Math.abs(surplusAmount).toLocaleString()}`}
+                      {isBreakedEven ? `+${formatCurrency(surplusAmount, activeCurrency)}` : formatCurrency(Math.abs(surplusAmount), activeCurrency)}
                     </strong>
                   </span>
                 </div>
@@ -848,12 +859,12 @@ export default function PublicStorefront({
                     <span className="text-[9px] text-zinc-500 uppercase tracking-wider font-mono block">Capital Amortization Ratio</span>
                     <div className="flex justify-between items-center text-[10px] text-zinc-400">
                       <span>Invoiced Receipts:</span>
-                      <strong className="text-white">${ticketRevenue.toLocaleString()}</strong>
+                      <strong className="text-white">{formatCurrency(ticketRevenue, activeCurrency)}</strong>
                     </div>
                     <div className="flex justify-between items-center text-[10px] text-zinc-400">
                       <span>{isBreakedEven ? 'Net Profit:' : 'Remaining to Breakeven:'}</span>
                       <strong className={isBreakedEven ? 'text-emerald-400' : 'text-amber-500'}>
-                        {isBreakedEven ? `+$${surplusAmount.toLocaleString()}` : `-$${Math.abs(surplusAmount).toLocaleString()}`}
+                        {isBreakedEven ? `+${formatCurrency(surplusAmount, activeCurrency)}` : `-${formatCurrency(Math.abs(surplusAmount), activeCurrency)}`}
                       </strong>
                     </div>
                   </div>
@@ -863,7 +874,7 @@ export default function PublicStorefront({
                 <div className="bg-black/40 border border-zinc-900 rounded-lg p-3 space-y-2.5">
                   <div className="flex justify-between items-center text-[10px]">
                     <span className="text-zinc-500 uppercase tracking-wider font-mono">Pricing Sensitivity Simulator</span>
-                    <strong className="text-yellow-400 font-bold">${simulatedTicketPrice} USD</strong>
+                    <strong className="text-yellow-400 font-bold">{formatCurrency(simulatedTicketPrice, activeCurrency)} {activeCurrency}</strong>
                   </div>
                   
                   <input
@@ -930,12 +941,12 @@ export default function PublicStorefront({
                 {/* Row 2 Grid Layout (grid grid-cols-3 gap-2) */}
                 <div className="grid grid-cols-3 gap-2">
                   <div className="space-y-1 col-span-1">
-                    <label htmlFor="p_price" className="text-[9.5px] text-zinc-400 font-bold uppercase font-mono block">Sale Price ($)</label>
+                    <label htmlFor="p_price" className="text-[9.5px] text-zinc-400 font-bold uppercase font-mono block">Sale Price ({currencySymbol})</label>
                     <input 
                       id="p_price"
                       type="number"
                       min="0"
-                      step="0.01"
+                      step={isZeroDecimal ? '1' : '0.01'}
                       value={price}
                       onChange={(e) => setPrice(parseFloat(e.target.value) || 0)}
                       required
@@ -1032,7 +1043,7 @@ export default function PublicStorefront({
                             <h4 className="text-xs font-bold text-zinc-200 uppercase tracking-wide leading-tight">{item?.name}</h4>
                             <span className="text-[9px] text-zinc-500 uppercase tracking-wider block mt-0.5">{item.sku}</span>
                           </div>
-                          <span className="text-xs font-black text-yellow-400 shrink-0 font-mono">${item.price}</span>
+                          <span className="text-xs font-black text-yellow-400 shrink-0 font-mono">{formatCurrency(item.price, activeCurrency)}</span>
                         </div>
 
                         <p className="text-[11px] text-zinc-400 font-sans leading-normal text-left line-clamp-2">
@@ -1127,9 +1138,9 @@ export default function PublicStorefront({
                           </span>
                         </td>
                         <td className="py-1.5 px-1.5 text-center text-zinc-400 font-bold">{row.qty}</td>
-                        <td className="py-1.5 px-1.5 text-right text-zinc-300">${row.gross.toLocaleString()}</td>
+                        <td className="py-1.5 px-1.5 text-right text-zinc-300">{formatCurrency(row.gross, activeCurrency)}</td>
                         <td className="py-1.5 px-1.5 text-right text-yellow-400/90 font-black">
-                          ${row.payout.toLocaleString()}
+                          {formatCurrency(row.payout, activeCurrency)}
                           {row.type !== 'VENUE DIRECT' && (
                             <span className="text-[8.5px] text-zinc-550 font-normal block">({artistCommissionSplit}% Split)</span>
                           )}
@@ -1143,7 +1154,7 @@ export default function PublicStorefront({
                                 next.add(row.id);
                                 return next;
                               });
-                              triggerNotification(`💸 Settlement cleared for ${row.name} ($${row.payout.toLocaleString()})`);
+                              triggerNotification(`💸 Settlement cleared for ${row.name} (${formatCurrency(row.payout, activeCurrency)})`);
                               playLocalBeep(720, 'sine', 0.04);
                             }}
                             disabled={settledAffiliateIds.has(row.id)}
@@ -1164,8 +1175,8 @@ export default function PublicStorefront({
                       <td className="py-3 px-3 text-center text-white">
                         {affiliateRows.reduce((sum, r) => sum + r.qty, 0)} units
                       </td>
-                      <td className="py-3 px-3 text-right text-white">${totalGrossRevenue.toLocaleString()}</td>
-                      <td className="py-3 px-3 text-right text-yellow-400">${totalPayout.toLocaleString()}</td>
+                      <td className="py-3 px-3 text-right text-white">{formatCurrency(totalGrossRevenue, activeCurrency)}</td>
+                      <td className="py-3 px-3 text-right text-yellow-400">{formatCurrency(totalPayout, activeCurrency)}</td>
                       <td></td>
                     </tr>
                   </tbody>
