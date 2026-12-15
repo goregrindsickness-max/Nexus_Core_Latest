@@ -1,6 +1,7 @@
 export {
   compressImage,
   uploadAudioVault,
+  deleteAudioVaultObject,
   uploadArtworkToVault,
   uploadFeedMedia,
   uploadArchiveFlyer,

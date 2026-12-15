@@ -1,22 +1,74 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { requestPauseSceneRadio } from '../utils/mediaPlaybackCoordinator';
 
 interface YouTubeEmbedCardProps {
   youtubeId: string;
 }
 
 export const YouTubeEmbedCard: React.FC<YouTubeEmbedCardProps> = ({ youtubeId }) => {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const originParam =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : '';
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        !event.origin ||
+        (!event.origin.includes('youtube.com') && !event.origin.includes('youtube-nocookie.com'))
+      ) {
+        return;
+      }
+      if (iframeRef.current && event.source && event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
+      try {
+        const payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        const playerState =
+          payload?.event === 'onStateChange'
+            ? payload?.info
+            : payload?.event === 'infoDelivery'
+              ? payload?.info?.playerState
+              : null;
+        if (playerState === 1 || playerState === 3) {
+          requestPauseSceneRadio('youtube_embed_play');
+        }
+      } catch {
+        // Ignore non-JSON iframe messages
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [youtubeId]);
+
+  const registerYouTubeEvents = () => {
+    try {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(JSON.stringify({ event: 'listening' }), '*');
+      win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*');
+    } catch {
+      // Ignore cross-origin postMessage fallback
+    }
+  };
+
   return (
-    <div 
+    <div
+      onPointerDown={() => requestPauseSceneRadio('youtube_embed_interact')}
+      onFocusCapture={() => requestPauseSceneRadio('youtube_embed_interact')}
       className="p-1.5 sm:p-2.5 my-3 bg-[#18181b] rounded-xl sm:rounded-2xl border-2 border-[#27272a] shadow-[inset_0_0_20px_rgba(0,0,0,0.9),0_6px_20px_rgba(0,0,0,0.6)] group/tv"
     >
       {/* TV Screen Container */}
       <div className="relative rounded-lg sm:rounded-xl overflow-hidden border-2 border-[#09090b] bg-black shadow-[0_0_15px_rgba(0,0,0,1)]">
         <div className="relative aspect-video w-full bg-black">
           <iframe
-            src={`https://www.youtube.com/embed/${youtubeId}?rel=0&modestbranding=1&enablejsapi=1`}
+            ref={iframeRef}
+            src={`https://www.youtube.com/embed/${youtubeId}?rel=0&modestbranding=1&enablejsapi=1${originParam}`}
             title="Video Feed"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
+            onLoad={registerYouTubeEvents}
             className="w-full h-full border-0 relative z-10"
           />
           {/* CRT Scanline & Phosphor Overlay */}

@@ -2,9 +2,16 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   resolvePersonalPortalAvatar,
   resolvePersonalPortalAvatarCandidates,
+  resolvePreservedPersonalAvatarForHydration,
+  isCleanPersonalAvatarCandidate,
   buildWorkspaceEntityItems,
   isValidAvatarImageUrl,
 } from '../components/social/navigation/SwipableWorkspaceEntityCard';
+import { MIGUEL_DEFAULT_AVATAR } from '../utils/bandProfileUtils';
+import {
+  cacheProfileImage,
+  handleImageErrorWithCache,
+} from '../services/profileImageCacheService';
 
 describe('Portal Switcher personal profile avatar resolution', () => {
   const userId = '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
@@ -52,6 +59,7 @@ describe('Portal Switcher personal profile avatar resolution', () => {
 
     expect(items[0].logoUrl).toBe(personalPhoto);
     expect(items[0].name).toBe('Miguel Goregrinder Medina');
+    expect(items[0].fallbackLogoUrls).toContain(MIGUEL_DEFAULT_AVATAR);
   });
 
   it('does not blacklist an explicit profile-avatar upload even if legacy code copied it into nexus_label_avatar or label_avatar', () => {
@@ -108,4 +116,74 @@ describe('Portal Switcher personal profile avatar resolution', () => {
     expect(candidates[0]).toBe(freshAvatar);
     expect(candidates).toContain(staleAvatar);
   });
+
+  it('preserves clean personal avatar across remote Supabase hydration when remote avatar_url is null or a workspace logo', () => {
+    const prevProfile = {
+      id: userId,
+      full_name: 'Miguel Goregrinder Medina',
+      avatar_url: personalPhoto,
+      personal_avatar_url: personalPhoto,
+    };
+
+    expect(
+      resolvePreservedPersonalAvatarForHydration(prevProfile, {
+        id: userId,
+        avatar_url: bandLogo,
+        band_logo: bandLogo,
+      })
+    ).toBe(personalPhoto);
+
+    expect(
+      resolvePreservedPersonalAvatarForHydration(prevProfile, {
+        id: userId,
+        avatar_url: null,
+      })
+    ).toBe(personalPhoto);
+
+    expect(
+      isCleanPersonalAvatarCandidate(
+        'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Nexus%20Icon%20Circuits.png',
+        prevProfile
+      )
+    ).toBe(false);
+  });
+
+  it('does not treat a cached self-referencing HTTP URL as an offline image payload in handleImageErrorWithCache', async () => {
+    const brokenHttpUrl = 'https://example.com/missing-avatar.webp?t=1';
+    await cacheProfileImage(brokenHttpUrl, 'https://example.com/missing-avatar.webp?t=2');
+
+    const imgTarget = {
+      src: brokenHttpUrl,
+      style: { display: '' },
+      onerror: () => {},
+    };
+
+    await handleImageErrorWithCache(
+      { currentTarget: imgTarget } as unknown as React.SyntheticEvent<HTMLImageElement, Event>,
+      brokenHttpUrl,
+      undefined
+    );
+
+    expect(imgTarget.style.display).toBe('none');
+    expect(imgTarget.src).toBe(brokenHttpUrl);
+
+    const inlineDataUri = 'data:image/png;base64,iVBORw0KGgo=';
+    await cacheProfileImage(brokenHttpUrl, inlineDataUri);
+
+    const imgTarget2 = {
+      src: brokenHttpUrl,
+      style: { display: '' },
+      onerror: () => {},
+    };
+
+    await handleImageErrorWithCache(
+      { currentTarget: imgTarget2 } as unknown as React.SyntheticEvent<HTMLImageElement, Event>,
+      brokenHttpUrl,
+      undefined
+    );
+
+    expect(imgTarget2.style.display).toBe('block');
+    expect(imgTarget2.src).toBe(inlineDataUri);
+  });
 });
+

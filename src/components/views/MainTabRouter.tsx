@@ -779,6 +779,10 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     case 'studio':
       return (
         <StudioView
+          activeBand={activeBand}
+          activeBandId={activeBand?.id || activeBandId}
+          userProfile={userProfile}
+          activeClearanceLevel={activeClearanceLevel}
           onBack={() => setActiveTab('home-v2')}
           triggerNotification={triggerNotification}
         />

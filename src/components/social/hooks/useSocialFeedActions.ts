@@ -13,6 +13,9 @@ export interface UseSocialFeedActionsParams {
   feed: FeedItem[];
   setFeed: React.Dispatch<React.SetStateAction<FeedItem[]>>;
   userProfile?: any;
+  activeBand?: any;
+  portalRole?: string;
+  bands?: any[];
   profileHandle?: string;
   profileAvatarUrl?: string;
   commentInputs: Record<string, string>;
@@ -66,6 +69,9 @@ export function useSocialFeedActions({
   feed,
   setFeed,
   userProfile,
+  activeBand,
+  portalRole,
+  bands,
   profileHandle = '',
   profileAvatarUrl = '',
   commentInputs,
@@ -156,31 +162,174 @@ export function useSocialFeedActions({
     setSharingPost(post);
   }, [setSharingPost]);
 
-  // Vote on Poll
+  // Resolve active actor identity (band persona when in Band Portal, personal otherwise)
+  const resolveActiveActor = useCallback(() => {
+    const isBandPortal =
+      String(portalRole || '').toLowerCase() === 'band' &&
+      Boolean(activeBand?.id || activeBand?.name);
+    const userId =
+      userProfile?.id ||
+      (typeof window !== 'undefined'
+        ? localStorage.getItem('nexus_active_profile_id') ||
+          localStorage.getItem('nexus_user_profile_id')
+        : null) ||
+      '';
+    if (isBandPortal) {
+      const bandName = activeBand?.name || activeBand?.band_name || 'Scene Band';
+      const rawBandAvatar =
+        activeBand?.logo_url ||
+        activeBand?.logo ||
+        activeBand?.avatar_url ||
+        activeBand?.avatar ||
+        '';
+      const safeAvatar =
+        typeof rawBandAvatar === 'string' && !rawBandAvatar.startsWith('data:')
+          ? rawBandAvatar
+          : '';
+      return {
+        userId,
+        bandId: activeBand?.id ? String(activeBand.id) : null,
+        workspaceType: 'band',
+        authorName: bandName,
+        avatar: safeAvatar,
+        role: 'Band / Artist',
+        isBand: true,
+      };
+    }
+    const authorName =
+      userProfile?.full_name ||
+      userProfile?.name ||
+      userProfile?.console_handle ||
+      profileHandle ||
+      (typeof window !== 'undefined'
+        ? localStorage.getItem('nexus_user_name') || localStorage.getItem('nexus_username')
+        : null) ||
+      'Member';
+    const rawAvatar =
+      profileAvatarUrl ||
+      userProfile?.avatar_url ||
+      userProfile?.avatar ||
+      userProfile?.profile_avatar ||
+      (typeof window !== 'undefined'
+        ? localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')
+        : null) ||
+      '';
+    const safeAvatar =
+      typeof rawAvatar === 'string' && !rawAvatar.startsWith('data:')
+        ? rawAvatar
+        : '';
+    return {
+      userId,
+      bandId: null as string | null,
+      workspaceType: portalRole || 'personal',
+      authorName,
+      avatar: safeAvatar,
+      role: userProfile?.role || 'Scene Member',
+      isBand: false,
+    };
+  }, [portalRole, activeBand, userProfile, profileHandle, profileAvatarUrl]);
+
+  // Vote on Poll (persists to nexus_poll_votes and updates local feed state)
   const handleVotePoll = useCallback(async (postId: string, optionId: string) => {
     const supabase = getSupabase();
-    if (!supabase) return;
+    const post = feed.find(p => p.id === postId) as any;
+    if (!post || !post.pollData) return;
 
-    const post = feed.find(p => p.id === postId);
-    if (!post || !post.pollData || !post.pollData.pollId) return;
-
-    const pollId = post.pollData.pollId;
-    const userId = userProfile?.id || localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id') || 'anonymous';
-
-    const optionIndex = post.pollData.options.findIndex(opt => opt.id === optionId);
+    const options = Array.isArray(post.pollData.options) ? post.pollData.options : [];
+    const optionIndex = options.findIndex((opt: any) => opt.id === optionId);
     if (optionIndex === -1) return;
+
+    const userId =
+      userProfile?.id ||
+      (typeof window !== 'undefined'
+        ? localStorage.getItem('nexus_active_profile_id') ||
+          localStorage.getItem('nexus_user_profile_id')
+        : null) ||
+      '';
+
+    // Optimistically update feed state so vote persists across re-renders immediately
+    setFeed(prev => prev.map(p => {
+      if (p.id !== postId || !p.pollData) return p;
+      const alreadyVotedIdx = (p.pollData as any).userVotedOptionIndex;
+      const nextOptions = (p.pollData.options || []).map((opt: any, idx: number) => {
+        let votes = Number(opt.votes || 0);
+        if (idx === optionIndex && alreadyVotedIdx !== optionIndex) votes += 1;
+        if (alreadyVotedIdx !== undefined && idx === alreadyVotedIdx && alreadyVotedIdx !== optionIndex) {
+          votes = Math.max(0, votes - 1);
+        }
+        return { ...opt, votes };
+      });
+      const totalVotes = nextOptions.reduce((sum: number, o: any) => sum + Number(o.votes || 0), 0);
+      return {
+        ...p,
+        pollData: {
+          ...p.pollData,
+          options: nextOptions,
+          totalVotes,
+          userVotedOptionIndex: optionIndex,
+          userVotedOptionId: optionId,
+        } as any,
+      };
+    }));
+
+    if (!supabase || !userId) return;
 
     try {
       if (!(await hasAuthenticatedSupabaseSession(supabase))) return;
-      await supabase.from('nexus_poll_votes').insert({
-        poll_id: pollId,
-        user_id: userId,
-        selected_option_index: optionIndex
-      });
+
+      let pollId = post.pollData.pollId;
+      if (!pollId) {
+        const { data: foundPoll } = await supabase
+          .from('nexus_polls')
+          .select('id')
+          .eq('post_id', postId)
+          .maybeSingle();
+        if (foundPoll?.id) {
+          pollId = foundPoll.id;
+        } else {
+          const { data: createdPoll } = await supabase
+            .from('nexus_polls')
+            .insert({
+              post_id: postId,
+              question: post.pollData.question,
+              options: post.pollData.options,
+              category: post.pollData.variant || 'standard',
+              is_unbiased: !post.pollData.isTimed,
+              expires_at: post.pollData.expiresAt || null,
+            })
+            .select('id')
+            .maybeSingle();
+          pollId = createdPoll?.id;
+        }
+      }
+
+      if (!pollId) return;
+
+      const { error: voteErr } = await supabase.from('nexus_poll_votes').upsert(
+        {
+          poll_id: pollId,
+          user_id: userId,
+          selected_option_index: optionIndex,
+        },
+        { onConflict: 'poll_id,user_id' }
+      );
+
+      if (voteErr) {
+        const { error: insertErr } = await supabase.from('nexus_poll_votes').insert({
+          poll_id: pollId,
+          user_id: userId,
+          selected_option_index: optionIndex,
+        });
+        if (insertErr) {
+          console.warn('Notice: Failed to log poll vote in db:', insertErr);
+          triggerNotification?.('⚠️ Could not sync poll vote to server. Saved locally.');
+        }
+      }
     } catch (err) {
-      console.warn("Notice: Failed to log poll vote in db:", err);
+      console.warn('Notice: Failed to log poll vote in db:', err);
+      triggerNotification?.('⚠️ Could not sync poll vote right now.');
     }
-  }, [feed, userProfile?.id]);
+  }, [feed, userProfile?.id, setFeed, triggerNotification]);
 
   // Add comment
   const handleAddComment = useCallback(async (postId: string, textOverride?: string, parentCommentId?: string | null, mediaUrl?: string | null) => {
@@ -188,15 +337,15 @@ export function useSocialFeedActions({
     if (!text && !mediaUrl) return;
 
     const commentId = generateValidUUID();
-    const userId = userProfile?.id || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id')) : null) || '';
-    const authorName = userProfile?.full_name || userProfile?.name || userProfile?.console_handle || profileHandle || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_name') || localStorage.getItem('nexus_username')) : null) || 'Member';
-    const rawAvatar = profileAvatarUrl || userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null) || '';
-    const activeAvatar = typeof rawAvatar === 'string' && !rawAvatar.startsWith('data:') ? rawAvatar : '';
+    const actor = resolveActiveActor();
+    const { userId, bandId, workspaceType, authorName, avatar: activeAvatar } = actor;
 
     const newCommentObj = {
       id: commentId,
       post_id: postId,
       user_id: userId,
+      band_id: bandId,
+      workspace_type: workspaceType,
       parent_comment_id: parentCommentId || null,
       username: authorName,
       author: authorName,
@@ -226,11 +375,12 @@ export function useSocialFeedActions({
 
     setCommentInputs(prev => ({ ...prev, [postId]: '' }));
 
-    // Single authoritative persistence call (writes to public.nexus_post_comments with author_name & parent_comment_id)
     try {
       await submitGlobalComment(postId, {
         id: commentId,
         userId,
+        bandId,
+        workspaceType,
         username: authorName,
         avatar: activeAvatar,
         text,
@@ -248,13 +398,13 @@ export function useSocialFeedActions({
       pushManager.sendPushToServer({
         userId: postAuthorId,
         title: 'New Comment on Your Post 💬',
-        body: `${authorName}: "${text.slice(0, 80)}"`,
+        body: text ? `${authorName}: "${text.slice(0, 80)}"` : `${authorName} shared an image`,
         category: 'artist_interactions',
         targetTab: 'social',
         data: { postId, commentId, type: 'comment' }
       }).catch(() => {});
     }
-  }, [commentInputs, feed, userProfile, profileHandle, setFeed, setCommentInputs]);
+  }, [commentInputs, feed, resolveActiveActor, setFeed, setCommentInputs]);
 
   // Vote comment
   const handleVoteComment = useCallback((postId: string, commentId: string, type: 'up' | 'down') => {
@@ -322,23 +472,23 @@ export function useSocialFeedActions({
     }));
   }, [setFeed]);
 
-  // Add threaded reply (persists to public.nexus_post_comments with parent_comment_id)
+  // Add threaded reply (persists to public.nexus_post_comments with parent_comment_id & band scoping)
   const handleAddReply = useCallback(async (postId: string, commentId: string) => {
     const rawText = replyInputs[commentId];
     const text = (rawText || '').trim();
     if (!text) return;
 
     const replyId = generateValidUUID();
-    const userId = userProfile?.id || (typeof window !== 'undefined' ? (localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id')) : null) || '';
-    const authorName = userProfile?.full_name || userProfile?.name || userProfile?.console_handle || profileHandle || 'Member';
-    const rawAvatar = profileAvatarUrl || userProfile?.avatar_url || userProfile?.avatar || '';
-    const activeAvatar = typeof rawAvatar === 'string' && !rawAvatar.startsWith('data:') ? rawAvatar : '';
+    const actor = resolveActiveActor();
+    const { userId, bandId, workspaceType, authorName, avatar: activeAvatar } = actor;
     const nowIso = new Date().toISOString();
 
     const newReply = {
       id: replyId,
       post_id: postId,
       user_id: userId,
+      band_id: bandId,
+      workspace_type: workspaceType,
       parent_comment_id: commentId,
       username: authorName,
       author: authorName,
@@ -376,6 +526,8 @@ export function useSocialFeedActions({
       await submitGlobalComment(postId, {
         id: replyId,
         userId,
+        bandId,
+        workspaceType,
         username: authorName,
         avatar: activeAvatar,
         text,
@@ -384,7 +536,7 @@ export function useSocialFeedActions({
     } catch (err) {
       console.warn('Failed to persist threaded reply:', err);
     }
-  }, [replyInputs, userProfile, profileHandle, profileAvatarUrl, setFeed, setReplyInputs, setActiveReplyCommentId]);
+  }, [replyInputs, resolveActiveActor, setFeed, setReplyInputs, setActiveReplyCommentId]);
 
   // Toggle comments
   const toggleComments = useCallback((postId: string) => {
@@ -396,42 +548,58 @@ export function useSocialFeedActions({
     }
   }, [setExpandedComments]);
 
-  // Share post to timeline
+  // Share post to timeline (mints stable UUID and attributes to active band or personal identity)
   const handleShareToTimeline = useCallback(() => {
     if (!sharingPost) return;
 
-    const newSharedItem: FeedItem = {
-      id: `shared_${Date.now()}`,
+    const actor = resolveActiveActor();
+    const repostId = generateValidUUID();
+    const nowIso = new Date().toISOString();
+
+    const newSharedItem: any = {
+      id: repostId,
+      profile_id: actor.userId,
+      ...(actor.bandId ? { band_id: actor.bandId } : {}),
+      workspace_type: actor.workspaceType,
+      workspaceType: actor.workspaceType,
       type: 'post',
       author: {
-        name: userProfile?.name || 'Fan',
-        avatar: userProfile?.avatar_url || userProfile?.avatar || userProfile?.name?.slice(0, 2).toUpperCase() || 'U',
-        role: 'Fan'
+        id: actor.bandId || actor.userId,
+        ...(actor.bandId ? { band_id: actor.bandId } : {}),
+        name: actor.authorName,
+        avatar: actor.avatar,
+        role: actor.role,
+        isBand: actor.isBand,
+        workspace_type: actor.workspaceType,
+        workspaceType: actor.workspaceType,
       },
       timeAgo: 'Just now',
-      timestamp: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-      content: `Shared a post from ${sharingPost?.author?.name}: \n\n"${sharingPost.content}"`,
+      timestamp: nowIso,
+      created_at: nowIso,
+      content: `Shared a post from ${sharingPost?.author?.name || 'Scene Member'}: \n\n"${sharingPost.content}"`,
       tag: 'Repost',
       images: sharingPost.images,
       youtubeId: sharingPost.youtubeId,
-      reactions: [
-        { type: 'flame', count: 0, active: false }
-      ],
+      reactions: { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 },
+      likes_count: 0,
       comments: []
     };
 
-    syncPostToSupabase(newSharedItem);
+    syncPostToSupabase(newSharedItem, actor.userId);
     setFeed(prev => [newSharedItem, ...prev]);
     setSharingPost(null);
-  }, [sharingPost, userProfile, setFeed, setSharingPost]);
+    triggerNotification?.('Reposted to your timeline.');
+  }, [sharingPost, resolveActiveActor, setFeed, setSharingPost, triggerNotification]);
 
-  // External Share
+  // External Share (deep-linkable /post/:id URL)
   const handleShareExternal = useCallback(async () => {
     if (!sharingPost) return;
 
-    const shareText = `Check out this post from ${sharingPost?.author?.name} on Nexus Core: "${sharingPost.content}"`;
-    const shareUrl = window.location.href;
+    const shareText = `Check out this post from ${sharingPost?.author?.name || 'Scene Member'} on Nexus Core: "${sharingPost.content}"`;
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/post/${encodeURIComponent(sharingPost.id)}`
+        : '';
 
     if (navigator.share) {
       try {
@@ -449,15 +617,16 @@ export function useSocialFeedActions({
 
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+        await navigator.clipboard.writeText(shareUrl);
       } else {
         const tempInput = document.createElement("input");
-        tempInput.value = `${shareText}\n${shareUrl}`;
+        tempInput.value = shareUrl;
         document.body.appendChild(tempInput);
         tempInput.select();
         document.execCommand("copy");
         document.body.removeChild(tempInput);
       }
+      triggerNotification?.('Direct post link copied to clipboard.');
     } catch (err) {
       triggerNotification?.("Failed to copy link.");
     }
@@ -736,11 +905,15 @@ export function useSocialFeedActions({
     return newSubmission;
   }, [triggerNotification]);
 
-  // Report Submission
+  // Report Submission (persists to Supabase + local scoped audit fallback)
   const handleReportSubmit = useCallback((reportData: any, setReports?: React.Dispatch<React.SetStateAction<any[]>>, setShowReportModal?: (show: boolean) => void) => {
+    const reportId = generateValidUUID();
+    const reporterId = userProfile?.id || 'anonymous';
+    const submittedAt = new Date().toISOString();
     const newReport = {
-      id: `rep_${Date.now()}`,
-      submittedAt: new Date().toISOString(),
+      id: reportId,
+      reporter_id: reporterId,
+      submittedAt,
       ...reportData
     };
     if (setReports) {
@@ -749,9 +922,38 @@ export function useSocialFeedActions({
     if (setShowReportModal) {
       setShowReportModal(false);
     }
+
+    // Best-effort persist to Supabase (nexus_reports / content_reports) + per-user backup
+    (async () => {
+      try {
+        const supabase = getSupabase();
+        if (supabase && (await hasAuthenticatedSupabaseSession(supabase))) {
+          const payload = {
+            id: reportId,
+            reporter_id: reporterId,
+            target_type: reportData?.targetType || 'post',
+            target_id: reportData?.postId || reportData?.targetId || '',
+            reason: reportData?.reason || 'Inappropriate content',
+            details: reportData?.details || '',
+            status: 'pending',
+            created_at: submittedAt,
+          };
+          const { error: rErr } = await supabase.from('nexus_reports').insert(payload);
+          if (rErr) {
+            await supabase.from('content_reports').insert(payload);
+          }
+        }
+      } catch (_) {}
+      try {
+        const key = `nexus_user_reports_${reporterId}`;
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        localStorage.setItem(key, JSON.stringify([newReport, ...existing].slice(0, 50)));
+      } catch (_) {}
+    })();
+
     triggerNotification?.("Violation report submitted. Our moderators will review it.");
     return newReport;
-  }, [triggerNotification]);
+  }, [userProfile?.id, triggerNotification]);
 
   // Verify Admin PIN (no hardcoded fallback PINs)
   const handleVerifyAdminPIN = useCallback((pin: string, adminPIN: string, setIsAdminMode?: (admin: boolean) => void, setShowAdminPINModal?: (show: boolean) => void) => {

@@ -1263,12 +1263,6 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
     setIncludeAutoLocation(true);
   };
 
-  useEffect(() => {
-    if (navigator.geolocation) {
-      fetchAutoLocation();
-    }
-  }, []);
-
   const getYouTubeVideoId = (url: string) => extractYouTubeVideoId(url);
 
   const isBandcampUrl = (url: string) => {

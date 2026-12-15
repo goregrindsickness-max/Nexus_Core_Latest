@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShoppingBag } from 'lucide-react';
+import { ShoppingBag, Loader2 } from 'lucide-react';
 import { StripeCheckoutModal } from './StripeCheckoutModal';
 import { requestPauseSceneRadio } from './utils/mediaPlaybackCoordinator';
 import { tapeAudioEngine } from './utils/tapeAudioEngine';
@@ -43,7 +43,6 @@ import {
   isUserForumThread,
   ForumHighlightThread,
 } from '../../services/forumHighlightService';
-import { MIGUEL_DEFAULT_AVATAR } from '../../utils/bandProfileUtils';
 
 export type {
   FeedComment,
@@ -74,6 +73,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
   currentUserId,
   currentUserName,
   userProfile,
+  activeBand,
   portalRole,
   onToggleLike,
   onEmojiReact,
@@ -91,11 +91,22 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
   onTriggerNotification,
   discoverProfiles = [],
   allProfiles = [],
+  bands = [],
   onFollowProfile,
   onNavigateToForum,
+  onReportThread,
+  onReportPost,
+  onHidePost,
+  onMuteAuthor,
   bookmarkedPostIds,
   onToggleBookmark,
+  loadMoreFeedPosts,
+  hasMoreFeed = false,
+  isLoadingMoreFeed = false,
+  highlightedPostId = null,
 }) => {
+  const userScopeKey = String(currentUserId || userProfile?.id || 'guest').trim() || 'guest';
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [expandedTourDates, setExpandedTourDates] = useState<Record<string, boolean>>({});
@@ -103,27 +114,27 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
 
   // Curated Forum Highlights in Feed (user's post + max 2 Brutal Death Metal highlights)
   const [forumHighlights, setForumHighlights] = useState<ForumHighlightThread[]>(() =>
-    getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId)
+    getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole)
   );
   const [dismissedHighlightIds, setDismissedHighlightIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     // Initial sync with user context
-    setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId));
+    setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole));
 
     // Also run asynchronous Supabase sync if connected
-    syncForumHighlightsFromSupabase().then(() => {
-      setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId));
+    syncForumHighlightsFromSupabase(userProfile?.id || currentUserId).then(() => {
+      setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole));
     });
 
     const handleForumCacheUpdated = () => {
-      setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId));
+      setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole));
     };
     window.addEventListener('nexus_forum_cache_updated' as any, handleForumCacheUpdated);
     return () => {
       window.removeEventListener('nexus_forum_cache_updated' as any, handleForumCacheUpdated);
     };
-  }, [userProfile, currentUserName, currentUserId]);
+  }, [userProfile, currentUserName, currentUserId, activeBand, portalRole]);
   
   // Ticket purchase modal state
   const [selectedTicketShow, setSelectedTicketShow] = useState<{ post: FeedPost; date: any } | null>(null);
@@ -173,8 +184,36 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
   const [editingText, setEditingText] = useState<string>('');
   const [editingImages, setEditingImages] = useState<string[]>([]);
 
-  // Poll votes local tracking
+  // Poll votes local tracking (hydrated from server pollData + scoped per user)
   const [pollVotes, setPollVotes] = useState<Record<string, { optionId: string; totalVotes: number; options: PollOption[] }>>({});
+
+  useEffect(() => {
+    setPollVotes((prev) => {
+      const next: Record<string, { optionId: string; totalVotes: number; options: PollOption[] }> = {};
+      for (const p of posts) {
+        const pd = p.pollData;
+        if (!pd || !Array.isArray(pd.options)) continue;
+        let votedId = pd.userVotedOptionId;
+        if (!votedId && typeof pd.userVotedOptionIndex === 'number' && pd.options[pd.userVotedOptionIndex]) {
+          votedId = pd.options[pd.userVotedOptionIndex].id;
+        }
+        if (votedId) {
+          next[p.id] = {
+            optionId: votedId,
+            totalVotes: pd.totalVotes || pd.options.reduce((sum, opt) => sum + (opt.votes || 0), 0),
+            options: pd.options,
+          };
+        } else if (prev[p.id]) {
+          next[p.id] = prev[p.id];
+        }
+      }
+      return next;
+    });
+  }, [posts]);
+
+  useEffect(() => {
+    setPollVotes({});
+  }, [userScopeKey]);
 
   // Share feedback toast and modal
   const [shareToastPostId, setShareToastPostId] = useState<string | null>(null);
@@ -184,19 +223,27 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
   const [boostedPosts, setBoostedPosts] = useState<Record<string, { isBoosted: boolean; boostGlowColor: 'blue' | 'purple'; boostType: string; boostedAt: string }>>({});
   const [monthlyBoostUsed, setMonthlyBoostUsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('metal_monthly_boost_used') === 'true';
+      return localStorage.getItem(`metal_monthly_boost_used_${userScopeKey}`) === 'true';
     } catch (e) {
       return false;
     }
   });
 
+  useEffect(() => {
+    try {
+      setMonthlyBoostUsed(localStorage.getItem(`metal_monthly_boost_used_${userScopeKey}`) === 'true');
+    } catch {
+      setMonthlyBoostUsed(false);
+    }
+  }, [userScopeKey]);
+
   // Active album modal state
   const [activeAlbumModal, setActiveAlbumModal] = useState<AlbumEmbedData | null>(null);
 
-  // DIY Event RSVP persistent tracking
+  // DIY Event RSVP persistent tracking (scoped per user)
   const [rsvpedEvents, setRsvpedEvents] = useState<Record<string, boolean>>(() => {
     try {
-      const raw = localStorage.getItem('nexus_rsvped_events_v1');
+      const raw = localStorage.getItem(`nexus_rsvped_events_v1_${userScopeKey}`);
       const parsed = raw ? JSON.parse(raw) : [];
       if (Array.isArray(parsed)) {
         return parsed.reduce((acc: Record<string, boolean>, id: any) => {
@@ -207,6 +254,42 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
     } catch {}
     return {};
   });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`nexus_rsvped_events_v1_${userScopeKey}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        setRsvpedEvents(
+          parsed.reduce((acc: Record<string, boolean>, id: any) => {
+            acc[String(id)] = true;
+            return acc;
+          }, {})
+        );
+      } else {
+        setRsvpedEvents({});
+      }
+    } catch {
+      setRsvpedEvents({});
+    }
+  }, [userScopeKey]);
+
+  useEffect(() => {
+    if (!hasMoreFeed || isLoadingMoreFeed || !loadMoreFeedPosts) return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreFeedPosts();
+        }
+      },
+      { rootMargin: '260px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreFeed, isLoadingMoreFeed, loadMoreFeedPosts]);
+
   const [rsvpCounts, setRsvpCounts] = useState<Record<string, number>>({});
 
   const handleToggleRsvp = (postId: string) => {
@@ -220,7 +303,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
 
       try {
         const ids = Object.keys(updated).filter((k) => updated[k]);
-        localStorage.setItem('nexus_rsvped_events_v1', JSON.stringify(ids));
+        localStorage.setItem(`nexus_rsvped_events_v1_${userScopeKey}`, JSON.stringify(ids));
         window.dispatchEvent(new CustomEvent('nexus_rsvp_updated', { detail: ids }));
       } catch {}
 
@@ -429,8 +512,8 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
   return (
     <div className="w-full space-y-3.5">
       {cartNotice && (
-        <div className="fixed bottom-5 right-5 z-50 bg-emerald-950 border border-emerald-500/80 text-emerald-300 font-mono text-xs px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2">
-          <ShoppingBag className="w-4 h-4 text-emerald-400" />
+        <div className="fixed bottom-24 sm:bottom-8 right-4 sm:right-5 z-[10020] bg-[#090a0f]/95 border border-emerald-500/70 text-emerald-300 font-mono text-xs px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2">
+          <ShoppingBag className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{cartNotice}</span>
         </div>
       )}
@@ -496,9 +579,15 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
                     currentUserId={currentUserId}
                     currentUserName={currentUserName}
                     userProfile={userProfile}
+                    activeBand={activeBand}
                     portalRole={portalRole}
                     allProfiles={allProfiles}
+                    bands={bands}
                     discoverProfiles={discoverProfiles}
+                    isHighlighted={Boolean(highlightedPostId && highlightedPostId === post.id)}
+                    onReportPost={onReportPost}
+                    onHidePost={onHidePost}
+                    onMuteAuthor={onMuteAuthor}
                     onAddComment={onAddComment}
                     onTriggerNotification={onTriggerNotification}
                     boostData={boostedPosts[post.id]}
@@ -652,18 +741,19 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
                       <ForumHighlightCard
                         thread={highlightToRender}
                         userProfile={userProfile}
+                        activeBand={activeBand}
+                        portalRole={portalRole}
                         allProfiles={allProfiles}
                         discoverProfiles={discoverProfiles}
-                        currentUserName={userProfile?.name || currentUserName || 'Miguel Goregrinder Medina'}
+                        currentUserName={userProfile?.name || currentUserName || ''}
                         currentUserAvatar={
                           userProfile?.avatar_url ||
                           userProfile?.avatar ||
                           userProfile?.profile_avatar ||
                           (userProfile as any)?.avatarUrl ||
-                          (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : '') ||
-                          MIGUEL_DEFAULT_AVATAR
+                          ''
                         }
-                        isUserPost={isUserForumThread(highlightToRender, userProfile, currentUserName, currentUserId)}
+                        isUserPost={isUserForumThread(highlightToRender, userProfile, currentUserName, currentUserId, activeBand, portalRole)}
                         onOpenThread={(threadId) => {
                           if (onNavigateToForum) {
                             onNavigateToForum(threadId);
@@ -677,6 +767,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
                           setDismissedHighlightIds((prev) => new Set(prev).add(threadId));
                           onTriggerNotification?.('Forum highlight hidden from feed.');
                         }}
+                        onReportThread={onReportThread}
                         onTriggerNotification={onTriggerNotification}
                       />
                     </div>
@@ -685,17 +776,38 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
               );
             })}
 
-        {/* End of Feed indicator */}
-        <div className="pt-2 pb-1 flex items-center justify-center gap-3 select-none">
-          <div className="h-px bg-gradient-to-r from-transparent via-zinc-800 to-zinc-800 flex-1 max-w-[80px]" />
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0d0e11] border border-zinc-800/80 shadow-sm">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-500/80 inline-block" />
-            <span className="text-[10px] font-mono font-bold tracking-widest text-zinc-500 uppercase">
-              End of Feed
-            </span>
+        {/* Pagination / End of Feed indicator */}
+        {hasMoreFeed && loadMoreFeedPosts ? (
+          <div className="pt-3 pb-2 flex flex-col items-center justify-center gap-2">
+            <div ref={loadMoreSentinelRef} className="h-1 w-full" aria-hidden="true" />
+            <button
+              type="button"
+              disabled={isLoadingMoreFeed}
+              onClick={() => loadMoreFeedPosts()}
+              className="px-5 py-2.5 rounded-xl bg-[#090a0f] hover:bg-zinc-900 border border-emerald-500/40 hover:border-emerald-400/70 text-emerald-300 font-mono text-xs font-bold uppercase tracking-wider shadow-[0_0_18px_rgba(16,185,129,0.14)] flex items-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {isLoadingMoreFeed ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                  <span>Loading Transmissions...</span>
+                </>
+              ) : (
+                <span>Load More Transmissions</span>
+              )}
+            </button>
           </div>
-          <div className="h-px bg-gradient-to-l from-transparent via-zinc-800 to-zinc-800 flex-1 max-w-[80px]" />
-        </div>
+        ) : (
+          <div className="pt-2 pb-1 flex items-center justify-center gap-3 select-none">
+            <div className="h-px bg-gradient-to-r from-transparent via-zinc-800 to-zinc-800 flex-1 max-w-[80px]" />
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0d0e11] border border-zinc-800/80 shadow-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500/80 inline-block" />
+              <span className="text-[10px] font-mono font-bold tracking-widest text-zinc-500 uppercase">
+                End of Feed
+              </span>
+            </div>
+            <div className="h-px bg-gradient-to-l from-transparent via-zinc-800 to-zinc-800 flex-1 max-w-[80px]" />
+          </div>
+        )}
       </React.Fragment>
     );
   })()}
@@ -714,7 +826,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
               const isFree = plan === 'free';
               if (isFree) {
                 setMonthlyBoostUsed(true);
-                try { localStorage.setItem('metal_monthly_boost_used', 'true'); } catch (e) {}
+                try { localStorage.setItem(`metal_monthly_boost_used_${userScopeKey}`, 'true'); } catch (e) {}
               }
               
               setBoostedPosts(prev => ({

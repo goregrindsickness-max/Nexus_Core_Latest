@@ -18,7 +18,7 @@ import { cachedSupabaseQuery, hasAuthenticatedSupabaseSession } from '../../../l
 import { extractUUID } from '../../../utils/socialFeedUtils';
 
 const NOTIFICATION_COLUMNS =
-  'id, user_id, actor_id, title, message, content, type, category, is_read, data, created_at';
+  'id, user_id, actor_id, actor_email, type, category, title, message, content, body, is_read, created_at, data';
 
 export interface UseSocialFeedSyncParams {
   userProfile?: any;
@@ -217,18 +217,11 @@ export function useSocialFeedSync({
     };
   }, [userProfile?.id, userProfile?.email, setChats, setNotifications, loadChatsFromSupabase, refetchChats, triggerNotification]);
 
-  // Feed IndexedDB cache sync
+  // Feed IndexedDB cache sync (debounced auto-save is owned by useFeedLocalCache.ts)
   const syncFeedToCache = useCallback(async (currentFeed: any[], role?: string, userId?: string) => {
     if (!currentFeed || currentFeed.length === 0) return;
     await saveFeedCache(role || portalRole || 'fan_only', currentFeed, userId || userProfile?.id);
   }, [portalRole, userProfile?.id]);
-
-  // Save feed to cache on updates
-  useEffect(() => {
-    if (feed && feed.length > 0 && portalRole) {
-      syncFeedToCache(feed, portalRole, userProfile?.id);
-    }
-  }, [feed, portalRole, userProfile?.id, syncFeedToCache]);
 
   // IndexedDB Hydration helpers
   const hydrateFeedFromIndexedDB = useCallback(async (role?: string, userId?: string) => {

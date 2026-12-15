@@ -30,6 +30,8 @@ import {
   isPromoterAvatarUrl,
   isCreativeAvatarUrl,
   isLabelAvatarUrl,
+  isPlaceholderAvatarUrl,
+  MIGUEL_DEFAULT_AVATAR,
 } from '../../../utils/bandProfileUtils';
 import { loadProfileLocalStorageCache } from '../utils/feedCacheUtils';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
@@ -108,7 +110,7 @@ export function isValidAvatarImageUrl(url?: string | null): url is string {
   );
 }
 
-function isExplicitPersonalAvatarUrl(url: string): boolean {
+export function isExplicitPersonalAvatarUrl(url: string): boolean {
   const lower = url.toLowerCase();
   return (
     lower.includes('profile-avatar') ||
@@ -120,11 +122,12 @@ function isExplicitPersonalAvatarUrl(url: string): boolean {
   );
 }
 
-function isExplicitWorkspaceAssetUrl(url: string): boolean {
+export function isExplicitWorkspaceAssetUrl(url: string): boolean {
   const lower = url.toLowerCase();
   return (
     lower.includes('band-logo') ||
     lower.includes('band_logo') ||
+    lower.includes('band-cover') ||
     lower.includes('promoter-avatar') ||
     lower.includes('promoter-logo') ||
     lower.includes('creative-avatar') ||
@@ -133,9 +136,107 @@ function isExplicitWorkspaceAssetUrl(url: string): boolean {
     lower.includes('label-logo') ||
     lower.includes('label_avatar') ||
     lower.includes('nexus%20icon%20circuits') ||
+    lower.includes('nexus icon circuits') ||
     isPromoterAvatarUrl(url) ||
     isCreativeAvatarUrl(url)
   );
+}
+
+export function isCleanPersonalAvatarCandidate(
+  url?: string | null,
+  userProfile?: any,
+  activeBand?: any,
+  bands?: any[]
+): url is string {
+  if (!isValidAvatarImageUrl(url)) return false;
+  const trimmed = url.trim();
+  if (isPlaceholderAvatarUrl(trimmed)) return false;
+  if (isExplicitWorkspaceAssetUrl(trimmed)) return false;
+  if (isExplicitPersonalAvatarUrl(trimmed)) return true;
+
+  const workspaceLogos = new Set(
+    [
+      userProfile?.label_avatar,
+      userProfile?.label_logo,
+      userProfile?.label_metadata?.logo_url,
+      userProfile?.label_metadata?.avatar_url,
+      userProfile?.band_logo,
+      userProfile?.bandLogo,
+      userProfile?.band_metadata?.logo_url,
+      activeBand?.logo_url,
+      activeBand?.avatar_url,
+      ...(Array.isArray(userProfile?.bands)
+        ? userProfile.bands.flatMap((b: any) => [b?.logo_url, b?.avatar_url])
+        : []),
+      ...(Array.isArray(bands)
+        ? bands.flatMap((b: any) => [b?.logo_url, b?.avatar_url])
+        : []),
+      userProfile?.promoter_logo,
+      userProfile?.promoter_metadata?.logo_url,
+      userProfile?.creative_logo,
+      userProfile?.creative_avatar,
+      userProfile?.creative_metadata?.logo_url,
+      userProfile?.creative_metadata?.avatar_url,
+    ]
+      .filter((v): v is string => isValidAvatarImageUrl(v))
+      .map((v) => v.trim())
+      .filter((v) => !isExplicitPersonalAvatarUrl(v))
+  );
+
+  if (workspaceLogos.has(trimmed)) return false;
+  if (isLabelAvatarUrl(trimmed, userProfile)) return false;
+  return true;
+}
+
+/**
+ * Preserves a verified personal avatar across remote Supabase profile hydration so a null
+ * or workspace-polluted `profiles.avatar_url` (e.g. a band/promoter/label logo) never
+ * overwrites a clean personal avatar in memory or `localStorage.nexus_user_avatar`.
+ */
+export function resolvePreservedPersonalAvatarForHydration(
+  prevProfile: any,
+  incomingProfile: any
+): string {
+  const combinedContext = { ...(prevProfile || {}), ...(incomingProfile || {}) };
+  const incomingCandidates = [
+    incomingProfile?.personal_avatar_url,
+    incomingProfile?.avatar_url,
+    incomingProfile?.user_avatar,
+    incomingProfile?.profile_avatar,
+  ];
+  for (const cand of incomingCandidates) {
+    if (isCleanPersonalAvatarCandidate(cand, combinedContext)) {
+      return cand.trim();
+    }
+  }
+
+  let localStoredAvatar: string | null = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const candidate = localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar');
+      if (isCleanPersonalAvatarCandidate(candidate, combinedContext)) {
+        localStoredAvatar = candidate.trim();
+      }
+    } catch {
+      localStoredAvatar = null;
+    }
+  }
+
+  const fallbackCandidates = [
+    prevProfile?.personal_avatar_url,
+    prevProfile?.profile_avatar,
+    prevProfile?.user_avatar,
+    prevProfile?.avatar_url,
+    prevProfile?.avatar,
+    localStoredAvatar,
+  ];
+  for (const cand of fallbackCandidates) {
+    if (isCleanPersonalAvatarCandidate(cand, combinedContext)) {
+      return cand.trim();
+    }
+  }
+
+  return '';
 }
 
 /**
@@ -145,7 +246,8 @@ function isExplicitWorkspaceAssetUrl(url: string): boolean {
 export function resolvePersonalPortalAvatarCandidates(
   userProfile?: any,
   explicitPersonalAvatarUrl?: string | null,
-  activeBand?: any
+  activeBand?: any,
+  bands?: any[]
 ): string[] {
   const sameLocalUser = (() => {
     if (typeof window === 'undefined') return false;
@@ -180,6 +282,12 @@ export function resolvePersonalPortalAvatarCandidates(
       userProfile?.band_metadata?.logo_url,
       activeBand?.logo_url,
       activeBand?.avatar_url,
+      ...(Array.isArray(userProfile?.bands)
+        ? userProfile.bands.flatMap((b: any) => [b?.logo_url, b?.avatar_url])
+        : []),
+      ...(Array.isArray(bands)
+        ? bands.flatMap((b: any) => [b?.logo_url, b?.avatar_url])
+        : []),
       userProfile?.promoter_logo,
       userProfile?.promoter_metadata?.logo_url,
       userProfile?.creative_logo,
@@ -199,6 +307,7 @@ export function resolvePersonalPortalAvatarCandidates(
   const isCleanPersonalUrl = (url?: string | null): url is string => {
     if (!isValidAvatarImageUrl(url)) return false;
     const trimmed = url.trim();
+    if (isPlaceholderAvatarUrl(trimmed)) return false;
     if (isExplicitWorkspaceAssetUrl(trimmed)) return false;
     if (!isExplicitPersonalAvatarUrl(trimmed)) {
       if (workspaceLogoSet.has(trimmed)) return false;
@@ -253,6 +362,16 @@ export function resolvePersonalPortalAvatarCandidates(
     }
   }
 
+  // If a primary candidate exists for Miguel and fails at runtime, ensure MIGUEL_DEFAULT_AVATAR
+  // is present as a final fallback in `fallbackLogoUrls` instead of dropping to initials.
+  if (
+    cleanList.length > 0 &&
+    isMiguelNameOrProfile(userProfile) &&
+    !seen.has(MIGUEL_DEFAULT_AVATAR)
+  ) {
+    cleanList.push(MIGUEL_DEFAULT_AVATAR);
+  }
+
   return cleanList;
 }
 
@@ -263,12 +382,14 @@ export function resolvePersonalPortalAvatarCandidates(
 export function resolvePersonalPortalAvatar(
   userProfile?: any,
   explicitPersonalAvatarUrl?: string | null,
-  activeBand?: any
+  activeBand?: any,
+  bands?: any[]
 ): string | null {
   const candidates = resolvePersonalPortalAvatarCandidates(
     userProfile,
     explicitPersonalAvatarUrl,
-    activeBand
+    activeBand,
+    bands
   );
   return candidates[0] || null;
 }
@@ -447,7 +568,8 @@ export function buildWorkspaceEntityItems(
     const personalCandidates = resolvePersonalPortalAvatarCandidates(
       userProfile,
       personalAvatarUrl,
-      activeBand
+      activeBand,
+      bands
     );
     return [
       {
@@ -1008,9 +1130,24 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
                   const isPersonalCard =
                     workspaceType === 'industry_pro' || workspaceType === 'fan_only';
 
+                  const advanceOrHide = () => {
+                    if (nextIdx < candidateLogos.length) {
+                      setFallbackIndexMap((prev) => ({ ...prev, [entityId]: nextIdx }));
+                    } else {
+                      setImgErrorMap((prev) => ({ ...prev, [entityId]: true }));
+                    }
+                  };
+
                   handleImageErrorWithCache(e, failedUrl, undefined)
                     .then(async () => {
-                      if (imgEl && imgEl.style.display !== 'none') {
+                      const currentSrc = imgEl?.getAttribute('src') || imgEl?.src || '';
+                      const isInlineCachedPayload =
+                        currentSrc.startsWith('data:image/') || currentSrc.startsWith('blob:');
+                      if (
+                        imgEl &&
+                        imgEl.style.display !== 'none' &&
+                        isInlineCachedPayload
+                      ) {
                         return;
                       }
                       // For personal cards, also check the user-scoped IndexedDB avatar key
@@ -1018,24 +1155,32 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
                         const cachedByUserId = await getCachedProfileImage(
                           `profile_avatar_${entityId}`
                         ).catch(() => null);
-                        if (cachedByUserId && imgEl) {
+                        const isInlineUserImg = Boolean(
+                          cachedByUserId &&
+                            (cachedByUserId.startsWith('data:image/') ||
+                              cachedByUserId.startsWith('blob:'))
+                        );
+                        const isDistinctCleanUrl = Boolean(
+                          cachedByUserId &&
+                            isValidAvatarImageUrl(cachedByUserId) &&
+                            !isExplicitWorkspaceAssetUrl(cachedByUserId) &&
+                            cachedByUserId.split('?')[0] !== failedUrl.split('?')[0] &&
+                            !candidateLogos.slice(0, nextIdx).some((u) => u.split('?')[0] === cachedByUserId.split('?')[0])
+                        );
+                        if (cachedByUserId && imgEl && (isInlineUserImg || isDistinctCleanUrl)) {
+                          imgEl.onerror = () => {
+                            imgEl.onerror = null;
+                            advanceOrHide();
+                          };
                           imgEl.src = cachedByUserId;
                           imgEl.style.display = 'block';
                           return;
                         }
                       }
-                      if (nextIdx < candidateLogos.length) {
-                        setFallbackIndexMap((prev) => ({ ...prev, [entityId]: nextIdx }));
-                      } else {
-                        setImgErrorMap((prev) => ({ ...prev, [entityId]: true }));
-                      }
+                      advanceOrHide();
                     })
                     .catch(() => {
-                      if (nextIdx < candidateLogos.length) {
-                        setFallbackIndexMap((prev) => ({ ...prev, [entityId]: nextIdx }));
-                      } else {
-                        setImgErrorMap((prev) => ({ ...prev, [entityId]: true }));
-                      }
+                      advanceOrHide();
                     });
                 }}
               />

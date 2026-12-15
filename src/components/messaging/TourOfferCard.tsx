@@ -63,13 +63,13 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
     <div
       className={`w-full min-w-[235px] sm:min-w-[275px] rounded-xl p-3 border transition-colors ${
         isSentByMe
-          ? 'bg-black/35 border-rose-500/25'
-          : 'bg-[#0b0d12] border-white/[0.09]'
+          ? 'bg-[#0b0d14]/90 border-[#00ffcc]/30'
+          : 'bg-[#090a0f] border-white/[0.09]'
       }`}
     >
       {/* Header row with unboxed metadata */}
       <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-rose-400 font-semibold">
+        <span className="text-violet-400 font-semibold">
           {isShowShare ? 'Show Lineup' : 'Tour Booking Offer'}
         </span>
         {!isShowShare && (
@@ -78,15 +78,15 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
               effectiveStatus === 'accepted'
                 ? 'text-emerald-400'
                 : effectiveStatus === 'countered'
-                ? 'text-amber-400'
-                : 'text-zinc-400'
+                  ? 'text-amber-400'
+                  : 'text-zinc-400'
             }`}
           >
             {effectiveStatus === 'accepted'
               ? 'Accepted'
               : effectiveStatus === 'countered'
-              ? 'Countered'
-              : 'Pending'}
+                ? 'Countered'
+                : 'Pending'}
           </span>
         )}
       </div>
@@ -111,7 +111,7 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
         )}
         {effectiveGuarantee && (
           <p className="flex items-center gap-1.5 text-emerald-300 font-medium tabular-nums">
-            <DollarSign className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <DollarSign className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
             <span>{effectiveGuarantee}</span>
           </p>
         )}
@@ -137,14 +137,14 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
             value={counterAmount}
             onChange={(e) => setCounterAmount(e.target.value)}
             placeholder={`Proposed guarantee (e.g. ${getCurrencySymbol(localePrefs.currency)}1,200 + door)`}
-            className="w-full bg-[#141720] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-500/60"
+            className="w-full bg-[#121520] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
           />
           <input
             type="text"
             value={counterNote}
             onChange={(e) => setCounterNote(e.target.value)}
             placeholder="Notes (backline, hospitality, curfew)..."
-            className="w-full bg-[#141720] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-500/60"
+            className="w-full bg-[#121520] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
           />
           <div className="flex items-center gap-2">
             <button
@@ -159,7 +159,7 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
                 }
                 setIsCounterOpen(false);
               }}
-              className="flex-1 min-h-[36px] rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer transition-colors"
+              className="flex-1 min-h-[36px] rounded-lg bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white text-xs font-semibold cursor-pointer transition-colors"
             >
               Send Counter
             </button>
@@ -204,7 +204,7 @@ export const TourOfferCard: React.FC<TourOfferCardProps> = ({
             onClick={() => onViewShow(card)}
             className="min-h-[38px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
-            <ExternalLink className="w-3.5 h-3.5 text-rose-400" />
+            <ExternalLink className="w-3.5 h-3.5 text-[#00ffcc]" />
             <span>View Show</span>
           </button>
         )}

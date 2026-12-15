@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Calendar, Disc3, Mic, Music, Send, Square, Upload, X } from 'lucide-react';
+import { Calendar, Disc3, Loader2, Mic, Music, Send, Square, Upload, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { fetchCachedShowsList } from '../../lib/supabaseQueryCache';
+import { uploadChatAudioToStorage } from '../../lib/storageManager';
 import {
   AudioCardPayload,
   OfferCardPayload,
@@ -15,6 +16,7 @@ interface RichSignalComposerSheetProps {
   mode: SignalComposerMode | null;
   onClose: () => void;
   defaultArtistName?: string;
+  currentUserId?: string | null;
   onSubmitAudioCard: (card: AudioCardPayload, captionText?: string) => void;
   onSubmitOfferCard: (card: OfferCardPayload, captionText?: string) => void;
 }
@@ -23,6 +25,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
   mode,
   onClose,
   defaultArtistName = 'Band Demo',
+  currentUserId,
   onSubmitAudioCard,
   onSubmitOfferCard,
 }) => {
@@ -30,13 +33,17 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
   const [trackTitle, setTrackTitle] = useState('Unreleased Master Track');
   const [artistName, setArtistName] = useState(defaultArtistName);
   const [audioUrl, setAudioUrl] = useState('');
+  const [selectedAudioFile, setSelectedAudioFile] = useState<File | null>(null);
   const [demoDurationSec, setDemoDurationSec] = useState(168);
   const [demoNote, setDemoNote] = useState('');
+  const [audioUploadError, setAudioUploadError] = useState<string | null>(null);
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false);
 
   // Voice Note state
   const [isRecording, setIsRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
-  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedPreviewUrl, setRecordedPreviewUrl] = useState<string | null>(null);
   const [recordError, setRecordError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -79,15 +86,20 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
     };
   }, [mode]);
 
-  // Cleanup recorder on close
+  // Cleanup recorder & object URLs on unmount
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
+      if (recordedPreviewUrl && recordedPreviewUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(recordedPreviewUrl);
+        } catch {}
+      }
     };
-  }, []);
+  }, [recordedPreviewUrl]);
 
   if (!mode) return null;
 
@@ -104,7 +116,13 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
 
   const startRecording = async () => {
     setRecordError(null);
-    setRecordedAudioUrl(null);
+    setRecordedBlob(null);
+    if (recordedPreviewUrl && recordedPreviewUrl.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(recordedPreviewUrl);
+      } catch {}
+    }
+    setRecordedPreviewUrl(null);
     setRecordElapsedSec(0);
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -115,7 +133,15 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-      const recorder = new MediaRecorder(stream);
+      const preferredMime =
+        typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : undefined;
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
 
@@ -126,12 +152,14 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
       };
 
       recorder.onstop = () => {
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setRecordedAudioUrl(reader.result as string);
-        };
-        reader.readAsDataURL(blob);
+        const mime = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        setRecordedBlob(blob);
+        try {
+          setRecordedPreviewUrl(URL.createObjectURL(blob));
+        } catch {
+          setRecordedPreviewUrl(null);
+        }
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       };
@@ -155,21 +183,33 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
   const handleAudioFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setAudioUploadError(null);
+    if (file.size > 10 * 1024 * 1024) {
+      setAudioUploadError('Audio file exceeds the 10 MB limit.');
+      e.target.value = '';
+      return;
+    }
+    setSelectedAudioFile(file);
     if (!trackTitle || trackTitle === 'Unreleased Master Track') {
       setTrackTitle(file.name.replace(/\.[^/.]+$/, ''));
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const dataUrl = reader.result as string;
-      setAudioUrl(dataUrl);
-      const probe = new Audio(dataUrl);
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const probe = new Audio(objectUrl);
       probe.addEventListener('loadedmetadata', () => {
         if (probe.duration && isFinite(probe.duration)) {
           setDemoDurationSec(Math.max(1, Math.round(probe.duration)));
         }
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {}
       });
-    };
-    reader.readAsDataURL(file);
+      probe.addEventListener('error', () => {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {}
+      });
+    } catch {}
   };
 
   const handleSelectShow = (showId: string) => {
@@ -182,7 +222,30 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
     setOfferDate(found.show_date || found.date || '');
   };
 
-  const handleSendDemo = () => {
+  const handleSendDemo = async () => {
+    setAudioUploadError(null);
+    let finalUrl = audioUrl.trim();
+    if (finalUrl.startsWith('data:')) {
+      setAudioUploadError('Inline base64 audio is not allowed. Upload a file or provide an HTTPS URL.');
+      return;
+    }
+
+    if (selectedAudioFile) {
+      setIsUploadingAudio(true);
+      try {
+        finalUrl = await uploadChatAudioToStorage(
+          selectedAudioFile,
+          currentUserId || 'chat',
+          selectedAudioFile.name
+        );
+      } catch (err: any) {
+        setAudioUploadError(err?.message || 'Failed to upload audio file to storage.');
+        setIsUploadingAudio(false);
+        return;
+      }
+      setIsUploadingAudio(false);
+    }
+
     const id = createClientMsgId();
     const cleanTitle = trackTitle.trim() || 'Unreleased Master Demo';
     onSubmitAudioCard(
@@ -192,30 +255,46 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
         title: cleanTitle,
         artist: artistName.trim() || 'Band Demo',
         durationSec: demoDurationSec,
-        audioUrl: audioUrl.trim() || undefined,
+        audioUrl: finalUrl || undefined,
         peaks: deriveAudioPeaks(cleanTitle, 36),
       },
       demoNote.trim()
     );
+    setSelectedAudioFile(null);
     onClose();
   };
 
-  const handleSendVoiceNote = () => {
-    if (!recordedAudioUrl) return;
-    const id = createClientMsgId();
-    onSubmitAudioCard(
-      {
-        id,
-        kind: 'voice',
-        title: 'Voice Note',
-        artist: artistName.trim() || 'Member',
-        durationSec: Math.max(1, recordElapsedSec),
-        audioUrl: recordedAudioUrl,
-        peaks: deriveAudioPeaks(`${id}_${recordElapsedSec}`, 36),
-      },
-      ''
-    );
-    onClose();
+  const handleSendVoiceNote = async () => {
+    if (!recordedBlob) return;
+    setRecordError(null);
+    setIsUploadingAudio(true);
+    try {
+      const ext = recordedBlob.type.includes('mp4') ? 'm4a' : 'webm';
+      const uploadedUrl = await uploadChatAudioToStorage(
+        recordedBlob,
+        currentUserId || 'chat',
+        `voice_note_${Date.now()}.${ext}`
+      );
+      const id = createClientMsgId();
+      onSubmitAudioCard(
+        {
+          id,
+          kind: 'voice',
+          title: 'Voice Note',
+          artist: artistName.trim() || 'Member',
+          durationSec: Math.max(1, recordElapsedSec),
+          audioUrl: uploadedUrl,
+          peaks: deriveAudioPeaks(`${id}_${recordElapsedSec}`, 36),
+        },
+        ''
+      );
+      setRecordedBlob(null);
+      onClose();
+    } catch (err: any) {
+      setRecordError(err?.message || 'Failed to upload voice note to storage.');
+    } finally {
+      setIsUploadingAudio(false);
+    }
   };
 
   const handleSendOfferOrShow = () => {
@@ -241,39 +320,40 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[290] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[10060] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={() => {
         if (isRecording) stopRecording();
-        onClose();
+        if (!isUploadingAudio) onClose();
       }}
     >
       <div
-        className="w-full max-w-md bg-[#0c0e13] border border-white/[0.08] rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl text-white"
+        className="w-full max-w-md bg-[#090a0f] border border-white/[0.1] rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl text-white pb-[env(safe-area-inset-bottom)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3.5 border-b border-white/[0.07] bg-[#090b0f] flex items-center justify-between">
+        <div className="px-4 py-3.5 border-b border-white/[0.08] bg-[#0c0e16] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            {mode === 'demo' && <Music className="w-4 h-4 text-rose-400" />}
-            {mode === 'voice' && <Mic className="w-4 h-4 text-rose-400" />}
-            {mode === 'offer' && <Calendar className="w-4 h-4 text-rose-400" />}
-            {mode === 'show' && <Disc3 className="w-4 h-4 text-rose-400" />}
+            {mode === 'demo' && <Music className="w-4 h-4 text-[#00ffcc]" />}
+            {mode === 'voice' && <Mic className="w-4 h-4 text-[#00ffcc]" />}
+            {mode === 'offer' && <Calendar className="w-4 h-4 text-violet-400" />}
+            {mode === 'show' && <Disc3 className="w-4 h-4 text-violet-400" />}
             <h3 className="text-sm font-bold tracking-tight">
               {mode === 'demo'
                 ? 'Send Song Demo Card'
                 : mode === 'voice'
-                ? 'Record Voice Note'
-                : mode === 'offer'
-                ? 'Send Tour Booking Offer'
-                : 'Share Show Card'}
+                  ? 'Record Voice Note'
+                  : mode === 'offer'
+                    ? 'Send Tour Booking Offer'
+                    : 'Share Show Card'}
             </h3>
           </div>
           <button
             type="button"
+            disabled={isUploadingAudio}
             onClick={() => {
               if (isRecording) stopRecording();
               onClose();
             }}
-            className="w-10 h-10 rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+            className="w-10 h-10 rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
             aria-label="Close signal composer"
           >
             <X className="w-4 h-4" />
@@ -292,7 +372,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   value={trackTitle}
                   onChange={(e) => setTrackTitle(e.target.value)}
                   placeholder="Track title..."
-                  className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                  className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
                 />
               </div>
 
@@ -305,21 +385,22 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   value={artistName}
                   onChange={(e) => setArtistName(e.target.value)}
                   placeholder="Artist or band..."
-                  className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                  className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
                 />
               </div>
 
               <div>
                 <label className="text-[11px] font-medium text-zinc-400 block mb-1">
-                  Audio File or Stream URL (optional)
+                  Audio File (max 10 MB) or HTTPS Stream URL
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    value={audioUrl.startsWith('data:') ? 'Audio file attached' : audioUrl}
+                    value={selectedAudioFile ? selectedAudioFile.name : audioUrl}
+                    readOnly={Boolean(selectedAudioFile)}
                     onChange={(e) => setAudioUrl(e.target.value)}
                     placeholder="https://...mp3 or upload file"
-                    className="flex-1 bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                    className="flex-1 bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
                   />
                   <input
                     ref={audioFileInputRef}
@@ -331,12 +412,29 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   <button
                     type="button"
                     onClick={() => audioFileInputRef.current?.click()}
-                    className="px-3 min-h-[40px] rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className="px-3 min-h-[40px] rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload</span>
+                    <Upload className="w-3.5 h-3.5 text-[#00ffcc]" />
+                    <span>{selectedAudioFile ? 'Change' : 'Upload'}</span>
                   </button>
                 </div>
+                {selectedAudioFile && (
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-emerald-400">
+                    <span>
+                      Ready to upload to Storage ({(selectedAudioFile.size / (1024 * 1024)).toFixed(2)} MB)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAudioFile(null)}
+                      className="text-zinc-400 hover:text-white underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+                {audioUploadError && (
+                  <p className="mt-1.5 text-[11px] text-rose-400">{audioUploadError}</p>
+                )}
               </div>
 
               <div>
@@ -348,17 +446,27 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   value={demoNote}
                   onChange={(e) => setDemoNote(e.target.value)}
                   placeholder="Mix v2 — let us know thoughts on drums..."
-                  className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                  className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
                 />
               </div>
 
               <button
                 type="button"
+                disabled={isUploadingAudio}
                 onClick={handleSendDemo}
-                className="w-full min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send Waveform Demo Card</span>
+                {isUploadingAudio ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Uploading Audio to Storage...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Send Waveform Demo Card</span>
+                  </>
+                )}
               </button>
             </>
           )}
@@ -368,10 +476,10 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
               <div
                 className={`w-20 h-20 rounded-full flex items-center justify-center border-2 transition-all ${
                   isRecording
-                    ? 'bg-rose-600/20 border-rose-500 text-rose-400 scene-note-flash-ring'
-                    : recordedAudioUrl
-                    ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-400'
-                    : 'bg-white/[0.05] border-white/[0.12] text-zinc-300'
+                    ? 'bg-violet-500/20 border-violet-400 text-violet-300 scene-note-flash-ring'
+                    : recordedBlob
+                      ? 'bg-emerald-500/15 border-[#00ffcc]/70 text-[#00ffcc]'
+                      : 'bg-white/[0.05] border-white/[0.12] text-zinc-300'
                 }`}
               >
                 <Mic className="w-8 h-8" />
@@ -382,6 +490,10 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                 <span className="text-xs font-normal text-zinc-500 ml-1.5">/ 1:00</span>
               </p>
 
+              {recordedPreviewUrl && !isRecording && (
+                <audio controls src={recordedPreviewUrl} className="w-full h-9" />
+              )}
+
               {recordError && (
                 <p className="text-xs text-rose-400 text-center">{recordError}</p>
               )}
@@ -390,31 +502,42 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                 {!isRecording ? (
                   <button
                     type="button"
+                    disabled={isUploadingAudio}
                     onClick={startRecording}
-                    className="flex-1 min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    <Mic className="w-4 h-4 text-rose-400" />
-                    <span>{recordedAudioUrl ? 'Re-record' : 'Start Recording'}</span>
+                    <Mic className="w-4 h-4 text-[#00ffcc]" />
+                    <span>{recordedBlob ? 'Re-record' : 'Start Recording'}</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={stopRecording}
-                    className="flex-1 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" />
                     <span>Stop Recording</span>
                   </button>
                 )}
 
-                {recordedAudioUrl && !isRecording && (
+                {recordedBlob && !isRecording && (
                   <button
                     type="button"
+                    disabled={isUploadingAudio}
                     onClick={handleSendVoiceNote}
-                    className="flex-1 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Send Voice Note</span>
+                    {isUploadingAudio ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Send Voice Note</span>
+                      </>
+                    )}
                   </button>
                 )}
               </div>
@@ -431,7 +554,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   <select
                     value={selectedShowId}
                     onChange={(e) => handleSelectShow(e.target.value)}
-                    className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                    className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-violet-500/60"
                   >
                     <option value="">Select a show (optional)...</option>
                     {upcomingShows.map((s) => (
@@ -451,7 +574,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   type="text"
                   value={offerTitle}
                   onChange={(e) => setOfferTitle(e.target.value)}
-                  className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                  className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-violet-500/60"
                 />
               </div>
 
@@ -465,7 +588,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                     value={offerVenue}
                     onChange={(e) => setOfferVenue(e.target.value)}
                     placeholder="e.g. The Bottleneck"
-                    className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                    className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500/60"
                   />
                 </div>
                 <div>
@@ -477,7 +600,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                     value={offerCity}
                     onChange={(e) => setOfferCity(e.target.value)}
                     placeholder="e.g. Lawrence, KS"
-                    className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                    className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500/60"
                   />
                 </div>
               </div>
@@ -492,7 +615,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                     value={offerDate}
                     onChange={(e) => setOfferDate(e.target.value)}
                     placeholder="e.g. Nov 28, 2026"
-                    className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                    className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500/60"
                   />
                 </div>
                 {mode === 'offer' && (
@@ -505,7 +628,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                       value={offerGuarantee}
                       onChange={(e) => setOfferGuarantee(e.target.value)}
                       placeholder="$1,000 + Door"
-                      className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                      className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500/60"
                     />
                   </div>
                 )}
@@ -520,14 +643,14 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
                   value={offerTerms}
                   onChange={(e) => setOfferTerms(e.target.value)}
                   placeholder="Load-in time, backline, door split..."
-                  className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-rose-500/60"
+                  className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-violet-500/60"
                 />
               </div>
 
               <button
                 type="button"
                 onClick={handleSendOfferOrShow}
-                className="w-full min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>{mode === 'show' ? 'Share Show Card' : 'Send Tour Offer Card'}</span>

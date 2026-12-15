@@ -25,6 +25,9 @@ import {
   Cpu
 } from 'lucide-react';
 import { uploadAudioVault } from '../../../lib/storage';
+import { validateAudioFileFormat } from '../../../lib/uploadGuard';
+import { supabase } from '../../../lib/supabaseClient';
+import { requestPauseSceneRadio } from '../../social/utils/mediaPlaybackCoordinator';
 import { transcodeAudioFileInBrowser } from '../../../utils/audioTranscoder';
 
 export interface UploadItem {
@@ -54,6 +57,7 @@ interface MasterAudioUploaderModalProps {
   onClose: () => void;
   bandId?: string;
   bandName?: string;
+  ownerId?: string;
   onTrackUploaded?: (track: any) => void;
   triggerNotification?: (msg: string) => void;
 }
@@ -61,8 +65,9 @@ interface MasterAudioUploaderModalProps {
 export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> = ({
   isOpen,
   onClose,
-  bandId = 'virulent_excision',
-  bandName = 'Virulent Excision',
+  bandId = '',
+  bandName = 'Active Band',
+  ownerId,
   onTrackUploaded,
   triggerNotification
 }) => {
@@ -119,15 +124,20 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
 
   // Process incoming files from input or drag-and-drop
   const handleAddFiles = async (files: File[]) => {
-    const audioFiles = files.filter(f => f.type.startsWith('audio/') || /\.(mp3|wav|flac|m4a|aac|ogg)$/i.test(f.name));
-    if (audioFiles.length === 0) {
-      triggerNotification?.('⚠️ Please select valid audio master files (.wav, .mp3, .flac, .aac, .m4a)');
-      return;
+    const validFiles: File[] = [];
+    for (const f of files) {
+      const check = validateAudioFileFormat(f);
+      if (!check.ok) {
+        triggerNotification?.(check.errorMessage || 'Invalid audio file format or exceeds 50 MB.');
+      } else {
+        validFiles.push(f);
+      }
     }
+    if (validFiles.length === 0) return;
 
     const newItems: UploadItem[] = [];
-    for (let i = 0; i < audioFiles.length; i++) {
-      const file = audioFiles[i];
+    for (let i = 0; i < validFiles.length; i++) {
+      const file = validFiles[i];
       const metadata = await inspectAudioFile(file);
       const sizeInMB = (file.size / (1024 * 1024)).toFixed(1);
 
@@ -214,76 +224,125 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
 
       const startTime = Date.now();
 
-      // Perform actual storage upload
-      const publicUrl = await uploadAudioVault(
-        fileToUpload,
-        fileToUpload.name,
-        (percent) => {
-          const calculatedProgress = 30 + Math.round((percent / 100) * 55);
-          const elapsedSecs = (Date.now() - startTime) / 1000;
-          const uploadedMBNum = (fileToUpload.size * (percent / 100)) / (1024 * 1024);
-          const totalMBNum = fileToUpload.size / (1024 * 1024);
-          const speed = elapsedSecs > 0 ? (uploadedMBNum / elapsedSecs).toFixed(1) : '2.4';
+      // Perform actual band-scoped storage upload to audio-vault
+      let publicUrl: string | null = null;
+      try {
+        publicUrl = await uploadAudioVault(
+          fileToUpload,
+          fileToUpload.name,
+          (percent) => {
+            const calculatedProgress = 30 + Math.round((percent / 100) * 55);
+            const elapsedSecs = (Date.now() - startTime) / 1000;
+            const uploadedMBNum = (fileToUpload.size * (percent / 100)) / (1024 * 1024);
+            const totalMBNum = fileToUpload.size / (1024 * 1024);
+            const speed = elapsedSecs > 0 ? (uploadedMBNum / elapsedSecs).toFixed(1) : '2.4';
 
-          updateQueueItem(item.id, {
-            progress: calculatedProgress,
-            uploadedMB: `${uploadedMBNum.toFixed(1)} MB`,
-            totalMB: `${totalMBNum.toFixed(1)} MB`,
-            speedMBs: `${speed} MB/s`,
-            statusLog: `[3/4] Streaming master bytes to vault (${percent}% - ${speed} MB/s)...`
-          });
-        }
-      );
+            updateQueueItem(item.id, {
+              progress: calculatedProgress,
+              uploadedMB: `${uploadedMBNum.toFixed(1)} MB`,
+              totalMB: `${totalMBNum.toFixed(1)} MB`,
+              speedMBs: `${speed} MB/s`,
+              statusLog: `[3/4] Streaming master bytes to vault (${percent}% - ${speed} MB/s)...`
+            });
+          },
+          {
+            bandId: bandId || undefined,
+            folder: 'masters',
+          }
+        );
+      } catch (uploadErr: any) {
+        const errMsg = uploadErr?.message || 'Upload rejected by Audio Vault.';
+        updateQueueItem(item.id, {
+          status: 'FAILED',
+          progress: 0,
+          error: errMsg,
+          statusLog: `[FAILED] ${errMsg}`,
+        });
+        triggerNotification?.(errMsg);
+        continue;
+      }
 
-      // Stage 3: Normalization & Indexing
+      if (!publicUrl) {
+        const errMsg = 'Upload to Supabase audio-vault failed. Please retry when online.';
+        updateQueueItem(item.id, {
+          status: 'FAILED',
+          progress: 0,
+          error: errMsg,
+          statusLog: `[FAILED] ${errMsg}`,
+        });
+        triggerNotification?.(errMsg);
+        continue;
+      }
+
+      // Stage 3: Registering catalog metadata in music_tracks
       updateQueueItem(item.id, {
         status: 'PROCESSING',
         progress: 90,
-        statusLog: `[4/4] Normalizing loudness to -14.0 LUFS & registering catalog metadata...`
+        statusLog: `[4/4] Registering master in band Audio Vault catalog...`
       });
-      await new Promise(r => setTimeout(r, 500));
 
-      const finalUrl = publicUrl || URL.createObjectURL(item.file);
+      const trackId = `track_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`;
+      const createdAt = new Date().toISOString();
 
-      // Finalized Track Object
       const finalizedTrack = {
-        id: `track_${Date.now()}_${i}`,
+        id: trackId,
         title: item.title,
         albumTitle: item.albumTitle,
         track_number: item.trackNumber,
         duration: item.durationStr,
-        url: finalUrl,
+        url: publicUrl,
         hasAudio: true,
-        fileType: item.format,
+        fileType: effectiveFormat || item.format,
         track_price: item.price,
         track_preview_mode: item.previewMode,
         band_id: bandId,
         band_name: bandName,
-        created_at: new Date().toISOString()
+        owner_id: ownerId || undefined,
+        created_at: createdAt
       };
+
+      if (bandId) {
+        try {
+          await supabase.from('music_tracks').insert([
+            {
+              id: trackId,
+              title: finalizedTrack.title,
+              url: publicUrl,
+              duration: finalizedTrack.duration,
+              fileType: finalizedTrack.fileType,
+              band_id: bandId,
+              owner_id: ownerId || null,
+              track_preview_mode: finalizedTrack.track_preview_mode,
+              track_price: finalizedTrack.track_price,
+              track_visibility: true,
+            },
+          ]);
+        } catch (dbErr) {
+          console.warn('[MasterAudioUploaderModal] music_tracks insert notice:', dbErr);
+        }
+      }
 
       updateQueueItem(item.id, {
         status: 'COMPLETED',
         progress: 100,
-        publicUrl: finalUrl,
-        statusLog: `[SUCCESS] Master audio live & indexed in band catalog!`
+        publicUrl,
+        statusLog: `[SUCCESS] Master archived in Audio Vault`
       });
 
-      // Save to localStorage discography
-      try {
-        const key = `nexus_core_band_tracks_${bandId}`;
-        const existingRaw = localStorage.getItem(key) || localStorage.getItem('distro_db_music_tracks');
-        let existingList: any[] = [];
-        if (existingRaw) {
-          try { existingList = JSON.parse(existingRaw); } catch (_) {}
-        }
-        const updatedList = [finalizedTrack, ...existingList.filter(t => t.id !== finalizedTrack.id)];
-        localStorage.setItem(key, JSON.stringify(updatedList));
-        localStorage.setItem('distro_db_music_tracks', JSON.stringify(updatedList));
-        
-        // Notify window for real-time reactivity
-        window.dispatchEvent(new CustomEvent('nexus_band_tracks_updated', { detail: finalizedTrack }));
-      } catch (_) {}
+      // Save strictly to band-scoped localStorage cache (no global cross-band leak)
+      if (bandId) {
+        try {
+          const key = `nexus_core_band_tracks_${bandId}`;
+          const existingRaw = localStorage.getItem(key);
+          let existingList: any[] = [];
+          if (existingRaw) {
+            try { existingList = JSON.parse(existingRaw); } catch (_) {}
+          }
+          const updatedList = [finalizedTrack, ...existingList.filter(t => t.id !== finalizedTrack.id)];
+          localStorage.setItem(key, JSON.stringify(updatedList));
+          window.dispatchEvent(new CustomEvent('nexus_band_tracks_updated', { detail: finalizedTrack }));
+        } catch (_) {}
+      }
 
       if (onTrackUploaded) {
         onTrackUploaded(finalizedTrack);
@@ -308,6 +367,7 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
       audioPlayerRef.current.pause();
       setPlayingTrackId(null);
     } else {
+      requestPauseSceneRadio('studio_master_preview');
       const src = item.publicUrl || URL.createObjectURL(item.file);
       audioPlayerRef.current.src = src;
       audioPlayerRef.current.play().catch(err => console.warn('Preview error:', err));

@@ -4,11 +4,22 @@ import { loadFeedCache, saveFeedCache, getDeletedPostIdsLocal, resolveWorkspaceE
 import { getSupabase, subscribeToTable } from '../../../supabase';
 import { extractYouTubeId } from '../utils/postSyncUtils';
 import { mergePostWithReactions } from '../utils/reactionStore';
-import { isMiguelNameOrProfile } from '../utils/profileUtils';
 import { fetchGlobalInteractions } from '../../../services/postInteractionsService';
-import { MIGUEL_DEFAULT_AVATAR, DEFAULT_PERSONAL_AVATAR } from '../../../utils/bandProfileUtils';
+import {
+  DEFAULT_PERSONAL_AVATAR,
+  isPlaceholderAvatarUrl,
+} from '../../../utils/bandProfileUtils';
+import {
+  resolvePersonalPortalAvatar,
+  isExplicitWorkspaceAssetUrl,
+  isExplicitPersonalAvatarUrl,
+  isValidAvatarImageUrl,
+} from '../navigation/SwipableWorkspaceEntityCard';
+import { loadProfileIndexedDBCache } from '../utils/feedCacheUtils';
+import { getCachedProfileImage, cacheProfileImage } from '../../../services/profileImageCacheService';
 import {
   cachedSupabaseQuery,
+  getCachedSupabaseValue,
   hasAuthenticatedSupabaseSession,
   NEXUS_POST_LIST_COLUMNS,
   POST_AUTHOR_PROFILE_COLUMNS,
@@ -16,6 +27,7 @@ import {
 } from '../../../lib/supabaseQueryCache';
 
 const FEED_PAGE_SIZE = 30;
+const recoveredPersonalAvatarAttemptedUids = new Set<string>();
 
 interface UseFeedLocalCacheOptions {
   portalRole: string;
@@ -59,25 +71,40 @@ export function useFeedLocalCache({
 
         const storedFeed = await loadFeedCache(portalRole, userProfile?.id, resolvedEntityId);
         if (!active) return;
-        const currentLiveAvatar = userProfile?.avatar || userProfile?.avatar_url || userProfile?.profile_avatar;
-        // Sanitize stored feed in case any of the current user's personal posts had their avatar corrupted by a band event
+        const syncPersonalAvatar = resolvePersonalPortalAvatar(userProfile, undefined, activeBand);
+        const currentLiveAvatar =
+          syncPersonalAvatar && !isPlaceholderAvatarUrl(syncPersonalAvatar)
+            ? syncPersonalAvatar
+            : null;
+        // Live-refresh the current user's personal post avatars strictly by ID match
         let finalFeed = (storedFeed || []).map(post => {
           const rawPost = post as any;
           const isPostSelf = Boolean(
-            (userProfile?.id && (post.author?.id === userProfile.id || rawPost.profile_id === userProfile.id || rawPost.user_id === userProfile.id || rawPost.author_id === userProfile.id)) ||
-            (userProfile?.console_handle && userProfile.console_handle !== '@user' && userProfile.console_handle !== 'user' && post.author?.name && (
-              post.author.name.toLowerCase() === userProfile.console_handle.toLowerCase().replace(/^@/, '') ||
-              post.author.name.toLowerCase() === userProfile.console_handle.toLowerCase()
-            )) ||
-            (userProfile?.name && userProfile.name !== 'User' && userProfile.name !== 'New User' && userProfile.name !== 'Nexus Member' && post.author?.name && post.author.name.toLowerCase() === userProfile.name.toLowerCase())
+            userProfile?.id &&
+            (post.author?.id === userProfile.id ||
+              rawPost.profile_id === userProfile.id ||
+              rawPost.user_id === userProfile.id ||
+              rawPost.author_id === userProfile.id ||
+              rawPost.authorId === userProfile.id)
           );
           const postWorkspace = (rawPost.workspace_type || rawPost.workspaceType || post.author?.workspace_type || post.author?.workspaceType || '').toLowerCase();
-          const isEntityPost = postWorkspace === 'band' || postWorkspace === 'creative' || postWorkspace === 'promoter' || postWorkspace === 'label' ||
-            post.author?.role === 'Band / Artist' || post.author?.role === 'Creative Pro' || post.author?.role === 'Promoter / Venue' || post.author?.role === 'Record Label' ||
-            Boolean((post.author as any)?.isBand);
+          const isEntityPost = Boolean(
+            rawPost.band_id ||
+            (post.author as any)?.band_id ||
+            postWorkspace === 'band' ||
+            postWorkspace === 'creative' ||
+            postWorkspace === 'promoter' ||
+            postWorkspace === 'label' ||
+            post.author?.role === 'Band / Artist' ||
+            post.author?.role === 'Creative Pro' ||
+            post.author?.role === 'Promoter / Venue' ||
+            post.author?.role === 'Record Label' ||
+            (post.author as any)?.isBand
+          );
           if (isPostSelf && !isEntityPost && currentLiveAvatar) {
             return {
               ...post,
+              authorAvatar: currentLiveAvatar,
               author: {
                 ...post.author,
                 avatar: currentLiveAvatar
@@ -87,12 +114,12 @@ export function useFeedLocalCache({
           return post;
         });
 
-        // Fetch from Supabase
+        // Fetch from Supabase (with data JSONB so embeds & author metadata always hydrate)
         const supabaseClient = getSupabase();
         if (supabaseClient) {
           try {
             const postsQueryResult = await cachedSupabaseQuery(
-              `social_nexus_posts_p1_${FEED_PAGE_SIZE}`,
+              `social_nexus_posts_v2_p1_${FEED_PAGE_SIZE}`,
               async () => {
                 const initialRes = await supabaseClient
                   .from('nexus_posts')
@@ -109,7 +136,16 @@ export function useFeedLocalCache({
                   .select(NEXUS_POST_LIST_COLUMNS)
                   .order('created_at', { ascending: false })
                   .limit(FEED_PAGE_SIZE);
-                return { data: fallbackRes.data, error: fallbackRes.error };
+                if (!fallbackRes.error) {
+                  return { data: fallbackRes.data, error: null };
+                }
+
+                const minimalRes = await supabaseClient
+                  .from('nexus_posts')
+                  .select('id, profile_id, content, media_url, reactions, created_at')
+                  .order('created_at', { ascending: false })
+                  .limit(FEED_PAGE_SIZE);
+                return { data: minimalRes.data, error: minimalRes.error };
               },
               30_000
             );
@@ -120,7 +156,7 @@ export function useFeedLocalCache({
             if (!error && data) {
               feedPageOffsetRef.current = data.length;
               setHasMoreFeed(data.length >= FEED_PAGE_SIZE);
-              const deletedPosts = getDeletedPostIdsLocal();
+              const deletedPosts = getDeletedPostIdsLocal(userProfile?.id);
               const filteredData = data.filter((item: any) => {
                 if (deletedPosts.includes(item.id)) return false;
                 if (isBrokenOrDeletedPost(item)) return false;
@@ -149,29 +185,16 @@ export function useFeedLocalCache({
                       ? (typeof item.data === 'string' ? JSON.parse(item.data) : item.data)
                       : cachedFallback;
 
-                    const authorNameVal = (postObj.authorName || postObj.author?.name || item.profiles?.full_name || item.profiles?.name || '').toLowerCase();
-                    const authorHandleVal = (postObj.authorHandle || postObj.author?.console_handle || item.profiles?.console_handle || '').toLowerCase();
-
-                    const isViewerMiguel = isMiguelNameOrProfile(userProfile);
                     const isSelf = Boolean(
-                      (userProfile?.id && (userProfile.id === item.profiles?.id || userProfile.id === item.profile_id || userProfile.id === postObj.author?.id || userProfile.id === postObj.authorId)) ||
-                      (userProfile?.email && (userProfile.email.toLowerCase() === (item.profiles?.email || '').toLowerCase() || userProfile.email.toLowerCase() === (postObj.author?.email || '').toLowerCase())) ||
-                      (userProfile?.console_handle && (
-                        userProfile.console_handle.toLowerCase() === authorHandleVal ||
-                        userProfile.console_handle.replace(/^@/, '').toLowerCase() === authorHandleVal.replace(/^@/, '') ||
-                        userProfile.console_handle.toLowerCase() === authorNameVal
-                      )) ||
-                      (userProfile?.name && authorNameVal === userProfile.name.toLowerCase()) ||
-                      (userProfile?.full_name && authorNameVal === userProfile.full_name.toLowerCase()) ||
-                      (isViewerMiguel && (
-                        authorNameVal.includes('goregrinder') ||
-                        authorNameVal.includes('bdmceo') ||
-                        authorNameVal === 'miguel medina'
-                      ))
+                      userProfile?.id &&
+                      (userProfile.id === item.profiles?.id ||
+                        userProfile.id === item.profile_id ||
+                        userProfile.id === postObj.author?.id ||
+                        userProfile.id === postObj.authorId ||
+                        userProfile.id === postObj.profile_id)
                     );
 
-                    const localStoredAvatar = typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null;
-                    const liveSelfAvatar = isSelf ? (userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || localStoredAvatar) : null;
+                    const liveSelfAvatar = isSelf ? currentLiveAvatar : null;
 
                     const isCreativePost = postObj.workspace_type === 'creative' ||
                       postObj.workspaceType === 'creative' ||
@@ -180,7 +203,10 @@ export function useFeedLocalCache({
                       postObj.persona_id?.includes('creative') ||
                       (item.profiles?.account_type === 'creative');
 
+                    const resolvedBandId = item.band_id || postObj.band_id || postObj.bandId || postObj.author?.band_id || null;
+
                     const isBandPost = !isCreativePost && (
+                      Boolean(resolvedBandId) ||
                       postObj.workspace_type === 'band' ||
                       postObj.workspaceType === 'band' ||
                       postObj.authorRole === 'Band / Artist' ||
@@ -224,27 +250,30 @@ export function useFeedLocalCache({
                       ? (postObj.author?.name || postObj.authorName)
                       : (isCreativePost && (postObj.author?.name || postObj.authorName))
                       ? (postObj.author?.name || postObj.authorName)
-                      : (postObj.authorName || postObj.author?.name || item.profiles?.console_handle || item.profiles?.full_name || 'Anonymous');
+                      : (item.profiles?.full_name || item.profiles?.console_handle || postObj.authorName || postObj.author?.name || 'Scene Member');
 
                     const isNonPersonalEntityPost = isBandPost || isCreativePost || isLabelPost || isPromoterPost;
                     const dedicatedAvatar = postObj.authorAvatar || postObj.author?.avatar;
-                    const resolvedAvatar = (!isNonPersonalEntityPost && isSelf && (liveSelfAvatar || item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar))
-                      ? (liveSelfAvatar || item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar)
-                      : ((dedicatedAvatar && !dedicatedAvatar.includes('ui-avatars.com'))
-                        ? dedicatedAvatar
-                        : (isSelf
-                          ? (liveSelfAvatar || item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar || item.profiles?.profile_image || dedicatedAvatar || undefined)
-                          : (item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar || item.profiles?.profile_image || dedicatedAvatar || undefined)));
+                    const liveProfileAvatar = item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar || item.profiles?.profile_image || null;
+                    const isCleanPersonal = (val?: string | null) =>
+                      Boolean(val && !isPlaceholderAvatarUrl(val) && !isExplicitWorkspaceAssetUrl(val));
 
-                    // Keep render strictly read-only (never issue write-on-read updates inside .map)
+                    const resolvedAvatar = !isNonPersonalEntityPost
+                      ? ((isCleanPersonal(liveSelfAvatar) ? liveSelfAvatar : null) ||
+                        (isCleanPersonal(liveProfileAvatar) ? liveProfileAvatar : null) ||
+                        (isCleanPersonal(dedicatedAvatar) ? dedicatedAvatar : undefined))
+                      : ((!isPlaceholderAvatarUrl(dedicatedAvatar) ? dedicatedAvatar : null) ||
+                        (!isPlaceholderAvatarUrl(liveProfileAvatar) ? liveProfileAvatar : undefined));
 
                     const author = {
                       id: postObj.author?.id || item.profiles?.id || item.profile_id,
+                      ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
                       name: resolvedName,
                       avatar: resolvedAvatar,
                       role: resolvedRole,
                       workspace_type: resolvedWorkspaceType,
                       workspaceType: resolvedWorkspaceType,
+                      isBand: isBandPost,
                       isYou: isSelf
                     };
 
@@ -268,10 +297,21 @@ export function useFeedLocalCache({
                       ? item.media_url
                       : (postObj.media_url || postObj.mediaUrl || postObj.image || (postObj.images && postObj.images[0]) || null);
 
+                    const resolvedSongData = postObj.songData || postObj.song_data || postObj.attached_song || undefined;
+                    const resolvedTapeData = postObj.tapeData || postObj.tape_data || undefined;
+                    const resolvedAlbumData = postObj.albumData || postObj.album_data || undefined;
+                    const resolvedPollData = postObj.pollData || postObj.poll_data || undefined;
+                    const resolvedMerchData = postObj.merchData || postObj.merch_data || undefined;
+                    const resolvedEventData = postObj.eventData || postObj.event_data || undefined;
+                    const resolvedTourData = postObj.tourData || postObj.tour_data || undefined;
+                    const resolvedTicketData = postObj.ticketData || postObj.ticket_data || undefined;
+                    const resolvedClassifiedData = postObj.classifiedData || postObj.classified_data || undefined;
+                    const resolvedFestivalData = postObj.festivalData || postObj.festival_data || undefined;
+
                     const ytId = postObj.youtubeId || postObj.youtube_id || extractYouTubeId(postObj.youtubeUrl || postObj.youtube_url || rawMediaUrl || contentText);
                     const ytUrl = postObj.youtubeUrl || postObj.youtube_url || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : null);
 
-                    const resolvedMediaUrl = rawMediaUrl || ytUrl || postObj.tapeData?.audioUrl || postObj.songData?.audioUrl || null;
+                    const resolvedMediaUrl = rawMediaUrl || ytUrl || resolvedTapeData?.audioUrl || resolvedSongData?.audioUrl || null;
                     
                     let imagesArr: string[] = [];
                     if (Array.isArray(postObj.images)) {
@@ -289,6 +329,10 @@ export function useFeedLocalCache({
                     const parsedPostItem = {
                       ...postObj,
                       id: item.id || postObj.id,
+                      profile_id: item.profile_id || postObj.profile_id || postObj.author?.id,
+                      ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+                      workspace_type: resolvedWorkspaceType,
+                      workspaceType: resolvedWorkspaceType,
                       timestamp: item.created_at || postObj.timestamp || postObj.created_at || new Date().toISOString(),
                       created_at: item.created_at || postObj.created_at || postObj.timestamp || new Date().toISOString(),
                       content: contentText,
@@ -304,14 +348,22 @@ export function useFeedLocalCache({
                       bandcamp_data: resolvedBandcampData,
                       bandcampUrl: resolvedBandcampUrl,
                       bandcamp_url: resolvedBandcampUrl,
-                      tapeData: postObj.tapeData,
-                      songData: postObj.songData,
-                      pollData: postObj.pollData,
-                      merchData: postObj.merchData,
+                      tapeData: resolvedTapeData,
+                      songData: resolvedSongData,
+                      albumData: resolvedAlbumData,
+                      pollData: resolvedPollData,
+                      merchData: resolvedMerchData,
+                      eventData: resolvedEventData,
+                      tourData: resolvedTourData,
+                      ticketData: resolvedTicketData,
+                      classifiedData: resolvedClassifiedData,
+                      festivalData: resolvedFestivalData,
+                      is_pinned: Boolean(item.is_pinned ?? postObj.is_pinned),
                       reactions: normalizedReactions,
                       likes_count: normalizedReactions.likes,
                       author: author,
-                      type: postObj.type || (postObj.tapeData ? 'tape_share' : postObj.songData ? 'song' : postObj.pollData ? 'poll' : postObj.merchData ? 'merch_drop' : 'post')
+                      authorAvatar: resolvedAvatar,
+                      type: postObj.type || (resolvedTapeData ? 'tape_share' : resolvedSongData ? 'song' : resolvedPollData ? 'poll' : resolvedMerchData ? 'merch_drop' : 'post')
                     };
                     return mergePostWithReactions(parsedPostItem, userProfile?.id);
                   } catch (err) {
@@ -359,11 +411,14 @@ export function useFeedLocalCache({
                   finalFeed = remoteFeed.filter(p => !isBrokenOrDeletedPost(p)).map(p => mergePostWithReactions(p, userProfile?.id));
                 }
 
-                // Query global comments and reactions from persistent backend
+                // Query global comments and reactions from persistent backend (feed posts & comments already loaded from Supabase)
                 try {
-                  const globalInteractions = await fetchGlobalInteractions();
+                  const globalInteractions = await fetchGlobalInteractions(false, {
+                    skipSupabaseFallback: true,
+                    activeUserId: userProfile?.id,
+                  });
                   if (globalInteractions) {
-                    const activeUserId = userProfile?.id || (typeof window !== 'undefined' ? localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id') : null);
+                    const activeUserId = userProfile?.id || null;
 
                     finalFeed = finalFeed.map(p => {
                       const serverComments = globalInteractions.comments?.[p.id] || [];
@@ -481,53 +536,99 @@ export function useFeedLocalCache({
                   }
                 } catch (_) {}
 
-                // Query polls (guarded behind authenticated session to prevent 401 on boot)
+                // Query polls scoped strictly to visible feed posts (including user_id for userVotedOptionIndex hydration)
                 try {
-                  if (await hasAuthenticatedSupabaseSession(supabaseClient)) {
-                    const [{ data: pollsRows }, { data: votesRows }] = await cachedSupabaseQuery(
-                      'social_polls_and_votes_v1',
-                      async () =>
-                        await Promise.all([
-                          supabaseClient.from('nexus_polls').select('id, post_id, question, category, is_unbiased, expires_at, options').limit(100),
-                          supabaseClient.from('nexus_poll_votes').select('poll_id, selected_option_index').limit(500),
-                        ]),
+                  const uuidRegexPolls = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+                  const visiblePollPostIds = Array.from(
+                    new Set(
+                      finalFeed
+                        .map((p) => String(p.id || '').replace(/^nexus_post_/, ''))
+                        .filter((id) => uuidRegexPolls.test(id))
+                    )
+                  ).slice(0, 50);
+
+                  if (visiblePollPostIds.length > 0 && (await hasAuthenticatedSupabaseSession(supabaseClient))) {
+                    const pollsCacheKey = `social_polls_scoped_${visiblePollPostIds.slice(0, 8).join('_')}_${visiblePollPostIds.length}`;
+                    const { pollsRows, votesRows } = await cachedSupabaseQuery(
+                      pollsCacheKey,
+                      async () => {
+                        const { data: pRows } = await supabaseClient
+                          .from('nexus_polls')
+                          .select('id, post_id, question, category, is_unbiased, expires_at, options')
+                          .in('post_id', visiblePollPostIds)
+                          .limit(100);
+                        const pollIds = (pRows || []).map((r: any) => r.id).filter(Boolean);
+                        let vRows: any[] = [];
+                        if (pollIds.length > 0) {
+                          const voteRes = await supabaseClient
+                            .from('nexus_poll_votes')
+                            .select('poll_id, selected_option_index, user_id')
+                            .in('poll_id', pollIds)
+                            .limit(500);
+                          if (!voteRes.error && Array.isArray(voteRes.data)) {
+                            vRows = voteRes.data;
+                          } else {
+                            const fallbackVoteRes = await supabaseClient
+                              .from('nexus_poll_votes')
+                              .select('poll_id, selected_option_index')
+                              .in('poll_id', pollIds)
+                              .limit(500);
+                            vRows = fallbackVoteRes.data || [];
+                          }
+                        }
+                        return { pollsRows: pRows || [], votesRows: vRows };
+                      },
                       60_000
                     );
 
-                  if (pollsRows && pollsRows.length > 0) {
-                    const pollsByPost = pollsRows.reduce((acc, p) => { acc[p.post_id] = p; return acc; }, {} as Record<string, any>);
-                    const votesByPoll = votesRows ? votesRows.reduce((acc, v) => {
-                      if (!acc[v.poll_id]) acc[v.poll_id] = [];
-                      acc[v.poll_id].push(v);
-                      return acc;
-                    }, {} as Record<string, any[]>) : {};
+                    if (pollsRows && pollsRows.length > 0) {
+                      const pollsByPost = pollsRows.reduce((acc: Record<string, any>, p: any) => {
+                        acc[p.post_id] = p;
+                        return acc;
+                      }, {});
+                      const votesByPoll = votesRows.reduce((acc: Record<string, any[]>, v: any) => {
+                        if (!acc[v.poll_id]) acc[v.poll_id] = [];
+                        acc[v.poll_id].push(v);
+                        return acc;
+                      }, {});
 
-                    finalFeed = finalFeed.map(post => {
-                      if (pollsByPost[post.id]) {
-                        const p = pollsByPost[post.id];
-                        const pollVotes = votesByPoll[p.id] || [];
-                        const optionsWithVotes = p.options.map((opt: any, idx: number) => {
-                          const optionVotes = pollVotes.filter((v: any) => v.selected_option_index === idx).length;
-                          return { ...opt, votes: optionVotes };
-                        });
+                      finalFeed = finalFeed.map(post => {
+                        if (pollsByPost[post.id]) {
+                          const p = pollsByPost[post.id];
+                          const pollVotes = votesByPoll[p.id] || [];
+                          const rawOptions = Array.isArray(p.options) ? p.options : [];
+                          const optionsWithVotes = rawOptions.map((opt: any, idx: number) => {
+                            const optionVotes = pollVotes.filter((v: any) => v.selected_option_index === idx).length;
+                            return { ...opt, id: opt.id || `opt_${idx}`, votes: optionVotes };
+                          });
+                          const myVote = userProfile?.id
+                            ? pollVotes.find((v: any) => String(v.user_id || '') === String(userProfile.id))
+                            : null;
+                          const userVotedOptionIndex = typeof myVote?.selected_option_index === 'number' ? myVote.selected_option_index : undefined;
+                          const userVotedOptionId =
+                            userVotedOptionIndex !== undefined && optionsWithVotes[userVotedOptionIndex]
+                              ? optionsWithVotes[userVotedOptionIndex].id
+                              : undefined;
 
-                        return {
-                          ...post,
-                          type: 'poll',
-                          pollData: {
-                            pollId: p.id,
-                            question: p.question,
-                            variant: p.category,
-                            isTimed: !p.is_unbiased,
-                            expiresAt: p.expires_at,
-                            options: optionsWithVotes,
-                            totalVotes: pollVotes.length
-                          }
-                        };
-                      }
-                      return post;
-                    });
-                  }
+                          return {
+                            ...post,
+                            type: 'poll',
+                            pollData: {
+                              pollId: p.id,
+                              question: p.question,
+                              variant: p.category,
+                              isTimed: !p.is_unbiased,
+                              expiresAt: p.expires_at,
+                              options: optionsWithVotes,
+                              totalVotes: pollVotes.length,
+                              userVotedOptionIndex,
+                              userVotedOptionId,
+                            }
+                          };
+                        }
+                        return post;
+                      });
+                    }
                   }
                 } catch (pollErr) {
                   console.warn("Notice querying nexus_polls:", pollErr);
@@ -563,6 +664,101 @@ export function useFeedLocalCache({
         if (active) {
           _setFeed(finalFeed);
         }
+
+        // One-time async personal avatar recovery (IndexedDB / Storage avatars bucket / Archived Profile Photo)
+        // when the signed-in user's personal avatar isn't resolved synchronously yet (e.g., fresh device or mobile).
+        const uid = String(userProfile?.id || '').trim();
+        if (
+          active &&
+          uid &&
+          uid !== 'guest' &&
+          !currentLiveAvatar &&
+          !recoveredPersonalAvatarAttemptedUids.has(uid)
+        ) {
+          recoveredPersonalAvatarAttemptedUids.add(uid);
+          (async () => {
+            const broadcastRecovered = (url?: string | null): boolean => {
+              if (!active || !url) return false;
+              const verified = resolvePersonalPortalAvatar(userProfile, url, activeBand);
+              if (!verified || isPlaceholderAvatarUrl(verified)) return false;
+              try {
+                cacheProfileImage(`profile_avatar_${uid}`, verified).catch(() => {});
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('nexus_user_avatar', verified);
+                  localStorage.setItem('nexus_avatar', verified);
+                  window.dispatchEvent(
+                    new CustomEvent('nexus_avatar_updated', {
+                      detail: { id: uid, avatarUrl: verified, role: 'industry_pro' },
+                    })
+                  );
+                }
+              } catch {}
+              return true;
+            };
+
+            try {
+              const [indCache, fanCache, cachedImg] = await Promise.all([
+                loadProfileIndexedDBCache('industry_pro', uid).catch(() => null),
+                loadProfileIndexedDBCache('fan_only', uid).catch(() => null),
+                getCachedProfileImage(`profile_avatar_${uid}`).catch(() => null),
+              ]);
+              if (broadcastRecovered(indCache?.profileAvatarUrl)) return;
+              if (broadcastRecovered(fanCache?.profileAvatarUrl)) return;
+              if (broadcastRecovered(cachedImg)) return;
+            } catch {}
+
+            const sb = getSupabase();
+            if (!sb || !active) return;
+
+            try {
+              if (sb.storage?.from) {
+                const { data: files } = await sb.storage
+                  .from('avatars')
+                  .list(uid, { limit: 50, sortBy: { column: 'created_at', order: 'desc' } });
+                if (Array.isArray(files) && files.length > 0) {
+                  const isImg = (name: string) => /\.(webp|png|jpe?g|gif)$/i.test(name);
+                  const candidates = files
+                    .filter((f: any) => f?.name && isImg(f.name) && !isExplicitWorkspaceAssetUrl(f.name))
+                    .sort((a: any, b: any) => {
+                      const aPers = isExplicitPersonalAvatarUrl(a.name) ? 1 : 0;
+                      const bPers = isExplicitPersonalAvatarUrl(b.name) ? 1 : 0;
+                      if (aPers !== bPers) return bPers - aPers;
+                      return (Date.parse(b?.updated_at || b?.created_at || '0') || 0) - (Date.parse(a?.updated_at || a?.created_at || '0') || 0);
+                    });
+                  for (const file of candidates) {
+                    const { data: pub } = sb.storage.from('avatars').getPublicUrl(`${uid}/${file.name}`);
+                    if (isValidAvatarImageUrl(pub?.publicUrl) && broadcastRecovered(pub.publicUrl)) {
+                      return;
+                    }
+                  }
+                }
+              }
+            } catch {}
+
+            try {
+              const { data: archived } = await sb
+                .from('nexus_posts')
+                .select('content, media_url, data')
+                .eq('profile_id', uid)
+                .order('created_at', { ascending: false })
+                .limit(25);
+              if (Array.isArray(archived)) {
+                for (const row of archived) {
+                  if (String(row?.content || '').toLowerCase().trim() === 'archived profile photo') {
+                    if (broadcastRecovered(row?.media_url)) return;
+                  }
+                }
+                for (const row of archived) {
+                  const d = typeof row?.data === 'string' ? (() => { try { return JSON.parse(row.data); } catch { return {}; } })() : (row?.data || {});
+                  const ws = String(d?.workspace_type || d?.workspaceType || '').toLowerCase();
+                  if (!ws || ws === 'fan' || ws === 'fan_only' || ws === 'industry_pro') {
+                    if (broadcastRecovered(d?.author?.avatar || d?.authorAvatar)) return;
+                  }
+                }
+              }
+            } catch {}
+          })();
+        }
       } catch (e) {
         console.warn("Failed to load feed from IndexedDB:", e);
       }
@@ -588,9 +784,49 @@ export function useFeedLocalCache({
       const batch = pendingPostPayloads;
       pendingPostPayloads = [];
 
-      const deletedPosts = getDeletedPostIdsLocal();
+      const deletedPosts = getDeletedPostIdsLocal(userProfile?.id);
       const upserts: any[] = [];
       const deletes = new Set<string>();
+
+      // Batch-resolve any missing author profiles once per flush instead of N+1 .single() calls
+      const profileById = new Map<string, any>();
+      const cachedDirProfiles = getCachedSupabaseValue<any[]>('profiles:dir:') || [];
+      cachedDirProfiles.forEach((p: any) => {
+        if (p?.id) profileById.set(String(p.id), p);
+      });
+
+      const missingProfileIds = Array.from(
+        new Set(
+          batch
+            .filter((p) => (p.eventType === 'INSERT' || p.eventType === 'UPDATE') && p.new && !p.new.profiles && p.new.profile_id)
+            .map((p) => String(p.new.profile_id))
+            .filter((id) => Boolean(id) && !profileById.has(id))
+        )
+      );
+
+      if (missingProfileIds.length > 0) {
+        const supabaseClient = getSupabase();
+        if (supabaseClient && (await hasAuthenticatedSupabaseSession(supabaseClient))) {
+          try {
+            const batchKey = `profiles:batch_ids:${missingProfileIds.slice().sort().join(',')}`;
+            const { data: profRows } = await cachedSupabaseQuery(
+              batchKey,
+              async () =>
+                await supabaseClient
+                  .from('profiles')
+                  .select(PROFILE_CARD_COLUMNS)
+                  .in('id', missingProfileIds)
+                  .limit(missingProfileIds.length),
+              60_000
+            );
+            if (Array.isArray(profRows)) {
+              profRows.forEach((prof: any) => {
+                if (prof?.id) profileById.set(String(prof.id), prof);
+              });
+            }
+          } catch (_) {}
+        }
+      }
 
       for (const payload of batch) {
         if (!active) return;
@@ -600,42 +836,20 @@ export function useFeedLocalCache({
             if (!newItem) continue;
             let parsedPost = typeof newItem.data === 'string' ? JSON.parse(newItem.data) : (newItem.data || {});
 
-            let profile = newItem.profiles;
-            if (!profile && newItem.profile_id) {
-              const supabaseClient = getSupabase();
-              if (supabaseClient && (await hasAuthenticatedSupabaseSession(supabaseClient))) {
-                const { data: profData } = await supabaseClient
-                  .from('profiles')
-                  .select(PROFILE_CARD_COLUMNS)
-                  .eq('id', newItem.profile_id)
-                  .single();
-                profile = profData;
-              }
-            }
+            const profile = newItem.profiles || (newItem.profile_id ? profileById.get(String(newItem.profile_id)) : undefined);
 
-            const authorNameVal = (parsedPost.authorName || parsedPost.author?.name || profile?.full_name || profile?.name || '').toLowerCase();
-            const authorHandleVal = (parsedPost.authorHandle || parsedPost.author?.console_handle || profile?.console_handle || '').toLowerCase();
-
-            const isViewerMiguel = isMiguelNameOrProfile(userProfile);
             const isSelf = Boolean(
-              (userProfile?.id && (userProfile.id === profile?.id || userProfile.id === newItem.profile_id || userProfile.id === parsedPost.author?.id || userProfile.id === parsedPost.authorId)) ||
-              (userProfile?.email && (userProfile.email.toLowerCase() === (profile?.email || '').toLowerCase() || userProfile.email.toLowerCase() === (parsedPost.author?.email || '').toLowerCase())) ||
-              (userProfile?.console_handle && (
-                userProfile.console_handle.toLowerCase() === authorHandleVal ||
-                userProfile.console_handle.replace(/^@/, '').toLowerCase() === authorHandleVal.replace(/^@/, '') ||
-                userProfile.console_handle.toLowerCase() === authorNameVal
-              )) ||
-              (userProfile?.name && authorNameVal === userProfile.name.toLowerCase()) ||
-              (userProfile?.full_name && authorNameVal === userProfile.full_name.toLowerCase()) ||
-              (isViewerMiguel && (
-                authorNameVal.includes('goregrinder') ||
-                authorNameVal.includes('bdmceo') ||
-                authorNameVal === 'miguel medina'
-              ))
+              userProfile?.id &&
+              (userProfile.id === profile?.id ||
+                userProfile.id === newItem.profile_id ||
+                userProfile.id === parsedPost.author?.id ||
+                userProfile.id === parsedPost.authorId ||
+                userProfile.id === parsedPost.profile_id)
             );
 
-            const localStoredAvatar = typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null;
-            const liveSelfAvatar = isSelf ? (userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || localStoredAvatar) : null;
+            const liveSelfAvatar = isSelf
+              ? (userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar || null)
+              : null;
 
             const isCreativePost = parsedPost.workspace_type === 'creative' ||
               parsedPost.workspaceType === 'creative' ||
@@ -935,28 +1149,22 @@ export function useFeedLocalCache({
       const newUrl = detail?.avatarUrl || detail?.avatar_url || detail?.logo_url || detail?.avatar;
       if (!newUrl) return;
 
-      const targetId = detail?.id || userProfile?.id;
-      const targetName = (detail?.authorName || detail?.name || userProfile?.name || '').toLowerCase().trim();
+      const targetId = String(detail?.id || userProfile?.id || '').trim();
+      const targetBandId = String(detail?.bandId || detail?.band_id || '').trim();
+      const isBandUpdate = Boolean(targetBandId || detail?.authorRole?.toLowerCase().includes('band'));
 
       setFeed((prev: FeedItem[]) => prev.map(post => {
         const rawPost = post as any;
-        const postAuthorId = rawPost.author_id || rawPost.authorId || rawPost.profile_id || rawPost.user_id || post.author?.id;
-        const postAuthorName = (post.author?.name || rawPost.authorName || '').toLowerCase().trim();
+        const postAuthorId = String(rawPost.author_id || rawPost.authorId || rawPost.profile_id || rawPost.user_id || post.author?.id || '').trim();
+        const postBandId = String(rawPost.band_id || (post.author as any)?.band_id || '').trim();
         const postWorkspace = (rawPost.workspace_type || rawPost.workspaceType || post.author?.workspace_type || post.author?.workspaceType || '').toLowerCase();
-        const isBandPost = postWorkspace === 'band' || post.author?.role === 'Band / Artist' || Boolean((post.author as any)?.isBand);
+        const isBandPost = Boolean(postBandId || postWorkspace === 'band' || post.author?.role === 'Band / Artist' || (post.author as any)?.isBand);
 
-        const isMatch = Boolean(
-          (targetId && postAuthorId === targetId) ||
-          (targetName && targetName !== 'user' && targetName !== 'anonymous' && (
-            postAuthorName === targetName ||
-            (targetName.includes('miguel') && postAuthorName.includes('bdmceo')) ||
-            (targetName.includes('bdmceo') && postAuthorName.includes('miguel'))
-          ))
-        );
+        const isMatch = isBandUpdate
+          ? Boolean(isBandPost && ((targetBandId && postBandId === targetBandId) || (targetId && postAuthorId === targetId)))
+          : Boolean(!isBandPost && targetId && postAuthorId === targetId);
 
-        // Update post avatar for all matching author posts (skip purely band posts only if this update is not for a band)
-        const isBandUpdate = detail?.authorRole?.toLowerCase().includes('band');
-        if (isMatch && (!isBandPost || isBandUpdate)) {
+        if (isMatch) {
           return {
             ...post,
             authorAvatar: newUrl,
@@ -965,7 +1173,7 @@ export function useFeedLocalCache({
             author_avatar: newUrl,
             author: {
               ...(post.author || {}),
-              name: post.author?.name || 'User',
+              name: post.author?.name || 'Scene Member',
               avatar: newUrl,
               avatar_url: newUrl
             }
@@ -996,11 +1204,13 @@ export function useFeedLocalCache({
     };
   }, [userProfile?.id, setFeed]);
 
-  // Save feed posts to IndexedDB whenever feed state updates
+  // Debounced IndexedDB cache persistence (single authoritative writer keyed by resolvedEntityId)
   useEffect(() => {
-    if (feed && feed.length > 0) {
+    if (!feed || feed.length === 0) return;
+    const timer = setTimeout(() => {
       saveFeedCache(portalRole, feed, userProfile?.id, resolvedEntityId);
-    }
+    }, 500);
+    return () => clearTimeout(timer);
   }, [feed, portalRole, resolvedEntityId, userProfile?.id]);
 
   const loadMoreFeedPosts = useCallback(async () => {
@@ -1029,25 +1239,83 @@ export function useFeedLocalCache({
           .range(start, end);
         data = fallbackRes.data;
         error = fallbackRes.error;
+        if (error) {
+          const minimalRes = await supabaseClient
+            .from('nexus_posts')
+            .select('id, profile_id, content, media_url, reactions, created_at')
+            .order('created_at', { ascending: false })
+            .range(start, end);
+          data = minimalRes.data;
+          error = minimalRes.error;
+        }
       }
 
       if (!error && Array.isArray(data)) {
         feedPageOffsetRef.current = start + data.length;
         setHasMoreFeed(data.length >= FEED_PAGE_SIZE);
-        const deletedPosts = getDeletedPostIdsLocal();
+        const deletedPosts = getDeletedPostIdsLocal(userProfile?.id);
 
         const nextItems = data
-          .filter((item: any) => item && !deletedPosts.includes(item.id) && !isBrokenOrDeletedPost(item))
+          .filter((item: any) => {
+            if (!item || deletedPosts.includes(item.id) || isBrokenOrDeletedPost(item)) return false;
+            try {
+              const postObj = typeof item.data === 'string' ? JSON.parse(item.data) : (item.data || {});
+              if (isBrokenOrDeletedPost(postObj) || postObj.visibility === 'private') return false;
+            } catch (_) {}
+            return true;
+          })
           .map((item: any) => {
-            const contentText = item.content || '';
-            const rawMediaUrl = item.media_url || null;
-            const ytId = extractYouTubeId(rawMediaUrl || contentText);
-            const ytUrl = ytId ? `https://www.youtube.com/watch?v=${ytId}` : null;
-            const resolvedMediaUrl = rawMediaUrl || ytUrl || null;
+            let postObj: any = {};
+            try {
+              postObj = item.data
+                ? (typeof item.data === 'string' ? JSON.parse(item.data) : item.data)
+                : {};
+            } catch (_) {
+              postObj = {};
+            }
+
+            const resolvedBandId = item.band_id || postObj.band_id || postObj.bandId || postObj.author?.band_id || null;
+            const resolvedWorkspaceType =
+              postObj.workspace_type ||
+              postObj.workspaceType ||
+              (resolvedBandId ? 'band' : (item.profiles?.account_type === 'fan' ? 'fan_only' : 'industry_pro'));
+            const isBandPost = resolvedWorkspaceType === 'band' || Boolean(resolvedBandId) || postObj.author?.isBand;
+
+            const contentText = item.content || postObj.content || postObj.text || '';
+            const rawMediaUrl =
+              item.media_url ??
+              postObj.media_url ??
+              postObj.mediaUrl ??
+              postObj.image ??
+              (Array.isArray(postObj.images) ? postObj.images[0] : null) ??
+              null;
+
+            const resolvedSongData = postObj.songData || postObj.song_data || postObj.attached_song || undefined;
+            const resolvedTapeData = postObj.tapeData || postObj.tape_data || undefined;
+            const resolvedAlbumData = postObj.albumData || postObj.album_data || undefined;
+            const resolvedPollData = postObj.pollData || postObj.poll_data || undefined;
+            const resolvedMerchData = postObj.merchData || postObj.merch_data || undefined;
+            const resolvedEventData = postObj.eventData || postObj.event_data || undefined;
+            const resolvedTourData = postObj.tourData || postObj.tour_data || undefined;
+            const resolvedTicketData = postObj.ticketData || postObj.ticket_data || undefined;
+            const resolvedBandcampData = postObj.bandcampData || postObj.bandcamp_data || null;
+            const resolvedBandcampUrl = postObj.bandcampUrl || postObj.bandcamp_url || (rawMediaUrl && String(rawMediaUrl).includes('bandcamp.com') ? rawMediaUrl : null);
+
+            const ytId = postObj.youtubeId || postObj.youtube_id || extractYouTubeId(postObj.youtubeUrl || postObj.youtube_url || rawMediaUrl || contentText);
+            const ytUrl = postObj.youtubeUrl || postObj.youtube_url || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : null);
+            const resolvedMediaUrl = rawMediaUrl || ytUrl || resolvedTapeData?.audioUrl || resolvedSongData?.audioUrl || null;
+
+            let imagesArr: string[] = Array.isArray(postObj.images) ? [...postObj.images] : (resolvedMediaUrl ? [resolvedMediaUrl] : []);
+            if (rawMediaUrl && !imagesArr.includes(rawMediaUrl)) {
+              imagesArr = [rawMediaUrl, ...imagesArr];
+            }
+
             const rxObj =
               typeof item.reactions === 'object' && item.reactions !== null && !Array.isArray(item.reactions)
                 ? item.reactions
-                : { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 };
+                : typeof postObj.reactions === 'object' && postObj.reactions !== null && !Array.isArray(postObj.reactions)
+                  ? postObj.reactions
+                  : { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 };
             const normalizedReactions = {
               likes: Number(rxObj.likes || rxObj.thumbs || rxObj.heart || 0),
               horns: Number(rxObj.horns || 0),
@@ -1056,29 +1324,75 @@ export function useFeedLocalCache({
               respect: Number(rxObj.respect || 0),
               crushed: Number(rxObj.crushed || 0),
             };
+
+            const isSelfItem = Boolean(
+              userProfile?.id &&
+              (String(item.profile_id || '') === String(userProfile.id) ||
+                String(item.profiles?.id || '') === String(userProfile.id) ||
+                String(postObj.author?.id || '') === String(userProfile.id))
+            );
+            const liveSelfAvatarPage = isSelfItem
+              ? resolvePersonalPortalAvatar(userProfile, undefined, activeBand)
+              : null;
+            const liveProfileAvatar = item.profiles?.avatar_url || item.profiles?.avatar || item.profiles?.profile_avatar;
+            const dedicatedAvatar = postObj.authorAvatar || postObj.author?.avatar;
+            const isCleanPersonalPage = (val?: string | null) =>
+              Boolean(val && !isPlaceholderAvatarUrl(val) && !isExplicitWorkspaceAssetUrl(val));
+            const resolvedAvatar = isBandPost
+              ? ((!isPlaceholderAvatarUrl(dedicatedAvatar) ? dedicatedAvatar : null) ||
+                (!isPlaceholderAvatarUrl(liveProfileAvatar) ? liveProfileAvatar : undefined))
+              : ((isCleanPersonalPage(liveSelfAvatarPage) ? liveSelfAvatarPage : null) ||
+                (isCleanPersonalPage(liveProfileAvatar) ? liveProfileAvatar : null) ||
+                (isCleanPersonalPage(dedicatedAvatar) ? dedicatedAvatar : undefined));
+
             const parsedPostItem: any = {
+              ...postObj,
               id: item.id,
-              timestamp: item.created_at || new Date().toISOString(),
-              created_at: item.created_at || new Date().toISOString(),
+              profile_id: item.profile_id || postObj.profile_id || postObj.author?.id,
+              ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+              workspace_type: resolvedWorkspaceType,
+              workspaceType: resolvedWorkspaceType,
+              timestamp: item.created_at || postObj.timestamp || new Date().toISOString(),
+              created_at: item.created_at || postObj.created_at || new Date().toISOString(),
               content: contentText,
               image: resolvedMediaUrl,
               mediaUrl: resolvedMediaUrl,
               media_url: resolvedMediaUrl,
-              images: resolvedMediaUrl ? [resolvedMediaUrl] : [],
+              images: imagesArr,
               youtubeId: ytId || undefined,
               youtube_id: ytId || undefined,
               youtubeUrl: ytUrl || undefined,
               youtube_url: ytUrl || undefined,
+              bandcampData: resolvedBandcampData,
+              bandcamp_data: resolvedBandcampData,
+              bandcampUrl: resolvedBandcampUrl,
+              bandcamp_url: resolvedBandcampUrl,
+              songData: resolvedSongData,
+              tapeData: resolvedTapeData,
+              albumData: resolvedAlbumData,
+              pollData: resolvedPollData,
+              merchData: resolvedMerchData,
+              eventData: resolvedEventData,
+              tourData: resolvedTourData,
+              ticketData: resolvedTicketData,
+              is_pinned: Boolean(item.is_pinned ?? postObj.is_pinned),
               reactions: normalizedReactions,
               likes_count: normalizedReactions.likes,
+              authorAvatar: resolvedAvatar,
               author: {
-                id: item.profiles?.id || item.profile_id,
-                name: item.profiles?.console_handle || item.profiles?.full_name || 'Scene Member',
-                avatar: item.profiles?.avatar_url || undefined,
-                role: item.profiles?.account_type === 'fan' ? 'FAN' : 'Industry Pro',
-                workspace_type: item.profiles?.account_type || 'fan_only',
+                ...(postObj.author || {}),
+                id: postObj.author?.id || item.profiles?.id || item.profile_id,
+                ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+                name: isBandPost
+                  ? (postObj.author?.name || postObj.authorName || item.profiles?.full_name || 'Scene Band')
+                  : (item.profiles?.full_name || item.profiles?.console_handle || postObj.author?.name || postObj.authorName || 'Scene Member'),
+                avatar: resolvedAvatar,
+                role: postObj.author?.role || postObj.authorRole || (isBandPost ? 'Band / Artist' : (item.profiles?.account_type === 'fan' ? 'FAN' : 'Industry Pro')),
+                workspace_type: resolvedWorkspaceType,
+                workspaceType: resolvedWorkspaceType,
+                isBand: isBandPost,
               },
-              type: 'post',
+              type: postObj.type || (resolvedTapeData ? 'tape_share' : resolvedSongData ? 'song' : resolvedPollData ? 'poll' : resolvedMerchData ? 'merch_drop' : 'post'),
             };
             return mergePostWithReactions(parsedPostItem, userProfile?.id);
           });

@@ -1,7 +1,8 @@
 import localforage from 'localforage';
-import { getSupabase, executeWithSchemaResilience, ensureValidSupabaseAuthSession } from '../../../supabase';
+import { getSupabase } from '../../../supabase';
 import { ensureProfileRowExists, getPersistentUserUuid } from './postSyncUtils';
-import { isMiguelNameOrProfile } from './profileUtils';
+import { SILHOUETTE_BAND_SVG, SILHOUETTE_USER_SVG } from '../../../utils/imageFallbacks';
+import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
 
 export interface PersistedClip {
   id: any;
@@ -31,10 +32,18 @@ export interface PersistedClip {
   profile_id?: string;
   bandName?: string;
   band_name?: string;
+  band_id?: string | null;
+  workspace_type?: string | null;
   songTitle?: string;
   song_title?: string;
   tags?: string[];
   username?: string;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  breakdownDropSec?: number | null;
+  pinnedAttachment?: any;
+  comments_list?: any[];
+  liked_by?: string[];
 }
 
 // Dedicated IndexedDB store for high-capacity binary video files and blobs
@@ -43,13 +52,158 @@ export const clipsMediaStore = localforage.createInstance({
   storeName: 'clips_media_store',
 });
 
-// Default scene video streams for initial demo previews
+// Default scene video streams for seeded demo clips only
 export const SCENE_PERFORMANCE_VIDEOS = [
-  'https://www.youtube.com/watch?v=jQ26iMGJbW4',
   'https://www.youtube.com/watch?v=Vrrr4B029Q8',
+  'https://www.youtube.com/watch?v=jQ26iMGJbW4',
   'https://www.youtube.com/watch?v=sUNAHriFXj0',
   'https://www.youtube.com/watch?v=qs6xYfN2YLY',
 ];
+
+const DEFAULT_DEMO_CLIP_IDS = new Set(['c1', 'c2', 'c3']);
+
+export function normalizeClipsApiResponse(data: any): any[] {
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.clips)) return data.clips;
+  return [];
+}
+
+export interface ClipIdentityScope {
+  isBandWorkspace: boolean;
+  bandId: string | null;
+  workspaceType: string;
+  creatorName: string;
+  bandName: string;
+  avatarUrl: string;
+  roleBadge: string;
+}
+
+export function resolveClipIdentityScope(
+  userProfile?: any,
+  activeBand?: any,
+  portalRole?: string,
+  overrideBandName?: string
+): ClipIdentityScope {
+  const isBandWorkspace = portalRole === 'band' && Boolean(activeBand?.id);
+  const bandId = isBandWorkspace ? String(activeBand.id) : null;
+  const workspaceType = isBandWorkspace ? 'band' : String(portalRole || userProfile?.account_type || 'personal');
+
+  if (isBandWorkspace && activeBand) {
+    const bandName = String(overrideBandName || activeBand.name || userProfile?.band_name || 'Scene Band').trim();
+    const avatarUrl =
+      activeBand.avatar_url ||
+      activeBand.logo_url ||
+      activeBand.avatar ||
+      SILHOUETTE_BAND_SVG;
+    return {
+      isBandWorkspace: true,
+      bandId,
+      workspaceType: 'band',
+      creatorName: bandName,
+      bandName,
+      avatarUrl,
+      roleBadge: 'Band',
+    };
+  }
+
+  const creatorName = String(
+    userProfile?.full_name || userProfile?.username || userProfile?.name || 'Anonymous'
+  ).trim();
+  const bandName = String(
+    overrideBandName || userProfile?.band_name || creatorName || 'Scene Band'
+  ).trim();
+  const avatarUrl = userProfile?.avatar_url || userProfile?.avatar || SILHOUETTE_USER_SVG;
+  const roleBadge = String(
+    userProfile?.role_badge || userProfile?.account_type || (portalRole === 'promoter' ? 'Promoter' : portalRole === 'label' ? 'Label' : 'Operator')
+  );
+
+  return {
+    isBandWorkspace: false,
+    bandId: null,
+    workspaceType,
+    creatorName,
+    bandName,
+    avatarUrl,
+    roleBadge,
+  };
+}
+
+export function isClipOwnedByActiveIdentity(
+  clip: any,
+  userProfile?: any,
+  activeBand?: any,
+  portalRole?: string
+): boolean {
+  if (!clip) return false;
+
+  const isBandWorkspace = portalRole === 'band' && Boolean(activeBand?.id);
+  const clipBandId = clip.band_id ? String(clip.band_id).trim().toLowerCase() : '';
+  const activeBandId = activeBand?.id ? String(activeBand.id).trim().toLowerCase() : '';
+
+  if (isBandWorkspace && activeBandId && clipBandId && clipBandId === activeBandId) {
+    return true;
+  }
+
+  const userIds = new Set(
+    [userProfile?.id, userProfile?.user_id]
+      .filter((v) => typeof v === 'string' || typeof v === 'number')
+      .map((v) => String(v).trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const clipOwnerIds = [clip.user_id, clip.profile_id, clip.creator_id]
+    .filter((v) => typeof v === 'string' || typeof v === 'number')
+    .map((v) => String(v).trim().toLowerCase())
+    .filter(Boolean);
+
+  if (clipOwnerIds.some((id) => userIds.has(id))) {
+    return true;
+  }
+
+  return false;
+}
+
+function getLikedClipsStorageKey(userId?: string): string {
+  const cleanUser = String(userId || 'anon').trim().toLowerCase() || 'anon';
+  return `nexus_liked_clips_${cleanUser}`;
+}
+
+export function getLikedClipIds(userId?: string): Set<string> {
+  const result = new Set<string>();
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = localStorage.getItem(getLikedClipsStorageKey(userId));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((id) => {
+            if (id !== null && id !== undefined) {
+              result.add(String(id).trim().toLowerCase());
+            }
+          });
+        }
+      }
+    }
+  } catch (_) {}
+  return result;
+}
+
+export function setClipLikedState(userId: string | undefined, clipId: any, liked: boolean): void {
+  if (clipId === null || clipId === undefined) return;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const key = getLikedClipsStorageKey(userId);
+      const current = getLikedClipIds(userId);
+      const normId = String(clipId).trim().toLowerCase();
+      if (liked) {
+        current.add(normId);
+      } else {
+        current.delete(normId);
+      }
+      localStorage.setItem(key, JSON.stringify(Array.from(current)));
+    }
+  } catch (_) {}
+}
 
 /**
  * Stores a video file or blob in IndexedDB so it survives browser restarts, reloads, and offline mode.
@@ -60,13 +214,11 @@ export async function saveClipMediaBlob(clipId: string | number, fileOrBlob: Fil
   try {
     const idStr = String(clipId).trim();
     const key = `clip_media_${idStr.toLowerCase()}`;
-    // Clone as pure Blob to eliminate non-cloneable File metadata/handles
-    const cleanBlob = fileOrBlob instanceof Blob 
-      ? fileOrBlob.slice(0, fileOrBlob.size, fileOrBlob.type || 'video/mp4') 
+    const cleanBlob = fileOrBlob instanceof Blob
+      ? fileOrBlob.slice(0, fileOrBlob.size, fileOrBlob.type || 'video/mp4')
       : fileOrBlob;
 
     await clipsMediaStore.setItem(key, cleanBlob);
-    console.log(`[ClipsPersistence] Stored video blob in IndexedDB for clip "${idStr}" (${cleanBlob.size} bytes)`);
   } catch (err) {
     console.warn(`[ClipsPersistence] Failed to store blob in IndexedDB for clip "${clipId}":`, err);
   }
@@ -139,7 +291,6 @@ export function isGhostOrDeletedClip(clip: any): boolean {
   const vidUrl = String(clip.videoUrl || clip.video_url || '').toLowerCase().trim();
   const audio = String(clip.audio || clip.songTitle || '').toLowerCase().trim();
 
-  // Specifically purge any ghost Virulent Excision clip that mistakenly embedded Devourment video
   const isVE = bandOrCreator.includes('virulent excision') || caption.includes('virulent excision');
   const isDevourmentEmbed = vidUrl.includes('jq26imgjbw4') || vidUrl.includes('devourment') || audio.includes('devourment') || audio.includes('pious impiety');
 
@@ -172,89 +323,146 @@ export function purgeGhostClipsFromStorage(): void {
 export async function resolveClipVideoPlaybackUrl(clipId: string | number, currentUrl: string): Promise<string> {
   const idStr = String(clipId || '').trim();
 
-  // If this clip is a deleted or ghost entry, return empty to prevent playback
   if (isGhostOrDeletedClip({ id: clipId })) {
     return '';
   }
 
-  // If it's a valid remote http/https URL or server relative /uploads/ path that is NOT a blob: URL, keep it
-  if (currentUrl && (currentUrl.startsWith('http://') || currentUrl.startsWith('https://') || currentUrl.startsWith('/uploads/')) && !currentUrl.startsWith('blob:')) {
+  if (
+    currentUrl &&
+    (currentUrl.startsWith('http://') || currentUrl.startsWith('https://') || currentUrl.startsWith('/uploads/')) &&
+    !currentUrl.startsWith('blob:')
+  ) {
     return currentUrl;
   }
 
-  // If it's a blob: URL or idb: reference or missing, test if IndexedDB has the actual file
   try {
     const localBlob = await getClipMediaBlob(clipId);
     if (localBlob && localBlob.size > 0) {
-      const freshBlobUrl = URL.createObjectURL(localBlob);
-      console.log(`[ClipsPersistence] Revived video from IndexedDB for clip "${clipId}" -> ${freshBlobUrl}`);
-      return freshBlobUrl;
+      return URL.createObjectURL(localBlob);
     }
   } catch (e) {
     console.warn(`[ClipsPersistence] Could not revive blob for clip "${clipId}":`, e);
   }
 
-  // If it was a blob: URL and IndexedDB did NOT have the blob (dead blob URL from previous browser session),
-  // NEVER return the dead blob URL as it will crash the player! Provide a valid fallback stream.
-  if (!currentUrl || currentUrl.startsWith('blob:') || currentUrl.startsWith('data:image')) {
-    // Pick a deterministic fallback based on clipId hash
+  // Only provide seeded demo fallbacks for explicit demo clips; never hijack user uploads with unrelated YouTube URLs.
+  if (DEFAULT_DEMO_CLIP_IDS.has(idStr.toLowerCase())) {
     const charCodeSum = idStr.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    const fallback = SCENE_PERFORMANCE_VIDEOS[charCodeSum % SCENE_PERFORMANCE_VIDEOS.length] || 'https://www.youtube.com/watch?v=jQ26iMGJbW4';
-    console.log(`[ClipsPersistence] Replaced dead blob/missing URL for clip "${clipId}" with stream fallback -> ${fallback}`);
-    return fallback;
+    return SCENE_PERFORMANCE_VIDEOS[charCodeSum % SCENE_PERFORMANCE_VIDEOS.length] || '';
+  }
+
+  if (!currentUrl || currentUrl.startsWith('blob:') || currentUrl.startsWith('data:image')) {
+    return '';
   }
 
   return currentUrl;
 }
 
 /**
- * Generates a thumbnail image from a video file or blob.
+ * Generates a capped thumbnail Blob (<= 720px, WebP with JPEG fallback) from a video File or Blob.
  */
-export function generateVideoThumbnail(file: File | Blob): Promise<string> {
+export function generateVideoThumbnailBlob(file: File | Blob): Promise<Blob | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let tempUrl = '';
+
+    const finish = (result: Blob | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (tempUrl) {
+        try { URL.revokeObjectURL(tempUrl); } catch (_) {}
+      }
+      resolve(result);
+    };
+
     try {
       const video = document.createElement('video');
       video.preload = 'metadata';
       video.muted = true;
       video.playsInline = true;
-      const tempUrl = URL.createObjectURL(file);
+      tempUrl = URL.createObjectURL(file);
       video.src = tempUrl;
 
       video.onloadeddata = () => {
-        video.currentTime = Math.min(1.0, (video.duration || 2) / 2);
+        try {
+          video.currentTime = Math.min(1.0, (video.duration || 2) / 2);
+        } catch (_) {
+          finish(null);
+        }
       };
 
       video.onseeked = () => {
         try {
+          let width = video.videoWidth || 480;
+          let height = video.videoHeight || 854;
+          const maxDim = 720;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.max(1, Math.round((height * maxDim) / width));
+              width = maxDim;
+            } else {
+              width = Math.max(1, Math.round((width * maxDim) / height));
+              height = maxDim;
+            }
+          }
+
           const canvas = document.createElement('canvas');
-          canvas.width = video.videoWidth || 480;
-          canvas.height = video.videoHeight || 854;
+          canvas.width = width;
+          canvas.height = height;
           const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const thumbUrl = canvas.toDataURL('image/jpeg', 0.85);
-            URL.revokeObjectURL(tempUrl);
-            resolve(thumbUrl);
+          if (!ctx) {
+            finish(null);
             return;
           }
-        } catch (_) {}
-        URL.revokeObjectURL(tempUrl);
-        resolve('');
+          ctx.drawImage(video, 0, 0, width, height);
+          if (typeof canvas.toBlob === 'function') {
+            canvas.toBlob(
+              (webpBlob) => {
+                if (webpBlob && webpBlob.size > 0) {
+                  finish(webpBlob);
+                } else {
+                  canvas.toBlob((jpgBlob) => finish(jpgBlob && jpgBlob.size > 0 ? jpgBlob : null), 'image/jpeg', 0.8);
+                }
+              },
+              'image/webp',
+              0.8
+            );
+          } else {
+            finish(null);
+          }
+        } catch (_) {
+          finish(null);
+        }
       };
 
-      video.onerror = () => {
-        URL.revokeObjectURL(tempUrl);
-        resolve('');
-      };
-
-      // Timeout safety
-      setTimeout(() => {
-        try { URL.revokeObjectURL(tempUrl); } catch (_) {}
-        resolve('');
-      }, 3000);
+      video.onerror = () => finish(null);
+      timer = setTimeout(() => finish(null), 3500);
     } catch (_) {
-      resolve('');
+      finish(null);
     }
+  });
+}
+
+/**
+ * Generates a capped 720px JPEG/WebP data URI thumbnail from a video file or blob.
+ */
+export function generateVideoThumbnail(file: File | Blob): Promise<string> {
+  return generateVideoThumbnailBlob(file).then((blob) => {
+    if (!blob) return '';
+    return new Promise<string>((resolve) => {
+      try {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      } catch (_) {
+        resolve('');
+      }
+    });
   });
 }
 
@@ -280,12 +488,8 @@ export async function reviveClipsArray(clips: PersistedClip[]): Promise<Persiste
   return revived;
 }
 
-// Session view tracking cache to avoid counting views repeatedly on fast scrolls
 const viewedClipsSessionCache = new Map<string, number>();
 
-/**
- * Tracks a real view for a clip. Increments view count locally and syncs to Supabase.
- */
 export async function trackRealClipView(
   clipId: string | number,
   currentViews: number,
@@ -295,7 +499,6 @@ export async function trackRealClipView(
   const now = Date.now();
   const lastViewTime = viewedClipsSessionCache.get(idStr) || 0;
 
-  // Debounce view counting to once every 20 seconds per clip in the same session
   if (now - lastViewTime < 20000) {
     return currentViews;
   }
@@ -304,7 +507,6 @@ export async function trackRealClipView(
   const nextViews = (currentViews || 0) + 1;
   if (onUpdate) onUpdate(nextViews);
 
-  // 1. Sync to localStorage
   try {
     const raw = localStorage.getItem('nexus_saved_clips');
     if (raw) {
@@ -316,39 +518,28 @@ export async function trackRealClipView(
     }
   } catch (_) {}
 
-  // 2. Safely sync to local caches
   return nextViews;
 }
 
 /**
- * Aggregates real metrics for the clips dashboard from actual clip data.
+ * Aggregates metrics for the creator/band clips dashboard strictly scoped to active identity.
  */
-export function calculateClipsDashboardStats(clips: PersistedClip[], currentUserId?: string, userProfile?: any) {
-  const normId = currentUserId ? String(currentUserId).trim().toLowerCase() : '';
-  const normName = userProfile?.name ? String(userProfile.name).trim().toLowerCase() : '';
-  const normUsername = userProfile?.username ? String(userProfile.username).trim().toLowerCase() : '';
-  const normHandle = userProfile?.console_handle ? String(userProfile.console_handle).trim().toLowerCase() : '';
-  const normBand = userProfile?.band_name ? String(userProfile.band_name).trim().toLowerCase() : '';
+export function calculateClipsDashboardStats(
+  clips: PersistedClip[],
+  currentUserId?: string,
+  userProfile?: any,
+  activeBand?: any,
+  portalRole?: string
+) {
+  const isBandWorkspace = portalRole === 'band' && Boolean(activeBand?.id);
+  const userClips = clips.filter((c) => isClipOwnedByActiveIdentity(c, userProfile || (currentUserId ? { id: currentUserId } : undefined), activeBand, portalRole));
 
-  const userClips = clips.filter((c) => {
-    if (!normId && !normName && !normUsername) return true;
-    const cUserId = c.user_id ? String(c.user_id).trim().toLowerCase() : '';
-    const cProfId = c.profile_id ? String(c.profile_id).trim().toLowerCase() : '';
-    const cCreator = c.creator ? String(c.creator).trim().toLowerCase() : '';
-    const cUsername = c.username ? String(c.username).trim().toLowerCase() : '';
-    const cBand = c.band_name || c.bandName ? String(c.band_name || c.bandName).trim().toLowerCase() : '';
-
-    if (normId && (cUserId === normId || cProfId === normId)) return true;
-    if (normId === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' && (cUserId === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' || !cUserId)) return true;
-    if (normName && cCreator === normName) return true;
-    if (normUsername && (cUsername === normUsername || cCreator === normUsername)) return true;
-    if (normHandle && (cUsername === normHandle || cCreator === normHandle)) return true;
-    if (normBand && (cBand === normBand || cCreator === normBand)) return true;
-
-    return false;
-  });
-
-  const targetList = userClips.length > 0 ? userClips : clips;
+  const targetList =
+    userClips.length > 0
+      ? userClips
+      : !currentUserId && !isBandWorkspace && !userProfile?.id
+        ? clips
+        : [];
 
   const totalViews = targetList.reduce((acc, c) => acc + (Number(c.views) || Number((c as any).views_count) || 0), 0);
   const totalLikes = targetList.reduce((acc, c) => acc + (Number(c.likes) || Number((c as any).likes_count) || 0), 0);
@@ -358,8 +549,7 @@ export function calculateClipsDashboardStats(clips: PersistedClip[], currentUser
 
   const avgEngagementRate = totalViews > 0 ? ((totalInteractions / totalViews) * 100).toFixed(1) : '0.0';
 
-  // Completion rate based on real views vs interactions ratio (or standard retention model)
-  const completionRate = totalViews > 0 
+  const completionRate = totalViews > 0
     ? Math.min(98.5, Math.max(45.0, 68 + (Number(avgEngagementRate) * 1.5))).toFixed(1)
     : '0.0';
 
@@ -394,15 +584,11 @@ export function generateClipUUID(): string {
 }
 
 /**
- * Resolves a guaranteed valid UUID satisfying the clips.user_id foreign key constraint.
- * Verifies that the returned UUID corresponds to a legitimate registered user in auth/profiles.
+ * Resolves a valid UUID satisfying the clips.user_id foreign key constraint
+ * without falling back to a hardcoded user account ID.
  */
 export async function resolveValidClipUserId(supabaseClient: any, userProfile: any): Promise<string> {
-  const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
-  const verifiedDefaultUserId = '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
-
   if (supabaseClient) {
-    // 1. Try active authenticated session first
     try {
       const { data: sessionData } = await supabaseClient.auth.getSession();
       if (sessionData?.session?.user?.id && isUUID(sessionData.session.user.id)) {
@@ -410,21 +596,6 @@ export async function resolveValidClipUserId(supabaseClient: any, userProfile: a
       }
     } catch (_) {}
 
-    // 2. If userProfile has email, query matching profile
-    if (userProfile?.email) {
-      try {
-        const { data: prof } = await supabaseClient
-          .from('profiles')
-          .select('id')
-          .ilike('email', userProfile.email.trim())
-          .maybeSingle();
-        if (prof?.id && isUUID(prof.id)) {
-          return prof.id;
-        }
-      } catch (_) {}
-    }
-
-    // 3. Verify candidate profile ID against profiles table
     const candidateId = userProfile?.id || userProfile?.user_id;
     if (isUUID(candidateId)) {
       try {
@@ -437,10 +608,26 @@ export async function resolveValidClipUserId(supabaseClient: any, userProfile: a
           return verifiedProf.id;
         }
       } catch (_) {}
+      return candidateId;
+    }
+
+    if (userProfile?.email) {
+      try {
+        const { data: prof } = await supabaseClient
+          .from('profiles')
+          .select('id')
+          .ilike('email', userProfile.email.trim())
+          .maybeSingle();
+        if (prof?.id && isUUID(prof.id)) {
+          return prof.id;
+        }
+      } catch (_) {}
     }
   }
 
-  // 4. Check localStorage user profile if UUID
+  const profileId = userProfile?.id || userProfile?.user_id;
+  if (isUUID(profileId)) return profileId;
+
   try {
     const stored = localStorage.getItem('nexus_core_user_profile');
     if (stored) {
@@ -450,12 +637,6 @@ export async function resolveValidClipUserId(supabaseClient: any, userProfile: a
     }
   } catch (_) {}
 
-  // 5. If user is genuinely Miguel, use verified Miguel UUID
-  if (isOwnerMiguel) {
-    return verifiedDefaultUserId;
-  }
-
-  // 6. Otherwise resolve or generate a unique persistent UUID for this user and ensure their profile row exists
   const uniqueUserUuid = getPersistentUserUuid(userProfile?.id, userProfile);
   if (supabaseClient) {
     try {
@@ -466,14 +647,68 @@ export async function resolveValidClipUserId(supabaseClient: any, userProfile: a
 }
 
 /**
- * Feature flag & bucket empty/disabled guard for clips manifest lookups.
- * Prevents querying clips/clips_manifest.json if the bucket or feature is disabled or empty.
+ * Persists clip edits, likes, comments, and rich metadata across Supabase (`clips` + `nexus_posts` JSONB) and `/api/clips/sync`.
  */
+export async function syncClipMetadataToBackend(
+  clipId: string | number,
+  clipData: any,
+  supabaseClient?: any
+): Promise<void> {
+  if (!clipId || !clipData) return;
+  const idStr = String(clipId).trim();
+  const backupPostId = idStr.startsWith('clip_') ? idStr : `clip_${idStr}`;
+  const cleanClipData = {
+    ...clipData,
+    id: idStr,
+    video_url: clipData.video_url || clipData.videoUrl || '',
+    videoUrl: clipData.videoUrl || clipData.video_url || '',
+    thumbnail_url: clipData.thumbnail_url || clipData.thumbnailUrl || '',
+    thumbnailUrl: clipData.thumbnailUrl || clipData.thumbnail_url || '',
+    likes_count: Number(clipData.likes_count ?? clipData.likes ?? 0),
+    comments_count: Number(clipData.comments_count ?? clipData.comments ?? 0),
+    shares_count: Number(clipData.shares_count ?? clipData.shares ?? 0),
+    views_count: Number(clipData.views_count ?? clipData.views ?? 0),
+  };
+
+  if (supabaseClient && isUUID(idStr)) {
+    try {
+      const safeOwnerId = cleanClipData.user_id || cleanClipData.profile_id;
+      if (isUUID(safeOwnerId)) {
+        await supabaseClient.from('nexus_posts').upsert(
+          [
+            {
+              id: backupPostId,
+              user_id: safeOwnerId,
+              profile_id: safeOwnerId,
+              media_url: cleanClipData.video_url || null,
+              created_at: cleanClipData.created_at || new Date().toISOString(),
+              data: { ...cleanClipData, is_clip: true },
+            },
+          ],
+          { onConflict: 'id' }
+        );
+      }
+    } catch (_) {}
+  }
+
+  try {
+    if (await getSupabaseAccessToken()) {
+      await authFetch('/api/clips/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clipId: idStr,
+          clip: cleanClipData,
+        }),
+      });
+    }
+  } catch (_) {}
+}
+
 export const IS_CLIPS_MANIFEST_ENABLED = false;
 
 export async function fetchClipsManifest(): Promise<any[]> {
   if (!IS_CLIPS_MANIFEST_ENABLED) {
-    // Bucket/feature is disabled or empty; return empty array immediately without egress/network requests
     return [];
   }
   const client = getSupabase();

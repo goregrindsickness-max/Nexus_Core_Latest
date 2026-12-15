@@ -259,6 +259,12 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
     const postUuid = (post.id && uuidRegex.test(post.id)) ? post.id : generateUUID();
 
     const workspaceType = post.workspace_type || post.workspaceType || post.author?.workspace_type || post.author?.workspaceType || post.author?.portalRole || post.portalRole || post.account_type || 'social';
+    const resolvedBandId =
+      post.band_id ||
+      post.bandId ||
+      post.author?.band_id ||
+      (String(workspaceType).toLowerCase() === 'band' ? post.author?.id : null) ||
+      null;
 
     // Clean author object - never store client-relative isYou or base64 data URIs in the remote database
     const cleanAuthor = { ...(post.author || {}) };
@@ -284,7 +290,7 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
         }
       : post.merchData;
 
-    const normalizedPost = {
+    const normalizedPost: any = {
       ...post,
       id: postUuid,
       content: contentText,
@@ -303,53 +309,64 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
       images: imagesArray,
       workspace_type: workspaceType,
       workspaceType: workspaceType,
-      tapeData: post.tapeData,
-      songData: post.songData,
+      ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+      tapeData: post.tapeData || post.tape_data,
+      songData: post.songData || post.song_data || post.attached_song,
+      albumData: post.albumData || post.album_data,
       pollData: post.pollData,
       merchData: sanitizedMerchData,
       eventData: sanitizedEventData,
       author: {
         ...cleanAuthor,
+        ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
         workspace_type: workspaceType,
         workspaceType: workspaceType
       }
     };
-    delete (normalizedPost as any).isYou;
+    delete normalizedPost.isYou;
 
     console.log('[syncPostToSupabase] Publishing post UUID:', postUuid, 'for user UUID:', userId, 'workspace:', workspaceType);
 
     let insertedPostId: string | null = null;
 
-    // Direct table insert/upsert into nexus_posts
+    // Direct table insert/upsert into nexus_posts (with graceful missing-column fallback)
     try {
-      const { data: dbData, error: dbErr } = await supabase
+      const baseRow = {
+        id: postUuid,
+        profile_id: userId,
+        content: post.content || post.text || ' ',
+        media_url: mediaUrl,
+        data: normalizedPost,
+        created_at: post.created_at || new Date().toISOString()
+      };
+      const extendedRow: Record<string, any> = {
+        ...baseRow,
+        workspace_type: workspaceType,
+        ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+      };
+
+      let { data: dbData, error: dbErr } = await supabase
         .from('nexus_posts')
-        .upsert([{
-          id: postUuid,
-          profile_id: userId,
-          content: post.content || post.text || ' ',
-          media_url: mediaUrl,
-          workspace_type: workspaceType,
-          data: normalizedPost,
-          created_at: post.created_at || new Date().toISOString()
-        }], { onConflict: 'id' })
+        .upsert([extendedRow], { onConflict: 'id' })
         .select('id')
         .maybeSingle();
+
+      if (dbErr && resolvedBandId) {
+        const retryWithoutBand = await supabase
+          .from('nexus_posts')
+          .upsert([{ ...baseRow, workspace_type: workspaceType }], { onConflict: 'id' })
+          .select('id')
+          .maybeSingle();
+        dbData = retryWithoutBand.data;
+        dbErr = retryWithoutBand.error;
+      }
 
       if (!dbErr && dbData?.id) {
         insertedPostId = dbData.id;
       } else if (dbErr) {
-        // Fallback without workspace_type top-level column if column doesn't exist yet on Supabase table
         const { data: fallbackData, error: fallbackErr } = await supabase
           .from('nexus_posts')
-          .upsert([{
-            id: postUuid,
-            profile_id: userId,
-            content: post.content || post.text || ' ',
-            media_url: mediaUrl,
-            data: normalizedPost,
-            created_at: post.created_at || new Date().toISOString()
-          }], { onConflict: 'id' })
+          .upsert([baseRow], { onConflict: 'id' })
           .select('id')
           .maybeSingle();
 
@@ -363,7 +380,7 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
 
     // RPC fallback if direct insert didn't return an ID
     if (!insertedPostId) {
-      let { data, error } = await supabase.rpc('publish_post_direct', {
+      const { data, error } = await supabase.rpc('publish_post_direct', {
         p_content: post.content || post.text || ' ',
         p_media_url: mediaUrl,
         p_profile_id: userId
@@ -378,14 +395,30 @@ export const syncPostToSupabase = async (post: any, directUserId?: string): Prom
 
     if (post.pollData) {
       try {
-        await supabase.from('nexus_polls').insert({
-          post_id: finalPostId,
-          question: post.pollData.question,
-          options: post.pollData.options,
-          category: post.pollData.variant || 'standard',
-          is_unbiased: !post.pollData.isTimed,
-          expires_at: post.pollData.expiresAt || null
-        });
+        const { data: createdPoll, error: pollErr } = await supabase
+          .from('nexus_polls')
+          .insert({
+            post_id: finalPostId,
+            question: post.pollData.question,
+            options: post.pollData.options,
+            category: post.pollData.variant || 'standard',
+            is_unbiased: !post.pollData.isTimed,
+            expires_at: post.pollData.expiresAt || null
+          })
+          .select('id')
+          .maybeSingle();
+
+        if (!pollErr && createdPoll?.id) {
+          post.pollData.pollId = createdPoll.id;
+          normalizedPost.pollData = {
+            ...normalizedPost.pollData,
+            pollId: createdPoll.id,
+          };
+          await supabase
+            .from('nexus_posts')
+            .update({ data: { ...normalizedPost, id: finalPostId } })
+            .eq('id', finalPostId);
+        }
       } catch (err) {
         console.error('[syncPostToSupabase] Error creating poll:', err);
       }

@@ -3087,8 +3087,13 @@ paymentsRouter.post(
         }
 
         const itemLookupId = String(rawItem?.productId || rawItem?.id || '').trim();
-        const isUuidLookup = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(itemLookupId);
-        if (!isClosetItem && isUuidLookup && supabase) {
+        const shouldLookupCatalog =
+          !isClosetItem &&
+          Boolean(itemLookupId) &&
+          !itemLookupId.startsWith('mock_') &&
+          !itemLookupId.startsWith('m_') &&
+          Boolean(supabase);
+        if (shouldLookupCatalog && supabase) {
           const rawFormatLabel = String(rawItem?.selectedSize || rawItem?.size || '').trim().toLowerCase();
           const detectedFormatKey: 'vinyl' | 'cd' | 'cassette' | 'digital' | null =
             rawFormatLabel.includes('vinyl') || rawFormatLabel.includes('12"') || rawFormatLabel.includes('7"') || /\blp\b/.test(rawFormatLabel)
@@ -3123,13 +3128,13 @@ paymentsRouter.post(
             }
             if (detectedFormatKey === 'cd') {
               if (baseDbPrice !== null) {
-                return baseDbPrice >= 20 ? 15 : Math.max(1, Number((baseDbPrice * 0.6).toFixed(2)));
+                return baseDbPrice >= 20 ? 15 : Math.max(10, Math.round(baseDbPrice * 0.6));
               }
               return 15;
             }
             if (detectedFormatKey === 'cassette') {
               if (baseDbPrice !== null) {
-                return baseDbPrice >= 20 ? 12 : Math.max(1, Number((baseDbPrice * 0.48).toFixed(2)));
+                return baseDbPrice >= 20 ? 12 : Math.max(8, Math.round(baseDbPrice * 0.48));
               }
               return 12;
             }
@@ -3142,11 +3147,19 @@ paymentsRouter.post(
           };
 
           try {
-            const { data: invRow } = await supabase
+            let invRes: { data: any; error: any } = await supabase
               .from('inventory')
               .select('id, name, price, currency, band_id, image_url, item_type, variants')
               .eq('id', itemLookupId)
               .maybeSingle();
+            if (invRes.error) {
+              invRes = await supabase
+                .from('inventory')
+                .select('id, name, price, band_id, image_url, item_type, variants')
+                .eq('id', itemLookupId)
+                .maybeSingle();
+            }
+            const invRow = invRes.data;
             if (invRow) {
               const rawInvPrice = Number(invRow.price);
               const validInvBase =
@@ -3181,17 +3194,13 @@ paymentsRouter.post(
               });
               continue;
             }
+
             const { data: relRow } = await supabase
               .from('releases')
-              .select('id, title, price, band_id, cover_url, cover_image, formats')
+              .select('id, title, band_id, cover_url, cover_image, formats')
               .eq('id', itemLookupId)
               .maybeSingle();
             if (relRow) {
-              const rawRelPrice = Number(relRow.price);
-              const validRelBase =
-                relRow.price !== null && relRow.price !== undefined && Number.isFinite(rawRelPrice) && rawRelPrice >= 0
-                  ? rawRelPrice
-                  : null;
               let parsedFormats: any = (relRow as any).formats;
               if (typeof parsedFormats === 'string') {
                 try {
@@ -3200,6 +3209,11 @@ paymentsRouter.post(
                   parsedFormats = null;
                 }
               }
+              const metaRetailPrice = Number(parsedFormats?.meta?.retailPrice ?? parsedFormats?.vinyl?.price);
+              const validRelBase =
+                Number.isFinite(metaRetailPrice) && metaRetailPrice > 0
+                  ? metaRetailPrice
+                  : null;
               const finalRelPrice = resolveServerFormatPrice(validRelBase, parsedFormats);
               cleanItems.push({
                 ...rawItem,

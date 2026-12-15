@@ -7,6 +7,7 @@ interface CommentMediaPickerProps {
   onClearMedia: () => void;
   onInsertEmoji: (emoji: string) => void;
   disabled?: boolean;
+  onNotify?: (msg: string) => void;
 }
 
 const EMOJI_CATEGORIES = [
@@ -41,23 +42,33 @@ export const CommentMediaPicker: React.FC<CommentMediaPickerProps> = ({
   onSelectMedia,
   onClearMedia,
   onInsertEmoji,
-  disabled = false
+  disabled = false,
+  onNotify,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [gifQuery, setGifQuery] = useState('');
   const [customGifUrl, setCustomGifUrl] = useState('');
+  const [mediaError, setMediaError] = useState<string | null>(null);
+
+  const pushMediaError = (msg: string) => {
+    setMediaError(msg);
+    onNotify?.(msg);
+    setTimeout(() => setMediaError((prev) => (prev === msg ? null : prev)), 4000);
+  };
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (file.size > 10 * 1024 * 1024) {
-      alert('Image file size must be under 10MB');
+      pushMediaError('Image file size must be under 10MB.');
+      e.target.value = '';
       return;
     }
 
+    setMediaError(null);
     const reader = new FileReader();
     reader.onload = (evt) => {
       const result = evt.target?.result as string;
@@ -234,17 +245,31 @@ export const CommentMediaPicker: React.FC<CommentMediaPickerProps> = ({
               type="button"
               disabled={!customGifUrl.trim()}
               onClick={() => {
-                if (customGifUrl.trim()) {
-                  onSelectMedia(customGifUrl.trim(), 'gif');
-                  setCustomGifUrl('');
-                  setShowGifPicker(false);
+                const candidate = customGifUrl.trim();
+                if (!candidate) return;
+                if (!/^https?:\/\//i.test(candidate)) {
+                  pushMediaError('GIF URL must start with https:// or http://');
+                  return;
                 }
+                setMediaError(null);
+                onSelectMedia(candidate, 'gif');
+                setCustomGifUrl('');
+                setShowGifPicker(false);
               }}
               className="px-2 py-1 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-[10px] font-mono font-bold rounded-lg transition-colors cursor-pointer"
             >
               Add
             </button>
           </div>
+        </div>
+      )}
+
+      {mediaError && (
+        <div
+          role="alert"
+          className="absolute bottom-full mb-2 left-0 z-[60] max-w-[240px] px-2.5 py-1.5 rounded-lg bg-[#090a0f]/95 border border-rose-500/60 text-[10px] font-mono text-rose-300 shadow-xl"
+        >
+          {mediaError}
         </div>
       )}
     </div>

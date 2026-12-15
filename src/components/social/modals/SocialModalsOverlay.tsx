@@ -97,6 +97,8 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
     selectedClipFile={selectedClipFile}
     setSelectedClipFile={setSelectedClipFile}
     userProfile={userProfile}
+    activeBand={props.activeBand}
+    portalRole={portalRole}
     triggerNotification={triggerNotification}
   />
   {/* Upload Story Overlay Modal */}

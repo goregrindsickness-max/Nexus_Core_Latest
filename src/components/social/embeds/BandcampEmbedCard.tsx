@@ -322,7 +322,8 @@ export const BandcampEmbedCard: React.FC<BandcampEmbedCardProps> = ({
   return (
     <div 
       className={`${compact ? 'my-2 rounded-xl border-cyan-500/30' : 'my-3 rounded-2xl border-cyan-500/40'} overflow-hidden border hover:border-cyan-400/60 bg-black shadow-[0_4px_25px_rgba(0,0,0,0.9),0_0_15px_rgba(6,182,212,0.1)] group/bandcamp transition-all duration-300 w-full max-w-full`}
-      onMouseEnter={() => requestPauseSceneRadio('bandcamp_embed_hover')}
+      onPointerDown={() => requestPauseSceneRadio('bandcamp_embed_interact')}
+      onFocusCapture={() => requestPauseSceneRadio('bandcamp_embed_interact')}
     >
       <style>{`
         @keyframes bandcampMarqueeScroll {

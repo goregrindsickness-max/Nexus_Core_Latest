@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { 
   Home, 
   ShoppingBag, 
@@ -25,22 +25,7 @@ export const SocialSubNav: React.FC<SocialSubNavProps> = ({
   noticesCount = 0,
   portalRole = 'band',
 }) => {
-  const { totalUnreadCount, refetch } = useChats();
-
-  // Listen for global read/update events across the workspace
-  useEffect(() => {
-    const handleSync = () => refetch();
-
-    window.addEventListener('nexus_chats_updated', handleSync);
-    window.addEventListener('nexus_chat_read', handleSync);
-    window.addEventListener('nexus_all_read', handleSync);
-
-    return () => {
-      window.removeEventListener('nexus_chats_updated', handleSync);
-      window.removeEventListener('nexus_chat_read', handleSync);
-      window.removeEventListener('nexus_all_read', handleSync);
-    };
-  }, [refetch]);
+  const { totalUnreadCount } = useChats();
 
   const navItems = [
     { id: 'feed', label: 'FEED', icon: Home },

@@ -23,6 +23,10 @@ import {
   PROMOTER_CARD_COLUMNS,
   hasAuthenticatedSupabaseSession,
 } from '../lib/supabaseQueryCache';
+import {
+  resolvePreservedPersonalAvatarForHydration,
+  isCleanPersonalAvatarCandidate,
+} from '../components/social/navigation/SwipableWorkspaceEntityCard';
 
 const MIGUEL_DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80';
 
@@ -297,9 +301,18 @@ export function useAuthSession(options: UseAuthSessionOptions) {
               remoteWorkspace: normalized.active_workspace,
               accountType: normalized.account_type || prev.account_type,
             });
+            const preservedPersonalAvatar = resolvePreservedPersonalAvatarForHydration(prev, normalized);
             const merged = {
               ...prev,
               ...normalized,
+              ...(preservedPersonalAvatar
+                ? {
+                    avatar_url: preservedPersonalAvatar,
+                    avatar: preservedPersonalAvatar,
+                    profile_avatar: preservedPersonalAvatar,
+                    personal_avatar_url: preservedPersonalAvatar,
+                  }
+                : {}),
               birthday_month: normalized.birthday_month ?? prev.birthday_month ?? null,
               birthday_day: normalized.birthday_day ?? prev.birthday_day ?? null,
               show_birthday_shoutout:
@@ -340,7 +353,7 @@ export function useAuthSession(options: UseAuthSessionOptions) {
               if (merged.console_handle || merged.username) {
                 cacheProfileMetadata(merged.console_handle || merged.username, merged).catch(() => {});
               }
-              if (merged.avatar_url) {
+              if (merged.avatar_url && isCleanPersonalAvatarCandidate(merged.avatar_url, merged)) {
                 localStorage.setItem('nexus_user_avatar', merged.avatar_url);
                 localStorage.setItem('nexus_avatar', merged.avatar_url);
                 cacheProfileImage(merged.avatar_url, merged.avatar_url).catch(() => {});

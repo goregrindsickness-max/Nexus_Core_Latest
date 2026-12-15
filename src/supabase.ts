@@ -50,6 +50,7 @@ export {
   uploadShowFlyerToStorage,
   uploadChatAttachmentToStorage,
   uploadClipVideoFile,
+  uploadClipThumbnailFile,
   uploadStoryMediaToStorage,
   testPhotoPitStorageConnection,
   ensureImagesUploadedToStorage,

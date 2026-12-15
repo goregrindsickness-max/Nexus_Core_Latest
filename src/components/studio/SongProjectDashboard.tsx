@@ -1,199 +1,380 @@
-import React, { useState } from 'react';
-import { 
-  Plus, Disc, Users, Radio, Activity, Clock, Sliders, ChevronRight, Sparkles, Layers, Music
+import React, { useState, useMemo } from 'react';
+import {
+  Plus,
+  Disc,
+  ChevronRight,
+  Layers,
+  Trash2,
+  Check,
+  X,
+  Sliders,
 } from 'lucide-react';
-import { SongProject, ProjectStatus, CollaboratorRole } from '../../types/studio';
+import { SongProject, ProjectStatus } from '../../types/studio';
+import { inferStemCategory } from '../../hooks/useSongProjects';
+import { V2ExpandableCard } from '../V2ExpandableCard';
 import { NewSongModal } from './NewSongModal';
+import { AudioVaultRack } from './AudioVaultRack';
+import { STAGE_LABELS } from './SongWorkspace';
+import {
+  buildSmoothEnvelopeFallback,
+  getCachedWaveformPeaks,
+  STEM_CATEGORY_STYLES,
+} from './waveformDecoder';
 
 interface SongProjectDashboardProps {
+  bandId: string;
+  bandName: string;
+  activeBand?: any;
+  userProfile?: any;
+  bandViewMode?: 'simple' | 'full';
+  activeClearanceLevel?: number;
   projects: SongProject[];
   loading: boolean;
+  canManageProject: (project: SongProject) => boolean;
   onSelectProject: (projectId: string) => void;
   onCreateProject: (data: {
     title: string;
     bpm: number;
     musical_key: string;
+    time_signature?: string;
     status: ProjectStatus;
     description?: string;
-  }) => void;
+  }) => Promise<void> | void;
+  onDeleteProject: (projectId: string) => Promise<boolean>;
+  triggerNotification?: (msg: string) => void;
 }
 
-export const SongProjectDashboard: React.FC<SongProjectDashboardProps> = ({
-  projects,
-  loading,
-  onSelectProject,
-  onCreateProject
-}) => {
-  const [newSongModalOpen, setNewSongModalOpen] = useState(false);
+const formatRelativeDate = (iso?: string): string => {
+  if (!iso) return 'Recently';
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return 'Recently';
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHrs = Math.floor(diffMin / 60);
+  if (diffHrs < 24) return `${diffHrs}h ago`;
+  const diffDays = Math.floor(diffHrs / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
 
-  const getStatusBadge = (status?: ProjectStatus) => {
-    switch (status) {
-      case 'IN_PROGRESS':
-        return 'border-violet-500/50 text-violet-400 bg-violet-950/60 shadow-[0_0_10px_rgba(139,92,246,0.2)]';
-      case 'MIXING':
-        return 'border-cyan-500/50 text-cyan-400 bg-cyan-950/60 shadow-[0_0_10px_rgba(6,182,212,0.2)]';
-      case 'MASTERING':
-        return 'border-amber-500/50 text-amber-400 bg-amber-950/60 shadow-[0_0_10px_rgba(245,158,11,0.2)]';
-      case 'COMPLETED':
-        return 'border-emerald-500/50 text-emerald-400 bg-emerald-950/60';
-      default:
-        return 'border-zinc-700 text-zinc-400 bg-zinc-900/60';
+const MiniSessionWaveform: React.FC<{ project: SongProject }> = ({ project }) => {
+  const stems = project.stems || [];
+  const rows = useMemo(() => {
+    if (stems.length === 0) {
+      return [
+        {
+          id: `${project.id}-empty`,
+          colorClass: 'bg-zinc-700',
+          bars: buildSmoothEnvelopeFallback(project.id || project.title, 32),
+        },
+      ];
     }
-  };
+    return stems.slice(0, 3).map((stem) => {
+      const cat = stem.instrument_category || inferStemCategory(stem.title, stem.track_role);
+      const st = STEM_CATEGORY_STYLES[cat] || STEM_CATEGORY_STYLES.other;
+      const selVer =
+        stem.versions?.find((v) => v.id === stem.selected_version_id) || stem.versions?.[0];
+      const cached = selVer?.file_url ? getCachedWaveformPeaks(selVer.file_url, 32) : null;
+      return {
+        id: stem.id,
+        colorClass: st.spineBg,
+        bars: cached?.peaks || buildSmoothEnvelopeFallback(selVer?.file_url || stem.id, 32),
+      };
+    });
+  }, [project.id, project.title, stems]);
 
   return (
-    <div className="w-full bg-[#07040a] text-zinc-100 min-h-screen p-4 sm:p-6 space-y-6">
-      {/* Top Banner & Header */}
-      <div className="bg-[#0f0b1a] border border-violet-900/50 rounded-2xl p-6 shadow-2xl relative overflow-hidden">
-        {/* Background Neon Accent Glow */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 text-violet-400 font-mono text-xs uppercase tracking-widest mb-1">
-              <Sparkles className="w-4 h-4" />
-              <span>Studio Engine • Multi-Stem Suite</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-white uppercase">
-              Asynchronous Song Collaboration
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 font-sans mt-1 max-w-2xl">
-              Connect song projects with remote bandmates, session artists, and mix engineers. Upload multi-track stems, preview versions, and drop timestamped audio feedback.
-            </p>
-          </div>
-
-          <button
-            onClick={() => setNewSongModalOpen(true)}
-            className="px-5 py-3 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white font-mono font-bold text-xs uppercase tracking-wider shadow-lg shadow-violet-950/80 transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Song Transmission</span>
-          </button>
+    <div className="bg-[#07080d] border border-zinc-800/80 rounded-lg px-2.5 py-2 space-y-1">
+      {rows.map((row) => (
+        <div key={row.id} className="h-3 flex items-center gap-[2px]">
+          {row.bars.map((pk, idx) => (
+            <div
+              key={`${row.id}-${idx}`}
+              style={{ height: `${Math.max(20, Math.round(pk * 100))}%` }}
+              className={`flex-1 rounded-[1px] ${row.colorClass} opacity-75`}
+            />
+          ))}
         </div>
+      ))}
+    </div>
+  );
+};
+
+export const SongProjectDashboard: React.FC<SongProjectDashboardProps> = ({
+  bandId,
+  bandName,
+  activeBand,
+  userProfile,
+  bandViewMode = 'full',
+  activeClearanceLevel,
+  projects,
+  loading,
+  canManageProject,
+  onSelectProject,
+  onCreateProject,
+  onDeleteProject,
+  triggerNotification,
+}) => {
+  const [newSongModalOpen, setNewSongModalOpen] = useState(false);
+  const [stageFilter, setStageFilter] = useState<'ALL' | ProjectStatus>('ALL');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const filteredProjects = useMemo(() => {
+    if (stageFilter === 'ALL') return projects;
+    return projects.filter((p) => p.status === stageFilter);
+  }, [projects, stageFilter]);
+
+  return (
+    <div className="w-full bg-[#090a0f] text-zinc-100 px-3 sm:px-4 pt-3 pb-6 space-y-4">
+      {/* Compact Hardware Console Header */}
+      <div className="rounded-xl bg-[#10121a] border border-zinc-800/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[11px] font-mono text-emerald-400 uppercase tracking-wider">
+            {bandName} · Studio Console
+          </div>
+          <h1 className="text-lg font-bold text-white tracking-tight mt-0.5">
+            Sessions & Audio Vault
+          </h1>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Multi-stem collaboration, timestamped mix notes, and band-scoped master bounces.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setNewSongModalOpen(true)}
+          className="h-11 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-bold text-xs uppercase tracking-wider inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-[0_0_16px_rgba(16,185,129,0.28)] whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" />
+          <span>New Session</span>
+        </button>
       </div>
 
-      {/* Projects Overview Grid */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-violet-900/30">
-          <div className="flex items-center gap-2">
-            <Music className="w-4 h-4 text-violet-400" />
-            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-300">
-              Active Song Projects ({projects?.length || 0})
-            </h2>
-          </div>
-          <span className="text-[10px] font-mono text-zinc-500">
-            Click project card to enter multi-track workspace
+      {/* Multi-Track Sessions Accordion */}
+      <V2ExpandableCard
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-violet-400 shrink-0" />
+            <span>Multi-Track Song Sessions</span>
+            <span className="text-[11px] text-zinc-500 font-normal tabular-nums">
+              · {projects.length}
+            </span>
           </span>
-        </div>
-
-        {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[1, 2, 3].map((n, nIdx) => (
-              <div key={`song-proj-skel-${n}-${nIdx}`} className="h-48 rounded-2xl bg-zinc-900/50 border border-zinc-800 animate-pulse" />
-            ))}
-          </div>
-        ) : (!projects || projects.length === 0) ? (
-          <div className="bg-[#0d0915] border-2 border-dashed border-violet-900/40 rounded-2xl p-12 text-center space-y-4">
-            <Disc className="w-16 h-16 text-violet-500 mx-auto opacity-50" />
-            <div>
-              <h3 className="text-base font-mono font-bold text-white uppercase">No Song Transmissions Found</h3>
-              <p className="text-xs text-zinc-400 font-sans max-w-sm mx-auto mt-1">
-                Initialize your first song project to begin stems collaboration with band members and session artists.
-              </p>
+        }
+        defaultExpanded={true}
+        theme="darkgrey"
+      >
+        <div className="bg-[#090a0f] p-3.5 space-y-3.5">
+          {/* Interactive Stage Filter Control */}
+          {projects.length > 0 && (
+            <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-none">
+              {(['ALL', 'DRAFT', 'IN_PROGRESS', 'MIXING', 'MASTERING', 'COMPLETED'] as const).map(
+                (st) => {
+                  const active = stageFilter === st;
+                  const label = st === 'ALL' ? 'All' : STAGE_LABELS[st].label;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStageFilter(st)}
+                      className={`h-8 px-3 rounded-md font-mono text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                          : 'bg-[#11131b] text-zinc-400 border border-zinc-800 hover:text-zinc-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                }
+              )}
             </div>
-            <button
-              onClick={() => setNewSongModalOpen(true)}
-              className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-mono font-bold uppercase tracking-wider shadow-lg transition-colors inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Song Transmission</span>
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {projects.map((proj, pIdx) => {
-              const stemCount = proj.stems?.length || 0;
-              const collabCount = proj.collaborators?.length || 0;
+          )}
 
-              return (
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[1, 2].map((n) => (
                 <div
-                  key={proj.id ? `proj-${proj.id}-${pIdx}` : `proj-${pIdx}`}
-                  onClick={() => onSelectProject(proj.id)}
-                  className="bg-[#0e0a16] hover:bg-[#120d1f] border border-violet-900/40 hover:border-violet-500/60 rounded-2xl p-5 shadow-xl transition-all duration-200 cursor-pointer group flex flex-col justify-between space-y-4 relative overflow-hidden"
+                  key={`proj-skel-${n}`}
+                  className="h-44 rounded-xl bg-[#10121a] border border-zinc-800/80 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <div className="rounded-xl bg-[#0d0f17] border border-dashed border-zinc-800 p-8 text-center space-y-3">
+              <Disc className="w-10 h-10 text-zinc-600 mx-auto" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-mono font-bold text-white uppercase">
+                  {projects.length === 0
+                    ? `No Sessions Yet for ${bandName}`
+                    : 'No Sessions in This Stage'}
+                </h3>
+                <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                  {projects.length === 0
+                    ? 'Create your first song session to upload multi-track stems and share timestamped mix notes.'
+                    : 'Switch the stage filter above or start a new session.'}
+                </p>
+              </div>
+              {projects.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setNewSongModalOpen(true)}
+                  className="h-10 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-mono text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer"
                 >
-                  {/* Subtle Top Border Glow */}
-                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-transparent via-violet-500/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <Plus className="w-4 h-4" />
+                  <span>Create First Session</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {filteredProjects.map((proj) => {
+                const stemCount = proj.stems?.length || 0;
+                const collabCount = proj.collaborators?.length || 0;
+                const stageMeta = STAGE_LABELS[proj.status] || STAGE_LABELS.IN_PROGRESS;
+                const isConfirmDelete = confirmDeleteId === proj.id;
+                const manageable = canManageProject(proj);
 
-                  {/* Header Row: Title & Status Badge */}
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-base font-black font-mono text-white group-hover:text-violet-300 transition-colors line-clamp-1">
-                        {proj?.title || 'Untitled Project'}
-                      </h3>
-                      <span className={`text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded border shrink-0 ${getStatusBadge(proj?.status)}`}>
-                        {proj?.status || 'IN_PROGRESS'}
-                      </span>
+                return (
+                  <div
+                    key={proj.id}
+                    onClick={() => onSelectProject(proj.id)}
+                    className="rounded-xl bg-[#10121a] hover:bg-[#141722] border border-zinc-800/90 hover:border-emerald-500/40 p-3.5 transition-all cursor-pointer group flex flex-col justify-between gap-3"
+                  >
+                    {/* Top: Session Title & Workflow Stage */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-bold text-white group-hover:text-emerald-300 transition-colors truncate">
+                            {proj.title}
+                          </h3>
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                            <span className="text-zinc-200 font-semibold">{proj.bpm ?? 120} BPM</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{proj.musical_key || 'D Minor'}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{proj.time_signature || '4/4'}</span>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border shrink-0 ${stageMeta.colorClass}`}
+                        >
+                          {stageMeta.label}
+                        </span>
+                      </div>
+
+                      {proj.description && (
+                        <p className="text-xs text-zinc-400 line-clamp-1">{proj.description}</p>
+                      )}
                     </div>
 
-                    <p className="text-xs text-zinc-400 font-sans line-clamp-2 min-h-[32px]">
-                      {proj?.description || 'Asynchronous song session with multi-stem tracks and feedback.'}
-                    </p>
-                  </div>
+                    {/* Mini Multi-Stem Waveform Preview Strip */}
+                    <MiniSessionWaveform project={proj} />
 
-                  {/* Meta Specs: BPM & Key */}
-                  <div className="grid grid-cols-2 gap-2 bg-zinc-950/80 border border-violet-900/30 rounded-xl p-2.5 font-mono text-xs">
-                    <div className="flex items-center gap-1.5 text-zinc-300">
-                      <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                      <span><strong className="text-white">{proj?.bpm ?? 120}</strong> BPM</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-zinc-300">
-                      <Radio className="w-3.5 h-3.5 text-fuchsia-400" />
-                      <span className="truncate"><strong className="text-white">{proj?.musical_key || 'C Major'}</strong></span>
-                    </div>
-                  </div>
-
-                  {/* Bottom Footer Row: Collaborators, Stems count & Arrow */}
-                  <div className="pt-3 border-t border-violet-900/30 flex items-center justify-between text-xs font-mono text-zinc-400">
-                    <div className="flex items-center gap-3">
-                      {/* Avatars */}
-                      <div className="flex items-center -space-x-2">
-                        {collabCount === 0 ? (
-                          <span className="text-[10px] text-zinc-600 italic">No collabs yet</span>
-                        ) : (
-                          (proj?.collaborators || []).slice(0, 3).map((collab, cIdx) => (
-                            <div
-                              key={collab.id ? `collab-${collab.id}-${cIdx}` : `collab-${cIdx}`}
-                              className="w-7 h-7 rounded-full border-2 border-[#0e0a16] bg-violet-950 flex items-center justify-center text-[9px] font-bold text-violet-300 overflow-hidden"
-                            >
-                              {collab.avatar_url ? (
-                                <img src={collab.avatar_url} alt={collab.name} className="w-full h-full object-cover" />
-                              ) : (
-                                (collab.name || 'C').substring(0, 2).toUpperCase()
-                              )}
-                            </div>
-                          ))
+                    {/* Footer: Collaborators, Stem Count, Updated Time & Inline Delete */}
+                    <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-400">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {collabCount > 0 && (
+                          <div className="flex items-center -space-x-1.5 shrink-0">
+                            {(proj.collaborators || []).slice(0, 3).map((collab) => (
+                              <div
+                                key={collab.id}
+                                className="w-6 h-6 rounded-full border border-[#10121a] bg-zinc-800 flex items-center justify-center text-[9px] font-bold text-zinc-200 overflow-hidden"
+                              >
+                                {collab.avatar_url ? (
+                                  <img
+                                    src={collab.avatar_url}
+                                    alt={collab.name || 'Member'}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  (collab.name || 'C').substring(0, 2).toUpperCase()
+                                )}
+                              </div>
+                            ))}
+                          </div>
                         )}
+
+                        <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
+                          <Layers className="w-3.5 h-3.5 text-violet-400" />
+                          {stemCount}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate text-zinc-500">
+                          {formatRelativeDate(proj.updated_at || proj.created_at)}
+                        </span>
                       </div>
 
-                      {/* Stem count badge */}
-                      <div className="flex items-center gap-1 text-zinc-400 text-[11px]">
-                        <Layers className="w-3.5 h-3.5 text-violet-400" />
-                        <span>{stemCount} stems</span>
-                      </div>
-                    </div>
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {manageable &&
+                          (isConfirmDelete ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteProject(proj.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2 h-8 rounded bg-rose-600 text-white text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Del</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="w-8 h-8 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 flex items-center justify-center cursor-pointer"
+                                aria-label="Cancel delete session"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(proj.id)}
+                              aria-label={`Delete ${proj.title}`}
+                              className="w-8 h-8 rounded-lg bg-[#090a0f] border border-zinc-800 hover:border-rose-500/50 text-zinc-500 hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
 
-                    <div className="p-1.5 rounded-lg bg-violet-950/80 group-hover:bg-violet-600 text-violet-400 group-hover:text-white transition-all">
-                      <ChevronRight className="w-4 h-4" />
+                        <button
+                          type="button"
+                          onClick={() => onSelectProject(proj.id)}
+                          aria-label={`Open ${proj.title}`}
+                          className="w-8 h-8 rounded-lg bg-emerald-500/10 group-hover:bg-emerald-500 text-emerald-400 group-hover:text-black flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </V2ExpandableCard>
 
-      {/* New Song Modal */}
+      {/* Band-Scoped Audio Vault & Masters Rack Accordion */}
+      <AudioVaultRack
+        bandId={bandId}
+        bandName={bandName}
+        activeBand={activeBand}
+        userProfile={userProfile}
+        activeClearanceLevel={activeClearanceLevel}
+        defaultExpanded={bandViewMode === 'full' || projects.length === 0}
+        triggerNotification={triggerNotification}
+      />
+
       <NewSongModal
         isOpen={newSongModalOpen}
         onClose={() => setNewSongModalOpen(false)}

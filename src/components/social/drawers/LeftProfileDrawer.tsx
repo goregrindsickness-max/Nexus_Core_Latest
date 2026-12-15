@@ -50,6 +50,7 @@ import {
   getChecklistPersistedState,
   setShowSetupChecklist,
   resolveUserChecklistKey,
+  resolveActiveChecklistStorageKey,
   hasScenePioneerBadge,
   ONBOARDING_STATE_CHANGED_EVENT,
   SCENE_PIONEER_BADGE_LABEL,
@@ -373,8 +374,14 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
   const [walletsState, setWalletsState] = React.useState<UserWalletsState>(() => getStoredWallets(props.userProfile));
 
   const checklistUserKey = React.useMemo(() => resolveUserChecklistKey(userProfile), [userProfile]);
+  const activeChecklistStorageKey = React.useMemo(
+    () => resolveActiveChecklistStorageKey(props.portalRole, userProfile, props.activeBand),
+    [props.portalRole, userProfile, props.activeBand]
+  );
   const [showSetupChecklistState, setShowSetupChecklistState] = React.useState<boolean>(() => {
-    return !getChecklistPersistedState(resolveUserChecklistKey(userProfile)).dismissed;
+    return !getChecklistPersistedState(
+      resolveActiveChecklistStorageKey(props.portalRole, userProfile, props.activeBand)
+    ).dismissed;
   });
   const [pioneerUnlocked, setPioneerUnlocked] = React.useState<boolean>(() =>
     hasScenePioneerBadge(userProfile)
@@ -382,16 +389,16 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
   const [birthdaySectionHighlight, setBirthdaySectionHighlight] = React.useState(false);
 
   const [fallbackBdayMonth, setFallbackBdayMonth] = React.useState<number | null>(() => {
-    const stored = loadBirthdayPrefsFromStorage(userProfile || resolveUserChecklistKey(userProfile));
+    const stored = loadBirthdayPrefsFromStorage(userProfile || checklistUserKey);
     return normalizeBirthdayMonth(userProfile?.birthday_month ?? stored.birthday_month);
   });
   const [fallbackBdayDay, setFallbackBdayDay] = React.useState<number | null>(() => {
-    const stored = loadBirthdayPrefsFromStorage(userProfile || resolveUserChecklistKey(userProfile));
+    const stored = loadBirthdayPrefsFromStorage(userProfile || checklistUserKey);
     const m = normalizeBirthdayMonth(userProfile?.birthday_month ?? stored.birthday_month);
     return clampBirthdayDay(m, userProfile?.birthday_day ?? stored.birthday_day);
   });
   const [fallbackShowBdayShoutout, setFallbackShowBdayShoutout] = React.useState<boolean>(() => {
-    const stored = loadBirthdayPrefsFromStorage(userProfile || resolveUserChecklistKey(userProfile));
+    const stored = loadBirthdayPrefsFromStorage(userProfile || checklistUserKey);
     return typeof userProfile?.show_birthday_shoutout === 'boolean'
       ? userProfile.show_birthday_shoutout
       : stored.show_birthday_shoutout;
@@ -549,14 +556,14 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
 
   React.useEffect(() => {
     const syncChecklist = () => {
-      const state = getChecklistPersistedState(checklistUserKey);
+      const state = getChecklistPersistedState(activeChecklistStorageKey);
       setShowSetupChecklistState(!state.dismissed);
       setPioneerUnlocked(hasScenePioneerBadge(userProfile));
     };
     syncChecklist();
     window.addEventListener(ONBOARDING_STATE_CHANGED_EVENT, syncChecklist);
     return () => window.removeEventListener(ONBOARDING_STATE_CHANGED_EVENT, syncChecklist);
-  }, [checklistUserKey, userProfile]);
+  }, [activeChecklistStorageKey, userProfile]);
 
   React.useEffect(() => {
     const handleOpenProfileSettings = (e: any) => {
@@ -717,7 +724,7 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
       <div>
         <div className="text-xs font-bold text-zinc-300">Show Setup Checklist</div>
         <div className="text-[9px] text-zinc-500 leading-none mt-0.5 font-medium">
-          Display the 7-step Profile Activation Checklist on your feed
+          Display the active profile or workspace setup checklist on your feed
         </div>
       </div>
       <button
@@ -725,7 +732,7 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
         data-testid="toggle-show-setup-checklist"
         onClick={() => {
           const nextShow = !showSetupChecklistState;
-          setShowSetupChecklist(checklistUserKey, nextShow);
+          setShowSetupChecklist(activeChecklistStorageKey, nextShow);
           setShowSetupChecklistState(nextShow);
           triggerNotification?.(
             nextShow

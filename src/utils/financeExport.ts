@@ -256,6 +256,84 @@ export function triggerReportPrint(triggerNotification?: (msg: string) => void):
   }
 }
 
+export async function triggerSafeRemoteFileDownload(options: {
+  url: string;
+  filename: string;
+  mimeType?: string;
+  triggerNotification?: (msg: string) => void;
+}): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
+  const { url, filename, mimeType = 'application/octet-stream', triggerNotification } = options;
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) {
+    triggerNotification?.('No downloadable file URL available.');
+    return 'failed';
+  }
+
+  const isCapacitorNative =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).Capacitor?.isNativePlatform?.());
+
+  // Fetch into a Blob when CORS allows so native share sheets receive the real file and desktop saves with filename
+  try {
+    if (typeof fetch === 'function') {
+      const response = await fetch(cleanUrl, { mode: 'cors' });
+      if (response.ok) {
+        const blob = await response.blob();
+        return triggerSafeFileDownload({
+          content: blob,
+          filename,
+          mimeType: blob.type || mimeType,
+          plainTextFallback: cleanUrl,
+          triggerNotification,
+        });
+      }
+    }
+  } catch {
+    // CORS or offline — fall through to native share URL or direct anchor fallback
+  }
+
+  if (isCapacitorNative && typeof navigator !== 'undefined') {
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: filename, url: cleanUrl });
+        triggerNotification?.(`Opened share sheet for ${filename}.`);
+        return 'shared';
+      } catch {
+        // user cancelled or share failed — try clipboard fallback
+      }
+    }
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(cleanUrl);
+        triggerNotification?.(`Copied direct link for ${filename} to clipboard.`);
+        return 'copied';
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (!isCapacitorNative && typeof document !== 'undefined') {
+    try {
+      const link = document.createElement('a');
+      link.href = cleanUrl;
+      link.download = filename;
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      triggerNotification?.(`Downloading ${filename}...`);
+      return 'downloaded';
+    } catch {
+      // ignore
+    }
+  }
+
+  triggerNotification?.('Unable to download file in this environment.');
+  return 'failed';
+}
+
 export function formatExportAmount(amount: number, currency: string): string {
   return formatCurrency(amount, normalizeCurrencyCode(currency));
 }

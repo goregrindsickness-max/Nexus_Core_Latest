@@ -1,8 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Upload, Package, CheckCircle2, AlertTriangle, Loader2, MapPin, Trash2 } from 'lucide-react';
 import { getSupabase, uploadBase64ToStorage } from '../../supabase';
 import { GENERAL_IMAGE_MAX_DIMENSION, guardAndPrepareUpload } from '../../lib/uploadGuard';
+import {
+  SUPPORTED_CURRENCIES,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  useLocalePreferences,
+  type CurrencyCode,
+} from '../../utils/localePreferences';
 
 export const SCENE_EXCHANGE_SUBCATEGORIES = [
   'Merch',
@@ -23,6 +30,7 @@ interface AddMarketplaceItemModalProps {
   sellerRole?: string;
   defaultCity?: string;
   defaultStateProvince?: string;
+  userProfile?: any;
 }
 
 export function AddMarketplaceItemModal({
@@ -33,9 +41,12 @@ export function AddMarketplaceItemModal({
   sellerRole,
   defaultCity,
   defaultStateProvince,
+  userProfile,
 }: AddMarketplaceItemModalProps) {
+  const { preferences: localePrefs } = useLocalePreferences({ userProfile });
   const [title, setTitle] = useState('');
   const [price, setPrice] = useState('');
+  const [currency, setCurrency] = useState<CurrencyCode>(() => normalizeCurrencyCode(localePrefs.currency));
   const [category, setCategory] = useState('Apparel');
   const [subcategory, setSubcategory] = useState<string>('Merch');
   const [condition, setCondition] = useState('Like New');
@@ -51,6 +62,14 @@ export function AddMarketplaceItemModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setCity(defaultCity || '');
+    setStateProvince(defaultStateProvince || '');
+    setCurrency(normalizeCurrencyCode(localePrefs.currency));
+    setErrorMsg('');
+  }, [isOpen, defaultCity, defaultStateProvince, localePrefs.currency]);
 
   if (!isOpen) return null;
 
@@ -104,9 +123,10 @@ export function AddMarketplaceItemModal({
     if (isSubmitting) return;
     setErrorMsg('');
 
+    const currencySym = getCurrencySymbol(currency);
     const numericPrice = parseFloat(price);
     if (!title.trim() || !Number.isFinite(numericPrice) || numericPrice <= 0) {
-      setErrorMsg('Item title and a valid price above $0 are required.');
+      setErrorMsg(`Item title and a valid price above ${currencySym}0 are required.`);
       return;
     }
 
@@ -173,6 +193,7 @@ export function AddMarketplaceItemModal({
         title: title.trim(),
         description: description.trim(),
         price: numericPrice,
+        currency,
         category,
         subcategory,
         condition,
@@ -337,9 +358,9 @@ export function AddMarketplaceItemModal({
                 </div>
               </div>
 
-              {/* Title & Price */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
+              {/* Title, Price & Currency */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-6">
                   <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5 block">
                     Item Title *
                   </label>
@@ -352,9 +373,9 @@ export function AddMarketplaceItemModal({
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#A855F7]"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-3">
                   <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5 block">
-                    Price ($) *
+                    Price ({getCurrencySymbol(currency)}) *
                   </label>
                   <input
                     type="number"
@@ -364,8 +385,24 @@ export function AddMarketplaceItemModal({
                     value={price}
                     onChange={(e) => setPrice(e.target.value)}
                     placeholder="0.00"
-                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-[#00ffcc] font-black font-mono placeholder:text-zinc-600 focus:outline-none focus:border-[#00ffcc]"
+                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-[#00ffcc] font-black font-mono tabular-nums placeholder:text-zinc-600 focus:outline-none focus:border-[#00ffcc]"
                   />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5 block">
+                    Currency
+                  </label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(normalizeCurrencyCode(e.target.value))}
+                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
+                  >
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -491,7 +528,7 @@ export function AddMarketplaceItemModal({
                   </div>
                   <div>
                     <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5 block">
-                      Shipping ($)
+                      Shipping ({getCurrencySymbol(currency)})
                     </label>
                     <input
                       type="number"

@@ -450,7 +450,7 @@ export function useSocialFeedState({
       console.warn('Failed to submit global reaction:', rxErr);
     }
 
-    // 4. Best-effort Supabase update (if permitted by policies)
+    // 4. Resolve activeUserId for recipient notification (persistence already handled by submitGlobalReaction above)
     const supabase = getSupabase();
     if (supabase) {
       try {
@@ -463,51 +463,7 @@ export function useSocialFeedState({
           }
         }
 
-        // Direct update into nexus_posts
-        const cleanPostId = postId.replace(/^nexus_post_/, '');
-        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanPostId);
-        const targetUUID = extractUUID(cleanPostId) || (isUUID ? cleanPostId : null);
-
-        let existingRows: any[] | null = null;
-        if (targetUUID) {
-          const { data } = await supabase
-            .from('nexus_posts')
-            .select('id, data, reactions')
-            .eq('id', targetUUID)
-            .limit(1);
-          existingRows = data;
-        }
-
-        if (existingRows && existingRows.length > 0) {
-          const row = existingRows[0];
-          const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
-          await supabase.from('nexus_posts').update({
-            reactions: fullCurr,
-            data: {
-              ...postObj,
-              reactions: fullCurr,
-              likes_count: fullCurr.likes,
-            },
-          }).eq('id', row.id);
-        } else if (targetPost) {
-          const cleanPostUUID = ensureUUID(postId);
-          await supabase.from('nexus_posts').upsert([{
-            id: cleanPostUUID,
-            profile_id: (activeUserId && activeUserId !== 'guest') ? activeUserId : '00000000-0000-0000-0000-000000000000',
-            content: targetPost.content || (targetPost as any).text || (targetPost as any).message || ' ',
-            media_url: (targetPost as any).media_url || (targetPost as any).mediaUrl || targetPost.image || null,
-            reactions: fullCurr,
-            data: {
-              ...targetPost,
-              reactions: fullCurr,
-              likes_count: fullCurr.likes,
-            },
-            created_at: targetPost.created_at || targetPost.timestamp || new Date().toISOString()
-          }], { onConflict: 'id' });
-        }
-
-
-        // 4. Notifications:
+        // Notifications:
         // When reacting to someone else's content, ONLY send notification to the author.
         // The reacting user does NOT receive any notification toast or notification entry.
         if (!wasActive && targetPost) {
@@ -732,9 +688,38 @@ export function useSocialFeedState({
     }
   };
 
-  const handleDeletePost = async (postId: string, skipConfirm = false) => {
+  const handleDeletePost = async (postId: string, _skipConfirm = true) => {
     if (!postId) return false;
-    if (!skipConfirm && !window.confirm('Delete this transmission?')) return false;
+
+    const targetPost = feed.find((p) => p.id === postId) as any;
+    const ownedBandIds = new Set(
+      [activeBand?.id, ...(Array.isArray(bands) ? bands.map((b: any) => b?.id) : [])]
+        .filter(Boolean)
+        .map((id) => String(id))
+    );
+    const isAdminUser = Boolean(
+      userProfile?.is_admin ||
+      String(userProfile?.role || '').toLowerCase() === 'admin'
+    );
+    if (targetPost && userProfile?.id && !isAdminUser) {
+      const targetOwnerIds = [
+        targetPost.profile_id,
+        targetPost.authorId,
+        targetPost.author_id,
+        targetPost.user_id,
+        targetPost.author?.id,
+      ]
+        .filter(Boolean)
+        .map((id) => String(id));
+      const targetBandId = String(targetPost.band_id || targetPost.author?.band_id || '').trim();
+      const ownsPost =
+        targetOwnerIds.includes(String(userProfile.id)) ||
+        (targetBandId && ownedBandIds.has(targetBandId));
+      if (targetOwnerIds.length > 0 && !ownsPost) {
+        triggerNotification?.('⚠️ You can only delete your own transmissions.');
+        return false;
+      }
+    }
 
     try {
       const supabase = getSupabase();
@@ -776,13 +761,14 @@ export function useSocialFeedState({
         success = true;
       }
 
-      // Always perform local deletion to guarantee duplicates and mock posts can be cleaned up
+      // Scoped per-user deleted post tracking
       try {
-        const saved = localStorage.getItem('nexus_deleted_posts');
+        const delKey = activeUserId ? `nexus_deleted_posts_${activeUserId}` : 'nexus_deleted_posts';
+        const saved = localStorage.getItem(delKey);
         const deletedPosts = saved ? JSON.parse(saved) : [];
         if (!deletedPosts.includes(postId)) {
           deletedPosts.push(postId);
-          localStorage.setItem('nexus_deleted_posts', JSON.stringify(deletedPosts));
+          localStorage.setItem(delKey, JSON.stringify(deletedPosts));
         }
       } catch (e) {}
 
@@ -823,7 +809,23 @@ export function useSocialFeedState({
         ? localStorage.getItem('nexus_pending_festival_edition_id')
         : null;
 
-    if (!newPostText.trim() && !pendingFestivalEditionId) return;
+    const hasPollAttachment = Boolean(pollQuestion.trim() && pollOptions.filter((o) => o.trim()).length >= 2);
+    const hasTapeAttachment = Boolean(tapeTitle.trim() || tapeBand.trim() || tapeAudioUrl.trim() || tapeAudioFileName.trim());
+    const hasAnyRichPayload = Boolean(
+      newPostText.trim() ||
+      pendingFestivalEditionId ||
+      selectedMediaFiles.length > 0 ||
+      mediaUrl.trim() ||
+      youtubeUrl.trim() ||
+      attachedSong ||
+      hasPollAttachment ||
+      hasTapeAttachment ||
+      merchDropName.trim() ||
+      eventTitle.trim() ||
+      classifiedTitle.trim()
+    );
+
+    if (!hasAnyRichPayload) return;
 
     setIsSubmittingPost(true);
 
@@ -1165,9 +1167,15 @@ export function useSocialFeedState({
         } catch {}
       }
 
+      const resolvedBandIdForPost = isBandRole
+        ? (activeBand?.id || resolvedPersona.entityId || undefined)
+        : undefined;
+
       const newPost: any = {
         id: postUuid,
-        type: festivalDataValue ? 'festival_lineup' : classifiedDataValue ? classifiedType : merchDataValue ? 'merch_drop' : tapeDataValue ? 'tape_share' : pollDataValue ? 'poll' : eventDataValue ? 'event' : 'post',
+        profile_id: activeAuthorId,
+        ...(resolvedBandIdForPost ? { band_id: resolvedBandIdForPost } : {}),
+        type: festivalDataValue ? 'festival_lineup' : classifiedDataValue ? classifiedType : merchDataValue ? 'merch_drop' : tapeDataValue ? 'tape_share' : attachedSong ? 'song' : pollDataValue ? 'poll' : eventDataValue ? 'event' : 'post',
         category: classifiedDataValue ? classifiedType : undefined,
         workspace_type: activeWorkspace,
         workspaceType: activeWorkspace,
@@ -1177,6 +1185,7 @@ export function useSocialFeedState({
         authorAvatar: authorAvatar,
         author: {
           id: resolvedPersona.entityId ? resolvedPersona.entityId : (isBandRole ? (activeBand?.id || activeAuthorId) : activeAuthorId),
+          ...(resolvedBandIdForPost ? { band_id: resolvedBandIdForPost } : {}),
           personaId: resolvedPersona.id,
           entityId: resolvedPersona.entityId,
           entitySlug: resolvedPersona.entitySlug,

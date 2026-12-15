@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   Check,
   ExternalLink,
+  Flag,
   Info,
   LogOut,
   Palette,
@@ -21,6 +23,14 @@ import { GroupMember, InboxConversation } from '../../utils/groupMessagingUtils'
 import type { ComposerContact } from './InboxComposerModal';
 import { THREAD_THEMES, getThreadTheme } from './threadThemes';
 
+const REPORT_REASONS = [
+  'Spam or unsolicited promotion',
+  'Harassment or abusive language',
+  'Scam or fraudulent booking offer',
+  'Impersonation of a band, venue, or artist',
+  'Other safety concern',
+];
+
 interface InboxThreadDetailsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -33,13 +43,17 @@ interface InboxThreadDetailsModalProps {
   onThemeChange?: (themeId: string) => void;
   isMuted: boolean;
   isPinned: boolean;
+  isArchived?: boolean;
   isBlocked: boolean;
   isRestricted: boolean;
   onToggleMute: () => void;
   onTogglePin: () => void;
+  onToggleArchive?: () => void;
   onToggleRestrict: () => void;
   onToggleBlock: () => void;
-  onClearHistory: () => void;
+  onDeleteThread?: () => void;
+  onReportThread?: (reason: string, details: string) => void;
+  onClearHistory?: () => void;
   onViewProfile: (profileId: string) => void;
   availableContacts: ComposerContact[];
   onRenameGroup?: (newName: string) => void;
@@ -59,12 +73,16 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
   onThemeChange,
   isMuted,
   isPinned,
+  isArchived = false,
   isBlocked,
   isRestricted,
   onToggleMute,
   onTogglePin,
+  onToggleArchive,
   onToggleRestrict,
   onToggleBlock,
+  onDeleteThread,
+  onReportThread,
   onClearHistory,
   onViewProfile,
   availableContacts,
@@ -77,6 +95,10 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
   const [isAddingMembers, setIsAddingMembers] = useState(false);
   const [addSearch, setAddSearch] = useState('');
   const [pendingNewIds, setPendingNewIds] = useState<string[]>([]);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
 
   const isGroup = Boolean(conversation?.isGroup);
   const existingMemberIds = useMemo(() => {
@@ -135,22 +157,28 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
     setIsAddingMembers(false);
   };
 
+  const handleSubmitReport = () => {
+    onReportThread?.(reportReason, reportDetails.trim());
+    setReportDetails('');
+    setReportOpen(false);
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[170] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[10060] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[90dvh] bg-[#0c0e13] border border-white/[0.08] rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden text-white"
+        className="w-full max-w-md max-h-[90dvh] bg-[#090a0f] border border-white/[0.1] rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden text-white pb-[env(safe-area-inset-bottom)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-4 py-3.5 border-b border-white/[0.07] bg-[#090b0f] flex items-center justify-between shrink-0">
+        <div className="px-4 py-3.5 border-b border-white/[0.08] bg-[#0c0e16] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             {isGroup ? (
-              <Users className="w-4 h-4 text-rose-400" />
+              <Users className="w-4 h-4 text-[#00ffcc]" />
             ) : (
-              <Info className="w-4 h-4 text-rose-400" />
+              <Info className="w-4 h-4 text-[#00ffcc]" />
             )}
             <h3 className="text-sm font-bold tracking-tight text-white">
               {isGroup ? 'Group Details & Members' : 'Thread Details'}
@@ -169,13 +197,13 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
           {/* Identity Summary */}
-          <div className="bg-[#11141c] border border-white/[0.06] rounded-xl p-4 flex flex-col items-center text-center">
+          <div className="bg-[#11141e] border border-white/[0.07] rounded-xl p-4 flex flex-col items-center text-center">
             {isGroup ? (
               <div className="relative w-16 h-16 mb-2.5 flex items-center justify-center">
                 {(conversation.members || []).slice(0, 2).map((m, idx) => (
                   <div
                     key={m.id || idx}
-                    className={`w-11 h-11 rounded-full bg-zinc-800 border-2 border-[#11141c] overflow-hidden flex items-center justify-center text-xs font-semibold text-zinc-200 ${
+                    className={`w-11 h-11 rounded-full bg-zinc-800 border-2 border-[#11141e] overflow-hidden flex items-center justify-center text-xs font-semibold text-zinc-200 ${
                       idx === 0 ? 'absolute top-0 left-0 z-10' : 'absolute bottom-0 right-0'
                     }`}
                   >
@@ -219,8 +247,8 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                       presenceFormatted.isOnline
                         ? 'text-emerald-400 font-medium'
                         : presenceFormatted.isRecentlyActive
-                        ? 'text-amber-400'
-                        : 'text-zinc-400'
+                          ? 'text-amber-400'
+                          : 'text-zinc-400'
                     }
                   >
                     {presenceFormatted.text}
@@ -235,7 +263,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 onClick={() => onViewProfile(conversation.contactId)}
                 className="mt-3.5 w-full min-h-[44px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-rose-400" />
+                <ExternalLink className="w-3.5 h-3.5 text-[#00ffcc]" />
                 <span>View Full Profile</span>
               </button>
             )}
@@ -252,13 +280,13 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                     placeholder={conversation.groupName || conversation.profileName}
                     value={groupTitleDraft}
                     onChange={(e) => setGroupTitleDraft(e.target.value.slice(0, 64))}
-                    className="flex-1 bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-500/60"
+                    className="flex-1 bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
                   />
                   <button
                     type="button"
                     disabled={!groupTitleDraft.trim() || activeGroupName === conversation.groupName}
                     onClick={handleSaveGroupName}
-                    className="px-4 min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-white/[0.05] disabled:text-zinc-500 text-xs font-semibold text-white transition-colors cursor-pointer"
+                    className="px-4 min-h-[40px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 disabled:bg-white/[0.05] disabled:bg-none disabled:text-zinc-500 text-xs font-semibold text-white transition-colors cursor-pointer"
                   >
                     Save
                   </button>
@@ -266,7 +294,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
               </div>
 
               {/* Group Members Roster + Add People */}
-              <div className="bg-[#11141c] border border-white/[0.06] rounded-xl overflow-hidden">
+              <div className="bg-[#11141e] border border-white/[0.07] rounded-xl overflow-hidden">
                 <div className="px-3.5 py-2.5 border-b border-white/[0.06] flex items-center justify-between">
                   <span className="text-xs font-semibold text-zinc-200 tabular-nums">
                     Members ({(conversation.members || []).length})
@@ -275,7 +303,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                     <button
                       type="button"
                       onClick={() => setIsAddingMembers((v) => !v)}
-                      className="text-xs font-semibold text-rose-400 hover:text-rose-300 flex items-center gap-1 cursor-pointer py-1 px-2 rounded-lg hover:bg-rose-500/10 transition-colors"
+                      className="text-xs font-semibold text-[#00ffcc] hover:text-emerald-300 flex items-center gap-1 cursor-pointer py-1 px-2 rounded-lg hover:bg-emerald-500/10 transition-colors"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>{isAddingMembers ? 'Done' : 'Add People'}</span>
@@ -284,7 +312,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 </div>
 
                 {isAddingMembers && (
-                  <div className="p-3 border-b border-white/[0.06] bg-[#0a0c10] space-y-2.5">
+                  <div className="p-3 border-b border-white/[0.06] bg-[#0a0c12] space-y-2.5">
                     <div className="relative flex items-center">
                       <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 pointer-events-none" />
                       <input
@@ -292,7 +320,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                         value={addSearch}
                         onChange={(e) => setAddSearch(e.target.value)}
                         placeholder="Search people to add..."
-                        className="w-full bg-[#141720] border border-white/[0.08] rounded-lg pl-8 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-500/60"
+                        className="w-full bg-[#121520] border border-white/[0.08] rounded-lg pl-8 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
                       />
                     </div>
                     <div className="max-h-40 overflow-y-auto space-y-1 no-scrollbar">
@@ -335,7 +363,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                               <div
                                 className={`w-5 h-5 rounded-full border flex items-center justify-center ${
                                   checked
-                                    ? 'bg-rose-600 border-rose-500 text-white'
+                                    ? 'bg-emerald-500 border-[#00ffcc] text-[#090a0f]'
                                     : 'border-zinc-700 text-transparent'
                                 }`}
                               >
@@ -350,7 +378,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                       <button
                         type="button"
                         onClick={handleConfirmAddMembers}
-                        className="w-full min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="w-full min-h-[40px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add {pendingNewIds.length} to Group</span>
@@ -388,7 +416,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                               )}
                             </div>
                             <span
-                              className={`w-2 h-2 rounded-full border border-[#11141c] absolute -bottom-0.5 -right-0.5 ${mFormatted.dotClass}`}
+                              className={`w-2 h-2 rounded-full border border-[#11141e] absolute -bottom-0.5 -right-0.5 ${mFormatted.dotClass}`}
                             />
                           </div>
                           <div className="min-w-0">
@@ -415,14 +443,14 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 placeholder="Set custom nickname..."
                 value={nickname}
                 onChange={(e) => onNicknameChange(e.target.value)}
-                className="w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-rose-500/60"
+                className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#00ffcc]/60"
               />
             </div>
           )}
 
           {/* Thread Theme & Color Picker */}
           {onThemeChange && (
-            <div className="bg-[#11141c] border border-white/[0.06] rounded-xl p-3.5 space-y-3">
+            <div className="bg-[#11141e] border border-white/[0.07] rounded-xl p-3.5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Palette className={`w-4 h-4 ${activeTheme.accentIconClass}`} />
@@ -473,18 +501,106 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
             </div>
           )}
 
+          {/* Report Inline Panel */}
+          {reportOpen && (
+            <div className="bg-[#11141e] border border-amber-500/35 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <Flag className="w-3.5 h-3.5" />
+                  Report {isGroup ? 'Group Thread' : 'User / Conversation'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(false)}
+                  className="text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full bg-[#090a0f] border border-white/[0.1] rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-400/60"
+              >
+                {REPORT_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+              <textarea
+                rows={2}
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value.slice(0, 300))}
+                placeholder="Optional context for moderation..."
+                className="w-full bg-[#090a0f] border border-white/[0.1] rounded-lg px-2.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/60 resize-none"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSubmitReport}
+                  className="flex-1 min-h-[38px] rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Submit Report
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(false)}
+                  className="px-3 min-h-[38px] rounded-lg bg-white/[0.06] text-zinc-300 text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Delete Thread In-App Confirmation */}
+          {confirmDeleteOpen && (
+            <div className="bg-rose-950/35 border border-rose-500/40 rounded-xl p-3.5 space-y-2.5">
+              <p className="text-xs font-semibold text-rose-200">
+                Delete this conversation from your inbox?
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                This hides the thread from this workspace across reloads. New messages from this contact will reopen it.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteOpen(false);
+                    if (onDeleteThread) {
+                      onDeleteThread();
+                    } else {
+                      onClearHistory?.();
+                    }
+                  }}
+                  className="flex-1 min-h-[38px] rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(false)}
+                  className="px-3 min-h-[38px] rounded-lg bg-white/[0.06] text-zinc-300 text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Controls */}
           <div className="space-y-1.5">
             <button
               type="button"
               onClick={onToggleMute}
-              className="w-full min-h-[44px] px-3.5 bg-[#11141c] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] px-3.5 bg-[#11141e] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 <VolumeX className="w-4 h-4 text-zinc-400" />
                 <span>Mute Notifications</span>
               </span>
-              <span className={`text-[11px] font-semibold ${isMuted ? 'text-rose-400' : 'text-zinc-500'}`}>
+              <span className={`text-[11px] font-semibold ${isMuted ? 'text-[#00ffcc]' : 'text-zinc-500'}`}>
                 {isMuted ? 'Muted' : 'Off'}
               </span>
             </button>
@@ -492,23 +608,39 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
             <button
               type="button"
               onClick={onTogglePin}
-              className="w-full min-h-[44px] px-3.5 bg-[#11141c] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] px-3.5 bg-[#11141e] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 <Pin className="w-4 h-4 text-zinc-400" />
                 <span>Pin Conversation</span>
               </span>
-              <span className={`text-[11px] font-semibold ${isPinned ? 'text-rose-400' : 'text-zinc-500'}`}>
+              <span className={`text-[11px] font-semibold ${isPinned ? 'text-[#00ffcc]' : 'text-zinc-500'}`}>
                 {isPinned ? 'Pinned' : 'Off'}
               </span>
             </button>
+
+            {onToggleArchive && (
+              <button
+                type="button"
+                onClick={onToggleArchive}
+                className="w-full min-h-[44px] px-3.5 bg-[#11141e] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Archive className="w-4 h-4 text-violet-400" />
+                  <span>{isArchived ? 'Unarchive Thread' : 'Archive Thread'}</span>
+                </span>
+                <span className={`text-[11px] font-semibold ${isArchived ? 'text-violet-400' : 'text-zinc-500'}`}>
+                  {isArchived ? 'Archived' : 'Archive'}
+                </span>
+              </button>
+            )}
 
             {!isGroup && (
               <>
                 <button
                   type="button"
                   onClick={onToggleRestrict}
-                  className="w-full min-h-[44px] px-3.5 bg-[#11141c] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
+                  className="w-full min-h-[44px] px-3.5 bg-[#11141e] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
                     <ShieldAlert className="w-4 h-4 text-amber-400" />
@@ -539,6 +671,20 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
               </>
             )}
 
+            {onReportThread && (
+              <button
+                type="button"
+                onClick={() => setReportOpen((v) => !v)}
+                className="w-full min-h-[44px] px-3.5 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25 rounded-xl flex items-center justify-between text-xs text-amber-300 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Flag className="w-4 h-4 text-amber-400" />
+                  <span>Report {isGroup ? 'Group' : 'User / Conversation'}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-amber-400">Report</span>
+              </button>
+            )}
+
             {isGroup && onLeaveGroup && (
               <button
                 type="button"
@@ -555,14 +701,14 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
 
             <button
               type="button"
-              onClick={onClearHistory}
-              className="w-full min-h-[44px] px-3.5 bg-[#11141c] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-400 hover:text-rose-400 transition-colors cursor-pointer"
+              onClick={() => setConfirmDeleteOpen(true)}
+              className="w-full min-h-[44px] px-3.5 bg-[#11141e] hover:bg-rose-500/10 border border-white/[0.06] hover:border-rose-500/25 rounded-xl flex items-center justify-between text-xs text-zinc-400 hover:text-rose-400 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 <Trash2 className="w-4 h-4" />
-                <span>Clear Local Messages</span>
+                <span>Delete Thread</span>
               </span>
-              <span className="text-[11px] text-zinc-500">Clear</span>
+              <span className="text-[11px] text-zinc-500">Delete</span>
             </button>
           </div>
         </div>

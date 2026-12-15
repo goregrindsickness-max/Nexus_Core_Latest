@@ -7,6 +7,7 @@ import { savePostReaction, ReactionCounts } from '../components/social/utils/rea
 import { getSupabase } from './clientService';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
+import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 
 export interface GlobalComment {
   id: string;
@@ -74,74 +75,90 @@ export function generateValidUUID(): string {
 /**
  * Direct Supabase fallback reader for mobile APK / cross-origin clients
  */
-async function fetchSupabaseInteractions(): Promise<{ comments: Record<string, GlobalComment[]>; reactions: Record<string, any> }> {
+async function fetchSupabaseInteractions(forceRefresh = false): Promise<{ comments: Record<string, GlobalComment[]>; reactions: Record<string, any> }> {
   const supabase = getSupabase?.();
   if (!supabase) return { comments: {}, reactions: {} };
 
-  try {
-    const [{ data: posts, error }, { data: commentRows }] = await Promise.all([
-      supabase
-        .from('nexus_posts')
-        .select('id, reactions, created_at')
-        .order('created_at', { ascending: false })
-        .limit(30),
-      supabase
-        .from('nexus_post_comments')
-        .select('id, post_id, user_id, author_name, content, parent_comment_id, created_at')
-        .order('created_at', { ascending: false })
-        .limit(60),
-    ]);
-
-    const commentsMap: Record<string, GlobalComment[]> = {};
-    const reactionsMap: Record<string, any> = {};
-
-    if (Array.isArray(commentRows)) {
-      commentRows.forEach((c: any) => {
-        if (!c?.post_id) return;
-        if (!commentsMap[c.post_id]) commentsMap[c.post_id] = [];
-        commentsMap[c.post_id].push({
-          id: c.id,
-          postId: c.post_id,
-          post_id: c.post_id,
-          userId: c.user_id,
-          user_id: c.user_id,
-          parent_comment_id: c.parent_comment_id || null,
-          username: c.author_name || 'Scene Member',
-          author: c.author_name || 'Scene Member',
-          text: c.content || '',
-          content: c.content || '',
-          timestamp: c.created_at || new Date().toISOString(),
-          created_at: c.created_at || new Date().toISOString(),
-        } as GlobalComment);
-      });
-    }
-
-    if (!error && Array.isArray(posts)) {
-      posts.forEach((row: any) => {
-        const pId = row.id;
-        if (row.reactions) {
-          reactionsMap[pId] = {
-            reactions: row.reactions || { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 },
-            likes_count: Number(row.reactions?.likes || 0),
-            user_reactions: {},
-            users: {},
-            updatedAt: Date.now()
-          };
-        }
-      });
-    }
-
-    return { comments: commentsMap, reactions: reactionsMap };
-  } catch (err) {
-    console.warn('[postInteractionsService] Supabase interactions read notice:', err);
-    return { comments: {}, reactions: {} };
+  if (forceRefresh) {
+    invalidateSupabaseQueryCache('social_sb_interactions_v1');
   }
+
+  let querySucceeded = false;
+  return cachedSupabaseQuery(
+    'social_sb_interactions_v1',
+    async () => {
+      try {
+        const [{ data: posts, error }, { data: commentRows }] = await Promise.all([
+          supabase
+            .from('nexus_posts')
+            .select('id, reactions, created_at')
+            .order('created_at', { ascending: false })
+            .limit(30),
+          supabase
+            .from('nexus_post_comments')
+            .select('id, post_id, user_id, author_name, content, parent_comment_id, created_at')
+            .order('created_at', { ascending: false })
+            .limit(60),
+        ]);
+
+        const commentsMap: Record<string, GlobalComment[]> = {};
+        const reactionsMap: Record<string, any> = {};
+
+        if (Array.isArray(commentRows)) {
+          commentRows.forEach((c: any) => {
+            if (!c?.post_id) return;
+            if (!commentsMap[c.post_id]) commentsMap[c.post_id] = [];
+            commentsMap[c.post_id].push({
+              id: c.id,
+              postId: c.post_id,
+              post_id: c.post_id,
+              userId: c.user_id,
+              user_id: c.user_id,
+              parent_comment_id: c.parent_comment_id || null,
+              username: c.author_name || 'Scene Member',
+              author: c.author_name || 'Scene Member',
+              text: c.content || '',
+              content: c.content || '',
+              timestamp: c.created_at || new Date().toISOString(),
+              created_at: c.created_at || new Date().toISOString(),
+            } as GlobalComment);
+          });
+        }
+
+        if (!error && Array.isArray(posts)) {
+          posts.forEach((row: any) => {
+            const pId = row.id;
+            if (row.reactions) {
+              reactionsMap[pId] = {
+                reactions: row.reactions || { likes: 0, horns: 0, hype: 0, brutal: 0, respect: 0, crushed: 0 },
+                likes_count: Number(row.reactions?.likes || 0),
+                user_reactions: {},
+                users: {},
+                updatedAt: Date.now()
+              };
+            }
+          });
+          querySucceeded = true;
+        }
+
+        return { comments: commentsMap, reactions: reactionsMap };
+      } catch (err) {
+        console.warn('[postInteractionsService] Supabase interactions read notice:', err);
+        return { comments: {}, reactions: {} };
+      }
+    },
+    CACHE_TTL_MS,
+    () => querySucceeded
+  );
 }
 
 /**
  * Fetch all global comments and reactions from backend and Supabase
  */
-export async function fetchGlobalInteractions(forceRefresh = false): Promise<PostInteractionsResponse> {
+export async function fetchGlobalInteractions(
+  forceRefresh = false,
+  options?: { skipSupabaseFallback?: boolean; activeUserId?: string }
+): Promise<PostInteractionsResponse> {
   const now = Date.now();
   if (!forceRefresh && cachedInteractions && ((now - lastFetchTime) < CACHE_TTL_MS || isEgressCircuitBreakerActive())) {
     return cachedInteractions;
@@ -156,20 +173,25 @@ export async function fetchGlobalInteractions(forceRefresh = false): Promise<Pos
     let serverReactions: Record<string, any> = {};
 
     try {
-      const res = await authFetch('/api/posts/interactions');
-      if (res.ok) {
-        const data: PostInteractionsResponse = await res.json();
-        if (data && data.success) {
-          serverComments = data.comments || {};
-          serverReactions = data.reactions || {};
+      const token = await getSupabaseAccessToken();
+      if (token) {
+        const res = await authFetch('/api/posts/interactions');
+        if (res.ok) {
+          const data: PostInteractionsResponse = await res.json();
+          if (data && data.success) {
+            serverComments = data.comments || {};
+            serverReactions = data.reactions || {};
+          }
         }
       }
     } catch (err) {
       console.warn('[postInteractionsService] Express server fetch notice:', err);
     }
 
-    // Merge direct Supabase comments & reactions (ensures APK / Mobile builds sync live)
-    const sbData = await fetchSupabaseInteractions();
+    // Merge direct Supabase comments & reactions unless caller already fetched nexus_posts & nexus_post_comments
+    const sbData = options?.skipSupabaseFallback
+      ? { comments: {}, reactions: {} }
+      : await fetchSupabaseInteractions(forceRefresh);
 
     const mergedComments = { ...serverComments };
     Object.entries(sbData.comments).forEach(([pId, sbComms]) => {
@@ -182,7 +204,6 @@ export async function fetchGlobalInteractions(forceRefresh = false): Promise<Pos
           if (!existingC) {
             existing.set(sbC.id, sbC);
           } else {
-            // Compare edit/update timestamps so newest edit always prevails
             const timeA = new Date(existingC.updated_at || existingC.timestamp || existingC.created_at || 0).getTime();
             const timeB = new Date(sbC.updated_at || sbC.timestamp || sbC.created_at || 0).getTime();
             if (timeB >= timeA) {
@@ -228,16 +249,18 @@ export async function fetchGlobalInteractions(forceRefresh = false): Promise<Pos
     cachedInteractions = response;
     lastFetchTime = Date.now();
 
-    // Sync reactions with client reactionStore
+    // Sync reactions with client reactionStore strictly for the active user
     if (response.reactions && typeof window !== 'undefined') {
       try {
-        const activeUserId = localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id') || 'guest';
-        Object.entries(response.reactions).forEach(([postId, rxData]) => {
-          if (rxData && rxData.reactions) {
-            const userReacts = (rxData.user_reactions && rxData.user_reactions[activeUserId]) || {};
-            savePostReaction(postId, rxData.reactions, userReacts, activeUserId);
-          }
-        });
+        const activeUserId = options?.activeUserId || localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id') || '';
+        if (activeUserId) {
+          Object.entries(response.reactions).forEach(([postId, rxData]) => {
+            if (rxData && rxData.reactions) {
+              const userReacts = (rxData.user_reactions && rxData.user_reactions[activeUserId]) || {};
+              savePostReaction(postId, rxData.reactions, userReacts, activeUserId);
+            }
+          });
+        }
       } catch (e) {
         console.warn('[postInteractionsService] Error updating local reactionStore:', e);
       }
@@ -254,7 +277,7 @@ export async function fetchGlobalInteractions(forceRefresh = false): Promise<Pos
 }
 
 /**
- * Direct Supabase sync helper for comments
+ * Direct Supabase fallback sync helper for comments
  */
 async function syncCommentToSupabase(postId: string, commentObj: GlobalComment) {
   const supabase = getSupabase?.();
@@ -288,15 +311,25 @@ async function syncCommentToSupabase(postId: string, commentObj: GlobalComment) 
 
     if (isUUID) {
       try {
-        await supabase.from('nexus_post_comments').upsert({
+        const baseRow = {
           id: commentObj.id,
           post_id: cleanPostId,
           user_id: commentObj.user_id || commentObj.userId,
           author_name: commentObj.username || commentObj.author,
-          content: commentObj.text || commentObj.content,
+          content: commentObj.text || commentObj.content || (commentObj.mediaUrl ? '[Media]' : ''),
           parent_comment_id: commentObj.parent_comment_id || null,
           created_at: commentObj.created_at || new Date().toISOString()
+        };
+        const { error: extErr } = await supabase.from('nexus_post_comments').upsert({
+          ...baseRow,
+          ...(commentObj.mediaUrl ? { media_url: commentObj.mediaUrl } : {}),
+          ...(commentObj.avatar ? { author_avatar: commentObj.avatar } : {}),
+          ...(commentObj.band_id ? { band_id: commentObj.band_id } : {}),
+          ...(commentObj.workspace_type ? { workspace_type: commentObj.workspace_type } : {}),
         }, { onConflict: 'id' });
+        if (extErr) {
+          await supabase.from('nexus_post_comments').upsert(baseRow, { onConflict: 'id' });
+        }
       } catch (_) {}
     }
   } catch (err) {
@@ -305,7 +338,7 @@ async function syncCommentToSupabase(postId: string, commentObj: GlobalComment) 
 }
 
 /**
- * Add a comment globally to a post
+ * Add a comment globally to a post (single authoritative write path: server first, Supabase fallback)
  */
 export async function submitGlobalComment(
   postId: string,
@@ -318,6 +351,8 @@ export async function submitGlobalComment(
     mediaUrl?: string | null;
     mediaType?: 'image' | 'gif' | string;
     parentCommentId?: string | null;
+    bandId?: string | null;
+    workspaceType?: string;
   }
 ): Promise<{ success: boolean; comment?: GlobalComment; comments?: GlobalComment[] }> {
   const commentId = (commentPayload.id && commentPayload.id.includes('-') && commentPayload.id.length >= 32)
@@ -325,14 +360,16 @@ export async function submitGlobalComment(
     : generateValidUUID();
 
   const userId = commentPayload.userId || 'anonymous';
-  const authorName = commentPayload.username || 'Fan';
-  const text = commentPayload.text.trim();
+  const authorName = commentPayload.username || 'Member';
+  const text = (commentPayload.text || '').trim();
   const nowIso = new Date().toISOString();
 
   const commentObj: GlobalComment = {
     id: commentId,
     post_id: postId,
     user_id: userId,
+    band_id: commentPayload.bandId || null,
+    workspace_type: commentPayload.workspaceType || (commentPayload.bandId ? 'band' : 'personal'),
     username: authorName,
     author: authorName,
     avatar: commentPayload.avatar || '',
@@ -372,47 +409,45 @@ export async function submitGlobalComment(
     } catch (_) {}
   }
 
-  // Direct Supabase update (crucial for mobile APK builds)
-  syncCommentToSupabase(postId, commentObj);
+  let persistedByServer = false;
 
-  // Send to persistent Express server endpoint if available
   try {
     const token = await getSupabaseAccessToken();
-    if (!token) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_comment_added', {
-          detail: { postId, comment: commentObj }
-        }));
-      }
-      return { success: true, comment: commentObj };
-    }
-    const res = await authFetch('/api/posts/comments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        postId,
-        comment: commentObj
-      })
-    });
+    if (token) {
+      const res = await authFetch('/api/posts/comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postId,
+          comment: commentObj
+        })
+      });
 
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success) {
-        if (cachedInteractions && json.comments) {
-          cachedInteractions.comments[postId] = json.comments;
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success) {
+          persistedByServer = true;
+          if (cachedInteractions && json.comments) {
+            cachedInteractions.comments[postId] = json.comments;
+          }
+
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('nexus_comment_added', {
+              detail: { postId, comment: json.comment || commentObj }
+            }));
+          }
+
+          return { success: true, comment: json.comment || commentObj, comments: json.comments };
         }
-
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('nexus_comment_added', {
-            detail: { postId, comment: json.comment || commentObj }
-          }));
-        }
-
-        return { success: true, comment: json.comment || commentObj, comments: json.comments };
       }
     }
   } catch (err) {
     console.warn('[postInteractionsService] Server comment submission notice:', err);
+  }
+
+  // Fallback to direct Supabase sync only if server endpoint was unavailable/unauthenticated
+  if (!persistedByServer) {
+    await syncCommentToSupabase(postId, commentObj);
   }
 
   if (typeof window !== 'undefined') {
@@ -425,7 +460,7 @@ export async function submitGlobalComment(
 }
 
 /**
- * Edit an existing comment globally
+ * Edit an existing comment globally (server first, Supabase fallback)
  */
 export async function updateGlobalComment(
   postId: string,
@@ -462,8 +497,8 @@ export async function updateGlobalComment(
         id: commentId,
         post_id: postId,
         user_id: 'anonymous',
-        username: 'Fan',
-        author: 'Fan',
+        username: 'Member',
+        author: 'Member',
         text: cleanText,
         content: cleanText,
         parent_comment_id: null,
@@ -511,91 +546,96 @@ export async function updateGlobalComment(
     }));
   }
 
-  // Supabase direct update
-  const supabase = getSupabase?.();
-  if (supabase) {
-    try {
-      const cleanPostId = postId.replace(/^nexus_post_/, '');
-      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanPostId);
-
-      let query = supabase.from('nexus_posts').select('id, data');
-      if (isUUID) {
-        query = query.eq('id', cleanPostId);
-      } else {
-        query = query.eq('id', postId);
+  let persistedByServer = false;
+  try {
+    if (await getSupabaseAccessToken()) {
+      const res = await authFetch(`/api/posts/comments/${encodeURIComponent(commentId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postId,
+          text: cleanText,
+          content: cleanText,
+          username: targetComment?.username,
+          author: targetComment?.author,
+          avatar: targetComment?.avatar,
+          userId: targetComment?.user_id || targetComment?.userId
+        })
+      });
+      if (res.ok) {
+        persistedByServer = true;
       }
-      const { data: rows } = await query.limit(1);
+    }
+  } catch (_) {}
 
-      if (rows && rows.length > 0) {
-        const row = rows[0];
-        const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
-        const existingComments: any[] = Array.isArray(postObj.comments) ? postObj.comments : [];
-        let foundInPost = false;
-        const updatedComments = existingComments.map((c: any) => {
-          if (c.id === commentId) {
-            foundInPost = true;
-            return {
-              ...c,
-              text: cleanText,
+  if (!persistedByServer) {
+    const supabase = getSupabase?.();
+    if (supabase) {
+      try {
+        const cleanPostId = postId.replace(/^nexus_post_/, '');
+        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanPostId);
+
+        let query = supabase.from('nexus_posts').select('id, data');
+        if (isUUID) {
+          query = query.eq('id', cleanPostId);
+        } else {
+          query = query.eq('id', postId);
+        }
+        const { data: rows } = await query.limit(1);
+
+        if (rows && rows.length > 0) {
+          const row = rows[0];
+          const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
+          const existingComments: any[] = Array.isArray(postObj.comments) ? postObj.comments : [];
+          let foundInPost = false;
+          const updatedComments = existingComments.map((c: any) => {
+            if (c.id === commentId) {
+              foundInPost = true;
+              return {
+                ...c,
+                text: cleanText,
+                content: cleanText,
+                edited: true,
+                updated_at: new Date().toISOString()
+              };
+            }
+            return c;
+          });
+
+          if (!foundInPost && targetComment) {
+            updatedComments.push(targetComment);
+          }
+
+          await supabase.from('nexus_posts').update({
+            data: {
+              ...postObj,
+              comments: updatedComments
+            }
+          }).eq('id', row.id);
+        }
+
+        try {
+          await supabase
+            .from('nexus_post_comments')
+            .upsert({
+              id: commentId,
+              post_id: isUUID ? cleanPostId : postId,
               content: cleanText,
               edited: true,
               updated_at: new Date().toISOString()
-            };
-          }
-          return c;
-        });
-
-        if (!foundInPost && targetComment) {
-          updatedComments.push(targetComment);
-        }
-
-        await supabase.from('nexus_posts').update({
-          data: {
-            ...postObj,
-            comments: updatedComments
-          }
-        }).eq('id', row.id);
+            }, { onConflict: 'id' });
+        } catch (_) {}
+      } catch (sbErr) {
+        console.warn('[postInteractionsService] Supabase comment edit notice:', sbErr);
       }
-
-      try {
-        await supabase
-          .from('nexus_post_comments')
-          .upsert({
-            id: commentId,
-            post_id: isUUID ? cleanPostId : postId,
-            content: cleanText,
-            edited: true,
-            updated_at: new Date().toISOString()
-          }, { onConflict: 'id' });
-      } catch (_) {}
-    } catch (sbErr) {
-      console.warn('[postInteractionsService] Supabase comment edit notice:', sbErr);
     }
   }
-
-  try {
-    if (await getSupabaseAccessToken()) {
-      await authFetch(`/api/posts/comments/${encodeURIComponent(commentId)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        postId,
-        text: cleanText,
-        content: cleanText,
-        username: targetComment?.username,
-        author: targetComment?.author,
-        avatar: targetComment?.avatar,
-        userId: targetComment?.user_id || targetComment?.userId
-      })
-      });
-    }
-  } catch (_) {}
 
   return { success: true, comment: targetComment || undefined };
 }
 
 /**
- * Delete a comment globally
+ * Delete a comment globally (server first, Supabase fallback)
  */
 export async function deleteGlobalComment(
   postId: string,
@@ -625,49 +665,55 @@ export async function deleteGlobalComment(
     }));
   }
 
-  // Supabase direct deletion
-  const supabase = getSupabase?.();
-  if (supabase) {
-    try {
-      const cleanPostId = postId.replace(/^nexus_post_/, '');
-      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanPostId);
-
-      let query = supabase.from('nexus_posts').select('id, data');
-      if (isUUID) {
-        query = query.eq('id', cleanPostId);
-      } else {
-        query = query.eq('id', postId);
-      }
-      const { data: rows } = await query.limit(1);
-
-      if (rows && rows.length > 0) {
-        const row = rows[0];
-        const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
-        if (Array.isArray(postObj.comments)) {
-          const updatedComments = postObj.comments.filter((c: any) => c.id !== commentId && c.parent_comment_id !== commentId);
-          await supabase.from('nexus_posts').update({ data: { ...postObj, comments: updatedComments } }).eq('id', row.id);
-        }
-      }
-
-      try {
-        await supabase.from('nexus_post_comments').delete().eq('id', commentId);
-      } catch (_) {}
-    } catch (_) {}
-  }
-
+  let deletedByServer = false;
   try {
     if (await getSupabaseAccessToken()) {
-      await authFetch(`/api/posts/comments/${encodeURIComponent(commentId)}`, {
-        method: 'DELETE'
-      });
+      const res = await authFetch(
+        `/api/posts/comments/${encodeURIComponent(commentId)}?postId=${encodeURIComponent(postId)}`,
+        { method: 'DELETE' }
+      );
+      if (res.ok) {
+        deletedByServer = true;
+      }
     }
   } catch (_) {}
+
+  if (!deletedByServer) {
+    const supabase = getSupabase?.();
+    if (supabase) {
+      try {
+        const cleanPostId = postId.replace(/^nexus_post_/, '');
+        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanPostId);
+
+        let query = supabase.from('nexus_posts').select('id, data');
+        if (isUUID) {
+          query = query.eq('id', cleanPostId);
+        } else {
+          query = query.eq('id', postId);
+        }
+        const { data: rows } = await query.limit(1);
+
+        if (rows && rows.length > 0) {
+          const row = rows[0];
+          const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
+          if (Array.isArray(postObj.comments)) {
+            const updatedComments = postObj.comments.filter((c: any) => c.id !== commentId && c.parent_comment_id !== commentId);
+            await supabase.from('nexus_posts').update({ data: { ...postObj, comments: updatedComments } }).eq('id', row.id);
+          }
+        }
+
+        try {
+          await supabase.from('nexus_post_comments').delete().or(`id.eq.${commentId},parent_comment_id.eq.${commentId}`);
+        } catch (_) {}
+      } catch (_) {}
+    }
+  }
 
   return { success: true };
 }
 
 /**
- * Direct Supabase reaction sync helper
+ * Direct Supabase reaction sync fallback helper
  */
 async function syncReactionToSupabase(
   postId: string,
@@ -743,7 +789,7 @@ async function syncReactionToSupabase(
 }
 
 /**
- * Toggle a reaction globally on a post
+ * Toggle a reaction globally on a post (single authoritative write path: server first, Supabase fallback)
  */
 export async function submitGlobalReaction(
   postId: string,
@@ -769,68 +815,73 @@ export async function submitGlobalReaction(
   };
   const normalizedKey = keyMap[reactionType] || reactionType || 'likes';
 
-  // Direct Supabase sync (guarantees APK / mobile clients update live)
-  syncReactionToSupabase(postId, userId, normalizedKey, reactorInfo);
+  let persistedByServer = false;
 
   try {
     const token = await getSupabaseAccessToken();
-    if (!token) return { success: true };
-    const res = await authFetch('/api/posts/reactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        postId,
-        userId: userId || 'anonymous',
-        reactionType: normalizedKey,
-        userName: reactorInfo?.userName,
-        userAvatar: reactorInfo?.userAvatar,
-        userRole: reactorInfo?.userRole
-      })
-    });
+    if (token) {
+      const res = await authFetch('/api/posts/reactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postId,
+          userId: userId || 'anonymous',
+          reactionType: normalizedKey,
+          userName: reactorInfo?.userName,
+          userAvatar: reactorInfo?.userAvatar,
+          userRole: reactorInfo?.userRole
+        })
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success) {
-        if (cachedInteractions) {
-          if (!cachedInteractions.reactions[postId]) {
-            cachedInteractions.reactions[postId] = {
-              reactions: data.reactions,
-              likes_count: data.likes_count || data.reactions.likes || 0,
-              user_reactions: {},
-              users: data.users || {},
-              updatedAt: Date.now()
-            };
-          } else {
-            cachedInteractions.reactions[postId].reactions = data.reactions;
-            cachedInteractions.reactions[postId].likes_count = data.likes_count || data.reactions.likes || 0;
-            cachedInteractions.reactions[postId].users = data.users || cachedInteractions.reactions[postId].users || {};
-          }
-          cachedInteractions.reactions[postId].user_reactions[userId] = data.user_reactions;
-        }
-
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('nexus_reaction_updated', {
-            detail: {
-              postId,
-              reactions: data.reactions,
-              likes_count: data.likes_count,
-              user_reactions: data.user_reactions,
-              user_liked: Boolean(data.user_reactions?.likes),
-              users: data.users
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          persistedByServer = true;
+          if (cachedInteractions) {
+            if (!cachedInteractions.reactions[postId]) {
+              cachedInteractions.reactions[postId] = {
+                reactions: data.reactions,
+                likes_count: data.likes_count || data.reactions.likes || 0,
+                user_reactions: {},
+                users: data.users || {},
+                updatedAt: Date.now()
+              };
+            } else {
+              cachedInteractions.reactions[postId].reactions = data.reactions;
+              cachedInteractions.reactions[postId].likes_count = data.likes_count || data.reactions.likes || 0;
+              cachedInteractions.reactions[postId].users = data.users || cachedInteractions.reactions[postId].users || {};
             }
-          }));
-        }
+            cachedInteractions.reactions[postId].user_reactions[userId] = data.user_reactions;
+          }
 
-        return {
-          success: true,
-          reactions: data.reactions,
-          user_reactions: data.user_reactions,
-          users: data.users
-        };
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('nexus_reaction_updated', {
+              detail: {
+                postId,
+                reactions: data.reactions,
+                likes_count: data.likes_count,
+                user_reactions: data.user_reactions,
+                user_liked: Boolean(data.user_reactions?.likes),
+                users: data.users
+              }
+            }));
+          }
+
+          return {
+            success: true,
+            reactions: data.reactions,
+            user_reactions: data.user_reactions,
+            users: data.users
+          };
+        }
       }
     }
   } catch (err) {
     console.warn('[postInteractionsService] Server reaction submission notice:', err);
+  }
+
+  if (!persistedByServer) {
+    await syncReactionToSupabase(postId, userId, normalizedKey, reactorInfo);
   }
 
   return { success: true };

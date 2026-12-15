@@ -444,6 +444,9 @@ export function deduplicateStorefrontItems<T extends Record<string, any>>(items:
       if (!target.is_real_account && rawItem.is_real_account) {
         target.is_real_account = true;
       }
+      if (!target.currency && rawItem.currency) {
+        target.currency = rawItem.currency;
+      }
       keys.forEach((k) => registerKey(k, existingIdx!));
       continue;
     }
@@ -794,6 +797,8 @@ export async function decrementPurchasedInventory(
 export interface BandCartGroupSummary {
   bandName: string;
   bandKey: string;
+  currency: string;
+  freeThreshold: number;
   items: any[];
   subtotal: number;
   fulfillment: FulfillmentChoice;
@@ -811,25 +816,38 @@ export function calculateCartShippingBreakdown(
   subtotal: number;
   shippingTotal: number;
   grandTotal: number;
+  currencies: string[];
+  hasMixedCurrencies: boolean;
+  primaryCurrency: string;
 } {
-  const { freeThreshold, flatRate } = getCurrencyShippingDefaults(currency);
-  const map = new Map<string, { displayName: string; items: any[] }>();
+  const fallbackCurrency = String(currency || 'USD').trim().toUpperCase() || 'USD';
+  const currencySet = new Set<string>();
+  const map = new Map<string, { displayName: string; items: any[]; currency?: string }>();
   (cartItems || []).forEach((item) => {
+    const itemCur = item?.currency ? String(item.currency).trim().toUpperCase() : '';
+    if (itemCur) currencySet.add(itemCur);
     const displayName = String(item?.bandName || item?.seller || item?.brand || 'Nexus Merchant').trim();
     const key = normalizeBandKey(displayName);
     const existing = map.get(key);
     if (existing) {
       existing.items.push(item);
+      if (!existing.currency && itemCur) existing.currency = itemCur;
     } else {
-      map.set(key, { displayName, items: [item] });
+      map.set(key, { displayName, items: [item], currency: itemCur || undefined });
     }
   });
+
+  const currencies = currencySet.size > 0 ? Array.from(currencySet) : [fallbackCurrency];
+  const primaryCurrency = currencies[0] || fallbackCurrency;
+  const hasMixedCurrencies = currencySet.size > 1;
 
   const groups: BandCartGroupSummary[] = [];
   let subtotal = 0;
   let shippingTotal = 0;
 
   map.forEach((group, bandKey) => {
+    const groupCurrency = group.currency || primaryCurrency;
+    const { freeThreshold, flatRate } = getCurrencyShippingDefaults(groupCurrency);
     const bandSubtotal = group.items.reduce(
       (acc, item) => acc + (Number(item.price) || 0) * (Number(item.quantity) || 1),
       0
@@ -875,6 +893,8 @@ export function calculateCartShippingBreakdown(
     groups.push({
       bandName: group.displayName,
       bandKey,
+      currency: groupCurrency,
+      freeThreshold,
       items: group.items,
       subtotal: bandSubtotal,
       fulfillment: choice,
@@ -889,6 +909,9 @@ export function calculateCartShippingBreakdown(
     subtotal,
     shippingTotal,
     grandTotal: subtotal + shippingTotal,
+    currencies,
+    hasMixedCurrencies,
+    primaryCurrency,
   };
 }
 
@@ -926,7 +949,7 @@ export function findUpcomingShowsForBand(
       const dedupeKey = `${title.toLowerCase()}_${venue.toLowerCase()}_${date.toLowerCase()}`;
       if (!seen.has(dedupeKey)) {
         seen.add(dedupeKey);
-        results.push({ id, title, venue, date, city: ev.city });
+        results.push({ id, title, venue, date, city: ev.city || ev.state_province || ev.state });
       }
     }
   });
@@ -934,28 +957,104 @@ export function findUpcomingShowsForBand(
   return results;
 }
 
-export function getWishlistIds(): string[] {
+export function getWishlistStorageKey(userId?: string | null): string {
+  const cleanId = String(userId || '').trim();
+  return cleanId ? `nexus_shop_wishlist_${cleanId}` : WISHLIST_KEY;
+}
+
+export function getWishlistIds(userId?: string | null): string[] {
   try {
-    const raw = localStorage.getItem(WISHLIST_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
+    const scopedKey = getWishlistStorageKey(userId);
+    const raw = localStorage.getItem(scopedKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    }
+    if (userId) {
+      const legacyRaw = localStorage.getItem(WISHLIST_KEY);
+      if (legacyRaw) {
+        const parsed = JSON.parse(legacyRaw);
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+      }
+    }
+    return [];
   } catch {
     return [];
   }
 }
 
-export function toggleWishlistItem(itemId: string): { ids: string[]; added: boolean } {
+async function persistWishlistIdsToSupabase(userId: string, ids: string[]): Promise<void> {
+  const cleanUid = String(userId || '').trim();
+  if (!cleanUid) return;
+  try {
+    const sb = getSupabase();
+    if (!sb) return;
+    const { data: prof } = await sb
+      .from('profiles')
+      .select('label_metadata')
+      .eq('id', cleanUid)
+      .maybeSingle();
+    const prevMeta =
+      prof?.label_metadata && typeof prof.label_metadata === 'object' && !Array.isArray(prof.label_metadata)
+        ? prof.label_metadata
+        : {};
+    await sb
+      .from('profiles')
+      .update({
+        label_metadata: {
+          ...prevMeta,
+          shop_wishlist_ids: ids,
+        },
+      })
+      .eq('id', cleanUid);
+  } catch {
+    // non-blocking persistence fallback
+  }
+}
+
+export async function syncWishlistFromSupabase(userId?: string | null): Promise<string[]> {
+  const cleanUid = String(userId || '').trim();
+  const localIds = getWishlistIds(cleanUid);
+  if (!cleanUid) return localIds;
+  try {
+    const sb = getSupabase();
+    if (!sb) return localIds;
+    const { data: prof } = await sb
+      .from('profiles')
+      .select('label_metadata')
+      .eq('id', cleanUid)
+      .maybeSingle();
+    const remoteIds = Array.isArray(prof?.label_metadata?.shop_wishlist_ids)
+      ? prof.label_metadata.shop_wishlist_ids.map(String)
+      : [];
+    const merged = Array.from(new Set([...remoteIds, ...localIds]));
+    localStorage.setItem(getWishlistStorageKey(cleanUid), JSON.stringify(merged));
+    if (merged.length > remoteIds.length) {
+      persistWishlistIdsToSupabase(cleanUid, merged).catch(() => {});
+    }
+    return merged;
+  } catch {
+    return localIds;
+  }
+}
+
+export function toggleWishlistItem(
+  itemId: string,
+  userId?: string | null
+): { ids: string[]; added: boolean } {
   const idStr = String(itemId || '').trim();
-  const current = getWishlistIds();
+  const current = getWishlistIds(userId);
   if (!idStr) return { ids: current, added: false };
   const exists = current.includes(idStr);
   const next = exists ? current.filter((x) => x !== idStr) : [idStr, ...current];
   try {
-    localStorage.setItem(WISHLIST_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent('nexus_wishlist_updated', { detail: next }));
+    localStorage.setItem(getWishlistStorageKey(userId), JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('nexus_wishlist_updated', { detail: { ids: next, userId: userId || null } }));
   } catch {
     // ignore
+  }
+  if (userId) {
+    persistWishlistIdsToSupabase(userId, next).catch(() => {});
   }
   return { ids: next, added: !exists };
 }
@@ -979,7 +1078,8 @@ export function getListingStatus(itemId?: string): 'available' | 'pending' | 'so
 
 export async function setListingStatus(
   itemId: string,
-  status: 'available' | 'pending' | 'sold'
+  status: 'available' | 'pending' | 'sold',
+  sourceTable?: string
 ): Promise<Record<string, 'available' | 'pending' | 'sold'>> {
   const map = getListingStatusMap();
   map[String(itemId)] = status;
@@ -992,8 +1092,31 @@ export async function setListingStatus(
 
   try {
     const sb = getSupabase();
-    if (sb && !itemId.startsWith('gear') && !itemId.startsWith('class')) {
-      await sb.from('nexus_shop_items').update({ status }).eq('id', itemId);
+    const cleanId = String(itemId || '').trim();
+    if (sb && cleanId && !cleanId.startsWith('gear') && !cleanId.startsWith('class') && !cleanId.startsWith('cf_')) {
+      const isSold = status === 'sold';
+      const { error: umiErr } = await sb
+        .from('user_marketplace_items')
+        .update({
+          status,
+          is_sold: isSold,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', cleanId);
+
+      if (umiErr && /column .*status.* does not exist/i.test(umiErr.message || '')) {
+        await sb
+          .from('user_marketplace_items')
+          .update({
+            is_sold: isSold,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', cleanId);
+      }
+
+      if (sourceTable === 'nexus_shop_items' || umiErr) {
+        await sb.from('nexus_shop_items').update({ status }).eq('id', cleanId);
+      }
     }
   } catch {
     // column may not exist in older schemas

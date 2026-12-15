@@ -74,16 +74,79 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
   );
 
   React.useEffect(() => {
+    setLiveAvatar(null);
+    setLiveCover(null);
+    setAvatarError(false);
+  }, [portalRole, activeBand?.id]);
+
+  React.useEffect(() => {
+    const cardRole = (
+      portalRole && !['industry_pro', ''].includes(portalRole.toLowerCase())
+        ? portalRole
+        : userProfile?.active_workspace || portalRole || ''
+    ).toLowerCase();
+    const isCardBand = cardRole === 'band';
+    const isCardLabel = cardRole === 'label';
+    const isCardPromoter = cardRole === 'promoter';
+    const isCardCreative = cardRole === 'creative';
+    const isCardPersonal = !isCardBand && !isCardLabel && !isCardPromoter && !isCardCreative;
+
+    const matchesWorkspaceEvent = (detail: any, url: string): boolean => {
+      const eventRole = String(
+        detail?.role || detail?.authorRole || detail?.workspaceType || detail?.workspace_type || ''
+      ).toLowerCase().trim();
+      const urlLower = url.toLowerCase();
+      const isEventBand = Boolean(
+        detail?.isBand ||
+        detail?.bandId ||
+        detail?.band_id ||
+        eventRole === 'band' ||
+        eventRole.includes('band') ||
+        eventRole.includes('artist') ||
+        urlLower.includes('band-logo') ||
+        urlLower.includes('band_logo') ||
+        urlLower.includes('band-cover')
+      );
+      const isEventLabel = !isEventBand && Boolean(
+        detail?.isLabel || eventRole === 'label' || eventRole.includes('label') || urlLower.includes('label-avatar') || urlLower.includes('label-logo') || urlLower.includes('label-banner')
+      );
+      const isEventPromoter = !isEventBand && !isEventLabel && Boolean(
+        detail?.isPromoter || eventRole === 'promoter' || eventRole.includes('promoter') || eventRole.includes('venue') || urlLower.includes('promoter-avatar') || urlLower.includes('promoter-logo') || urlLower.includes('promoter-banner')
+      );
+      const isEventCreative = !isEventBand && !isEventLabel && !isEventPromoter && Boolean(
+        detail?.isCreative || eventRole === 'creative' || eventRole.includes('creative') || urlLower.includes('creative-avatar') || urlLower.includes('creative-logo') || urlLower.includes('creative-banner')
+      );
+      const isEventPersonal = !isEventBand && !isEventLabel && !isEventPromoter && !isEventCreative;
+
+      if (isCardBand) {
+        if (!isEventBand) return false;
+        const eventBandId = String(detail?.bandId || detail?.band_id || '').trim();
+        if (eventBandId && activeBand?.id && eventBandId !== String(activeBand.id)) return false;
+        return true;
+      }
+      if (isCardLabel) return isEventLabel;
+      if (isCardPromoter) return isEventPromoter;
+      if (isCardCreative) return isEventCreative;
+      if (isCardPersonal) {
+        if (!isEventPersonal) return false;
+        if (detail?.id && userProfile?.id && String(detail.id) !== String(userProfile.id)) return false;
+        return true;
+      }
+      return false;
+    };
+
     const handleAvatarUpdated = (e: any) => {
-      const newUrl = e.detail?.avatarUrl || e.detail?.avatar_url || e.detail?.avatar;
-      if (newUrl) {
+      const detail = e?.detail || {};
+      const newUrl = detail.avatarUrl || detail.avatar_url || detail.logo_url || detail.avatar;
+      if (newUrl && typeof newUrl === 'string' && matchesWorkspaceEvent(detail, newUrl)) {
         setLiveAvatar(newUrl);
         setAvatarError(false);
       }
     };
     const handleCoverUpdated = (e: any) => {
-      const newUrl = e.detail?.coverUrl || e.detail?.cover_url || e.detail?.banner_url || e.detail?.bannerUrl;
-      if (newUrl) {
+      const detail = e?.detail || {};
+      const newUrl = detail.coverUrl || detail.cover_url || detail.banner_url || detail.bannerUrl;
+      if (newUrl && typeof newUrl === 'string' && matchesWorkspaceEvent(detail, newUrl)) {
         setLiveCover(newUrl);
       }
     };
@@ -101,14 +164,20 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
       window.removeEventListener('nexus_cover_updated', handleCoverUpdated);
       window.removeEventListener(ONBOARDING_STATE_CHANGED_EVENT, handleChecklistUpdated);
     };
-  }, [userProfile]);
+  }, [userProfile, portalRole, activeBand?.id]);
 
   const baseAvatar = resolveEffectiveAvatar(portalRole, activeBand, userProfile, profileAvatarUrl);
   const baseCover = resolveEffectiveCover(portalRole, activeBand, userProfile, profileCoverUrl);
 
   const effectiveAvatar = liveAvatar || baseAvatar;
   const effectiveCover = liveCover || baseCover;
-  const isLabel = portalRole === 'label' || userProfile?.active_workspace === 'label';
+  const effectiveRole = (
+    portalRole && !['industry_pro', ''].includes(portalRole.toLowerCase())
+      ? portalRole
+      : userProfile?.active_workspace || portalRole || ''
+  ).toLowerCase();
+  const isLabel = effectiveRole === 'label';
+  const isBand = effectiveRole === 'band';
 
   const effectiveName = portalRole === 'band'
     ? resolveBandName(activeBand, userProfile)
@@ -501,8 +570,10 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
         className={`w-full max-w-[344px] sm:max-w-2xl h-[80px] sm:h-[84px] bg-[#06060b] border ${
           isLabel
             ? 'border-orange-500/50 hover:border-amber-400/80 shadow-[0_0_24px_rgba(249,115,22,0.28),0_0_16px_rgba(245,158,11,0.16)]'
+            : isBand
+            ? 'border-[#39ff14]/70 hover:border-[#39ff14] shadow-[0_0_24px_rgba(57,255,20,0.3),0_0_14px_rgba(16,185,129,0.2)]'
             : 'border-violet-500/45 hover:border-teal-400/75 shadow-[0_0_24px_rgba(109,40,217,0.32),0_0_16px_rgba(20,184,166,0.18)]'
-        } rounded-2xl overflow-hidden ${currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
+        } rounded-2xl overflow-hidden ${isBand ? '' : currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
       >
         {/* Subtle darkened banner background texture */}
         <div className="absolute inset-0 w-full h-full z-0 overflow-hidden pointer-events-none">
@@ -517,17 +588,23 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
             <div className={`w-full h-full bg-gradient-to-r ${
               isLabel
                 ? 'from-orange-950/50 via-[#0c0805] to-amber-950/40'
+                : isBand
+                ? 'from-[#39ff14]/15 via-[#060b07] to-emerald-950/45'
                 : 'from-violet-950/55 via-[#090812] to-teal-950/45'
             }`} />
           )}
           <div className={`absolute inset-0 bg-gradient-to-r ${
             isLabel
               ? 'from-[#080604]/92 via-[#090705]/75 to-[#0b0804]/92'
+              : isBand
+              ? 'from-[#040905]/92 via-[#060c07]/75 to-[#040b06]/92'
               : 'from-[#05050a]/92 via-[#070710]/75 to-[#050b10]/92'
           }`} />
           <div className={`absolute inset-0 ${
             isLabel
               ? 'bg-[radial-gradient(ellipse_at_left,rgba(249,115,22,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(245,158,11,0.14),transparent_55%)]'
+              : isBand
+              ? 'bg-[radial-gradient(ellipse_at_left,rgba(57,255,20,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(16,185,129,0.14),transparent_55%)]'
               : 'bg-[radial-gradient(ellipse_at_left,rgba(139,92,246,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(20,184,166,0.16),transparent_55%)]'
           }`} />
         </div>
@@ -611,6 +688,8 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
             className={`shrink-0 inline-flex items-center justify-center rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide text-white bg-zinc-950/90 ${
               isLabel
                 ? 'hover:bg-orange-950/85 border border-orange-500/60 hover:border-amber-400 shadow-[0_0_14px_rgba(249,115,22,0.28),0_0_12px_rgba(245,158,11,0.18)]'
+                : isBand
+                ? 'hover:bg-emerald-950/85 border border-[#39ff14]/70 hover:border-[#39ff14] shadow-[0_0_14px_rgba(57,255,20,0.28),0_0_10px_rgba(16,185,129,0.18)]'
                 : 'hover:bg-violet-950/90 border border-teal-400/55 hover:border-teal-300 shadow-[0_0_14px_rgba(20,184,166,0.22),0_0_14px_rgba(139,92,246,0.25)]'
             } transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap`}
           >
@@ -618,10 +697,12 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
           </button>
         </div>
 
-        {/* Bottom Purple/Teal Accent Hairline */}
+        {/* Bottom Role Accent Hairline */}
         <div
           className={`absolute bottom-0 left-0 w-full h-[2px] bg-gradient-to-r ${
-            currentTheme?.stripClass && portalRole && !['industry_pro', ''].includes(portalRole)
+            isBand
+              ? 'from-[#39ff14]/90 via-emerald-400/85 to-[#39ff14]/90'
+              : currentTheme?.stripClass && portalRole && !['industry_pro', ''].includes(portalRole)
               ? currentTheme.stripClass
               : 'from-violet-600/85 via-teal-400/80 to-purple-600/85'
           } pointer-events-none`}

@@ -3,6 +3,7 @@ import {
   readStoredCart,
   writeStoredCart,
   getItemAvailableStock,
+  getItemFormatPrice,
   type CartFulfillmentMap,
 } from '../../../services/shopCommerceService';
 
@@ -41,6 +42,7 @@ export function useSocialMarketplaceState({
     productId: string;
     name: string;
     price: number;
+    currency?: string;
     image: string;
     bandName: string;
     quantity: number;
@@ -50,6 +52,8 @@ export function useSocialMarketplaceState({
     stock?: number;
     maxStock?: number | null;
     tracks?: any[];
+    formatPrices?: Record<string, number>;
+    formats?: any;
     inventoryId?: string;
     inventory_id?: string;
     bandId?: string;
@@ -91,6 +95,8 @@ export function useSocialMarketplaceState({
       : stockCheck.isUnlimited
         ? null
         : (stockCheck.variantStock ?? stockCheck.totalStock);
+    const resolvedUnitPrice = getItemFormatPrice(product, normalizedSize);
+    const resolvedCurrency = product.currency ? String(product.currency).trim().toUpperCase() : undefined;
 
     setCartItems(prev => {
       const existing = prev.find(
@@ -103,7 +109,15 @@ export function useSocialMarketplaceState({
           triggerNotification?.(`Only ${maxAvailable} available in stock for ${product.name}.`);
         }
         return prev.map(item =>
-          item.id === existing.id ? { ...item, quantity: clampedQty, maxStock: maxAvailable } : item
+          item.id === existing.id
+            ? {
+                ...item,
+                quantity: clampedQty,
+                maxStock: maxAvailable,
+                price: resolvedUnitPrice,
+                ...(resolvedCurrency ? { currency: resolvedCurrency } : {}),
+              }
+            : item
         );
       }
 
@@ -133,7 +147,8 @@ export function useSocialMarketplaceState({
           id: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
           productId: product.id,
           name: product.name || product.title || 'Item',
-          price: Number(product.price) || 0,
+          price: resolvedUnitPrice,
+          currency: resolvedCurrency,
           image: product.thumbnail || product.image || product.image_url || product.fallbackThumbnail,
           bandName: resolvedSellerName,
           quantity: initialQty,
@@ -143,6 +158,8 @@ export function useSocialMarketplaceState({
           stock: isClosetP2P ? 1 : product.stock,
           maxStock: maxAvailable,
           tracks: product.tracks,
+          formatPrices: product.formatPrices,
+          formats: product.formats,
           inventoryId: linkedInvId,
           inventory_id: linkedInvId,
           bandId: linkedBandId,

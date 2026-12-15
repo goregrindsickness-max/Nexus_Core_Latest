@@ -22,6 +22,7 @@ import { tourPackageManager } from './lib/tourPackageManager';
 import {
   PROFILE_CARD_COLUMNS,
   PROMOTER_CARD_COLUMNS,
+  cachedSupabaseQuery,
   fetchCachedShowsList,
   hasAuthenticatedSupabaseSession,
 } from './lib/supabaseQueryCache';
@@ -179,6 +180,10 @@ import {
   resolveLabelCover
 } from './utils/bandProfileUtils';
 import { initOfflineQueue, getSupabase, testSupabaseConnection, getSupabaseUrl, getSupabaseAnonKey, subscribeToTable, sanitizeInventoryItemForDb, executeWithSchemaResilience, getOfflineQueue, processOfflineQueue, isBypassRequiredError, handleDatabaseFailover, saveToFailoverCache, generateUUID, uploadBase64ToStorage, fetchUserBands, sanitizeBandPayload, ensureValidSupabaseAuthSession, autoSyncCreativeProfile, autoSyncPromoterProfile, normalizeLoadedProfile, fetchUserCreatives, resolveInventoryImageUrl, fetchInventoryItems } from './supabase';
+import {
+  resolvePreservedPersonalAvatarForHydration,
+  isCleanPersonalAvatarCandidate,
+} from './components/social/navigation/SwipableWorkspaceEntityCard';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { useSubscriptionTimer } from './hooks/useSubscriptionTimer';
 import SplashView from './components/SplashView';
@@ -624,6 +629,27 @@ export default function App() {
     return 'social';
   });
   const [showSceneRadio, setShowSceneRadio] = useState<boolean>(true);
+  const [socialSubTab, setSocialSubTab] = useState<string>('feed');
+  const [activeInboxThreadId, setActiveInboxThreadId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleSubTabChange = (e: any) => {
+      const detail = e?.detail || {};
+      if (typeof detail.subTab === 'string') {
+        setSocialSubTab(detail.subTab);
+        if (detail.subTab !== 'messages') {
+          setActiveInboxThreadId(null);
+        }
+      }
+      if ('activeThreadId' in detail) {
+        setActiveInboxThreadId(detail.activeThreadId || null);
+      }
+    };
+    window.addEventListener('nexus_social_subtab_changed', handleSubTabChange);
+    return () => {
+      window.removeEventListener('nexus_social_subtab_changed', handleSubTabChange);
+    };
+  }, []);
 
   // Sync activeTab to localStorage so session view state is remembered across minimizes/reloads
   useEffect(() => {
@@ -923,14 +949,22 @@ export default function App() {
         }
       });
 
+      (window as any).__nexusDispatchNativeBack = () => triggerTopBackHandler();
+
       backBtnListener = CapacitorApp.addListener('backButton', () => {
-        triggerTopBackHandler();
+        const handled = triggerTopBackHandler();
+        if (!handled) {
+          (window as any).NexusNativeAudio?.handleUnhandledBackPress?.();
+        }
       });
     } catch (e) {
       console.warn('[AppLifecycle] App state listener notice:', e);
     }
 
     return () => {
+      try {
+        delete (window as any).__nexusDispatchNativeBack;
+      } catch (_) {}
       if (appListener && typeof appListener.remove === 'function') {
         appListener.remove();
       }
@@ -1132,11 +1166,23 @@ export default function App() {
     }
   }, []);
 
-  // Sync pathname /pay with activeTab
+  // Sync pathname /pay and /post/:id with activeTab
   useEffect(() => {
     const handleLocationChange = () => {
-      if (window.location.pathname === '/pay') {
+      const pathname = window.location.pathname || '';
+      if (pathname === '/pay') {
         setActiveTab('pay-portal');
+        return;
+      }
+      const postMatch = pathname.match(/^\/post\/([^/?#]+)/);
+      if (postMatch && postMatch[1]) {
+        const postId = decodeURIComponent(postMatch[1]);
+        setActiveTab('social');
+        setSocialSubTab('feed');
+        try {
+          sessionStorage.setItem('nexus_pending_feed_post_id', postId);
+        } catch {}
+        window.dispatchEvent(new CustomEvent('nexus_open_feed_post', { detail: { postId } }));
       }
     };
     handleLocationChange();
@@ -2161,30 +2207,47 @@ export default function App() {
 
         if (!targetId && !targetEmail) return;
 
-        let query = supabase.from('profiles').select(PROFILE_CARD_COLUMNS);
-        if (targetId && targetEmail) {
-          query = query.or(`id.eq.${targetId},email.ilike.${targetEmail}`);
-        } else if (targetId) {
-          query = query.eq('id', targetId);
-        } else if (targetEmail) {
-          query = query.ilike('email', targetEmail);
-        }
-
-        const { data, error } = await query.maybeSingle();
-        if (data && !error && isSubscribed && !isLegacyAdminOrDummyProfile(data)) {
-          // Also fetch live record from promoters table if authenticated
-          let promoterRecord: any = null;
-          try {
-            if (await hasAuthenticatedSupabaseSession(supabase)) {
-              const { data: pData } = await supabase
-                .from('promoters')
-                .select(PROMOTER_CARD_COLUMNS)
-                .or(`id.eq.${data.id},user_id.eq.${data.id}`)
-                .maybeSingle();
-              if (pData) promoterRecord = pData;
+        const profileSyncKey = `app_profile_sync:${targetId || targetEmail.toLowerCase()}`;
+        let querySucceeded = false;
+        const syncPayload = await cachedSupabaseQuery<{ data: any; promoterRecord: any } | null>(
+          profileSyncKey,
+          async () => {
+            let query = supabase.from('profiles').select(PROFILE_CARD_COLUMNS);
+            if (targetId && targetEmail) {
+              query = query.or(`id.eq.${targetId},email.ilike.${targetEmail}`);
+            } else if (targetId) {
+              query = query.eq('id', targetId);
+            } else if (targetEmail) {
+              query = query.ilike('email', targetEmail);
             }
-          } catch (_) {}
 
+            const { data, error } = await query.maybeSingle();
+            if (error || !data) {
+              return null;
+            }
+            querySucceeded = true;
+
+            let promoterRecord: any = null;
+            try {
+              if (await hasAuthenticatedSupabaseSession(supabase)) {
+                const { data: pData } = await supabase
+                  .from('promoters')
+                  .select(PROMOTER_CARD_COLUMNS)
+                  .or(`id.eq.${data.id},user_id.eq.${data.id}`)
+                  .maybeSingle();
+                if (pData) promoterRecord = pData;
+              }
+            } catch (_) {}
+
+            return { data, promoterRecord };
+          },
+          30_000,
+          (res) => querySucceeded && Boolean(res?.data)
+        );
+
+        const data = syncPayload?.data;
+        const promoterRecord = syncPayload?.promoterRecord || null;
+        if (data && isSubscribed && !isLegacyAdminOrDummyProfile(data)) {
           const normalized = normalizeLoadedProfile(data);
           if (promoterRecord) {
             normalized.promoter_id = promoterRecord.id || normalized.promoter_id;
@@ -2238,9 +2301,18 @@ export default function App() {
                     normalized.account_type === 'band')
                   ? 'industry_pro'
                   : (normalized.account_type || prev.account_type || 'industry_pro');
+            const preservedPersonalAvatar = resolvePreservedPersonalAvatarForHydration(prev, normalized);
             const merged = {
               ...prev,
               ...normalized,
+              ...(preservedPersonalAvatar
+                ? {
+                    avatar_url: preservedPersonalAvatar,
+                    avatar: preservedPersonalAvatar,
+                    profile_avatar: preservedPersonalAvatar,
+                    personal_avatar_url: preservedPersonalAvatar,
+                  }
+                : {}),
               birthday_month: normalized.birthday_month ?? prev.birthday_month ?? null,
               birthday_day: normalized.birthday_day ?? prev.birthday_day ?? null,
               show_birthday_shoutout:
@@ -2272,7 +2344,7 @@ export default function App() {
               if (merged.console_handle || merged.username) {
                 cacheProfileMetadata(merged.console_handle || merged.username, merged).catch(() => {});
               }
-              if (merged.avatar_url) {
+              if (merged.avatar_url && isCleanPersonalAvatarCandidate(merged.avatar_url, merged)) {
                 localStorage.setItem('nexus_user_avatar', merged.avatar_url);
                 localStorage.setItem('nexus_avatar', merged.avatar_url);
                 cacheProfileImage(merged.avatar_url, merged.avatar_url).catch(() => {});
@@ -2325,34 +2397,41 @@ export default function App() {
     }
   }, []);
 
+  const lastUserEntitiesHydratedRef = useRef<string>('');
+  const lastBandExpensesFetchedRef = useRef<string>('');
+
   useEffect(() => {
     if (!userProfile) return;
     
     const loadCaches = async () => {
     try {
-      // 1. First setup namespaced bands lists & active contexts to assure decoupling
-      let cachedBands = await profileStore.getItem(`nexus_core_${userProfile?.id}_bands`);
-      let cachedActiveBandIdStr = await profileStore.getItem(`nexus_core_${userProfile?.id}_active_band_id`);
-      
-      // Fallback to localStorage for backward compatibility if IndexedDB is empty
-      if (!cachedBands) {
-        const legacyBands = localStorage.getItem(`nexus_core_${userProfile?.id}_bands`);
-        if (legacyBands) cachedBands = JSON.parse(legacyBands);
-      }
-      if (!cachedActiveBandIdStr) {
-        cachedActiveBandIdStr = localStorage.getItem(`nexus_core_${userProfile?.id}_active_band_id`);
-      }
-      
-
       let currentActiveBandId = activeBandId;
+      const userIdKey = String(userProfile?.id || '');
+      const shouldHydrateUserEntities = Boolean(userIdKey) && lastUserEntitiesHydratedRef.current !== userIdKey;
 
-      if (userProfile?.id === 'profile_admin') {
-        const adminBands = (cachedBands && Array.isArray(cachedBands) && cachedBands.length > 0) ? cachedBands : [];
-        setBands(adminBands as any[]);
-        const adminActiveId = cachedActiveBandIdStr || (adminBands[0]?.id || '');
-        setActiveBandId(adminActiveId as string);
-        currentActiveBandId = adminActiveId as string;
-      } else {
+      if (shouldHydrateUserEntities) {
+        lastUserEntitiesHydratedRef.current = userIdKey;
+
+        // 1. First setup namespaced bands lists & active contexts to assure decoupling
+        let cachedBands = await profileStore.getItem(`nexus_core_${userProfile?.id}_bands`);
+        let cachedActiveBandIdStr = await profileStore.getItem(`nexus_core_${userProfile?.id}_active_band_id`);
+        
+        // Fallback to localStorage for backward compatibility if IndexedDB is empty
+        if (!cachedBands) {
+          const legacyBands = localStorage.getItem(`nexus_core_${userProfile?.id}_bands`);
+          if (legacyBands) cachedBands = JSON.parse(legacyBands);
+        }
+        if (!cachedActiveBandIdStr) {
+          cachedActiveBandIdStr = localStorage.getItem(`nexus_core_${userProfile?.id}_active_band_id`);
+        }
+
+        if (userProfile?.id === 'profile_admin') {
+          const adminBands = (cachedBands && Array.isArray(cachedBands) && cachedBands.length > 0) ? cachedBands : [];
+          setBands(adminBands as any[]);
+          const adminActiveId = cachedActiveBandIdStr || (adminBands[0]?.id || '');
+          setActiveBandId(adminActiveId as string);
+          currentActiveBandId = adminActiveId as string;
+        } else {
         let userBands: any[] = [];
         const supabase = getSupabase();
         let remoteBands: any[] | null = null;
@@ -2381,22 +2460,25 @@ export default function App() {
         const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
 
         if (isOwnerMiguel) {
-          // Restrict userBands strictly to Virulent Excision workspace for Miguel
-          userBands = userBands.filter((b: any) => {
+          // Preserve all user bands for multi-band switching; ensure Virulent Excision exists as default fallback if empty
+          const hasVirulent = userBands.some((b: any) => {
             const bId = String(b.id || '').trim();
             const bName = String(b.name || b.band_name || '').trim().toLowerCase();
             return bId === 'cbddb810-259b-4230-9968-3d402dfdb872' || bName.includes('virulent excision');
           });
-          if (userBands.length === 0) {
-            userBands = [{
-              id: 'cbddb810-259b-4230-9968-3d402dfdb872',
-              name: 'Virulent Excision',
-              band_name: 'Virulent Excision',
-              genre: 'Brutal Death Metal',
-              logo_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
-              cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
-              owner_id: userProfile?.id
-            }];
+          if (!hasVirulent) {
+            userBands = [
+              {
+                id: 'cbddb810-259b-4230-9968-3d402dfdb872',
+                name: 'Virulent Excision',
+                band_name: 'Virulent Excision',
+                genre: 'Brutal Death Metal',
+                logo_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
+                cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
+                owner_id: userProfile?.id
+              },
+              ...userBands,
+            ];
           }
         } else {
           // Cleanse any accidentally inherited Virulent Excision bands for non-Miguel users
@@ -2613,17 +2695,18 @@ export default function App() {
         }
 
         let userActiveId = '';
-        if (isOwnerMiguel) {
-          userActiveId = 'cbddb810-259b-4230-9968-3d402dfdb872';
-        } else if (cachedActiveBandIdStr && userBands.some((b: any) => String(b.id) === String(cachedActiveBandIdStr))) {
+        if (cachedActiveBandIdStr && userBands.some((b: any) => String(b.id) === String(cachedActiveBandIdStr))) {
           userActiveId = String(cachedActiveBandIdStr);
         } else if (userProfile?.band_id && userBands.some((b: any) => String(b.id) === String(userProfile.band_id))) {
           userActiveId = String(userProfile.band_id);
+        } else if (isOwnerMiguel && userBands.some((b: any) => String(b.id) === 'cbddb810-259b-4230-9968-3d402dfdb872')) {
+          userActiveId = 'cbddb810-259b-4230-9968-3d402dfdb872';
         } else if (userBands.length > 0 && userBands[0]?.id) {
           userActiveId = String(userBands[0].id);
         }
-        setActiveBandId(userActiveId);
-        currentActiveBandId = userActiveId;
+          setActiveBandId(userActiveId);
+          currentActiveBandId = userActiveId;
+        }
       }
 
       // 2. Load context collections namespaced by current active context suffix
@@ -2672,7 +2755,8 @@ export default function App() {
       setDailySalesGoal(cachedSalesGoalStr ? Number(cachedSalesGoalStr) || 250 : 250);
       setIsInitialHydrated(true);
 
-      if (currentActiveBandId) {
+      if (currentActiveBandId && lastBandExpensesFetchedRef.current !== currentActiveBandId) {
+        lastBandExpensesFetchedRef.current = currentActiveBandId;
         fetchBandExpenses(currentActiveBandId)
           .then((remoteExpenses) => {
             if (Array.isArray(remoteExpenses) && remoteExpenses.length > 0) {
@@ -2724,7 +2808,13 @@ export default function App() {
                 if (row?.id) byId.set(String(row.id), row);
               });
               prev.forEach((row: any) => {
-                if (row?.id && !byId.has(String(row.id))) byId.set(String(row.id), row);
+                if (
+                  row?.id &&
+                  row.band_id === activeBandId &&
+                  !byId.has(String(row.id))
+                ) {
+                  byId.set(String(row.id), row);
+                }
               });
               return Array.from(byId.values());
             });
@@ -2754,7 +2844,13 @@ export default function App() {
                 if (row?.id) byId.set(String(row.id), row);
               });
               prev.forEach((row: any) => {
-                if (row?.id && !byId.has(String(row.id))) byId.set(String(row.id), row);
+                if (
+                  row?.id &&
+                  row.band_id === activeBandId &&
+                  !byId.has(String(row.id))
+                ) {
+                  byId.set(String(row.id), row);
+                }
               });
               return Array.from(byId.values());
             });
@@ -2769,6 +2865,307 @@ export default function App() {
       cancelled = true;
     };
   }, [activeTab, dashboardV2ActiveNav, activeBandId]);
+
+  const lazyLoadedWorkspaceModulesRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase || !supabaseUrl || !supabaseKey || !isOnline) return;
+
+    const isBandWorkspaceTab =
+      activeTab === 'home-v2' ||
+      activeTab === 'home' ||
+      activeTab === 'inventory' ||
+      activeTab === 'sales' ||
+      activeTab === 'new-sale' ||
+      activeTab === 'notes' ||
+      activeTab === 'flights' ||
+      activeTab === 'music' ||
+      activeTab === 'loyalty' ||
+      activeTab === 'settings' ||
+      activeTab === 'distro' ||
+      activeTab === 'promo' ||
+      activeTab === 'band-portal';
+
+    if (!isBandWorkspaceTab) return;
+
+    const currentBandId = activeBandId || '';
+    let cancelled = false;
+
+    const needsNotes =
+      activeTab === 'home' ||
+      activeTab === 'notes' ||
+      (activeTab === 'home-v2' && dashboardV2ActiveNav === 'EVENTS');
+    const needsInventory =
+      activeTab === 'home' ||
+      activeTab === 'inventory' ||
+      activeTab === 'sales' ||
+      activeTab === 'new-sale' ||
+      activeTab === 'distro' ||
+      activeTab === 'promo' ||
+      (activeTab === 'home-v2' &&
+        (dashboardV2ActiveNav === 'EVENTS' ||
+          dashboardV2ActiveNav === 'MERCH' ||
+          dashboardV2ActiveNav === 'SALES' ||
+          dashboardV2ActiveNav === 'FINANCE'));
+    const needsFlights =
+      activeTab === 'home' ||
+      activeTab === 'flights' ||
+      (activeTab === 'home-v2' && dashboardV2ActiveNav === 'EVENTS');
+    const needsMusicCount =
+      activeTab === 'home' ||
+      activeTab === 'music' ||
+      activeTab === 'distro' ||
+      (activeTab === 'home-v2' &&
+        (dashboardV2ActiveNav === 'EVENTS' ||
+          dashboardV2ActiveNav === 'STUDIO' ||
+          dashboardV2ActiveNav === 'FINANCE'));
+    const needsReviews =
+      activeTab === 'home' ||
+      activeTab === 'settings' ||
+      (activeTab === 'home-v2' && dashboardV2ActiveNav === 'SETTINGS');
+    const needsLoyalty =
+      activeTab === 'home' ||
+      activeTab === 'loyalty' ||
+      (activeTab === 'promo' && promoHubSubTab === 'loyalty') ||
+      (activeTab === 'home-v2' &&
+        (dashboardV2ActiveNav === 'EVENTS' ||
+          dashboardV2ActiveNav === 'MERCH' ||
+          dashboardV2ActiveNav === 'SETTINGS'));
+    const needsSplits =
+      activeTab === 'sales' ||
+      activeTab === 'inventory' ||
+      (activeTab === 'home-v2' &&
+        (dashboardV2ActiveNav === 'FINANCE' ||
+          dashboardV2ActiveNav === 'MERCH' ||
+          dashboardV2ActiveNav === 'SETTINGS'));
+    const needsJoinRequests =
+      activeTab === 'home' ||
+      activeTab === 'settings' ||
+      (activeTab === 'home-v2' &&
+        (dashboardV2ActiveNav === 'EVENTS' || dashboardV2ActiveNav === 'SETTINGS'));
+
+    (async () => {
+      const session = await ensureValidSupabaseAuthSession(supabase);
+      if (!session || cancelled) return;
+
+      if (needsNotes) {
+        const key = `notes:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            let notesQuery = supabase
+              .from('notes')
+              .select('id, created_at, content, text, title, category, band_id, show_id, author_name, pinned')
+              .order('created_at', { ascending: false })
+              .limit(50);
+            if (currentBandId) notesQuery = notesQuery.eq('band_id', currentBandId);
+            const { data: notesDb, error: notesErr } = await notesQuery;
+            if (!cancelled && !notesErr && notesDb) {
+              setNotes(notesDb);
+              saveToFailoverCache('notes', notesDb);
+              if (notesDb.length > 0) addLog(`Synchronized ${notesDb.length} tour notes.`);
+            } else if (notesErr && isBypassRequiredError(notesErr)) {
+              setNotes(handleDatabaseFailover('notes', []));
+            }
+          } catch (err: any) {
+            if (isBypassRequiredError(err)) setNotes(handleDatabaseFailover('notes', []));
+          }
+        }
+      }
+
+      if (needsInventory) {
+        const key = `inventory:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            const fetchedItems = await fetchInventoryItems(currentBandId || undefined);
+            if (cancelled) return;
+            let cachedVariants: Record<string, any> = {};
+            try {
+              const variantSuffix = currentBandId || userProfileRef.current?.id || 'offline';
+              const cvStr = localStorage.getItem(`nexus_core_${variantSuffix}_variants_cache`);
+              if (cvStr) cachedVariants = JSON.parse(cvStr);
+            } catch (_) {}
+            const formatted = (fetchedItems || []).map((item: any) => ({
+              ...item,
+              image_url: resolveInventoryImageUrl(item),
+              image_path: item.image_path || undefined,
+              variants: item.variants || cachedVariants[item.id],
+              band_id: item.band_id || currentBandId,
+            }));
+            const suffix = currentBandId || userProfileRef.current?.id || 'offline';
+            let existingLocal: InventoryItem[] = [];
+            try {
+              const cachedStr = localStorage.getItem(`nexus_core_${suffix}_inventory_offline`);
+              if (cachedStr) existingLocal = JSON.parse(cachedStr);
+            } catch (_) {}
+            const dbIdSet = new Set(formatted.map((item) => item.id));
+            const localOnlyItems = existingLocal.filter((item) => item && item.id && !dbIdSet.has(item.id));
+            const merged = [...formatted, ...localOnlyItems];
+            setInventory(merged as InventoryItem[]);
+            inventoryStore.setItem('nexus_master_inventory', JSON.stringify(merged)).catch(console.warn);
+          } catch (e: any) {
+            lazyLoadedWorkspaceModulesRef.current.delete(key);
+            console.warn('Inventory loading warning:', e);
+          }
+        }
+      }
+
+      if (needsFlights) {
+        const key = `flights:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            let flightsQuery = supabase
+              .from('flights')
+              .select('*')
+              .order('departure_time', { ascending: false })
+              .limit(40);
+            if (currentBandId) flightsQuery = flightsQuery.eq('band_id', currentBandId);
+            const { data: flightsDb, error: flightsErr } = await flightsQuery;
+            if (!cancelled && !flightsErr && flightsDb) {
+              if (flightsDb.length > 0) {
+                const formattedFlights: Flight[] = flightsDb.map((f: any) => ({
+                  id: f.id,
+                  band_id: f.band_id || currentBandId || undefined,
+                  tour_id: f.tour_id || undefined,
+                  travelerName: f.traveler_name || f.travelerName || '',
+                  airline: f.airline || '',
+                  flightNumber: f.flight_number || f.flightNumber || '',
+                  departureAirport: f.origin || f.departure_airport || f.departureAirport || '',
+                  arrivalAirport: f.destination || f.arrival_airport || f.arrivalAirport || '',
+                  departureTime: f.departure_time || f.departureTime || '',
+                  arrivalTime: f.arrival_time || f.arrivalTime || '',
+                  status: f.status || 'Scheduled',
+                  terminal: f.terminal || '',
+                  gate: f.gate || '',
+                  seat: f.seat || '',
+                  notes: f.notes || '',
+                }));
+                setFlights(formattedFlights);
+                itinerariesStore.setItem('nexus_master_itineraries', JSON.stringify(formattedFlights)).catch(console.warn);
+              } else {
+                setFlights((prev) =>
+                  currentBandId ? (prev || []).filter((f) => f.band_id === currentBandId && f.is_synced === false) : []
+                );
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (needsMusicCount) {
+        const key = `music_tracks:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            if (currentBandId.trim() !== '') {
+              const { count, error: mCountErr } = await supabase
+                .from('music_tracks')
+                .select('id', { count: 'exact', head: true })
+                .eq('band_id', currentBandId);
+              if (!cancelled) setMusicTrackCount(!mCountErr && count !== null ? count : 0);
+            } else if (!cancelled) {
+              setMusicTrackCount(0);
+            }
+          } catch {
+            if (!cancelled) setMusicTrackCount(0);
+          }
+        }
+      }
+
+      if (needsReviews) {
+        const key = 'user_reviews:global';
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            const { data: reviewsDb, error: reviewsErr } = await supabase
+              .from('user_reviews')
+              .select('id, rating, text, name, group, created_at, client_id')
+              .order('created_at', { ascending: false })
+              .limit(40);
+            if (!cancelled && !reviewsErr && reviewsDb && reviewsDb.length > 0) {
+              setUserReviews(reviewsDb as UserReview[]);
+              reviewsStore.setItem('nexus_master_reviews', JSON.stringify(reviewsDb)).catch(console.warn);
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (needsLoyalty) {
+        const key = `loyalty:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            let loyaltyQuery = supabase
+              .from('loyalty_members')
+              .select('id, created_at, name, city, state, country, email, phone, pin, opt_in_promotions, lifetime_discount_uses, scans_count, points, scanned_shows')
+              .order('created_at', { ascending: false })
+              .limit(50);
+            if (currentBandId) loyaltyQuery = loyaltyQuery.eq('band_id', currentBandId);
+            const { data: loyaltyDb, error: loyaltyErr } = await loyaltyQuery;
+            if (!cancelled && !loyaltyErr && loyaltyDb && loyaltyDb.length > 0) {
+              setLoyaltyMembers(loyaltyDb as LoyaltyMember[]);
+              saveToFailoverCache('loyalty_members', loyaltyDb as LoyaltyMember[]);
+            } else if (loyaltyErr && isBypassRequiredError(loyaltyErr)) {
+              setLoyaltyMembers(handleDatabaseFailover('loyalty_members', []));
+            }
+          } catch (e: any) {
+            if (isBypassRequiredError(e)) setLoyaltyMembers(handleDatabaseFailover('loyalty_members', []));
+          }
+        }
+      }
+
+      if (needsSplits && currentBandId) {
+        const key = `splits:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            const { data: splitsDb, error: splitsErr } = await supabase
+              .from('asset_revenue_splits')
+              .select('id, item_id, band_id, label_id, label_percentage, artist_percentage, created_at')
+              .eq('band_id', currentBandId)
+              .limit(50);
+            if (!cancelled && !splitsErr && splitsDb) {
+              setRevenueSplits(splitsDb as AssetRevenueSplit[]);
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (needsJoinRequests) {
+        const key = `join_requests:${currentBandId}`;
+        if (!lazyLoadedWorkspaceModulesRef.current.has(key)) {
+          lazyLoadedWorkspaceModulesRef.current.add(key);
+          try {
+            let bjrQuery = supabase
+              .from('band_join_requests_v1')
+              .select('id, band_id, band_name, user_id, user_name, user_email, role_requested, status, created_at')
+              .order('created_at', { ascending: false })
+              .limit(40);
+            if (currentBandId) bjrQuery = bjrQuery.eq('band_id', currentBandId);
+            const { data: bjrDb, error: bjrErr } = await bjrQuery;
+            if (!cancelled && !bjrErr && bjrDb) {
+              setBandJoinRequests(bjrDb as BandJoinRequest[]);
+              saveToFailoverCache('band_join_requests_v1', bjrDb as BandJoinRequest[]);
+            } else if (bjrErr && isBypassRequiredError(bjrErr)) {
+              const localBjr = handleDatabaseFailover('band_join_requests_v1', []);
+              if (localBjr.length > 0) setBandJoinRequests(localBjr);
+            }
+          } catch (e: any) {
+            if (isBypassRequiredError(e)) {
+              const localBjr = handleDatabaseFailover('band_join_requests_v1', []);
+              if (localBjr.length > 0) setBandJoinRequests(localBjr);
+            }
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, dashboardV2ActiveNav, promoHubSubTab, activeBandId, isOnline, supabaseUrl, supabaseKey]);
 
   // Sync core collections with localStorage to maintain offline durability namespaced by current profile suffix
   useEffect(() => {
@@ -4056,263 +4453,26 @@ export default function App() {
            // Silently catch egress block, preserving UI state!
         }
 
-        // Try load notes (scoped with explicit columns & row cap)
-        try {
-          let notesQuery = supabase
-            .from('notes')
-            .select('id, created_at, content, text, title, category, band_id, show_id, author_name, pinned')
-            .order('created_at', { ascending: false })
-            .limit(50);
-          if (activeBandIdRef.current) {
-            notesQuery = notesQuery.eq('band_id', activeBandIdRef.current);
-          }
-          const { data: notesDb, error: notesErr } = await notesQuery;
-          if (!notesErr && notesDb) {
-            if (notesDb.length > 0) {
-              setNotes(notesDb);
-              saveToFailoverCache('notes', notesDb);
-              addLog(`Synchronized ${notesDb.length} tour notes.`);
-            } else {
-              addLog(`Notes table is empty in live database.`);
-              setNotes([]);
-              saveToFailoverCache('notes', []);
-            }
-          } else if (notesErr) {
-            if (isBypassRequiredError(notesErr)) {
-              addLog(`⚡ [EGRESS LOCK] Blocked standard 'notes' API gateway. Failover active.`);
-              const localNotes = handleDatabaseFailover('notes', []);
-              setNotes(localNotes);
-            } else {
-              addLog(`Querying 'notes' failed: ${notesErr.message}`);
-            }
-          }
-        } catch (err: any) {
-          if (isBypassRequiredError(err)) {
-            addLog(`⚡ [EGRESS LOCK] Blocked standard 'notes' network. Failover active.`);
-            const localNotes = handleDatabaseFailover('notes', []);
-            setNotes(localNotes);
-          } else {
-            console.error('Unhandled notes fetch exception:', err);
-          }
-        }
+        // Inactive band workspace modules (notes, inventory, flights, music_tracks, user_reviews,
+        // loyalty_members, asset_revenue_splits, band_join_requests_v1) are lazy-loaded when their
+        // workspace/tab is active so non-band boots avoid unnecessary REST queries.
 
-        // Try load inventory
-        try {
-          const fetchedItems = await fetchInventoryItems(activeBandIdRef.current || undefined);
-          let cachedVariants: Record<string, any> = {};
-          try {
-            const variantSuffix = activeBandIdRef.current || userProfileRef.current?.id || 'offline';
-            const cvStr = localStorage.getItem(`nexus_core_${variantSuffix}_variants_cache`);
-            if (cvStr) cachedVariants = JSON.parse(cvStr);
-          } catch (_) {}
-
-          const formatted = (fetchedItems || []).map((item: any) => ({
-            ...item,
-            image_url: resolveInventoryImageUrl(item),
-            image_path: item.image_path || undefined,
-            variants: item.variants || cachedVariants[item.id],
-            band_id: item.band_id || activeBandIdRef.current
-          }));
-
-          // --- OFFLINE/BYPASS UNION MERGE ---
-          const suffix = activeBandIdRef.current || userProfileRef.current?.id || 'offline';
-          let existingLocal: InventoryItem[] = [];
-          try {
-            const cachedStr = localStorage.getItem(`nexus_core_${suffix}_inventory_offline`);
-            if (cachedStr) existingLocal = JSON.parse(cachedStr);
-          } catch (_) {}
-
-          const dbIdSet = new Set(formatted.map(item => item.id));
-          const localOnlyItems = existingLocal.filter(item => item && item.id && !dbIdSet.has(item.id));
-          const merged = [...formatted, ...localOnlyItems];
-
-          setInventory(merged as InventoryItem[]);
-          inventoryStore.setItem('nexus_master_inventory', JSON.stringify(merged)).catch(console.warn);
-
-          if (formatted.length > 0) {
-            addLog(`Synchronized ${formatted.length} inventory products from Supabase and global cloud sync.`);
-          } else {
-            addLog(`Inventory synced. Loaded ${localOnlyItems.length} cached items.`);
-          }
-        } catch (e: any) {
-          console.warn('Inventory loading warning:', e);
-        }
-
-        // Inventory audits are loaded lazily when the user opens Inventory/Merch views (eliminating mount-time egress)
-
-        // Try load flights (explicit columns & row cap)
-        try {
-          const currentBandId = activeBandIdRef.current;
-          let flightsQuery = supabase
-            .from('flights')
-            .select('*')
-            .order('departure_time', { ascending: false })
-            .limit(40);
-          if (currentBandId) {
-            flightsQuery = flightsQuery.eq('band_id', currentBandId);
-          }
-          const { data: flightsDb, error: flightsErr } = await flightsQuery;
-          if (!flightsErr && flightsDb) {
-            if (flightsDb.length > 0) {
-              const formattedFlights: Flight[] = flightsDb.map((f: any) => ({
-                id: f.id,
-                band_id: f.band_id || currentBandId || undefined,
-                tour_id: f.tour_id || undefined,
-                travelerName: f.traveler_name || f.travelerName || '',
-                airline: f.airline || '',
-                flightNumber: f.flight_number || f.flightNumber || '',
-                departureAirport: f.origin || f.departure_airport || f.departureAirport || '',
-                arrivalAirport: f.destination || f.arrival_airport || f.arrivalAirport || '',
-                departureTime: f.departure_time || f.departureTime || '',
-                arrivalTime: f.arrival_time || f.arrivalTime || '',
-                status: f.status || 'Scheduled',
-                terminal: f.terminal || '',
-                gate: f.gate || '',
-                seat: f.seat || '',
-                notes: f.notes || ''
-              }));
-              setFlights(formattedFlights);
-              itinerariesStore.setItem('nexus_master_itineraries', JSON.stringify(formattedFlights)).catch(console.warn);
-              addLog(`Synchronized ${formattedFlights.length} crew flights from Supabase.`);
-            } else {
-              // Always clear previous band's flights when the newly selected band has 0 DB flights
-              setFlights(prev =>
-                currentBandId
-                  ? (prev || []).filter(f => f.band_id === currentBandId && f.is_synced === false)
-                  : []
-              );
-              addLog(`Flights table is empty in live database.`);
-            }
-          }
-        } catch (e: any) {
-           // Silently catch egress block, preserving UI state!
-        }
-
-        // Try load music_tracks count
-        try {
-          if (activeBandId && activeBandId.trim() !== '') {
-            const { count, error: mCountErr } = await supabase
-              .from('music_tracks')
-              .select('id', { count: 'exact', head: true })
-              .eq('band_id', activeBandId);
-            if (!mCountErr && count !== null) {
-              setMusicTrackCount(count);
-            } else {
-              setMusicTrackCount(0);
-            }
-          } else {
-            setMusicTrackCount(0);
-          }
-        } catch (e: any) {
-          setMusicTrackCount(0);
-        }
-
-        // Try load user reviews (scoped & capped)
-        try {
-          const { data: reviewsDb, error: reviewsErr } = await supabase
-            .from('user_reviews')
-            .select('id, rating, text, name, group, created_at, client_id')
-            .order('created_at', { ascending: false })
-            .limit(40);
-          if (!reviewsErr && reviewsDb && reviewsDb.length > 0) {
-            setUserReviews(reviewsDb as UserReview[]);
-            reviewsStore.setItem('nexus_master_reviews', JSON.stringify(reviewsDb)).catch(console.warn);
-            addLog(`Synchronized ${reviewsDb.length} user reviews from Supabase.`);
-          }
-        } catch (e: any) {
-           // Silently catch egress block, preserving UI state!
-        }
-
-        // Try load loyalty members (scoped to active band & capped)
-        try {
-          let loyaltyQuery = supabase
-            .from('loyalty_members')
-            .select('id, created_at, name, city, state, country, email, phone, pin, opt_in_promotions, lifetime_discount_uses, scans_count, points, scanned_shows')
-            .order('created_at', { ascending: false })
-            .limit(50);
-          if (activeBandIdRef.current) {
-            loyaltyQuery = loyaltyQuery.eq('band_id', activeBandIdRef.current);
-          }
-          const { data: loyaltyDb, error: loyaltyErr } = await loyaltyQuery;
-          if (!loyaltyErr && loyaltyDb) {
-            if (loyaltyDb.length > 0) {
-              setLoyaltyMembers(loyaltyDb as LoyaltyMember[]);
-              saveToFailoverCache('loyalty_members', loyaltyDb as LoyaltyMember[]);
-              addLog(`Synchronized ${loyaltyDb.length} loyalty program members from Supabase.`);
-            } else {
-              addLog(`Loyalty members table is clean in live database.`);
-            }
-          } else if (loyaltyErr) {
-            if (isBypassRequiredError(loyaltyErr)) {
-              addLog(`⚡ [EGRESS LOCK] Blocked 'loyalty_members' API gateway. Failover active.`);
-              const localLoyalty = handleDatabaseFailover('loyalty_members', []);
-              setLoyaltyMembers(localLoyalty);
-            }
-          }
-        } catch (e: any) {
-          if (isBypassRequiredError(e)) {
-            addLog(`⚡ [EGRESS LOCK] Blocked 'loyalty_members' network. Failover active.`);
-            const localLoyalty = handleDatabaseFailover('loyalty_members', []);
-            setLoyaltyMembers(localLoyalty);
-          } else {
-            console.error('Error loading loyalty members from Supabase:', e);
-          }
-        }
-
-        // Try load asset_revenue_splits (scoped to active band & capped)
-        try {
-          if (activeBandIdRef.current) {
-            const { data: splitsDb, error: splitsErr } = await supabase
-              .from('asset_revenue_splits')
-              .select('id, item_id, band_id, label_id, label_percentage, artist_percentage, created_at')
-              .eq('band_id', activeBandIdRef.current)
-              .limit(50);
-            if (!splitsErr && splitsDb) {
-              setRevenueSplits(splitsDb as AssetRevenueSplit[]);
-            }
-          }
-        } catch (e: any) {}
-
-        // Try load band_join_requests_v1 (scoped & capped)
-        try {
-          let bjrQuery = supabase
-            .from('band_join_requests_v1')
-            .select('id, band_id, band_name, user_id, user_name, user_email, role_requested, status, created_at')
-            .order('created_at', { ascending: false })
-            .limit(40);
-          if (activeBandIdRef.current) {
-            bjrQuery = bjrQuery.eq('band_id', activeBandIdRef.current);
-          }
-          const { data: bjrDb, error: bjrErr } = await bjrQuery;
-          if (!bjrErr && bjrDb) {
-             setBandJoinRequests(bjrDb as BandJoinRequest[]);
-             saveToFailoverCache('band_join_requests_v1', bjrDb as BandJoinRequest[]);
-          } else if (bjrErr) {
-            if (isBypassRequiredError(bjrErr)) {
-              addLog(`⚡ [EGRESS LOCK] Blocked 'band_join_requests_v1' API gateway. Failover active.`);
-              const localBjr = handleDatabaseFailover('band_join_requests_v1', []);
-              if (localBjr.length > 0) setBandJoinRequests(localBjr);
-            }
-          }
-        } catch (e: any) {
-          if (isBypassRequiredError(e)) {
-            addLog(`⚡ [EGRESS LOCK] Blocked 'band_join_requests_v1' network. Failover active.`);
-            const localBjr = handleDatabaseFailover('band_join_requests_v1', []);
-            if (localBjr.length > 0) setBandJoinRequests(localBjr);
-          }
-        }
-
-        // Try load nexus_notifications (strictly scoped to signed-in user + explicit columns + cap)
+        // Try load nexus_notifications (shared 30s cached query deduplicated across App, FeedSync, and SocialFeed)
         try {
           const myId = userProfileRef.current?.id || userProfile?.id;
           const myEmail = userProfileRef.current?.email || userProfile?.email;
           if (myId) {
-            const { data: notificationsDb, error: notifErr } = await supabase
-              .from('nexus_notifications')
-              .select('id, user_id, actor_id, actor_email, type, category, title, message, content, body, is_read, created_at, data')
-              .eq('user_id', myId)
-              .order('created_at', { ascending: false })
-              .limit(40);
+            const { data: notificationsDb, error: notifErr } = await cachedSupabaseQuery(
+              `social_user_notifs_${myId}`,
+              async () =>
+                await supabase
+                  .from('nexus_notifications')
+                  .select('id, user_id, actor_id, actor_email, type, category, title, message, content, body, is_read, created_at, data')
+                  .eq('user_id', myId)
+                  .order('created_at', { ascending: false })
+                  .limit(40),
+              30_000
+            );
             if (!notifErr && notificationsDb && notificationsDb.length > 0) {
               // Deduplicate loaded notifications to guarantee no duplicates reach the state
               const seenIds = new Set<string>();
@@ -4595,7 +4755,8 @@ export default function App() {
 
     const syncBandInventoryAndSubscribe = async () => {
       try {
-        if (isLoadedFromDbRef.current) {
+        const invLazyKey = `inventory:${activeBandId}`;
+        if (isLoadedFromDbRef.current && lazyLoadedWorkspaceModulesRef.current.has(invLazyKey)) {
           const fetchedItems = await fetchInventoryItems(activeBandId);
           if (!active) return;
           let cachedVariants: Record<string, any> = {};
@@ -6587,6 +6748,8 @@ list.push({
           showSceneRadio={showSceneRadio}
           setShowSceneRadio={setShowSceneRadio}
           activeTab={activeTab as string}
+          socialSubTab={socialSubTab}
+          selectedChatId={activeInboxThreadId}
           portalRole={userProfile?.active_workspace || (userProfile?.account_type === 'fan' ? 'fan_only' : 'band')}
           userProfile={userProfile}
           triggerNotification={triggerNotification}

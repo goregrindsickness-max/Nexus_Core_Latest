@@ -39,7 +39,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Create Post"
-      className="fixed inset-0 z-50 h-[100dvh] w-full rounded-none bg-zinc-950 flex flex-col overflow-hidden"
+      className="fixed inset-0 z-[10050] h-[100dvh] w-full rounded-none bg-[#090a0f] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
     >
       <div className="flex-1 min-h-0 w-full flex flex-col">
         <CreatePostCard

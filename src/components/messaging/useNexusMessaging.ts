@@ -6,7 +6,7 @@ import { markChatAsRead } from '../../lib/chat';
 import { useChats } from '../../hooks/useChats';
 import { presenceManager } from '../../lib/presence';
 import { pushManager } from '../../lib/pushNotifications';
-import { fetchCachedProfilesDirectory, fetchCachedUserFollows, NEXUS_CHAT_LIST_COLUMNS } from '../../lib/supabaseQueryCache';
+import { fetchCachedProfilesDirectory, fetchCachedUserFollows, fetchCachedUserNexusChats } from '../../lib/supabaseQueryCache';
 
 export type MessageType = {
   id: string;
@@ -57,6 +57,8 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
 
   const [chats, setChats] = useState<ChatType[]>([]);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const selectedChatIdRef = useRef<string | null>(selectedChatId);
+  selectedChatIdRef.current = selectedChatId;
   const [chatSearch, setChatSearch] = useState('');
   const [typedMessage, setTypedMessage] = useState('');
   const [replyingToMessage, setReplyingToMessage] = useState<MessageType | null>(null);
@@ -136,11 +138,14 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       }
 
       let myUuid = extractUUID(userProfile.id) || userProfile.id;
+      const isValidUUIDFollow = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
       let authUid = '';
-      try {
-        const { data: { session } } = await supabaseClient.auth.getSession();
-        if (session?.user?.id) authUid = session.user.id;
-      } catch (e) {}
+      if (!myUuid || !isValidUUIDFollow(String(myUuid))) {
+        try {
+          const { data: { session } } = await supabaseClient.auth.getSession();
+          if (session?.user?.id) authUid = session.user.id;
+        } catch (e) {}
+      }
 
       const myIds = Array.from(new Set([
         userProfile.id,
@@ -150,7 +155,6 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         authUid
       ].filter(Boolean)));
 
-      const isValidUUIDFollow = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
       const validFollowerUuids = myIds.filter(id => typeof id === 'string' && isValidUUIDFollow(id));
 
       if (setAllFollows) {
@@ -167,29 +171,12 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         }
       }
 
-      // 2. Fetch all relational messages involving current user
+      // 2. Fetch all relational messages involving current user via shared cache
       let messages: any[] = [];
-      
       try {
-        const isValidUUIDLocal = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
-        const validUuids = myIds.filter(id => typeof id === 'string' && isValidUUIDLocal(id));
-        const filterParts = validUuids.flatMap(id => [
-          `sender_id.eq.${id}`,
-          `receiver_id.eq.${id}`,
-          `recipient_id.eq.${id}`
-        ]);
-
-        if (filterParts.length > 0) {
-          const { data: rawRemoteMsgs, error: mErr } = await supabaseClient
-            .from('nexus_chats')
-            .select(NEXUS_CHAT_LIST_COLUMNS)
-            .or(filterParts.join(','))
-            .order('created_at', { ascending: false })
-            .limit(50);
-
-          if (mErr) {
-            console.warn("Failed to fetch relational messages in useNexusMessaging:", mErr);
-          } else if (rawRemoteMsgs) {
+        if (validFollowerUuids.length > 0) {
+          const rawRemoteMsgs = await fetchCachedUserNexusChats(supabaseClient, validFollowerUuids, { limit: 50 });
+          if (Array.isArray(rawRemoteMsgs)) {
             messages = rawRemoteMsgs.slice().reverse();
           }
         }
@@ -228,6 +215,8 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       messages?.forEach((msg: any) => {
         const receiverId = msg.receiver_id || msg.recipient_id;
         if (!msg.sender_id || !receiverId) return;
+        const rawBody = String(msg.message || msg.content || '');
+        if (rawBody.includes('"reactionUpdate"')) return;
 
         const isMeSender = (myIds || []).some(id => String(id).toLowerCase() === String(msg.sender_id).toLowerCase());
         const otherUserId = isMeSender ? receiverId : msg.sender_id;
@@ -338,8 +327,9 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       } catch (e) {}
 
       // Force selected thread to be read
+      const activeSelectedId = selectedChatIdRef.current;
       remoteChats.forEach(rc => {
-        if (selectedChatId && (rc.id === selectedChatId || rc.id.toLowerCase() === selectedChatId.toLowerCase())) {
+        if (activeSelectedId && (rc.id === activeSelectedId || rc.id.toLowerCase() === activeSelectedId.toLowerCase())) {
           rc.unread = 0;
         }
       });
@@ -368,7 +358,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     } catch (err) {
       console.warn("Error loading relational chats in useNexusMessaging:", err);
     }
-  }, [userProfile?.id, userProfile?.email, setAllProfiles, setAllFollows, selectedChatId]);
+  }, [userProfile?.id, userProfile?.email, setAllProfiles, setAllFollows]);
 
   // Handle message sending (supports optional { chatId, text } override from DirectMessageDrawer)
   const handleSendMessage = useCallback((customData?: any) => {
@@ -566,7 +556,6 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     });
 
     setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
       window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId: selectedChatId } }));
     }, 0);
 

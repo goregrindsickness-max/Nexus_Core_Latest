@@ -36,23 +36,67 @@ export const isVirulentExcisionProfile = (activeBand: any, userProfile: any): bo
 };
 
 export const resolveBandLogo = (activeBand: any, userProfile: any, profileAvatarUrl?: string | null): string => {
-  if (profileAvatarUrl && typeof profileAvatarUrl === 'string' && profileAvatarUrl.trim()) {
-    return profileAvatarUrl;
+  const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
+  const personalAvatars = new Set(
+    [
+      userProfile?.personal_avatar_url,
+      userProfile?.profile_avatar,
+      userProfile?.user_avatar,
+      userProfile?.account_type !== 'band' ? userProfile?.avatar_url : null,
+      userProfile?.account_type !== 'band' ? userProfile?.avatar : null,
+      canReadLocal ? localStorage.getItem('nexus_user_avatar') : null,
+      canReadLocal ? localStorage.getItem('nexus_avatar') : null,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+
+  const isDedicatedBandLogo = (url?: string | null): url is string => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || isPlaceholderAvatarUrl(trimmed)) return false;
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.includes('profile-avatar') ||
+      lower.includes('profile_avatar') ||
+      lower.includes('user-avatar') ||
+      lower.includes('user_avatar') ||
+      lower.includes('personal-avatar') ||
+      lower.includes('personal_avatar')
+    ) {
+      return false;
+    }
+    if (isPromoterAvatarUrl(trimmed) || isCreativeAvatarUrl(trimmed) || isLabelAvatarUrl(trimmed, userProfile)) {
+      return false;
+    }
+    const isExplicitBandAsset =
+      lower.includes('band-logo') ||
+      lower.includes('band_logo') ||
+      lower.includes('band-avatar') ||
+      lower.includes('band_avatar');
+    if (!isExplicitBandAsset && personalAvatars.has(trimmed)) {
+      return false;
+    }
+    return true;
+  };
+
+  if (isDedicatedBandLogo(activeBand?.logo_url)) return activeBand.logo_url.trim();
+  if (isDedicatedBandLogo(activeBand?.avatar_url)) return activeBand.avatar_url.trim();
+  if (isDedicatedBandLogo(activeBand?.avatar)) return activeBand.avatar.trim();
+  if (isDedicatedBandLogo(activeBand?.image)) return activeBand.image.trim();
+  if (isDedicatedBandLogo(profileAvatarUrl)) {
+    return profileAvatarUrl.trim();
   }
-  if (activeBand?.logo_url && typeof activeBand.logo_url === 'string' && activeBand.logo_url.trim()) return activeBand.logo_url;
-  if (activeBand?.avatar_url && typeof activeBand.avatar_url === 'string' && activeBand.avatar_url.trim()) return activeBand.avatar_url;
-  if (activeBand?.avatar && typeof activeBand.avatar === 'string' && activeBand.avatar.trim()) return activeBand.avatar;
-  if (activeBand?.image && typeof activeBand.image === 'string' && activeBand.image.trim()) return activeBand.image;
   const userLogo = userProfile?.band_logo || userProfile?.bandLogo || (userProfile?.account_type === 'band' ? userProfile?.avatar_url : null);
-  if (userLogo && typeof userLogo === 'string' && userLogo.trim()) {
-    return userLogo;
+  if (isDedicatedBandLogo(userLogo)) {
+    return userLogo.trim();
   }
-  if (userProfile?.band_metadata?.logo_url && typeof userProfile.band_metadata.logo_url === 'string' && userProfile.band_metadata.logo_url.trim()) {
-    return userProfile.band_metadata.logo_url;
+  if (isDedicatedBandLogo(userProfile?.band_metadata?.logo_url)) {
+    return userProfile.band_metadata.logo_url.trim();
   }
   if (activeBand?.id && typeof window !== 'undefined' && (typeof navigator === 'undefined' || navigator.onLine === false || activeBand.logo_url === undefined)) {
     const saved = localStorage.getItem(`nexus_core_band_logo_${activeBand.id}`) || localStorage.getItem(`nexus_band_logo_${activeBand.id}`);
-    if (saved && typeof saved === 'string' && saved.trim()) return saved;
+    if (isDedicatedBandLogo(saved)) return saved.trim();
   }
 
   if ((activeBand?.logo_url === null || activeBand?.logo_url === undefined) && isVirulentExcisionProfile(activeBand, userProfile)) {
@@ -62,19 +106,53 @@ export const resolveBandLogo = (activeBand: any, userProfile: any, profileAvatar
 };
 
 export const resolveBandCover = (activeBand: any, userProfile: any, profileCoverUrl?: string | null): string => {
-  if (profileCoverUrl && typeof profileCoverUrl === 'string' && profileCoverUrl.trim()) {
-    return profileCoverUrl;
+  const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
+  const personalCovers = new Set(
+    [
+      userProfile?.profile_cover,
+      userProfile?.user_banner,
+      userProfile?.account_type !== 'band' ? userProfile?.banner_url : null,
+      userProfile?.account_type !== 'band' ? userProfile?.banner : null,
+      DEFAULT_PERSONAL_COVER,
+      canReadLocal ? localStorage.getItem('nexus_user_banner') : null,
+      canReadLocal ? localStorage.getItem('nexus_banner') : null,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+
+  const isDedicatedBandCover = (url?: string | null): url is string => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.includes('undefined') || trimmed.includes('null')) return false;
+    const lower = trimmed.toLowerCase();
+    if (isPromoterCoverUrl(trimmed) || isCreativeCoverUrl(trimmed) || isLabelCoverUrl(trimmed, userProfile)) {
+      return false;
+    }
+    const isExplicitBandAsset =
+      lower.includes('band-cover') ||
+      lower.includes('band_cover') ||
+      lower.includes('band-banner') ||
+      lower.includes('band_banner');
+    if (!isExplicitBandAsset && personalCovers.has(trimmed)) {
+      return false;
+    }
+    return true;
+  };
+
+  if (isDedicatedBandCover(activeBand?.cover_url)) return activeBand.cover_url.trim();
+  if (isDedicatedBandCover(activeBand?.banner_url)) return activeBand.banner_url.trim();
+  if (isDedicatedBandCover(activeBand?.banner)) return activeBand.banner.trim();
+  if (isDedicatedBandCover(profileCoverUrl)) {
+    return profileCoverUrl.trim();
   }
-  if (activeBand?.cover_url && typeof activeBand.cover_url === 'string' && activeBand.cover_url.trim()) return activeBand.cover_url;
-  if (activeBand?.banner_url && typeof activeBand.banner_url === 'string' && activeBand.banner_url.trim()) return activeBand.banner_url;
-  if (activeBand?.banner && typeof activeBand.banner === 'string' && activeBand.banner.trim()) return activeBand.banner;
   const userCover = userProfile?.band_cover || userProfile?.bandCover || (userProfile?.account_type === 'band' ? (userProfile?.banner_url || userProfile?.banner) : null);
-  if (userCover && typeof userCover === 'string' && userCover.trim()) {
-    return userCover;
+  if (isDedicatedBandCover(userCover)) {
+    return userCover.trim();
   }
   if (activeBand?.id && typeof window !== 'undefined' && (typeof navigator === 'undefined' || navigator.onLine === false || activeBand.cover_url === undefined)) {
     const saved = localStorage.getItem(`nexus_core_band_cover_${activeBand.id}`) || localStorage.getItem(`nexus_band_cover_${activeBand.id}`);
-    if (saved && typeof saved === 'string' && saved.trim()) return saved;
+    if (isDedicatedBandCover(saved)) return saved.trim();
   }
 
   if ((activeBand?.cover_url === null || activeBand?.cover_url === undefined) && isVirulentExcisionProfile(activeBand, userProfile)) {
@@ -325,7 +403,7 @@ export const VORTEX_GRAPHICS_DEFAULT_COVER = 'https://images.unsplash.com/photo-
 export const CREATIVE_GENERIC_DEFAULT_AVATAR = VORTEX_GRAPHICS_DEFAULT_AVATAR;
 export const CREATIVE_GENERIC_DEFAULT_COVER = VORTEX_GRAPHICS_DEFAULT_COVER;
 
-export const DEFAULT_PERSONAL_AVATAR = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
+export const DEFAULT_PERSONAL_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256' viewBox='0 0 256 256'><defs><linearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'><stop offset='0%25' stop-color='%2310b981'/><stop offset='100%25' stop-color='%238b5cf6'/></linearGradient></defs><rect width='256' height='256' fill='%23090a0f'/><circle cx='128' cy='128' r='118' fill='%2311131b' stroke='url(%23g)' stroke-width='4' stroke-opacity='0.65'/><circle cx='128' cy='98' r='38' fill='%2327272a' stroke='%2352525b' stroke-width='3'/><path d='M56 212c10-38 38-60 72-60s62 22 72 60' fill='%2327272a' stroke='%2352525b' stroke-width='3' stroke-linecap='round'/></svg>";
 export const DEFAULT_PERSONAL_COVER = 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=80';
 
 export const isPromoterAvatarUrl = (url?: string | null, _userProfile?: any): boolean => {
@@ -352,16 +430,46 @@ export const isCreativeCoverUrl = (url?: string | null, _userProfile?: any): boo
   return clean.includes('creative-banner') || clean.includes('creative-cover') || clean.includes('creative_banner');
 };
 
+export const isPlaceholderAvatarUrl = (url?: string | null): boolean => {
+  if (!url || typeof url !== 'string') return true;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === '👤' || trimmed === 'U' || trimmed === 'Anon') return true;
+  const lower = trimmed.toLowerCase();
+  return (
+    trimmed === DEFAULT_PERSONAL_AVATAR ||
+    lower.includes('undefined') ||
+    lower.includes('null') ||
+    lower.includes('ui-avatars.com') ||
+    lower.includes('photo-1534528741775-53994a69daeb') ||
+    lower.includes('photo-1570295999919-56ceb5ecca61') ||
+    lower.includes('nexus%20icon%20circuits') ||
+    lower.includes('nexus icon circuits')
+  );
+};
+
 export const isLabelAvatarUrl = (url?: string | null, userProfile?: any): boolean => {
   if (!url || typeof url !== 'string' || !url.trim()) return false;
   const clean = url.trim();
+  const lower = clean.toLowerCase();
+  if (
+    lower.includes('profile-avatar') ||
+    lower.includes('profile_avatar') ||
+    lower.includes('user-avatar') ||
+    lower.includes('user_avatar') ||
+    lower.includes('personal-avatar') ||
+    lower.includes('personal_avatar')
+  ) {
+    return false;
+  }
   if (clean.includes('label-avatar') || clean.includes('label-logo') || clean.includes('label_avatar')) return true;
   const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
   const labelAvatar = userProfile?.label_avatar || userProfile?.label_metadata?.logo_url || userProfile?.label_logo;
   const savedLabelAvatar = canReadLocal ? localStorage.getItem('nexus_label_avatar') : null;
   const personalAvatar =
+    userProfile?.personal_avatar_url ||
     userProfile?.profile_avatar ||
     userProfile?.user_avatar ||
+    userProfile?.avatar_url ||
     (canReadLocal ? localStorage.getItem('nexus_user_avatar') : null);
   if (labelAvatar && clean === String(labelAvatar).trim() && clean !== String(personalAvatar || '').trim()) return true;
   if (savedLabelAvatar && clean === savedLabelAvatar.trim() && clean !== String(personalAvatar || '').trim()) return true;
@@ -846,154 +954,106 @@ export const resolveEffectiveCover = (portalRole: string, activeBand: any, userP
   return null;
 };
 
-export const MIGUEL_DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80';
+export const MIGUEL_DEFAULT_AVATAR = DEFAULT_PERSONAL_AVATAR;
 
-export const KNOWN_USER_AVATARS: Record<string, string> = {
-  'miguel goregrinder medina': MIGUEL_DEFAULT_AVATAR,
-  'miguel "goregrinder" medina': MIGUEL_DEFAULT_AVATAR,
-  'miguel medina': MIGUEL_DEFAULT_AVATAR,
-  'miguel': MIGUEL_DEFAULT_AVATAR,
-  'goregrinder': MIGUEL_DEFAULT_AVATAR,
-  'goregrindsickness': MIGUEL_DEFAULT_AVATAR,
-  'bdmceo': MIGUEL_DEFAULT_AVATAR,
-  'scene member': MIGUEL_DEFAULT_AVATAR,
-  'fan': MIGUEL_DEFAULT_AVATAR,
-  'you': MIGUEL_DEFAULT_AVATAR,
-  'tyler slamson': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-  'goregrindslayer': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-  'zachary blaster': 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=400&q=80',
-  'blastfiend999': 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=400&q=80',
-  'marcus cassette': 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=400&q=80',
-  'tapetrader99': 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=400&q=80',
-  'derek riff': 'https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?auto=format&fit=crop&w=400&q=80',
-  'slamnation': 'https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?auto=format&fit=crop&w=400&q=80',
-  'dustin shutter': 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=400&q=80',
-  'scene photographer': 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=400&q=80',
-  'shutterbug_live': 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=400&q=80',
-  'alex mercer': 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=400&q=80',
-  'deathmetalfan99': 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=400&q=80',
-  'leo lens': 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=400&q=80',
-  'chris diver': 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-  'stagediver_99': 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-  'eric circle': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-  'circlepitking': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-  'travis gore': 'https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?auto=format&fit=crop&w=400&q=80',
-  'texasgore': 'https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?auto=format&fit=crop&w=400&q=80',
-  'dave shredder': 'https://images.unsplash.com/photo-1527980965255-d3b416303d12?auto=format&fit=crop&w=400&q=80',
-  'riffmaster': 'https://images.unsplash.com/photo-1527980965255-d3b416303d12?auto=format&fit=crop&w=400&q=80',
-  'goth_girl99': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-  'nexus promoters': 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601',
-  'devourment': 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=400&q=80',
-  'origin': 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=400&q=80',
-  'pathology': 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=400&q=80'
+export const KNOWN_USER_AVATARS: Record<string, string> = {};
+
+const isValidDisplayAvatarUrl = (raw: unknown): raw is string => {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || isPlaceholderAvatarUrl(trimmed)) return false;
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('/')
+  );
 };
 
 export const resolveCommentAvatar = (
   comment: any,
   userProfile?: any,
   currentUserId?: string,
-  currentUserName?: string
+  _currentUserName?: string,
+  allProfiles?: any[],
+  bands?: any[]
 ): string => {
-  if (!comment) return MIGUEL_DEFAULT_AVATAR;
+  if (!comment) return DEFAULT_PERSONAL_AVATAR;
 
-  const commentUsername = String(comment.username || comment.author || comment.author_name || comment.user_name || '').trim().toLowerCase();
   const commentUserId = String(comment.user_id || comment.userId || '').trim();
-  const commentText = String(comment.text || comment.content || '').toLowerCase();
+  const commentBandId = String(comment.band_id || comment.bandId || '').trim();
 
-  const isGlenBentonComment = commentText.includes('glen benton') || commentText.includes("that's life, but now you get be");
-
-  const isAuthorMiguel = Boolean(
-    isGlenBentonComment ||
-    commentUserId === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-    commentUsername === 'miguel goregrinder medina' ||
-    commentUsername === 'miguel medina' ||
-    commentUsername === 'goregrinder' ||
-    commentUsername === 'bdmceo' ||
-    isMiguelNameOrProfile(commentUserId) ||
-    isMiguelNameOrProfile(commentUsername)
-  );
-
-  // 1. Comment authored by Miguel:
-  if (isAuthorMiguel) {
-    const isUserProfileMiguel = Boolean(
-      userProfile?.id === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-      (userProfile?.email && userProfile.email.toLowerCase() === 'goregrindsickness@gmail.com') ||
-      isMiguelNameOrProfile(userProfile)
-    );
-
-    if (isUserProfileMiguel) {
-      const myLiveAvatar =
-        userProfile?.avatar_url ||
-        userProfile?.avatar ||
-        userProfile?.profile_avatar;
-      if (myLiveAvatar && typeof myLiveAvatar === 'string' && myLiveAvatar.trim() && myLiveAvatar !== '👤' && !myLiveAvatar.includes('ui-avatars.com') && !myLiveAvatar.includes('photo-1534528741775-53994a69daeb')) {
-        return myLiveAvatar.trim();
-      }
+  // 1. Live band logo resolution when comment is band-scoped
+  if (commentBandId && Array.isArray(bands)) {
+    const matchedBand = bands.find((b) => String(b?.id || '') === commentBandId);
+    const bandLogo = matchedBand?.logo || matchedBand?.logo_url || matchedBand?.avatar || matchedBand?.avatar_url;
+    if (isValidDisplayAvatarUrl(bandLogo)) {
+      return bandLogo.trim();
     }
-
-    const localMiguelAvatar = typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null;
-    if (localMiguelAvatar && typeof localMiguelAvatar === 'string' && localMiguelAvatar.trim() && localMiguelAvatar !== '👤' && !localMiguelAvatar.includes('ui-avatars.com') && !localMiguelAvatar.includes('photo-1534528741775-53994a69daeb')) {
-      return localMiguelAvatar.trim();
-    }
-    return MIGUEL_DEFAULT_AVATAR;
   }
 
-  // 2. Is this comment written strictly by the current logged-in user?
-  const isCurrentUserComment = Boolean(
-    currentUserId && commentUserId && commentUserId === currentUserId
-  );
-
-  if (isCurrentUserComment) {
-    const rawCommentAvatar = comment.avatar || comment.user_avatar || comment.userAvatar || comment.authorAvatar;
-    const isBadAvatar = !rawCommentAvatar ||
-      typeof rawCommentAvatar !== 'string' ||
-      rawCommentAvatar.includes('ui-avatars.com') ||
-      rawCommentAvatar.includes('photo-1534528741775-53994a69daeb') ||
-      rawCommentAvatar === '👤' ||
-      rawCommentAvatar.includes('undefined') ||
-      rawCommentAvatar.includes('null');
-
-    const isUserProfileCurrentUser = Boolean(userProfile?.id && userProfile.id === currentUserId);
-    const myLiveAvatar =
-      (isUserProfileCurrentUser ? (userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar) : null) ||
-      (typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null) ||
-      (!isBadAvatar ? rawCommentAvatar : null);
-
-    if (myLiveAvatar && typeof myLiveAvatar === 'string' && myLiveAvatar.trim() && myLiveAvatar !== '👤' && !myLiveAvatar.includes('ui-avatars.com') && !myLiveAvatar.includes('photo-1534528741775-53994a69daeb')) {
+  // 2. Live resolution for active userProfile when IDs match strictly
+  if (commentUserId && userProfile?.id && commentUserId === String(userProfile.id)) {
+    const myLiveAvatar = [
+      userProfile?.personal_avatar_url,
+      userProfile?.profile_avatar,
+      userProfile?.avatar_url,
+      userProfile?.avatar,
+      typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null,
+    ].find(
+      (cand) =>
+        isValidDisplayAvatarUrl(cand) &&
+        !isLabelAvatarUrl(cand, userProfile) &&
+        !isPromoterAvatarUrl(cand, userProfile) &&
+        !isCreativeAvatarUrl(cand, userProfile)
+    );
+    if (myLiveAvatar) {
       return myLiveAvatar.trim();
     }
-    return DEFAULT_PERSONAL_AVATAR;
   }
 
-  // 3. Comment authored by target profile owner (userProfile)?
-  const isUserProfileAuthor = Boolean(
-    commentUserId && userProfile?.id && commentUserId === userProfile.id
-  );
-  if (isUserProfileAuthor) {
-    const targetAvatar = userProfile?.avatar_url || userProfile?.avatar || userProfile?.profile_avatar;
-    if (targetAvatar && typeof targetAvatar === 'string' && targetAvatar.trim() && targetAvatar !== '👤' && !targetAvatar.includes('ui-avatars.com') && !targetAvatar.includes('photo-1534528741775-53994a69daeb')) {
-      return targetAvatar.trim();
+  // 3. Live resolution from loaded directory profiles (allProfiles)
+  if (commentUserId && Array.isArray(allProfiles)) {
+    const matchedProfile = allProfiles.find(
+      (p) => String(p?.id || p?.profile_id || '') === commentUserId
+    );
+    const liveProfileAvatar = [
+      matchedProfile?.personal_avatar_url,
+      matchedProfile?.avatar_url,
+      matchedProfile?.avatar,
+      matchedProfile?.profile_avatar,
+    ].find(
+      (cand) =>
+        isValidDisplayAvatarUrl(cand) &&
+        !isLabelAvatarUrl(cand, matchedProfile) &&
+        !isPromoterAvatarUrl(cand, matchedProfile) &&
+        !isCreativeAvatarUrl(cand, matchedProfile)
+    );
+    if (liveProfileAvatar) {
+      return liveProfileAvatar.trim();
     }
   }
 
-  // 4. Explicit comment avatar if present on the comment object itself
-  const explicitAvatar = comment.avatar || comment.userAvatar || comment.user_avatar || comment.authorAvatar;
-  if (
-    explicitAvatar &&
-    typeof explicitAvatar === 'string' &&
-    explicitAvatar.trim() &&
-    !explicitAvatar.includes('undefined') &&
-    !explicitAvatar.includes('null') &&
-    !explicitAvatar.includes('ui-avatars.com') &&
-    !explicitAvatar.includes('photo-1534528741775-53994a69daeb') &&
-    (explicitAvatar.startsWith('http') || explicitAvatar.startsWith('data:') || explicitAvatar.startsWith('/'))
-  ) {
+  // 4. Explicit comment avatar if present and valid on the comment object itself
+  const explicitAvatar =
+    comment.avatar ||
+    comment.userAvatar ||
+    comment.user_avatar ||
+    comment.authorAvatar ||
+    comment.author_avatar;
+  if (isValidDisplayAvatarUrl(explicitAvatar)) {
     return explicitAvatar.trim();
   }
 
-  // 5. Check known user avatar registry
-  if (commentUsername && KNOWN_USER_AVATARS[commentUsername]) {
-    return KNOWN_USER_AVATARS[commentUsername];
+  // 5. Fallback for current user if userProfile wasn't passed
+  if (currentUserId && commentUserId && commentUserId === currentUserId) {
+    const localAvatar =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')
+        : null;
+    if (isValidDisplayAvatarUrl(localAvatar)) {
+      return localAvatar.trim();
+    }
   }
 
   return DEFAULT_PERSONAL_AVATAR;
@@ -1008,43 +1068,35 @@ export const resolveCommentAuthorName = (
   comment: any,
   userProfile?: any,
   currentUserId?: string,
-  currentUserName?: string
+  currentUserName?: string,
+  allProfiles?: any[],
+  bands?: any[]
 ): string => {
   if (!comment) return 'Scene Member';
 
   const rawUserId = String(comment.user_id || comment.userId || '').trim();
-  const rawUsername = String(comment.username || comment.author || comment.author_name || comment.user_name || comment.full_name || comment.name || '').trim();
-  const commentText = String(comment.text || comment.content || '').toLowerCase();
+  const rawBandId = String(comment.band_id || comment.bandId || '').trim();
+  const rawUsername = String(
+    comment.username ||
+      comment.author ||
+      comment.author_name ||
+      comment.user_name ||
+      comment.full_name ||
+      comment.name ||
+      ''
+  ).trim();
 
-  const isGlenBentonComment = commentText.includes('glen benton') || commentText.includes("that's life, but now you get be");
-
-  const isAuthorMiguel = Boolean(
-    isGlenBentonComment ||
-    rawUserId === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-    isMiguelNameOrProfile(rawUserId) ||
-    isMiguelNameOrProfile(rawUsername) ||
-    rawUsername.toLowerCase() === 'bdmceo' ||
-    rawUsername.toLowerCase() === 'goregrinder' ||
-    rawUsername.toLowerCase() === 'miguel medina' ||
-    rawUsername.toLowerCase() === 'miguel goregrinder medina'
-  );
-
-  // 1. Comment authored by Miguel:
-  if (isAuthorMiguel) {
-    const isUserProfileMiguel = Boolean(
-      userProfile?.id === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-      (userProfile?.email && userProfile.email.toLowerCase() === 'goregrindsickness@gmail.com') ||
-      isMiguelNameOrProfile(userProfile)
-    );
-    if (isUserProfileMiguel) {
-      return userProfile?.full_name || userProfile?.name || 'Miguel Goregrinder Medina';
+  // 1. Live band name resolution when comment is band-scoped
+  if (rawBandId && Array.isArray(bands)) {
+    const matchedBand = bands.find((b) => String(b?.id || '') === rawBandId);
+    if (matchedBand?.name && String(matchedBand.name).trim()) {
+      return String(matchedBand.name).trim();
     }
-    return 'Miguel Goregrinder Medina';
   }
 
-  // 2. Comment authored strictly by current logged-in user:
+  // 2. Comment authored strictly by current logged-in user (strict ID match)
   const isCurrentUserComment = Boolean(
-    currentUserId && rawUserId && rawUserId === currentUserId
+    currentUserId && rawUserId && rawUserId === currentUserId && !rawBandId
   );
 
   if (isCurrentUserComment) {
@@ -1061,15 +1113,25 @@ export const resolveCommentAuthorName = (
     return 'You';
   }
 
-  // 3. Comment authored by target profile owner (userProfile)?
-  const isUserProfileAuthor = Boolean(
-    rawUserId && userProfile?.id && rawUserId === userProfile.id
-  );
-  if (isUserProfileAuthor && (userProfile?.full_name || userProfile?.name)) {
-    return userProfile.full_name || userProfile.name;
+  // 3. Comment authored by target profile owner (userProfile)
+  if (rawUserId && userProfile?.id && rawUserId === String(userProfile.id) && !rawBandId) {
+    if (userProfile?.full_name || userProfile?.name) {
+      return userProfile.full_name || userProfile.name;
+    }
   }
 
-  // 4. Comment authored by another user:
+  // 4. Live lookup in allProfiles by strict ID
+  if (rawUserId && Array.isArray(allProfiles) && !rawBandId) {
+    const matchedProfile = allProfiles.find(
+      (p) => String(p?.id || p?.profile_id || '') === rawUserId
+    );
+    const liveName = matchedProfile?.full_name || matchedProfile?.name || matchedProfile?.console_handle;
+    if (liveName && typeof liveName === 'string' && !isUuidString(liveName)) {
+      return liveName.trim();
+    }
+  }
+
+  // 5. Fallback to stored author string on comment object
   const cleanUsernameLower = rawUsername.toLowerCase();
   const isGenericPlaceholder = (
     !rawUsername ||

@@ -11,6 +11,9 @@
  */
 
 export const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_CLIP_VIDEO_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB for video clips
+export const MAX_AUDIO_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB for studio stems & audio-vault masters
+export const SUPPORTED_AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'm4a', 'aac', 'ogg'] as const;
 export const AVATAR_LOGO_MAX_DIMENSION = 512;
 export const CHAT_IMAGE_MAX_DIMENSION = 1200;
 export const GENERAL_IMAGE_MAX_DIMENSION = 1600;
@@ -173,6 +176,83 @@ export function isImagePayload(payload: any, pathOrToken?: string): boolean {
   }
 
   return false;
+}
+
+export function isVideoPayload(payload: any, pathOrToken?: string): boolean {
+  if (!payload) return false;
+
+  if (typeof payload === 'string') {
+    return payload.startsWith('data:video/');
+  }
+
+  if (typeof payload === 'object') {
+    const mime = typeof payload.type === 'string' ? payload.type.toLowerCase().trim() : '';
+    if (mime.startsWith('video/')) return true;
+
+    const nameHint =
+      (typeof payload.name === 'string' ? payload.name : '') || pathOrToken || '';
+    if (/\.(mp4|mov|webm|m4v)(\?.*)?$/i.test(nameHint)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function isAudioPayload(payload: any, pathOrToken?: string): boolean {
+  if (!payload) return false;
+
+  if (typeof payload === 'string') {
+    return payload.startsWith('data:audio/');
+  }
+
+  if (typeof payload === 'object') {
+    const mime = typeof payload.type === 'string' ? payload.type.toLowerCase().trim() : '';
+    if (mime.startsWith('audio/')) return true;
+
+    const nameHint =
+      (typeof payload.name === 'string' ? payload.name : '') || pathOrToken || '';
+    if (/\.(wav|flac|mp3|m4a|aac|ogg|aiff?|opus)(\?.*)?$/i.test(nameHint)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function validateAudioFileFormat(
+  file: File | Blob | null | undefined,
+  fileNameOverride?: string
+): { ok: boolean; errorMessage?: string } {
+  if (!file) {
+    return { ok: false, errorMessage: 'No audio file selected.' };
+  }
+  const name = ((file as File).name || fileNameOverride || '').trim();
+  const ext = name.includes('.') ? name.split('.').pop()?.toLowerCase() || '' : '';
+  const mime = typeof file.type === 'string' ? file.type.toLowerCase().trim() : '';
+
+  const extAllowed = Boolean(ext && (SUPPORTED_AUDIO_EXTENSIONS as readonly string[]).includes(ext));
+  const mimeAllowed =
+    mime.startsWith('audio/') &&
+    !mime.includes('video/') &&
+    (ext === '' || extAllowed || ext === 'mpeg' || ext === 'wave');
+
+  if (!extAllowed && !mimeAllowed) {
+    return {
+      ok: false,
+      errorMessage: 'Unsupported audio format. Please upload WAV, FLAC, MP3, M4A, AAC, or OGG.',
+    };
+  }
+
+  const size = getPayloadByteSize(file);
+  if (size > MAX_AUDIO_UPLOAD_SIZE_BYTES) {
+    return {
+      ok: false,
+      errorMessage: `Audio file exceeds the ${Math.round(MAX_AUDIO_UPLOAD_SIZE_BYTES / (1024 * 1024))} MB limit (${formatBytesAsMB(size, MAX_AUDIO_UPLOAD_SIZE_BYTES)}).`,
+    };
+  }
+
+  return { ok: true };
 }
 
 function canvasToBlobWithType(
@@ -380,10 +460,11 @@ export async function compressImageViaCanvas<T extends File | Blob | string>(
   });
 }
 
-export function formatBytesAsMB(bytes: number): string {
+export function formatBytesAsMB(bytes: number, maxBytes: number = MAX_UPLOAD_SIZE_BYTES): string {
   const mb = bytes / (1024 * 1024);
-  if (bytes > MAX_UPLOAD_SIZE_BYTES && mb < 5.01) {
-    return '5.01 MB';
+  const limitMb = Math.round(maxBytes / (1024 * 1024));
+  if (bytes > maxBytes && mb < limitMb + 0.01) {
+    return `${limitMb}.01 MB`;
   }
   return `${mb.toFixed(2)} MB`;
 }
@@ -397,12 +478,14 @@ export interface UploadGuardValidationResult {
 export function validateUploadPayloadSize(
   payload: any,
   contextLabel?: string,
-  emitToast: boolean = true
+  emitToast: boolean = true,
+  maxBytes: number = MAX_UPLOAD_SIZE_BYTES
 ): UploadGuardValidationResult {
   const byteSize = getPayloadByteSize(payload);
-  if (byteSize > MAX_UPLOAD_SIZE_BYTES) {
+  if (byteSize > maxBytes) {
     const labelPart = contextLabel ? ` (${contextLabel})` : '';
-    const errorMessage = `Upload rejected${labelPart}: file size ${formatBytesAsMB(byteSize)} exceeds the 5 MB limit.`;
+    const limitLabel = `${Math.round(maxBytes / (1024 * 1024))} MB`;
+    const errorMessage = `Upload rejected${labelPart}: file size ${formatBytesAsMB(byteSize, maxBytes)} exceeds the ${limitLabel} limit.`;
     if (emitToast) {
       emitUploadErrorToast(errorMessage);
     }
@@ -421,6 +504,7 @@ export function validateUploadPayloadSize(
 export interface PrepareStorageUploadOptions extends CompressImageOptions {
   emitToast?: boolean;
   skipCompressionForTestProbe?: boolean;
+  maxSizeBytes?: number;
 }
 
 export interface PreparedStorageUploadResult {
@@ -433,7 +517,7 @@ export interface PreparedStorageUploadResult {
 
 /**
  * Compresses images via <canvas> (512px avatars/logos, 1600px general images,
- * WebP with JPEG fallback at 0.82 quality) and enforces the hard 5 MB upload ceiling.
+ * WebP with JPEG fallback at 0.82 quality) and enforces the upload ceiling (5 MB default, or 50 MB for video clips).
  */
 export async function guardAndPrepareUpload(
   payload: any,
@@ -462,7 +546,16 @@ export async function guardAndPrepareUpload(
     options.pathOrToken ||
     options.bucketName;
 
-  const sizeCheck = validateUploadPayloadSize(prepared, label, emitToast);
+  const effectiveMaxBytes =
+    typeof options.maxSizeBytes === 'number' && options.maxSizeBytes > 0
+      ? options.maxSizeBytes
+      : isVideoPayload(prepared, options.pathOrToken) && options.bucketName === 'clips'
+        ? MAX_CLIP_VIDEO_SIZE_BYTES
+        : isAudioPayload(prepared, options.pathOrToken) && options.bucketName === 'audio-vault'
+          ? MAX_AUDIO_UPLOAD_SIZE_BYTES
+          : MAX_UPLOAD_SIZE_BYTES;
+
+  const sizeCheck = validateUploadPayloadSize(prepared, label, emitToast, effectiveMaxBytes);
   if (!sizeCheck.ok) {
     return {
       ok: false,
@@ -483,4 +576,25 @@ export async function guardAndPrepareUpload(
     contentType: resolvedContentType,
     byteSize: sizeCheck.byteSize,
   };
+}
+
+export async function guardAndPrepareVideoUpload(
+  payload: any,
+  options: PrepareStorageUploadOptions = {}
+): Promise<PreparedStorageUploadResult> {
+  return guardAndPrepareUpload(payload, {
+    ...options,
+    maxSizeBytes: options.maxSizeBytes ?? MAX_CLIP_VIDEO_SIZE_BYTES,
+  });
+}
+
+export async function guardAndPrepareAudioUpload(
+  payload: any,
+  options: PrepareStorageUploadOptions = {}
+): Promise<PreparedStorageUploadResult> {
+  return guardAndPrepareUpload(payload, {
+    ...options,
+    bucketName: options.bucketName ?? 'audio-vault',
+    maxSizeBytes: options.maxSizeBytes ?? MAX_AUDIO_UPLOAD_SIZE_BYTES,
+  });
 }

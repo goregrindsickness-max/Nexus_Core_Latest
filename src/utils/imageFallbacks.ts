@@ -54,6 +54,8 @@ export const GENERIC_BAND_COVER = VIRULENT_EXCISION_SVG_COVER;
 export const GENERIC_MERCH_THUMBNAIL = createMonogramPlaceholderSvg('MR', 'band');
 export const GENERIC_GEAR_THUMBNAIL = createMonogramPlaceholderSvg('GR', 'band');
 export const GENERIC_VINYL_THUMBNAIL = createMonogramPlaceholderSvg('LP', 'band');
+export const PHOTO_PIT_FALLBACK_SVG =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='600' height='600' viewBox='0 0 600 600'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%25' stop-color='%23090a0f'/><stop offset='100%25' stop-color='%2312101b'/></linearGradient></defs><rect width='600' height='600' fill='url(%23g)'/><path d='M0 60 H600 M0 120 H600 M0 180 H600 M0 240 H600 M0 300 H600 M0 360 H600 M0 420 H600 M0 480 H600 M0 540 H600 M60 0 V600 M120 0 V600 M180 0 V600 M240 0 V600 M300 0 V600 M360 0 V600 M420 0 V600 M480 0 V600 M540 0 V600' stroke='%2300ffcc' stroke-opacity='0.06' stroke-width='1'/><rect x='215' y='215' width='170' height='130' rx='18' fill='%23090a0f' stroke='%23a855f7' stroke-width='3'/><circle cx='300' cy='280' r='34' fill='none' stroke='%2300ffcc' stroke-width='3'/><circle cx='300' cy='280' r='12' fill='%23a855f7' opacity='0.8'/><path d='M255 215 L270 192 H330 L345 215' fill='%23090a0f' stroke='%23a855f7' stroke-width='3'/><text x='300' y='395' font-family='monospace' font-size='16' font-weight='700' fill='%2371717a' text-anchor='middle' letter-spacing='4'>PHOTO PIT ASSET</text></svg>";
 
 const KNOWN_SUPABASE_IMAGE_MAP: Record<string, string> = {
   'virulent-band-logo': VIRULENT_EXCISION_SVG_LOGO,

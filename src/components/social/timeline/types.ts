@@ -14,6 +14,8 @@ export interface FeedComment {
   mediaType?: string;
   avatar?: string;
   userAvatar?: string;
+  band_id?: string | null;
+  workspace_type?: string | null;
 }
 
 export interface SongEmbedData {
@@ -52,12 +54,15 @@ export interface PollOption {
 }
 
 export interface PollEmbedData {
+  pollId?: string;
   question: string;
   variant?: string;
   options: PollOption[];
   totalVotes?: number;
   isTimed?: boolean;
   expiresAt?: string;
+  userVotedOptionIndex?: number;
+  userVotedOptionId?: string;
 }
 
 export interface TapeEmbedData {
@@ -133,10 +138,16 @@ export interface FeedPost {
   isBoosted?: boolean;
   boostGlowColor?: 'blue' | 'purple' | string;
   boostType?: string;
+  band_id?: string | null;
+  workspace_type?: string | null;
   songData?: SongEmbedData;
+  song_data?: SongEmbedData;
+  attached_song?: SongEmbedData;
   albumData?: AlbumEmbedData;
+  album_data?: AlbumEmbedData;
   pollData?: PollEmbedData;
   tapeData?: TapeEmbedData;
+  tape_data?: TapeEmbedData;
   tourData?: TourEmbedData;
   ticketData?: {
     headliner?: string;
@@ -201,6 +212,7 @@ export interface TimelineFeedProps {
   currentUserId?: string;
   currentUserName?: string;
   userProfile?: any;
+  activeBand?: any;
   portalRole?: string;
   onToggleLike: (postId: string) => void;
   onEmojiReact: (postId: string, reactionType: string) => void;
@@ -218,10 +230,19 @@ export interface TimelineFeedProps {
   onTriggerNotification?: (msg: string) => void;
   discoverProfiles?: any[];
   allProfiles?: any[];
+  bands?: any[];
   onFollowProfile?: (profile: any, action?: 'follow' | 'unfollow') => void;
   onNavigateToForum?: (threadId?: string) => void;
+  onReportThread?: (thread: any, reason: string) => void;
+  onReportPost?: (post: FeedPost, reason: string) => void;
+  onHidePost?: (postId: string) => void;
+  onMuteAuthor?: (authorId: string, authorName: string) => void;
   bookmarkedPostIds?: string[];
   onToggleBookmark?: (postId: string) => void;
+  loadMoreFeedPosts?: () => Promise<void> | void;
+  hasMoreFeed?: boolean;
+  isLoadingMoreFeed?: boolean;
+  highlightedPostId?: string | null;
 }
 
 export const REACTION_PALETTE = [

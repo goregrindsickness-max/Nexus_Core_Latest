@@ -1,7 +1,11 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, MessageSquare, Send, Clock, Sparkles, Image as ImageIcon, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
-import { OPEN_AVATAR_POPUP_EVENT, OpenAvatarPopupPayload } from '../../utils/avatarPopupEvents';
+import {
+  X, MessageSquare, Send, Clock, Sparkles, Image as ImageIcon,
+  ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight,
+  Download, Link2, Flag, Check, FolderOpen, Tag, MapPin, Calendar
+} from 'lucide-react';
+import { OPEN_AVATAR_POPUP_EVENT, OpenAvatarPopupItem, OpenAvatarPopupPayload } from '../../utils/avatarPopupEvents';
 import { getSupabase } from '../../supabase';
 import { usePinchZoom } from '../../hooks/usePinchZoom';
 import { resolveCommentAvatar, DEFAULT_PERSONAL_AVATAR, MIGUEL_DEFAULT_AVATAR } from '../../utils/bandProfileUtils';
@@ -140,8 +144,17 @@ export const normalizeComments = (rawComments: unknown): Comment[] => {
     .filter((c) => c.text.length > 0);
 };
 
+const REPORT_REASONS = [
+  'Inappropriate Content',
+  'Unauthorized / Copyright',
+  'Spam or Misleading',
+  'Harassment or Abuse',
+] as const;
+
 export const AvatarPopupOverlay: React.FC = () => {
-  const [activePayload, setActivePayload] = useState<OpenAvatarPopupPayload | null>(null);
+  const [rootPayload, setRootPayload] = useState<OpenAvatarPopupPayload | null>(null);
+  const [galleryItems, setGalleryItems] = useState<OpenAvatarPopupItem[]>([]);
+  const [activeIndex, setActiveIndex] = useState<number>(0);
   const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
   const [userReactions, setUserReactions] = useState<Record<string, boolean>>({});
   const [comments, setComments] = useState<Comment[]>([]);
@@ -149,13 +162,26 @@ export const AvatarPopupOverlay: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [downloadedOk, setDownloadedOk] = useState(false);
+  const [showReportMenu, setShowReportMenu] = useState(false);
+  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportSubmitted, setReportSubmitted] = useState(false);
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const currentUserRef = useRef<any>(null);
   currentUserRef.current = currentUser;
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeConsumedRef = useRef<boolean>(false);
+
+  const activePayload: OpenAvatarPopupItem | null =
+    galleryItems.length > 0 && galleryItems[activeIndex]
+      ? galleryItems[activeIndex]
+      : rootPayload;
 
   // Derive stable unique target ID for photo interactions
-  const getTargetId = (payload: OpenAvatarPopupPayload | null): string => {
+  const getTargetId = useCallback((payload: OpenAvatarPopupItem | null): string => {
     if (!payload) return 'photo_default';
     if (payload.photoId) return payload.photoId;
     if (payload.profileId) return payload.profileId;
@@ -165,7 +191,7 @@ export const AvatarPopupOverlay: React.FC = () => {
       return `img_${cleanUrl}`;
     }
     return 'photo_default';
-  };
+  }, []);
 
   // Load current active profile on initialization
   useEffect(() => {
@@ -195,11 +221,13 @@ export const AvatarPopupOverlay: React.FC = () => {
         console.error('Failed to load current user for picture interactions:', err);
       }
     };
-    fetchCurrentUser();
-  }, [activePayload]);
+    if (rootPayload) {
+      fetchCurrentUser();
+    }
+  }, [rootPayload]);
 
   // Fetch reactions and comments with local fallback
-  const fetchInteractions = async (targetId: string) => {
+  const fetchInteractions = useCallback(async (targetId: string) => {
     try {
       setLoading(true);
       const userId = currentUserRef.current?.id || null;
@@ -244,16 +272,37 @@ export const AvatarPopupOverlay: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  const closePopup = useCallback(() => {
+    setRootPayload(null);
+    setGalleryItems([]);
+    setActiveIndex(0);
+    setShowReportMenu(false);
+    setReportSubmitted(false);
+    setCopiedLink(false);
+    setDownloadedOk(false);
+  }, []);
 
   // Handle global custom events to trigger this popup
   useEffect(() => {
     const handleOpenPopup = (event: Event) => {
       const customEvent = event as CustomEvent<OpenAvatarPopupPayload>;
       if (customEvent.detail) {
-        setActivePayload(customEvent.detail);
-        const targetId = getTargetId(customEvent.detail);
-        fetchInteractions(targetId);
+        const detail = customEvent.detail;
+        const items = Array.isArray(detail.items) && detail.items.length > 0 ? detail.items : [];
+        const rawIdx = typeof detail.initialIndex === 'number' ? detail.initialIndex : 0;
+        const clampedIdx = items.length > 0 ? Math.max(0, Math.min(rawIdx, items.length - 1)) : 0;
+        const initialItem = items.length > 0 ? items[clampedIdx] : detail;
+
+        setRootPayload(detail);
+        setGalleryItems(items);
+        setActiveIndex(clampedIdx);
+        setShowReportMenu(false);
+        setReportSubmitted(false);
+        setCopiedLink(false);
+        setDownloadedOk(false);
+        fetchInteractions(getTargetId(initialItem));
       }
     };
 
@@ -261,7 +310,23 @@ export const AvatarPopupOverlay: React.FC = () => {
     return () => {
       window.removeEventListener(OPEN_AVATAR_POPUP_EVENT, handleOpenPopup);
     };
-  }, []);
+  }, [fetchInteractions, getTargetId]);
+
+  const navigateGallery = useCallback((direction: -1 | 1) => {
+    if (galleryItems.length <= 1) return;
+    setActiveIndex((prev) => {
+      const nextIdx = (prev + direction + galleryItems.length) % galleryItems.length;
+      const nextItem = galleryItems[nextIdx];
+      if (nextItem) {
+        fetchInteractions(getTargetId(nextItem));
+      }
+      return nextIdx;
+    });
+    setShowReportMenu(false);
+    setReportSubmitted(false);
+    setCopiedLink(false);
+    setDownloadedOk(false);
+  }, [galleryItems, fetchInteractions, getTargetId]);
 
   // React to the photo
   const handleReact = async (emoji: string) => {
@@ -413,14 +478,23 @@ export const AvatarPopupOverlay: React.FC = () => {
     }
   };
 
-  // Close popup on Escape key
+  // Keyboard Escape + Left/Right gallery navigation
   useEffect(() => {
+    if (!rootPayload) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActivePayload(null);
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
+      if (e.key === 'Escape') {
+        closePopup();
+      } else if (!isTyping && e.key === 'ArrowLeft') {
+        navigateGallery(-1);
+      } else if (!isTyping && e.key === 'ArrowRight') {
+        navigateGallery(1);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [rootPayload, closePopup, navigateGallery]);
 
   const totalReactions = getTotalReactionCount(reactionCounts);
   const activeReactionEntries = Object.entries(reactionCounts).filter(([, count]) => count > 0);
@@ -431,11 +505,10 @@ export const AvatarPopupOverlay: React.FC = () => {
 
   const displayImg = activePayload?.imageUrl || activePayload?.avatarUrl;
   const titleText = activePayload?.title || (activePayload?.username ? `@${activePayload.username}'s Photo` : 'Expanded Photo Viewer');
+  const hasGallery = galleryItems.length > 1;
 
   const {
     scale,
-    pan,
-    isDragging,
     reset,
     zoomIn,
     zoomOut,
@@ -443,10 +516,108 @@ export const AvatarPopupOverlay: React.FC = () => {
     imageStyle,
   } = usePinchZoom({ minScale: 1, maxScale: 4 });
 
-  // Reset zoom when switching active payload
+  // Reset zoom when switching active photo
   useEffect(() => {
     reset();
-  }, [activePayload, reset]);
+  }, [activePayload, activeIndex, reset]);
+
+  const handleDownloadPhoto = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!displayImg) return;
+    const safeName = (titleText || 'nexus-photo').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'nexus-photo';
+    try {
+      const response = await fetch(displayImg);
+      if (response.ok) {
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = `${safeName}.webp`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+        setDownloadedOk(true);
+        setTimeout(() => setDownloadedOk(false), 2000);
+        return;
+      }
+    } catch {
+      // Fallback to direct download anchor when CORS blocks fetch
+    }
+    const fallbackAnchor = document.createElement('a');
+    fallbackAnchor.href = displayImg;
+    fallbackAnchor.download = `${safeName}`;
+    fallbackAnchor.target = '_blank';
+    fallbackAnchor.rel = 'noopener noreferrer';
+    document.body.appendChild(fallbackAnchor);
+    fallbackAnchor.click();
+    fallbackAnchor.remove();
+    setDownloadedOk(true);
+    setTimeout(() => setDownloadedOk(false), 2000);
+  };
+
+  const handleCopyPhotoLink = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!displayImg) return;
+    try {
+      await navigator.clipboard.writeText(displayImg);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Clipboard blocked in restricted browser contexts
+    }
+  };
+
+  const handleSubmitPhotoReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!activePayload || submittingReport) return;
+    try {
+      setSubmittingReport(true);
+      if (rootPayload?.onReportPhoto) {
+        await rootPayload.onReportPhoto(activePayload, reportReason);
+      }
+      setReportSubmitted(true);
+      setTimeout(() => {
+        setShowReportMenu(false);
+      }, 1400);
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
+  const handleStageTouchStart = (e: React.TouchEvent) => {
+    containerProps.onTouchStart(e);
+    if (hasGallery && e.touches.length === 1 && scale <= 1.05) {
+      swipeStartRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+      };
+      swipeConsumedRef.current = false;
+    } else {
+      swipeStartRef.current = null;
+    }
+  };
+
+  const handleStageTouchMove = (e: React.TouchEvent) => {
+    containerProps.onTouchMove(e);
+    if (!hasGallery || scale > 1.05 || !swipeStartRef.current || swipeConsumedRef.current || e.touches.length !== 1) {
+      return;
+    }
+    const dx = e.touches[0].clientX - swipeStartRef.current.x;
+    const dy = e.touches[0].clientY - swipeStartRef.current.y;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      swipeConsumedRef.current = true;
+      swipeStartRef.current = null;
+      navigateGallery(dx < 0 ? 1 : -1);
+    }
+  };
+
+  const handleStageTouchEnd = () => {
+    swipeStartRef.current = null;
+    swipeConsumedRef.current = false;
+    containerProps.onTouchEnd();
+  };
 
   return (
     <AnimatePresence>
@@ -457,7 +628,7 @@ export const AvatarPopupOverlay: React.FC = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => setActivePayload(null)}
+            onClick={closePopup}
             className="absolute inset-0 bg-black/90 backdrop-blur-md"
           />
 
@@ -467,19 +638,22 @@ export const AvatarPopupOverlay: React.FC = () => {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 15 }}
             transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-            className="relative w-full max-w-5xl h-[90vh] max-h-[780px] bg-zinc-950 border border-zinc-800/90 rounded-2xl shadow-2xl flex flex-col md:flex-row overflow-hidden"
+            className="relative w-full max-w-5xl h-[90vh] max-h-[780px] bg-[#090a0f] border border-white/10 rounded-2xl shadow-2xl flex flex-col md:flex-row overflow-hidden"
           >
-            {/* Left Stage: Expanded Photo Viewer with Pinch-to-Zoom */}
+            {/* Left Stage: Expanded Photo Viewer with Pinch-to-Zoom + Gallery Swipe */}
             <div 
-              className="flex-1 bg-black/95 relative flex items-center justify-center border-b md:border-b-0 md:border-r border-zinc-800/80 h-1/2 md:h-full overflow-hidden select-none group"
+              className="flex-1 bg-[#090a0f] relative flex items-center justify-center border-b md:border-b-0 md:border-r border-white/10 h-1/2 md:h-full overflow-hidden select-none group"
               {...containerProps}
+              onTouchStart={handleStageTouchStart}
+              onTouchMove={handleStageTouchMove}
+              onTouchEnd={handleStageTouchEnd}
             >
-              {/* Zoom Controls Overlay Toolbar */}
-              <div className="absolute top-3 left-3 z-30 flex items-center gap-1 bg-black/70 backdrop-blur-md border border-zinc-800/80 rounded-xl p-1 shadow-lg pointer-events-auto">
+              {/* Zoom & Index Controls Overlay Toolbar */}
+              <div className="absolute top-3 left-3 z-30 flex items-center gap-1 bg-black/75 backdrop-blur-md border border-white/10 rounded-xl p-1 shadow-lg pointer-events-auto">
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); zoomOut(0.5); }}
-                  className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+                  className="p-1.5 text-zinc-300 hover:text-[#00ffcc] hover:bg-white/5 rounded-lg transition-colors cursor-pointer"
                   title="Zoom Out (-)"
                 >
                   <ZoomOut size={15} />
@@ -490,7 +664,7 @@ export const AvatarPopupOverlay: React.FC = () => {
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); zoomIn(0.5); }}
-                  className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+                  className="p-1.5 text-zinc-300 hover:text-[#00ffcc] hover:bg-white/5 rounded-lg transition-colors cursor-pointer"
                   title="Zoom In (+)"
                 >
                   <ZoomIn size={15} />
@@ -505,15 +679,134 @@ export const AvatarPopupOverlay: React.FC = () => {
                     <RotateCcw size={14} />
                   </button>
                 )}
+                {hasGallery && (
+                  <span className="ml-1 pl-1.5 pr-1.5 border-l border-white/10 text-[10px] font-mono font-bold text-[#00ffcc]">
+                    {activeIndex + 1} / {galleryItems.length}
+                  </span>
+                )}
               </div>
 
-              {/* Mobile Close Button */}
-              <button
-                onClick={() => setActivePayload(null)}
-                className="absolute top-3 right-3 md:hidden z-30 p-2 rounded-full bg-black/70 text-zinc-300 hover:text-white border border-zinc-800/80 transition"
-              >
-                <X size={18} />
-              </button>
+              {/* Top-Right Stage Utility Toolbar (Download / Copy Link / Report / Mobile Close) */}
+              <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5 pointer-events-auto">
+                {displayImg && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPhoto}
+                      title="Download Photo"
+                      className="p-2 rounded-xl bg-black/75 hover:bg-black border border-white/10 hover:border-[#00ffcc]/40 text-zinc-300 hover:text-[#00ffcc] transition cursor-pointer"
+                    >
+                      {downloadedOk ? <Check size={15} className="text-[#00ffcc]" /> : <Download size={15} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyPhotoLink}
+                      title="Copy Photo Link"
+                      className="p-2 rounded-xl bg-black/75 hover:bg-black border border-white/10 hover:border-[#00ffcc]/40 text-zinc-300 hover:text-[#00ffcc] transition cursor-pointer"
+                    >
+                      {copiedLink ? <Check size={15} className="text-[#00ffcc]" /> : <Link2 size={15} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowReportMenu((prev) => !prev);
+                      }}
+                      title="Report Photo"
+                      className={`p-2 rounded-xl bg-black/75 hover:bg-black border transition cursor-pointer ${
+                        showReportMenu
+                          ? 'border-rose-500/60 text-rose-400'
+                          : 'border-white/10 hover:border-rose-500/40 text-zinc-300 hover:text-rose-400'
+                      }`}
+                    >
+                      <Flag size={15} />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={closePopup}
+                  className="md:hidden p-2 rounded-xl bg-black/75 text-zinc-300 hover:text-white border border-white/10 transition cursor-pointer"
+                  title="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Inline Report Popover */}
+              {showReportMenu && (
+                <form
+                  onSubmit={handleSubmitPhotoReport}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute top-14 right-3 z-40 w-64 bg-[#090a0f]/95 backdrop-blur-md border border-rose-500/40 rounded-xl p-3 shadow-2xl space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                      <Flag size={12} /> Report Photo
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowReportMenu(false)}
+                      className="text-zinc-500 hover:text-white cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                  {reportSubmitted ? (
+                    <p className="text-xs text-[#00ffcc] font-semibold py-1">
+                      Report submitted to moderation. Thank you.
+                    </p>
+                  ) : (
+                    <>
+                      <select
+                        value={reportReason}
+                        onChange={(e) => setReportReason(e.target.value)}
+                        className="w-full bg-zinc-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white focus:border-rose-400 outline-none"
+                      >
+                        {REPORT_REASONS.map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={submittingReport}
+                        className="w-full py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer"
+                      >
+                        {submittingReport ? 'Submitting...' : 'Submit Report'}
+                      </button>
+                    </>
+                  )}
+                </form>
+              )}
+
+              {/* Previous / Next Gallery Buttons */}
+              {hasGallery && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigateGallery(-1);
+                    }}
+                    aria-label="Previous photo"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 z-30 p-2.5 rounded-full bg-black/70 hover:bg-black border border-white/15 hover:border-[#00ffcc]/50 text-white hover:text-[#00ffcc] shadow-xl transition cursor-pointer"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigateGallery(1);
+                    }}
+                    aria-label="Next photo"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 z-30 p-2.5 rounded-full bg-black/70 hover:bg-black border border-white/15 hover:border-[#00ffcc]/50 text-white hover:text-[#00ffcc] shadow-xl transition cursor-pointer"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </>
+              )}
 
               {displayImg ? (
                 <img
@@ -533,15 +826,37 @@ export const AvatarPopupOverlay: React.FC = () => {
                 </div>
               )}
 
-              {/* Photo Title & Caption Overlay (Hidden when heavily zoomed in so image is unobstructed) */}
+              {/* Photo Title, Tags & Caption Overlay (Hidden when heavily zoomed in) */}
               {scale <= 1.2 && (
-                <div className="absolute bottom-3 left-3 right-3 flex flex-col gap-1 z-10 pointer-events-none transition-opacity duration-200">
-                  <div className="self-start bg-zinc-950/80 backdrop-blur-md border border-zinc-800/80 px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 shadow-lg">
-                    <Sparkles size={13} className="text-purple-400" />
-                    <span>{titleText}</span>
+                <div className="absolute bottom-3 left-3 right-3 flex flex-col gap-1.5 z-10 pointer-events-none transition-opacity duration-200">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="bg-[#090a0f]/85 backdrop-blur-md border border-white/10 px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 shadow-lg">
+                      <Sparkles size={13} className="text-[#A855F7]" />
+                      <span>{titleText}</span>
+                    </div>
+                    {activePayload.folder && activePayload.folder !== 'All Photos' && (
+                      <span className="bg-[#090a0f]/85 backdrop-blur-md border border-[#00ffcc]/30 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold text-[#00ffcc] flex items-center gap-1">
+                        <FolderOpen size={11} /> {activePayload.folder}
+                      </span>
+                    )}
+                    {activePayload.taggedBand && (
+                      <span className="bg-[#090a0f]/85 backdrop-blur-md border border-[#A855F7]/40 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold text-[#e9d5ff] flex items-center gap-1">
+                        <Tag size={11} className="text-[#A855F7]" /> {activePayload.taggedBand}
+                      </span>
+                    )}
+                    {activePayload.taggedVenue && (
+                      <span className="bg-[#090a0f]/85 backdrop-blur-md border border-white/15 px-2.5 py-1 rounded-lg text-[10px] font-mono text-zinc-200 flex items-center gap-1">
+                        <MapPin size={11} className="text-[#00ffcc]" /> {activePayload.taggedVenue}
+                      </span>
+                    )}
+                    {activePayload.taggedEvent && (
+                      <span className="bg-[#090a0f]/85 backdrop-blur-md border border-white/15 px-2.5 py-1 rounded-lg text-[10px] font-mono text-zinc-200 flex items-center gap-1">
+                        <Calendar size={11} className="text-[#A855F7]" /> {activePayload.taggedEvent}
+                      </span>
+                    )}
                   </div>
                   {activePayload.caption && (
-                    <div className="bg-black/75 backdrop-blur-md border border-zinc-800/60 p-2.5 rounded-lg text-xs text-zinc-200 leading-relaxed shadow-lg max-h-24 overflow-y-auto">
+                    <div className="bg-black/75 backdrop-blur-md border border-white/10 p-2.5 rounded-lg text-xs text-zinc-200 leading-relaxed shadow-lg max-h-24 overflow-y-auto">
                       {activePayload.caption}
                     </div>
                   )}
@@ -550,9 +865,9 @@ export const AvatarPopupOverlay: React.FC = () => {
             </div>
 
             {/* Right Column: Reactions, Interactions, Comments */}
-            <div className="w-full md:w-[380px] lg:w-[420px] h-1/2 md:h-full flex flex-col bg-zinc-950">
+            <div className="w-full md:w-[380px] lg:w-[420px] h-1/2 md:h-full flex flex-col bg-[#090a0f]">
               {/* Header */}
-              <div className="p-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/30">
+              <div className="p-4 border-b border-white/10 flex items-center justify-between bg-zinc-900/30">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {activePayload.avatarUrl ? (
                     <img
@@ -575,8 +890,9 @@ export const AvatarPopupOverlay: React.FC = () => {
                 </div>
 
                 <button
-                  onClick={() => setActivePayload(null)}
-                  className="hidden md:flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 transition"
+                  type="button"
+                  onClick={closePopup}
+                  className="hidden md:flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 transition cursor-pointer"
                 >
                   <X size={18} />
                 </button>

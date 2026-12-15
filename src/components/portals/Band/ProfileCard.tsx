@@ -893,10 +893,43 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     const handleBandUpdate = (evt: any) => {
       const updated = evt?.detail;
       if (!updated) return;
-      const base = selectedUserProfile || targetProfile;
-      const currentName = base?.name || base?.band_name || (base as any)?.full_name || '';
+      const evtType = String(evt?.type || '');
+      const eventRole = String(
+        updated.role || updated.authorRole || updated.workspaceType || updated.workspace_type || ''
+      ).toLowerCase().trim();
       const newAvatar = updated.avatar_url || updated.logo_url || updated.avatarUrl || updated.logoUrl;
       const newBanner = updated.cover_url || updated.banner_url || updated.coverUrl || updated.bannerUrl;
+      const avatarLower = String(newAvatar || '').toLowerCase();
+
+      if (evtType === 'nexus_avatar_updated' || evtType === 'nexus_cover_updated') {
+        const isPersonalOrOtherRole =
+          eventRole === 'industry_pro' ||
+          eventRole === 'fan' ||
+          eventRole === 'fan_only' ||
+          eventRole === 'user' ||
+          eventRole === 'personal' ||
+          eventRole === 'promoter' ||
+          eventRole === 'creative' ||
+          eventRole === 'label' ||
+          avatarLower.includes('profile-avatar') ||
+          avatarLower.includes('profile_avatar') ||
+          avatarLower.includes('user-avatar') ||
+          avatarLower.includes('personal-avatar');
+        const isExplicitBandEvent = Boolean(
+          updated.isBand ||
+          updated.bandId ||
+          updated.band_id ||
+          eventRole === 'band' ||
+          eventRole.includes('band') ||
+          eventRole.includes('artist') ||
+          avatarLower.includes('band-logo') ||
+          avatarLower.includes('band_logo')
+        );
+        if (isPersonalOrOtherRole && !isExplicitBandEvent) return;
+      }
+
+      const base = selectedUserProfile || targetProfile;
+      const currentName = base?.name || base?.band_name || (base as any)?.full_name || '';
 
       const isIdMatch = Boolean(
         base?.id && updated.id &&
@@ -911,6 +944,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       );
 
       const isYouMatch = Boolean(
+        (evtType !== 'nexus_avatar_updated' && evtType !== 'nexus_cover_updated') &&
         (base?.isYou || selectedUserProfile?.isYou || (userProfile?.id && (base?.id === userProfile.id || selectedUserProfile?.id === userProfile.id))) && (newAvatar || newBanner)
       );
 

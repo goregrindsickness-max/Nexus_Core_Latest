@@ -1,7 +1,12 @@
 import { getSupabase } from './clientService';
 import { ensureUUID, generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { isCommunityBandRecord } from '../lib/communityBands';
-import { BAND_DETAIL_COLUMNS, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import {
+  BAND_DETAIL_COLUMNS,
+  DEFAULT_QUERY_TTL_MS,
+  cachedSupabaseQuery,
+  invalidateSupabaseQueryCache,
+} from '../lib/supabaseQueryCache';
 
 export const PRIMARY_GENRE_KEYWORDS = new Set([
   'extreme metal',
@@ -683,6 +688,7 @@ export async function upsertBandToDatabase(
     }
     invalidateSupabaseQueryCache('bands:');
     invalidateSupabaseQueryCache('communityBands:');
+    invalidateSupabaseQueryCache('user_bands:');
   } catch (storageErr) {
     console.warn('[bandService] Local cache sync notice:', storageErr);
   }
@@ -895,24 +901,33 @@ export const fetchUserBands = async (userId: string) => {
   const supabase = getSupabase();
   if (!supabase) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('bands')
-      .select(BAND_DETAIL_COLUMNS)
-      .eq('creator_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(100);
+  let querySucceeded = false;
+  return cachedSupabaseQuery(
+    `user_bands:${userId}`,
+    async () => {
+      try {
+        const { data, error } = await supabase
+          .from('bands')
+          .select(BAND_DETAIL_COLUMNS)
+          .eq('creator_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100);
 
-    if (error) {
-      console.warn('Notice fetching bands:', error.message);
-      return [];
-    }
+        if (error) {
+          console.warn('Notice fetching bands:', error.message);
+          return [];
+        }
 
-    return mapBandData(data || []);
-  } catch (err: any) {
-    console.warn('Notice fetching bands exception:', err?.message || err);
-    return [];
-  }
+        querySucceeded = true;
+        return mapBandData(data || []);
+      } catch (err: any) {
+        console.warn('Notice fetching bands exception:', err?.message || err);
+        return [];
+      }
+    },
+    DEFAULT_QUERY_TTL_MS,
+    (rows) => querySucceeded && Array.isArray(rows)
+  );
 };
 
 /**

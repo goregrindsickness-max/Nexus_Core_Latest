@@ -7,19 +7,22 @@ import {
   RefreshCw,
   Scissors,
   Zap,
-  Ticket,
-  ShoppingBag,
+  AlertCircle,
 } from 'lucide-react';
-import { uploadClipVideoFile } from '../../../supabase';
+import { uploadClipVideoFile, uploadClipThumbnailFile } from '../../../supabase';
 import {
   saveClipMediaBlob,
-  generateVideoThumbnail,
+  generateVideoThumbnailBlob,
   resolveValidClipUserId,
   generateClipUUID,
+  resolveClipIdentityScope,
+  syncClipMetadataToBackend,
 } from '../utils/clipsPersistenceService';
 import { ensureProfileRowExists } from '../utils/postSyncUtils';
 import { pushManager } from '../../../lib/pushNotifications';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import { MAX_CLIP_VIDEO_SIZE_BYTES, emitUploadErrorToast } from '../../../lib/uploadGuard';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 
 export interface ClipPinnedAttachmentInput {
   type: 'show' | 'merch';
@@ -49,15 +52,32 @@ interface UploadClipModalProps {
   setNewClipTags: (val: string) => void;
   setClips: React.Dispatch<React.SetStateAction<any[]>>;
   userProfile?: any;
+  activeBand?: any;
+  portalRole?: string;
   triggerNotification?: (msg: string) => void;
   getSupabase?: () => any;
 }
+
+const ALLOWED_VIDEO_EXTENSIONS = /\.(mp4|mov|webm|m4v)$/i;
+const ALLOWED_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v',
+]);
 
 function formatSec(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function isRemotePermanentVideoUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return false;
+  return trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/uploads/');
 }
 
 export const UploadClipModal: React.FC<UploadClipModalProps> = ({
@@ -79,6 +99,8 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
   setNewClipTags,
   setClips,
   userProfile,
+  activeBand,
+  portalRole,
   triggerNotification,
   getSupabase,
 }) => {
@@ -86,22 +108,43 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadInBackground, setUploadInBackground] = useState(false);
   const [uploadStatusText, setUploadStatusText] = useState('');
+  const [uploadErrorMsg, setUploadErrorMsg] = useState<string | null>(null);
 
-  // In-Browser Clip Trimmer & Breakdown Marker state
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewBlobUrlRef = useRef<string | null>(null);
+
   const [videoDurationSec, setVideoDurationSec] = useState<number>(30);
   const [trimStartSec, setTrimStartSec] = useState<number>(0);
   const [trimEndSec, setTrimEndSec] = useState<number>(30);
   const [previewCurrentSec, setPreviewCurrentSec] = useState<number>(0);
   const [breakdownDropSec, setBreakdownDropSec] = useState<number | null>(null);
 
-  // Pin Show or Merch Attachment state
   const [pinMode, setPinMode] = useState<'none' | 'show' | 'merch'>('none');
   const [pinTitle, setPinTitle] = useState('');
   const [pinSubtitle, setPinSubtitle] = useState('');
   const [pinPrice, setPinPrice] = useState('$25');
 
-  // Reset trimmer & pin state when modal opens/closes or video changes
+  const identityScope = resolveClipIdentityScope(userProfile, activeBand, portalRole, newClipBandName);
+
+  const revokePreviewBlobUrl = () => {
+    if (previewBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(previewBlobUrlRef.current);
+      } catch (_) {}
+      previewBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (showUploadClipModal && portalRole === 'band' && activeBand?.name && !newClipBandName) {
+      setNewClipBandName(activeBand.name);
+    }
+    if (!showUploadClipModal) {
+      setUploadErrorMsg(null);
+    }
+  }, [showUploadClipModal, portalRole, activeBand?.name]);
+
   useEffect(() => {
     if (!newClipVideoUrl) {
       setVideoDurationSec(30);
@@ -112,9 +155,62 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
     }
   }, [newClipVideoUrl]);
 
+  useEffect(() => {
+    return () => {
+      revokePreviewBlobUrl();
+    };
+  }, []);
+
+  const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setUploadErrorMsg(null);
+
+    if (!file) return;
+
+    const mime = (file.type || '').toLowerCase().split(';')[0].trim();
+    const validType =
+      (mime && ALLOWED_VIDEO_MIMES.has(mime)) ||
+      ALLOWED_VIDEO_EXTENSIONS.test(file.name || '');
+
+    if (!validType) {
+      const msg = 'Unsupported video format. Please select an MP4, MOV, or WEBM clip.';
+      setUploadErrorMsg(msg);
+      emitUploadErrorToast(msg);
+      triggerNotification?.(msg);
+      return;
+    }
+
+    if (file.size > MAX_CLIP_VIDEO_SIZE_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      const msg = `Clip "${file.name}" is ${sizeMb} MB, exceeding the 50 MB upload limit.`;
+      setUploadErrorMsg(msg);
+      emitUploadErrorToast(msg);
+      triggerNotification?.(msg);
+      return;
+    }
+
+    revokePreviewBlobUrl();
+    const previewUrl = URL.createObjectURL(file);
+    previewBlobUrlRef.current = previewUrl;
+    setSelectedClipFile(file);
+    setNewClipVideoUrl(previewUrl);
+  };
+
   const handlePostClip = async () => {
+    setUploadErrorMsg(null);
+
     if (!newClipVideoUrl && !selectedClipFile) {
-      triggerNotification?.('Please provide a video URL or select a clip file.');
+      const msg = 'Please provide a video URL or select an MP4/MOV/WEBM clip file.';
+      setUploadErrorMsg(msg);
+      triggerNotification?.(msg);
+      return;
+    }
+
+    if (selectedClipFile && selectedClipFile.size > MAX_CLIP_VIDEO_SIZE_BYTES) {
+      const msg = 'Selected video exceeds the 50 MB upload limit.';
+      setUploadErrorMsg(msg);
+      triggerNotification?.(msg);
       return;
     }
 
@@ -126,25 +222,12 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
     const validUserId = await resolveValidClipUserId(supabaseClient, userProfile);
     const clipId = generateClipUUID();
 
-    let finalVideoUrl = newClipVideoUrl;
-    let thumbUrl = '';
-
     if (selectedClipFile) {
       try {
         await saveClipMediaBlob(clipId, selectedClipFile);
-        try {
-          thumbUrl = await generateVideoThumbnail(selectedClipFile);
-        } catch (_) {}
       } catch (err) {
         console.warn('Failed to cache media blob locally:', err);
       }
-    }
-
-    const localPreviewUrl = selectedClipFile
-      ? URL.createObjectURL(selectedClipFile)
-      : newClipVideoUrl || '';
-    if (!finalVideoUrl && localPreviewUrl) {
-      finalVideoUrl = localPreviewUrl;
     }
 
     const cleanTags = newClipTags
@@ -154,21 +237,14 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
           .filter(Boolean)
       : ['SLAM', 'LIVE'];
 
-    const username =
-      userProfile?.username || userProfile?.full_name || userProfile?.name || 'Anonymous';
-    const avatar =
-      userProfile?.avatar_url ||
-      userProfile?.avatar ||
-      'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100';
-    const bandName =
-      newClipBandName || userProfile?.band_name || userProfile?.full_name || 'Scene Band';
+    const resolvedScope = resolveClipIdentityScope(userProfile, activeBand, portalRole, newClipBandName);
+    const username = resolvedScope.creatorName;
+    const avatar = resolvedScope.avatarUrl;
+    const bandName = resolvedScope.bandName;
     const songTitle = newClipSongTitle || 'Pit Anthem';
     const title = newClipTitle || newClipCaption || 'Live Clip';
     const caption = newClipCaption || title;
-    const role =
-      userProfile?.role_badge ||
-      userProfile?.account_type ||
-      (bandName ? '💀 Band' : 'Operator');
+    const role = resolvedScope.roleBadge;
 
     const pinnedAttachment: ClipPinnedAttachmentInput | undefined =
       pinMode !== 'none' && pinTitle.trim()
@@ -188,25 +264,27 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
     const effectiveTrimEnd = Math.max(effectiveTrimStart + 1, trimEndSec);
     const effectiveDuration = Math.max(1, Math.round(effectiveTrimEnd - effectiveTrimStart));
 
-    const newClipObj: any = {
+    const buildClipPayload = (activeUrl: string, uploadedThumbUrl: string) => ({
       id: clipId,
       user_id: validUserId,
       profile_id: validUserId,
-      username: username,
+      band_id: resolvedScope.bandId,
+      workspace_type: resolvedScope.workspaceType,
+      username,
       creator: username,
       author: username,
-      avatar: avatar,
-      role: role,
-      video_url: finalVideoUrl,
-      videoUrl: finalVideoUrl,
-      thumbnail_url: thumbUrl,
-      thumbnailUrl: thumbUrl,
-      caption: caption,
-      title: title,
+      avatar,
+      role,
+      video_url: activeUrl,
+      videoUrl: activeUrl,
+      thumbnail_url: uploadedThumbUrl,
+      thumbnailUrl: uploadedThumbUrl,
+      caption,
+      title,
       song_title: songTitle,
-      songTitle: songTitle,
+      songTitle,
       band_name: bandName,
-      bandName: bandName,
+      bandName,
       audio: `${bandName} - ${songTitle}`,
       tags: cleanTags,
       trimStartSec: effectiveTrimStart > 0 ? effectiveTrimStart : undefined,
@@ -214,44 +292,43 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
       breakdownDropSec: breakdownDropSec !== null ? breakdownDropSec : undefined,
       pinnedAttachment,
       duration: effectiveDuration,
-      likes: 1,
-      likes_count: 1,
+      likes: 0,
+      likes_count: 0,
       comments: 0,
       comments_count: 0,
       shares: 0,
       shares_count: 0,
       views: 1,
       views_count: 1,
-      hasLiked: true,
+      hasLiked: false,
       created_at: new Date().toISOString(),
-    };
+    });
 
-    const persistClipToSupabase = async (activeUrl: string) => {
-      if (!supabaseClient) return null;
-      const safeDbVideoUrl =
-        !activeUrl || activeUrl.startsWith('blob:')
-          ? 'https://www.youtube.com/watch?v=jQ26iMGJbW4'
-          : activeUrl;
+    const persistClipToSupabase = async (activeUrl: string, uploadedThumbUrl: string, clipObj: any) => {
+      if (!supabaseClient || !isRemotePermanentVideoUrl(activeUrl)) return null;
       try {
         const payload: any = {
           id: clipId,
           user_id: validUserId,
           profile_id: validUserId,
-          video_url: safeDbVideoUrl,
-          caption: caption,
-          title: title,
+          video_url: activeUrl,
+          caption,
+          title,
           description: caption,
           song_title: songTitle,
           band_name: bandName,
-          username: username,
-          avatar: avatar,
-          thumbnail_url: thumbUrl || null,
+          band_id: resolvedScope.bandId,
+          workspace_type: resolvedScope.workspaceType,
+          username,
+          avatar,
+          thumbnail_url: uploadedThumbUrl || null,
           duration: effectiveDuration,
-          likes_count: 1,
+          likes_count: 0,
           comments_count: 0,
           shares_count: 0,
+          views_count: 1,
           tags: cleanTags,
-          created_at: newClipObj.created_at,
+          created_at: clipObj.created_at,
         };
 
         const { data, error: insErr } = await supabaseClient
@@ -281,13 +358,10 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
             id: clipId,
             user_id: payload.user_id || validUserId,
             video_url: activeUrl,
-            title: title,
-            description: caption,
-            thumbnail_url: thumbUrl || null,
-            duration: effectiveDuration,
-            likes_count: 1,
-            comments_count: 0,
-            shares_count: 0,
+            caption,
+            song_title: songTitle,
+            band_name: bandName,
+            created_at: clipObj.created_at,
           };
           const { data: coreData, error: coreErr } = await supabaseClient
             .from('clips')
@@ -304,6 +378,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
     };
 
     const resetModalForm = () => {
+      revokePreviewBlobUrl();
       setNewClipCaption('');
       if (setNewClipTitle) setNewClipTitle('');
       setNewClipVideoUrl('');
@@ -312,12 +387,17 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
       setPinTitle('');
       setPinSubtitle('');
       setBreakdownDropSec(null);
+      setUploadErrorMsg(null);
       setShowUploadClipModal(false);
     };
 
     if (uploadInBackground && selectedClipFile) {
+      const localPreviewUrl = newClipVideoUrl || URL.createObjectURL(selectedClipFile);
+      const localClipObj = buildClipPayload(localPreviewUrl, '');
+      const fileToUpload = selectedClipFile;
+
       setClips((prev) => {
-        const updated = [newClipObj, ...prev.filter((c) => c.id !== clipId)];
+        const updated = [localClipObj, ...prev.filter((c) => c.id !== clipId)];
         try {
           localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
         } catch (_) {}
@@ -327,110 +407,118 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
       resetModalForm();
       setIsUploadingClip(false);
 
-      pushManager
-        .sendPushToServer({
-          title: `🔥 New Clip Drop: ${bandName}`,
-          body: `"${title || caption || 'New clip reel live now!'}"`,
-          category: 'exclusive_content',
-          priority: 'P1',
-          targetTab: 'social',
-          data: { clipId, bandName, type: 'clip_drop' },
-        })
-        .catch(() => {});
-
       (async () => {
         try {
-          await persistClipToSupabase(finalVideoUrl);
-          let remoteUrl = '';
+          const [remoteUrl, thumbBlob] = await Promise.all([
+            uploadClipVideoFile(fileToUpload, validUserId, 'clip'),
+            generateVideoThumbnailBlob(fileToUpload).catch(() => null),
+          ]);
+
+          if (!isRemotePermanentVideoUrl(remoteUrl)) {
+            throw new Error('Could not upload clip video to storage.');
+          }
+
+          const remoteThumbUrl = thumbBlob
+            ? await uploadClipThumbnailFile(thumbBlob, validUserId, `clip_${clipId}`)
+            : '';
+
+          const remoteClipObj = {
+            ...localClipObj,
+            video_url: remoteUrl,
+            videoUrl: remoteUrl,
+            thumbnail_url: remoteThumbUrl,
+            thumbnailUrl: remoteThumbUrl,
+          };
+
+          await persistClipToSupabase(remoteUrl, remoteThumbUrl, remoteClipObj);
+          await syncClipMetadataToBackend(clipId, remoteClipObj, supabaseClient);
+
           try {
-            remoteUrl = await uploadClipVideoFile(selectedClipFile, validUserId, 'clip');
+            if (await getSupabaseAccessToken()) {
+              await authFetch('/api/clips', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(remoteClipObj),
+              });
+            }
           } catch (_) {}
 
-          if (remoteUrl) {
-            try {
-              if (supabaseClient) {
-                await supabaseClient
-                  .from('clips')
-                  .update({ video_url: remoteUrl })
-                  .eq('id', clipId);
-              }
-            } catch (_) {}
+          invalidateSupabaseQueryCache('social_clips_');
 
-            try {
-              if (await getSupabaseAccessToken()) {
-                await authFetch('/api/clips', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    ...newClipObj,
-                    video_url: remoteUrl,
-                    videoUrl: remoteUrl,
-                  }),
-                });
-              }
-            } catch (_) {}
+          setClips((prev) =>
+            prev.map((c) => (c.id === clipId ? remoteClipObj : c))
+          );
 
-            setClips((prev) =>
-              prev.map((c) =>
-                c.id === clipId ? { ...c, video_url: remoteUrl, videoUrl: remoteUrl } : c
-              )
-            );
-            try {
-              const raw = localStorage.getItem('nexus_saved_clips');
-              if (raw) {
-                const list = JSON.parse(raw);
-                if (Array.isArray(list)) {
-                  const updated = list.map((c: any) =>
-                    c.id === clipId ? { ...c, video_url: remoteUrl, videoUrl: remoteUrl } : c
-                  );
-                  localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
-                }
+          try {
+            const raw = localStorage.getItem('nexus_saved_clips');
+            if (raw) {
+              const list = JSON.parse(raw);
+              if (Array.isArray(list)) {
+                const updated = list.map((c: any) => (c.id === clipId ? remoteClipObj : c));
+                localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
               }
-            } catch (_) {}
-          }
-        } catch (_) {}
+            }
+          } catch (_) {}
+
+          pushManager
+            .sendPushToServer({
+              title: `New Clip Drop: ${bandName}`,
+              body: `"${title || caption || 'New clip reel live now!'}"`,
+              category: 'exclusive_content',
+              priority: 'P1',
+              targetTab: 'social',
+              data: { clipId, bandName, type: 'clip_drop' },
+            })
+            .catch(() => {});
+        } catch (bgErr: any) {
+          const msg = bgErr?.message || 'Background clip upload failed. Please try again.';
+          triggerNotification?.(msg);
+          emitUploadErrorToast(msg);
+        }
       })();
 
       return;
     }
 
     try {
-      setUploadProgress(35);
-      setUploadStatusText('Uploading video to clips storage bucket...');
-
       let remoteUrl = '';
+      let uploadedThumbUrl = '';
+
       if (selectedClipFile) {
-        try {
-          remoteUrl = await uploadClipVideoFile(selectedClipFile, validUserId, 'clip');
-          setUploadProgress(75);
-        } catch (_) {}
-      } else if (
-        newClipVideoUrl &&
-        (newClipVideoUrl.startsWith('http://') ||
-          newClipVideoUrl.startsWith('https://') ||
-          newClipVideoUrl.startsWith('/uploads/')) &&
-        !newClipVideoUrl.startsWith('blob:')
-      ) {
-        remoteUrl = newClipVideoUrl;
+        setUploadProgress(35);
+        setUploadStatusText('Uploading video to cloud storage...');
+
+        const [uploadedVideoUrl, thumbBlob] = await Promise.all([
+          uploadClipVideoFile(selectedClipFile, validUserId, 'clip'),
+          generateVideoThumbnailBlob(selectedClipFile).catch(() => null),
+        ]);
+
+        if (!isRemotePermanentVideoUrl(uploadedVideoUrl)) {
+          throw new Error('Video upload did not return a permanent cloud URL.');
+        }
+
+        remoteUrl = uploadedVideoUrl;
+        setUploadProgress(70);
+
+        if (thumbBlob) {
+          setUploadStatusText('Uploading clip thumbnail...');
+          uploadedThumbUrl = await uploadClipThumbnailFile(thumbBlob, validUserId, `clip_${clipId}`);
+        }
+        setUploadProgress(80);
+      } else if (isRemotePermanentVideoUrl(newClipVideoUrl)) {
+        remoteUrl = newClipVideoUrl.trim();
+        setUploadProgress(75);
+      } else {
+        throw new Error('Please enter a valid http/https video or YouTube URL, or select a video file.');
       }
 
-      const isRemotePermanent =
-        remoteUrl &&
-        (remoteUrl.startsWith('http://') ||
-          remoteUrl.startsWith('https://') ||
-          remoteUrl.startsWith('/uploads/')) &&
-        !remoteUrl.startsWith('blob:');
-      const activeClipUrl = isRemotePermanent
-        ? remoteUrl
-        : localPreviewUrl || finalVideoUrl || '';
-
-      newClipObj.video_url = activeClipUrl;
-      newClipObj.videoUrl = activeClipUrl;
+      const newClipObj = buildClipPayload(remoteUrl, uploadedThumbUrl);
 
       setUploadProgress(90);
       setUploadStatusText('Saving clip record to database...');
 
-      await persistClipToSupabase(isRemotePermanent ? remoteUrl : activeClipUrl);
+      await persistClipToSupabase(remoteUrl, uploadedThumbUrl, newClipObj);
+      await syncClipMetadataToBackend(clipId, newClipObj, supabaseClient);
 
       try {
         if (await getSupabaseAccessToken()) {
@@ -441,6 +529,8 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
           });
         }
       } catch (_) {}
+
+      invalidateSupabaseQueryCache('social_clips_');
 
       setUploadProgress(100);
       setUploadStatusText('Complete!');
@@ -454,9 +544,12 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
       });
 
       resetModalForm();
+      triggerNotification?.('Clip published to Nexus Core!');
     } catch (err: any) {
       console.error('Failed to upload clip:', err);
-      triggerNotification?.(`Error posting clip: ${err.message || err}`);
+      const errMessage = err?.message || 'Clip upload failed. Please try again.';
+      setUploadErrorMsg(errMessage);
+      triggerNotification?.(errMessage);
     } finally {
       setIsUploadingClip(false);
       setUploadProgress(0);
@@ -472,33 +565,49 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex justify-center items-start md:items-center overflow-y-auto p-4 py-8"
+          className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex justify-center items-start md:items-center overflow-y-auto p-4 py-8"
         >
           <motion.div
             initial={{ scale: 0.95, opacity: 0, y: 10 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}
-            className="bg-[#121214] border border-rose-900/40 rounded-2xl w-full max-w-md overflow-hidden shadow-[0_0_40px_rgba(244,63,94,0.15)] flex flex-col max-h-[88vh] my-auto"
+            className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-md overflow-hidden shadow-[0_0_40px_rgba(0,255,204,0.14)] flex flex-col max-h-[88vh] my-auto"
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-900 bg-zinc-950/40 shrink-0">
-              <span className="text-xs font-black uppercase text-rose-400 tracking-wider flex items-center gap-1.5 font-display">
-                <PlaySquare className="w-4 h-4 text-rose-400" /> New Reel Clip Studio
-              </span>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800/80 bg-[#0d0f17] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <PlaySquare className="w-4 h-4 text-[#00ffcc] shrink-0" />
+                <span className="text-xs font-black uppercase text-[#00ffcc] tracking-wider font-display truncate">
+                  New Reel Clip Studio
+                </span>
+                <span className="text-[10px] font-mono text-purple-300 bg-purple-500/15 border border-purple-500/35 px-2 py-0.5 rounded-md truncate">
+                  {identityScope.isBandWorkspace ? `Band: ${identityScope.bandName}` : identityScope.creatorName}
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowUploadClipModal(false)}
-                className="text-zinc-500 hover:text-white p-1 rounded-lg hover:bg-zinc-900/50 cursor-pointer transition-all"
+                onClick={() => {
+                  revokePreviewBlobUrl();
+                  setShowUploadClipModal(false);
+                }}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-900/70 cursor-pointer transition-all"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-5 flex flex-col space-y-4 overflow-y-auto flex-1 custom-scrollbar">
+              {uploadErrorMsg && (
+                <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/45 text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{uploadErrorMsg}</span>
+                </div>
+              )}
+
               <div className="w-full flex flex-col gap-3.5">
                 {newClipVideoUrl ? (
                   <div className="space-y-3">
                     <div
-                      className="w-full relative rounded-xl overflow-hidden bg-black flex items-center justify-center border border-zinc-700"
+                      className="w-full relative rounded-xl overflow-hidden bg-black flex items-center justify-center border border-zinc-800"
                       style={{ height: '220px' }}
                     >
                       <video
@@ -531,23 +640,24 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          revokePreviewBlobUrl();
                           setNewClipVideoUrl('');
                           setSelectedClipFile(null);
+                          setUploadErrorMsg(null);
                         }}
-                        className="absolute top-2 right-2 bg-black/70 p-1.5 rounded-full hover:bg-rose-500/80 transition-colors cursor-pointer"
+                        className="absolute top-2 right-2 bg-black/75 p-1.5 rounded-full hover:bg-rose-500/80 transition-colors cursor-pointer"
                       >
                         <X className="w-4 h-4 text-white" />
                       </button>
                     </div>
 
-                    {/* IN-BROWSER CLIP TRIMMER & BREAKDOWN MARKER */}
-                    <div className="bg-zinc-950/90 border border-zinc-800/90 rounded-xl p-3.5 space-y-3">
+                    <div className="bg-[#0d0f17] border border-zinc-800/90 rounded-xl p-3.5 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold text-white flex items-center gap-1.5">
-                          <Scissors className="w-3.5 h-3.5 text-rose-400" />
+                          <Scissors className="w-3.5 h-3.5 text-[#00ffcc]" />
                           <span>Clip Trimmer &amp; Breakdown Marker</span>
                         </span>
-                        <span className="text-[10px] font-mono text-rose-300 bg-rose-500/15 border border-rose-500/30 px-2 py-0.5 rounded-md">
+                        <span className="text-[10px] font-mono text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/30 px-2 py-0.5 rounded-md">
                           Cut: {formatSec(trimStartSec)} – {formatSec(trimEndSec)} (
                           {Math.max(1, trimEndSec - trimStartSec)}s)
                         </span>
@@ -572,7 +682,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                                 previewVideoRef.current.currentTime = next;
                               }
                             }}
-                            className="w-full accent-rose-500 cursor-pointer"
+                            className="w-full accent-[#00ffcc] cursor-pointer"
                           />
                         </div>
 
@@ -591,13 +701,12 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                               const next = Number(e.target.value);
                               setTrimEndSec(next);
                             }}
-                            className="w-full accent-rose-500 cursor-pointer"
+                            className="w-full accent-[#00ffcc] cursor-pointer"
                           />
                         </div>
                       </div>
 
-                      {/* Breakdown Drop Marker Stamp */}
-                      <div className="pt-2 border-t border-zinc-900 flex flex-col gap-2">
+                      <div className="pt-2 border-t border-zinc-800/80 flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
                             <Zap className="w-3.5 h-3.5 text-amber-400" />
@@ -625,7 +734,10 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                                 setBreakdownDropSec(
                                   Math.max(
                                     trimStartSec,
-                                    Math.min(trimEndSec, previewCurrentSec || Math.floor((trimStartSec + trimEndSec) / 2))
+                                    Math.min(
+                                      trimEndSec,
+                                      previewCurrentSec || Math.floor((trimStartSec + trimEndSec) / 2)
+                                    )
                                   )
                                 )
                               }
@@ -653,25 +765,23 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="border-2 border-dashed border-zinc-800 rounded-xl p-6 text-center hover:border-rose-500/50 transition-colors bg-zinc-950/40">
-                      <Video className="w-8 h-8 text-rose-500 mx-auto mb-2" />
-                      <label className="text-xs font-bold text-zinc-300 block cursor-pointer">
+                    <div
+                      onClick={() => fileInputRef.current?.click()}
+                      className="border-2 border-dashed border-zinc-800 rounded-xl p-6 text-center hover:border-[#00ffcc]/60 transition-colors bg-[#0d0f17] cursor-pointer"
+                    >
+                      <Video className="w-8 h-8 text-[#00ffcc] mx-auto mb-2" />
+                      <label className="text-xs font-bold text-zinc-200 block cursor-pointer">
                         Select Video File
                         <input
+                          ref={fileInputRef}
                           type="file"
-                          accept="video/*"
+                          accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
                           className="sr-only"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              setSelectedClipFile(file);
-                              setNewClipVideoUrl(URL.createObjectURL(file));
-                            }
-                          }}
+                          onChange={handleVideoFileChange}
                         />
                       </label>
-                      <p className="text-[10px] text-zinc-500 font-mono mt-1">
-                        MP4, MOV, or WEBM up to 100MB
+                      <p className="text-[10px] text-zinc-400 font-mono mt-1">
+                        MP4, MOV, or WEBM up to 50MB
                       </p>
                     </div>
 
@@ -680,14 +790,16 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         type="text"
                         placeholder="Or paste video / YouTube URL..."
                         value={newClipVideoUrl}
-                        onChange={(e) => setNewClipVideoUrl(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500"
+                        onChange={(e) => {
+                          setUploadErrorMsg(null);
+                          setNewClipVideoUrl(e.target.value);
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                       />
                     </div>
                   </div>
                 )}
 
-                {/* Caption & Metadata Inputs */}
                 <div className="space-y-3 pt-1">
                   <div>
                     <label className="text-[10px] font-mono font-bold text-zinc-400 uppercase block mb-1">
@@ -697,7 +809,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       placeholder="Add a caption..."
                       value={newClipCaption}
                       onChange={(e) => setNewClipCaption(e.target.value)}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-rose-500 h-16 resize-none"
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-[#00ffcc] h-16 resize-none"
                     />
                   </div>
 
@@ -711,7 +823,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         placeholder="e.g. Slit Your Gut"
                         value={newClipSongTitle}
                         onChange={(e) => setNewClipSongTitle(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500"
+                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                       />
                     </div>
                     <div>
@@ -723,13 +835,12 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         placeholder="e.g. CRYPTOPSY"
                         value={newClipBandName}
                         onChange={(e) => setNewClipBandName(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500"
+                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                       />
                     </div>
                   </div>
 
-                  {/* PIN SHOW OR MERCH DROP TO CLIP */}
-                  <div className="bg-zinc-950/80 border border-zinc-800/90 rounded-xl p-3 space-y-2.5">
+                  <div className="bg-[#0d0f17] border border-zinc-800/90 rounded-xl p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
                         PIN SHOW OR MERCH TO CLIP
@@ -738,8 +849,8 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         {(
                           [
                             { id: 'none', label: 'None' },
-                            { id: 'show', label: '🎟️ Show' },
-                            { id: 'merch', label: '👕 Merch' },
+                            { id: 'show', label: 'Show' },
+                            { id: 'merch', label: 'Merch' },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -748,18 +859,18 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                             onClick={() => {
                               setPinMode(opt.id);
                               if (opt.id === 'show' && !pinTitle) {
-                                setPinTitle(`${newClipBandName || 'Scene'} Live Show`);
+                                setPinTitle(`${newClipBandName || bandDisplayFallback(identityScope)} Live Show`);
                                 setPinSubtitle('The Regent • Doors 7:30 PM');
                                 setPinPrice('$25');
                               } else if (opt.id === 'merch' && !pinTitle) {
-                                setPinTitle(`${newClipBandName || 'Band'} Limited Tour Tee`);
+                                setPinTitle(`${newClipBandName || bandDisplayFallback(identityScope)} Limited Tour Tee`);
                                 setPinSubtitle('Heavyweight Black Cotton • S–2XL');
                                 setPinPrice('$35');
                               }
                             }}
                             className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
                               pinMode === opt.id
-                                ? 'bg-rose-600 text-white'
+                                ? 'bg-purple-600 text-white'
                                 : 'text-zinc-400 hover:text-white'
                             }`}
                           >
@@ -780,7 +891,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                           }
                           value={pinTitle}
                           onChange={(e) => setPinTitle(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-rose-500"
+                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                         />
                         <div className="grid grid-cols-3 gap-2">
                           <input
@@ -792,14 +903,14 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                             }
                             value={pinSubtitle}
                             onChange={(e) => setPinSubtitle(e.target.value)}
-                            className="col-span-2 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-rose-500"
+                            className="col-span-2 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                           />
                           <input
                             type="text"
                             placeholder="$25"
                             value={pinPrice}
                             onChange={(e) => setPinPrice(e.target.value)}
-                            className="bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-rose-500"
+                            className="bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                           />
                         </div>
                       </div>
@@ -812,7 +923,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         GENRE TAGS (COMMA SEPARATED)
                       </label>
                       <span className="text-[10px] text-zinc-500 font-mono">
-                        Tap pills below to toggle
+                        Tap tags below to toggle
                       </span>
                     </div>
                     <input
@@ -820,7 +931,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       placeholder="SLAM, TECHNICAL DEATH, LIVE"
                       value={newClipTags}
                       onChange={(e) => setNewClipTags(e.target.value)}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500"
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
                     />
                     <div className="flex flex-wrap gap-1.5 mt-2">
                       {[
@@ -856,7 +967,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                             }}
                             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer border ${
                               isSelected
-                                ? 'bg-rose-600 border-rose-500 text-white shadow-[0_0_8px_rgba(244,63,94,0.4)]'
+                                ? 'bg-purple-600 border-purple-400 text-white shadow-[0_0_8px_rgba(168,85,247,0.45)]'
                                 : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
                             }`}
                           >
@@ -868,7 +979,6 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   </div>
                 </div>
 
-                {/* Background Upload Toggle */}
                 <div className="flex items-center justify-between bg-zinc-900/60 border border-zinc-800 rounded-xl px-3 py-2.5 mt-1">
                   <div className="flex items-center gap-2">
                     <input
@@ -876,7 +986,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       id="uploadInBackground"
                       checked={uploadInBackground}
                       onChange={(e) => setUploadInBackground(e.target.checked)}
-                      className="rounded border-zinc-700 bg-zinc-800 text-rose-500 focus:ring-0 cursor-pointer w-4 h-4"
+                      className="rounded border-zinc-700 bg-zinc-800 text-[#00ffcc] focus:ring-0 cursor-pointer w-4 h-4"
                     />
                     <label
                       htmlFor="uploadInBackground"
@@ -892,11 +1002,11 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   <div className="space-y-1.5 mt-2">
                     <div className="flex justify-between text-[11px] font-mono">
                       <span className="text-zinc-400">{uploadStatusText || 'Uploading...'}</span>
-                      <span className="text-rose-400 font-bold">{uploadProgress}%</span>
+                      <span className="text-[#00ffcc] font-bold">{uploadProgress}%</span>
                     </div>
                     <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden border border-zinc-800">
                       <div
-                        className="bg-rose-500 h-full transition-all duration-300 rounded-full"
+                        className="bg-gradient-to-r from-[#00ffcc] to-purple-500 h-full transition-all duration-300 rounded-full"
                         style={{ width: `${uploadProgress}%` }}
                       />
                     </div>
@@ -907,7 +1017,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   type="button"
                   onClick={handlePostClip}
                   disabled={isUploadingClip}
-                  className={`w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-3 rounded-xl transition-colors mt-2 shadow-[0_0_15px_rgba(244,63,94,0.4)] flex items-center justify-center gap-2 cursor-pointer ${
+                  className={`w-full bg-gradient-to-r from-[#00ffcc] to-purple-600 hover:brightness-110 text-black font-black uppercase tracking-wider text-xs py-3 rounded-xl transition-all mt-2 shadow-[0_0_18px_rgba(0,255,204,0.3)] flex items-center justify-center gap-2 cursor-pointer ${
                     isUploadingClip ? 'opacity-60 cursor-not-allowed' : ''
                   }`}
                 >
@@ -928,3 +1038,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
     </AnimatePresence>
   );
 };
+
+function bandDisplayFallback(scope: ReturnType<typeof resolveClipIdentityScope>): string {
+  return scope.bandName || scope.creatorName || 'Scene';
+}

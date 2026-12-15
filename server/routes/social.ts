@@ -1370,6 +1370,7 @@ async function saveCachedInteractions(data: {
 
 socialRouter.get(
   '/api/posts/interactions',
+  requireAuth,
   async (_req: express.Request, res: express.Response) => {
     try {
       const interactions = await loadCachedInteractions();
@@ -1386,6 +1387,19 @@ socialRouter.get(
   }
 );
 
+function sanitizeCommentMediaUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 socialRouter.post(
   '/api/posts/comments',
   requireAuth,
@@ -1394,10 +1408,18 @@ socialRouter.post(
   async (req: express.Request, res: express.Response) => {
     try {
       const { postId, comment } = req.body || {};
-      if (!postId || !comment || (!comment.text && !comment.content)) {
+      const text = String(comment?.text || comment?.content || '').trim();
+      const rawMedia = comment?.mediaUrl || comment?.media_url || '';
+      const mediaUrl = sanitizeCommentMediaUrl(rawMedia);
+      if (rawMedia && !mediaUrl) {
         return res
           .status(400)
-          .json({ error: 'Missing postId or comment content' });
+          .json({ error: 'Invalid comment media URL protocol' });
+      }
+      if (!postId || !comment || (!text && !mediaUrl)) {
+        return res
+          .status(400)
+          .json({ error: 'Missing postId or comment content/media' });
       }
 
       const authUser = req.authUser!;
@@ -1408,6 +1430,19 @@ socialRouter.post(
       const userId = hasAnyOwnershipMatch(authUser, ownedIds, [requestedActorId])
         ? requestedActorId
         : authUser.id;
+
+      const requestedBandId = comment.band_id || comment.bandId || null;
+      const verifiedBandId =
+        requestedBandId &&
+        hasAnyOwnershipMatch(authUser, ownedIds, [requestedBandId])
+          ? String(requestedBandId)
+          : null;
+      const workspaceType =
+        verifiedBandId
+          ? 'band'
+          : typeof (comment.workspace_type || comment.workspaceType) === 'string'
+            ? String(comment.workspace_type || comment.workspaceType).slice(0, 40)
+            : 'personal';
 
       const interactions = await loadCachedInteractions();
       if (!interactions.comments[postId]) {
@@ -1423,8 +1458,14 @@ socialRouter.post(
             ? crypto.randomUUID()
             : `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, '0').slice(-12)}`;
 
-      const text = (comment.text || comment.content || '').trim();
-      const author = comment.username || comment.author || 'Fan';
+      const author = String(comment.username || comment.author || 'Member').trim().slice(0, 120);
+      const safeAvatar = sanitizeCommentMediaUrl(comment.avatar || comment.userAvatar) || '';
+      const mediaType =
+        mediaUrl && typeof (comment.mediaType || comment.media_type) === 'string'
+          ? String(comment.mediaType || comment.media_type).slice(0, 32)
+          : mediaUrl
+            ? 'image'
+            : null;
       const nowIso = comment.created_at || new Date().toISOString();
 
       const newCommentObj = {
@@ -1432,10 +1473,17 @@ socialRouter.post(
         post_id: postId,
         user_id: userId,
         auth_user_id: authUser.id,
+        band_id: verifiedBandId,
+        workspace_type: workspaceType,
         username: author,
         author: author,
+        avatar: safeAvatar,
+        userAvatar: safeAvatar,
         text: text,
         content: text,
+        mediaUrl: mediaUrl,
+        media_url: mediaUrl,
+        mediaType: mediaType,
         parent_comment_id:
           comment.parent_comment_id || comment.parentCommentId || null,
         created_at: nowIso,
@@ -1451,7 +1499,10 @@ socialRouter.post(
         const existingComment = interactions.comments[postId][existingIdx];
         const canEdit =
           existingComment.auth_user_id === authUser.id ||
-          hasAnyOwnershipMatch(authUser, ownedIds, [existingComment.user_id]);
+          hasAnyOwnershipMatch(authUser, ownedIds, [
+            existingComment.user_id,
+            existingComment.band_id,
+          ]);
         if (!canEdit) {
           return res.status(403).json({
             error: "Forbidden: You cannot overwrite another user's comment.",
@@ -1506,19 +1557,31 @@ socialRouter.post(
           }
 
           try {
-            await sb.from('nexus_post_comments').upsert(
-              {
-                id: validId,
-                post_id: cleanPostId,
-                user_id: userId,
-                author_name: author,
-                content: text,
-                parent_comment_id:
-                  comment.parent_comment_id || comment.parentCommentId || null,
-                created_at: nowIso,
-              },
-              { onConflict: 'id' }
-            );
+            const baseRow: Record<string, any> = {
+              id: validId,
+              post_id: cleanPostId,
+              user_id: userId,
+              author_name: author,
+              content: text || (mediaUrl ? '[Media]' : ''),
+              parent_comment_id:
+                comment.parent_comment_id || comment.parentCommentId || null,
+              created_at: nowIso,
+            };
+            const extendedRow: Record<string, any> = {
+              ...baseRow,
+              ...(mediaUrl ? { media_url: mediaUrl } : {}),
+              ...(safeAvatar ? { author_avatar: safeAvatar } : {}),
+              ...(verifiedBandId ? { band_id: verifiedBandId } : {}),
+              workspace_type: workspaceType,
+            };
+            const { error: upsertErr } = await sb
+              .from('nexus_post_comments')
+              .upsert(extendedRow, { onConflict: 'id' });
+            if (upsertErr) {
+              await sb
+                .from('nexus_post_comments')
+                .upsert(baseRow, { onConflict: 'id' });
+            }
           } catch (_) {}
         }
 
@@ -1527,17 +1590,20 @@ socialRouter.post(
           postAuthorId !== userId &&
           postAuthorId !== authUser.id
         ) {
+          const previewBody = text
+            ? `"${text.slice(0, 100)}${text.length > 100 ? '...' : ''}"`
+            : 'Shared an image in the comments';
           await dispatchPushToUsers({
             userIds: [postAuthorId],
             userEmails: postAuthorEmail ? [postAuthorEmail] : undefined,
             excludeUserId: authUser.id,
             title: `💬 ${author} commented on your transmission`,
-            body: `"${text.slice(0, 100)}${text.length > 100 ? '...' : ''}"`,
+            body: previewBody,
             tag: `nexus-comment-${cleanPostId}`,
             data: {
               type: 'notice',
               targetId: cleanPostId,
-              route: '/social',
+              route: `/post/${cleanPostId}`,
               targetTab: 'social',
               category: 'artist_interactions',
               priority: 'P1',
@@ -1601,7 +1667,10 @@ socialRouter.put(
         if (comment) {
           const isOwner =
             comment.auth_user_id === authUser.id ||
-            hasAnyOwnershipMatch(authUser, ownedIds, [comment.user_id]);
+            hasAnyOwnershipMatch(authUser, ownedIds, [
+              comment.user_id,
+              comment.band_id,
+            ]);
           if (!isOwner) {
             unauthorized = true;
             return;
@@ -1661,7 +1730,7 @@ socialRouter.put(
           hasAnyOwnershipMatch(authUser, ownedIds, [requestedActor])
             ? requestedActor
             : authUser.id;
-        const authorName = username || author || 'Fan';
+        const authorName = username || author || 'Member';
         const nowIso = new Date().toISOString();
         updatedComment = {
           id: commentId,
@@ -1766,6 +1835,12 @@ socialRouter.delete(
   async (req: express.Request, res: express.Response) => {
     try {
       const { commentId } = req.params;
+      const requestedPostId =
+        typeof req.query?.postId === 'string'
+          ? req.query.postId
+          : typeof (req.body as any)?.postId === 'string'
+            ? (req.body as any).postId
+            : null;
       const authUser = req.authUser!;
       const sb = getSupabaseService();
       const ownedIds = await getUserOwnedEntityIds(sb, authUser);
@@ -1773,6 +1848,10 @@ socialRouter.delete(
       const interactions = await loadCachedInteractions();
       let modified = false;
       let unauthorized = false;
+      const affectedPostIds = new Set<string>();
+      if (requestedPostId) {
+        affectedPostIds.add(String(requestedPostId).replace(/^nexus_post_/, ''));
+      }
 
       for (const pId of Object.keys(interactions.comments)) {
         const targetComment = interactions.comments[pId].find(
@@ -1781,27 +1860,37 @@ socialRouter.delete(
         if (targetComment) {
           let isAuthorized =
             targetComment.auth_user_id === authUser.id ||
-            hasAnyOwnershipMatch(authUser, ownedIds, [targetComment.user_id]);
-          if (!isAuthorized && sb) {
-            const cleanPostId = String(pId).replace(/^nexus_post_/, '');
-            if (/^[0-9a-f-]{36}$/i.test(cleanPostId)) {
-              const { data: postRow } = await sb
-                .from('nexus_posts')
-                .select('profile_id')
-                .eq('id', cleanPostId)
-                .maybeSingle();
-              if (
-                postRow &&
-                hasAnyOwnershipMatch(authUser, ownedIds, [postRow.profile_id])
-              ) {
-                isAuthorized = true;
-              }
+            hasAnyOwnershipMatch(authUser, ownedIds, [
+              targetComment.user_id,
+              targetComment.band_id,
+            ]);
+          const cleanPostId = String(pId).replace(/^nexus_post_/, '');
+          if (!isAuthorized && sb && /^[0-9a-f-]{36}$/i.test(cleanPostId)) {
+            const { data: postRow } = await sb
+              .from('nexus_posts')
+              .select('profile_id, data')
+              .eq('id', cleanPostId)
+              .maybeSingle();
+            const postData =
+              typeof postRow?.data === 'string'
+                ? JSON.parse(postRow.data)
+                : postRow?.data || {};
+            if (
+              postRow &&
+              hasAnyOwnershipMatch(authUser, ownedIds, [
+                postRow.profile_id,
+                postData?.band_id,
+                postData?.author?.id,
+              ])
+            ) {
+              isAuthorized = true;
             }
           }
           if (!isAuthorized) {
             unauthorized = true;
             break;
           }
+          affectedPostIds.add(cleanPostId);
           const prevLen = interactions.comments[pId].length;
           interactions.comments[pId] = interactions.comments[pId].filter(
             (c: any) => c.id !== commentId && c.parent_comment_id !== commentId
@@ -1815,6 +1904,109 @@ socialRouter.delete(
           error:
             'Forbidden: Only the comment author, post owner, or admin can delete this comment.',
         });
+      }
+
+      // Also verify and delete from Supabase nexus_post_comments + nexus_posts.data.comments
+      if (sb) {
+        try {
+          const { data: sbComment } = await sb
+            .from('nexus_post_comments')
+            .select('id, post_id, user_id')
+            .eq('id', commentId)
+            .maybeSingle();
+
+          if (sbComment) {
+            let canDeleteSb = hasAnyOwnershipMatch(authUser, ownedIds, [
+              sbComment.user_id,
+            ]);
+            const sbPostId = String(sbComment.post_id || '').replace(
+              /^nexus_post_/,
+              ''
+            );
+            if (!canDeleteSb && /^[0-9a-f-]{36}$/i.test(sbPostId)) {
+              const { data: postRow } = await sb
+                .from('nexus_posts')
+                .select('profile_id, data')
+                .eq('id', sbPostId)
+                .maybeSingle();
+              const postData =
+                typeof postRow?.data === 'string'
+                  ? JSON.parse(postRow.data)
+                  : postRow?.data || {};
+              if (
+                postRow &&
+                hasAnyOwnershipMatch(authUser, ownedIds, [
+                  postRow.profile_id,
+                  postData?.band_id,
+                  postData?.author?.id,
+                ])
+              ) {
+                canDeleteSb = true;
+              }
+            }
+            if (!canDeleteSb) {
+              return res.status(403).json({
+                error:
+                  'Forbidden: Only the comment author, post owner, or admin can delete this comment.',
+              });
+            }
+            if (sbPostId) affectedPostIds.add(sbPostId);
+
+            await sb
+              .from('nexus_post_comments')
+              .delete()
+              .or(`id.eq.${commentId},parent_comment_id.eq.${commentId}`);
+            modified = true;
+          }
+
+          for (const cleanPostId of affectedPostIds) {
+            if (!/^[0-9a-f-]{36}$/i.test(cleanPostId)) continue;
+            const { data: postRow } = await sb
+              .from('nexus_posts')
+              .select('id, profile_id, data')
+              .eq('id', cleanPostId)
+              .maybeSingle();
+            if (!postRow) continue;
+            const postObj =
+              typeof postRow.data === 'string'
+                ? JSON.parse(postRow.data)
+                : postRow.data || {};
+            const existingComms: any[] = Array.isArray(postObj.comments)
+              ? postObj.comments
+              : [];
+            const targetInJson = existingComms.find(
+              (c: any) => c?.id === commentId
+            );
+            if (!targetInJson) continue;
+
+            const canDeleteJson =
+              hasAnyOwnershipMatch(authUser, ownedIds, [
+                targetInJson.user_id,
+                targetInJson.band_id,
+                postRow.profile_id,
+                postObj?.band_id,
+                postObj?.author?.id,
+              ]) || targetInJson.auth_user_id === authUser.id;
+            if (!canDeleteJson) {
+              return res.status(403).json({
+                error:
+                  'Forbidden: Only the comment author, post owner, or admin can delete this comment.',
+              });
+            }
+
+            const nextComms = existingComms.filter(
+              (c: any) =>
+                c?.id !== commentId && c?.parent_comment_id !== commentId
+            );
+            await sb
+              .from('nexus_posts')
+              .update({ data: { ...postObj, comments: nextComms } })
+              .eq('id', postRow.id);
+            modified = true;
+          }
+        } catch (sbDelErr) {
+          console.warn('[SERVER COMMENT DELETE SUPABASE SYNC NOTICE]', sbDelErr);
+        }
       }
 
       if (modified) {
@@ -2015,7 +2207,10 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       media_url,
       attachment_url,
       senderName,
+      senderAvatar,
       senderId: requestedSenderId,
+      bandId: requestedBandId,
+      workspaceType: requestedWorkspaceType,
       previewText,
     } = req.body || {};
 
@@ -2030,11 +2225,14 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       return res.status(400).json({ error: 'Message content or attachment is required' });
     }
     if (
-      (typeof resolvedMediaUrl === 'string' && resolvedMediaUrl.trim().startsWith('data:image/')) ||
-      rawText.includes('data:image/')
+      (typeof resolvedMediaUrl === 'string' &&
+        (resolvedMediaUrl.trim().startsWith('data:image/') ||
+          resolvedMediaUrl.trim().startsWith('data:audio/'))) ||
+      rawText.includes('data:image/') ||
+      rawText.includes('data:audio/')
     ) {
       return res.status(400).json({
-        error: 'Inline base64 images are not allowed in nexus_chats. Upload to Supabase Storage first.',
+        error: 'Inline base64 images or audio are not allowed in nexus_chats. Upload to Supabase Storage first.',
       });
     }
 
@@ -2042,6 +2240,18 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       requestedSenderId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
         ? String(requestedSenderId)
         : authUser.id;
+
+    // Verify bandId ownership so callers cannot spoof another band's workspace
+    const verifiedBandId =
+      requestedBandId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedBandId)])
+        ? String(requestedBandId).trim()
+        : null;
+    const normalizedWorkspaceType =
+      verifiedBandId
+        ? 'band'
+        : requestedWorkspaceType === 'industry_pro'
+          ? 'industry_pro'
+          : 'personal';
 
     let resolvedRecipientId = rawTarget;
     let resolvedRecipientEmail = recipientEmail ? String(recipientEmail).trim().toLowerCase() : '';
@@ -2100,11 +2310,15 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
           const parsedRich = JSON.parse(rawText.slice('[[NX_RICH_V1]]'.length));
           cleanMessageBody =
             parsedRich?.text?.trim() ||
-            (parsedRich?.audioCard?.title
-              ? `🎵 ${parsedRich.audioCard.title}`
-              : parsedRich?.offerCard?.title
-              ? `📋 ${parsedRich.offerCard.title}`
-              : 'New rich message');
+            (parsedRich?.reactionUpdate?.emoji
+              ? `Reacted ${parsedRich.reactionUpdate.emoji}`
+              : parsedRich?.audioCard?.title
+                ? `🎵 ${parsedRich.audioCard.title}`
+                : parsedRich?.offerCard?.title
+                  ? `📋 ${parsedRich.offerCard.title}`
+                  : parsedRich?.attachment?.name
+                    ? `📎 ${parsedRich.attachment.name}`
+                    : 'New rich message');
         } catch {
           cleanMessageBody = 'New message';
         }
@@ -2112,9 +2326,35 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
         cleanMessageBody = rawText || 'Sent an attachment';
       }
     }
-    const dbMessagePayload = resolvedMediaUrl
-      ? `[[NX_MEDIA_V1]]${JSON.stringify({ v: 1, text: rawText || '', mediaUrl: resolvedMediaUrl })}`
-      : rawText || 'Sent an attachment';
+
+    let dbMessagePayload = rawText || 'Sent an attachment';
+    if (rawText.startsWith('[[NX_RICH_V1]]')) {
+      try {
+        const parsedRich = JSON.parse(rawText.slice('[[NX_RICH_V1]]'.length));
+        const enriched = {
+          ...parsedRich,
+          mediaUrl: parsedRich.mediaUrl || resolvedMediaUrl || undefined,
+          workspaceType: normalizedWorkspaceType,
+          bandId: verifiedBandId,
+          senderName: parsedRich.senderName || displaySender,
+          senderAvatar: parsedRich.senderAvatar || senderAvatar || undefined,
+        };
+        dbMessagePayload = `[[NX_RICH_V1]]${JSON.stringify(enriched)}`;
+      } catch {
+        dbMessagePayload = rawText;
+      }
+    } else if (resolvedMediaUrl || verifiedBandId || requestedWorkspaceType) {
+      dbMessagePayload = `[[NX_RICH_V1]]${JSON.stringify({
+        v: 1,
+        text: rawText || '',
+        mediaUrl: resolvedMediaUrl || undefined,
+        workspaceType: normalizedWorkspaceType,
+        bandId: verifiedBandId,
+        senderName: displaySender,
+        senderAvatar: senderAvatar || undefined,
+      })}`;
+    }
+
     const nowIso = new Date().toISOString();
 
     let insertedChat: any = {
@@ -2149,10 +2389,18 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
         insertedChat = chatRow;
       } else if (chatErr) {
         console.warn('[SOCIAL DM] Supabase nexus_chats insert notice:', chatErr.message);
+        return res.status(502).json({
+          success: false,
+          error: chatErr.message || 'Failed to save message to database',
+        });
       }
 
+      const isReactionOnly =
+        dbMessagePayload.startsWith('[[NX_RICH_V1]]') &&
+        dbMessagePayload.includes('"reactionUpdate"');
+
       const recipientTarget = resolvedRecipientId || resolvedRecipientEmail;
-      if (recipientTarget && recipientTarget !== verifiedSenderId) {
+      if (!isReactionOnly && recipientTarget && recipientTarget !== verifiedSenderId) {
         try {
           await sb.from('nexus_notifications').insert([
             {
@@ -2187,8 +2435,17 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       deactivatedTokens: [] as string[],
     };
 
+    const isReactionOnlyPush =
+      dbMessagePayload.startsWith('[[NX_RICH_V1]]') &&
+      dbMessagePayload.includes('"reactionUpdate"');
+
     const recipientTarget = resolvedRecipientId || resolvedRecipientEmail;
-    if (recipientTarget && recipientTarget !== verifiedSenderId && recipientTarget !== authUser.id) {
+    if (
+      !isReactionOnlyPush &&
+      recipientTarget &&
+      recipientTarget !== verifiedSenderId &&
+      recipientTarget !== authUser.id
+    ) {
       pushResult = await dispatchPushToUsers({
         userIds: resolvedRecipientId ? [resolvedRecipientId] : [],
         userEmails: resolvedRecipientEmail ? [resolvedRecipientEmail] : [],
@@ -2206,6 +2463,8 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
           priority: 'P1',
           senderId: verifiedSenderId,
           senderName: displaySender,
+          bandId: verifiedBandId || '',
+          workspaceType: normalizedWorkspaceType,
           messageId: String(insertedChat?.id || ''),
         },
       });
@@ -2236,6 +2495,8 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       previewText,
       senderId: requestedSenderId,
       senderName,
+      bandId: requestedBandId,
+      workspaceType: requestedWorkspaceType,
     } = req.body || {};
 
     const targets: string[] = Array.isArray(recipientIds)
@@ -2245,9 +2506,10 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
     if (!groupId || targets.length === 0 || !encodedPayload) {
       return res.status(400).json({ error: 'groupId, recipientIds, and encodedPayload are required' });
     }
-    if (String(encodedPayload).includes('data:image/')) {
+    const payloadStr = String(encodedPayload);
+    if (payloadStr.includes('data:image/') || payloadStr.includes('data:audio/')) {
       return res.status(400).json({
-        error: 'Inline base64 images are not allowed in nexus_chats. Upload to Supabase Storage first.',
+        error: 'Inline base64 images or audio are not allowed in nexus_chats. Upload to Supabase Storage first.',
       });
     }
 
@@ -2255,6 +2517,17 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       requestedSenderId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
         ? String(requestedSenderId)
         : authUser.id;
+
+    const verifiedBandId =
+      requestedBandId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedBandId)])
+        ? String(requestedBandId).trim()
+        : null;
+    const normalizedWorkspaceType =
+      verifiedBandId
+        ? 'band'
+        : requestedWorkspaceType === 'industry_pro'
+          ? 'industry_pro'
+          : 'personal';
 
     const displaySender =
       (senderName && String(senderName).trim()) ||
@@ -2300,6 +2573,20 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       } catch (_) {}
     }
 
+    let safeEncodedPayload = payloadStr;
+    if (payloadStr.startsWith('[[NX_GROUP_V1]]')) {
+      try {
+        const parsedGrp = JSON.parse(payloadStr.slice('[[NX_GROUP_V1]]'.length));
+        safeEncodedPayload = `[[NX_GROUP_V1]]${JSON.stringify({
+          ...parsedGrp,
+          bandId: verifiedBandId,
+          workspaceType: normalizedWorkspaceType,
+        })}`;
+      } catch {
+        safeEncodedPayload = payloadStr;
+      }
+    }
+
     const nowIso = new Date().toISOString();
     let insertedRows: any[] = [];
 
@@ -2308,8 +2595,8 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
         sender_id: verifiedSenderId,
         receiver_id: targetId,
         recipient_id: targetId,
-        message: String(encodedPayload),
-        content: String(encodedPayload),
+        message: safeEncodedPayload,
+        content: safeEncodedPayload,
         is_read: false,
         created_at: nowIso,
       }));
@@ -2323,37 +2610,45 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
         insertedRows = dbRows;
       } else if (dbErr) {
         console.warn('[SOCIAL GROUP DM] Supabase nexus_chats batch insert notice:', dbErr.message);
+        return res.status(502).json({
+          success: false,
+          error: dbErr.message || 'Failed to save group message to database',
+        });
       }
 
+      const isReactionOnlyGroup = safeEncodedPayload.includes('"reactionUpdate"');
       const snippet = String(previewText || 'Sent a group message').slice(0, 80);
       const safeGroupTitle = String(groupName || 'Group Thread').slice(0, 50);
 
-      try {
-        await sb.from('nexus_notifications').insert(
-          cleanTargets.map((targetId) => ({
-            id:
-              typeof crypto !== 'undefined' && crypto.randomUUID
-                ? crypto.randomUUID()
-                : `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            user_id: targetId,
-            actor_id: verifiedSenderId,
-            title: `💬 ${safeGroupTitle}`,
-            message: `${displaySender}: "${snippet}"`,
-            content: snippet,
-            category: 'CHAT',
-            type: 'group_message',
-            is_read: false,
-            read: false,
-            created_at: nowIso,
-          }))
-        );
-      } catch (_) {}
+      if (!isReactionOnlyGroup) {
+        try {
+          await sb.from('nexus_notifications').insert(
+            cleanTargets.map((targetId) => ({
+              id:
+                typeof crypto !== 'undefined' && crypto.randomUUID
+                  ? crypto.randomUUID()
+                  : `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              user_id: targetId,
+              actor_id: verifiedSenderId,
+              title: `💬 ${safeGroupTitle}`,
+              message: `${displaySender}: "${snippet}"`,
+              content: snippet,
+              category: 'CHAT',
+              type: 'group_message',
+              is_read: false,
+              read: false,
+              created_at: nowIso,
+            }))
+          );
+        } catch (_) {}
+      }
     }
 
     const snippet = String(previewText || 'Sent a group message').slice(0, 120);
     const safeGroupTitle = String(groupName || 'Group Thread').slice(0, 50);
+    const isReactionOnlyGroupPush = safeEncodedPayload.includes('"reactionUpdate"');
     const pushResult =
-      cleanTargets.length > 0
+      !isReactionOnlyGroupPush && cleanTargets.length > 0
         ? await dispatchPushToUsers({
             userIds: cleanTargets,
             excludeUserId: verifiedSenderId,
@@ -2371,6 +2666,8 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
               priority: 'P1',
               senderId: verifiedSenderId,
               senderName: displaySender,
+              bandId: verifiedBandId || '',
+              workspaceType: normalizedWorkspaceType,
             },
           })
         : {

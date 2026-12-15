@@ -3,6 +3,11 @@ import { getSupabase } from './clientService';
 import { enqueueOfflineAction, isNetworkOrConnectivityError } from './offlineSyncService';
 import { executeWithSchemaResilience, generateUUID } from './schemaResilienceService';
 import { getExpensesStorageKey } from '../utils/financeHelpers';
+import {
+  DEFAULT_QUERY_TTL_MS,
+  cachedSupabaseQuery,
+  invalidateSupabaseQueryCache,
+} from '../lib/supabaseQueryCache';
 
 const missingExpenseTables = new Set<string>();
 
@@ -69,54 +74,63 @@ export async function fetchBandExpenses(bandId: string): Promise<BandExpense[]> 
     return cached;
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('band_expenses')
-      .select('id, band_id, description, category, amount, currency, date, show_id, created_at')
-      .eq('band_id', bandId)
-      .order('created_at', { ascending: false })
-      .limit(200);
+  let querySucceeded = false;
+  return cachedSupabaseQuery(
+    `band_expenses:${bandId}`,
+    async () => {
+      try {
+        const { data, error } = await supabase
+          .from('band_expenses')
+          .select('id, band_id, description, category, amount, currency, date, show_id, created_at')
+          .eq('band_id', bandId)
+          .order('created_at', { ascending: false })
+          .limit(200);
 
-    if (error) {
-      if (isTableMissingError(error)) {
-        missingExpenseTables.add('band_expenses');
-      }
-      return cached;
-    }
+        if (error) {
+          if (isTableMissingError(error)) {
+            missingExpenseTables.add('band_expenses');
+          }
+          return cached;
+        }
 
-    const byId = new Map<string, BandExpense>();
-    (data || []).forEach((row: any) => {
-      if (row?.id) {
-        byId.set(String(row.id), {
-          id: String(row.id),
-          band_id: row.band_id || bandId,
-          description: String(row.description || row.category || 'Expense'),
-          category: row.category || 'Gas/Travel',
-          amount: Number(row.amount) || 0,
-          currency: row.currency || 'USD',
-          date: row.date || new Date().toISOString().split('T')[0],
-          ...(row.show_id ? { show_id: row.show_id } : {}),
-          created_at: row.created_at,
-          is_synced: true,
+        querySucceeded = true;
+        const byId = new Map<string, BandExpense>();
+        (data || []).forEach((row: any) => {
+          if (row?.id) {
+            byId.set(String(row.id), {
+              id: String(row.id),
+              band_id: row.band_id || bandId,
+              description: String(row.description || row.category || 'Expense'),
+              category: row.category || 'Gas/Travel',
+              amount: Number(row.amount) || 0,
+              currency: row.currency || 'USD',
+              date: row.date || new Date().toISOString().split('T')[0],
+              ...(row.show_id ? { show_id: row.show_id } : {}),
+              created_at: row.created_at,
+              is_synced: true,
+            });
+          }
         });
-      }
-    });
 
-    // Preserve any unsynced local-only entries so offline additions are not lost before sync completes
-    cached.forEach((localItem) => {
-      if (localItem?.id && !byId.has(localItem.id) && localItem.is_synced === false) {
-        byId.set(localItem.id, localItem);
-      }
-    });
+        // Preserve any unsynced local-only entries so offline additions are not lost before sync completes
+        cached.forEach((localItem) => {
+          if (localItem?.id && !byId.has(localItem.id) && localItem.is_synced === false) {
+            byId.set(localItem.id, localItem);
+          }
+        });
 
-    const merged = Array.from(byId.values()).sort((a, b) =>
-      String(b.date || b.created_at || '').localeCompare(String(a.date || a.created_at || ''))
-    );
-    writeCachedBandExpenses(bandId, merged);
-    return merged;
-  } catch {
-    return cached;
-  }
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          String(b.date || b.created_at || '').localeCompare(String(a.date || a.created_at || ''))
+        );
+        writeCachedBandExpenses(bandId, merged);
+        return merged;
+      } catch {
+        return cached;
+      }
+    },
+    DEFAULT_QUERY_TTL_MS,
+    () => querySucceeded
+  );
 }
 
 export async function upsertBandExpense(
@@ -134,6 +148,7 @@ export async function upsertBandExpense(
 
   const bandId = cleanExpense.band_id;
   if (bandId) {
+    invalidateSupabaseQueryCache(`band_expenses:${bandId}`);
     const existing = readCachedBandExpenses(bandId).filter((e) => e.id !== cleanExpense.id);
     writeCachedBandExpenses(bandId, [{ ...cleanExpense, is_synced: false }, ...existing]);
   }
@@ -208,6 +223,7 @@ export async function deleteBandExpense(
   isOnline: boolean = true
 ): Promise<void> {
   if (bandId) {
+    invalidateSupabaseQueryCache(`band_expenses:${bandId}`);
     const remaining = readCachedBandExpenses(bandId).filter((e) => e.id !== expenseId);
     writeCachedBandExpenses(bandId, remaining);
   }

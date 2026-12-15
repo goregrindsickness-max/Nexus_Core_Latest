@@ -9,6 +9,12 @@ import {
   buildBandPublicStorefrontUrl,
   readBandStorefrontConfig,
   writeBandStorefrontConfig,
+  calculateCartShippingBreakdown,
+  getWishlistIds,
+  toggleWishlistItem,
+  getWishlistStorageKey,
+  getListingStatus,
+  setListingStatus,
 } from '../services/shopCommerceService';
 import {
   deduplicateCatalogReleases,
@@ -428,5 +434,67 @@ describe('Storefront Deduplication & Linked Band Inventory Sync', () => {
       flatShippingRate: 4,
       taxRate: 0,
     });
+  });
+
+  it('scopes wishlist IDs per userId without cross-account leakage', () => {
+    expect(getWishlistStorageKey('user_alpha')).toBe('nexus_shop_wishlist_user_alpha');
+    expect(getWishlistStorageKey('user_beta')).toBe('nexus_shop_wishlist_user_beta');
+
+    const resA1 = toggleWishlistItem('item_101', 'user_alpha');
+    const resA2 = toggleWishlistItem('item_202', 'user_alpha');
+    expect(resA1.added).toBe(true);
+    expect(resA2.ids).toEqual(['item_202', 'item_101']);
+
+    const resB = toggleWishlistItem('item_999', 'user_beta');
+    expect(resB.ids).toEqual(['item_999']);
+
+    expect(getWishlistIds('user_alpha')).toEqual(['item_202', 'item_101']);
+    expect(getWishlistIds('user_beta')).toEqual(['item_999']);
+
+    const toggledOff = toggleWishlistItem('item_101', 'user_alpha');
+    expect(toggledOff.added).toBe(false);
+    expect(getWishlistIds('user_alpha')).toEqual(['item_202']);
+  });
+
+  it('computes currency-aware free shipping thresholds and flags mixed-currency carts', () => {
+    const jpyBreakdown = calculateCartShippingBreakdown(
+      [
+        {
+          id: 'jp_tee',
+          bandName: 'Tokyo Noise',
+          price: 4500,
+          quantity: 1,
+          currency: 'JPY',
+        },
+      ],
+      {},
+      'JPY'
+    );
+    expect(jpyBreakdown.primaryCurrency).toBe('JPY');
+    expect(jpyBreakdown.hasMixedCurrencies).toBe(false);
+    expect(jpyBreakdown.groups[0].freeThreshold).toBe(10000);
+    expect(jpyBreakdown.shippingTotal).toBe(700);
+    expect(jpyBreakdown.grandTotal).toBe(5200);
+
+    const mixedBreakdown = calculateCartShippingBreakdown([
+      { id: 'us_1', bandName: 'US Band', price: 30, quantity: 1, currency: 'USD' },
+      { id: 'eu_1', bandName: 'EU Band', price: 25, quantity: 1, currency: 'EUR' },
+    ]);
+    expect(mixedBreakdown.hasMixedCurrencies).toBe(true);
+    expect(mixedBreakdown.currencies).toEqual(['USD', 'EUR']);
+  });
+
+  it('persists listing status changes and immediately marks sold items out of stock', async () => {
+    const item = { id: 'closet_status_1', price: 85, stock: 1 };
+    expect(getListingStatus(item.id)).toBe('available');
+    expect(getItemAvailableStock(item).isSoldOut).toBe(false);
+
+    await setListingStatus(item.id, 'pending', 'user_marketplace_items');
+    expect(getListingStatus(item.id)).toBe('pending');
+    expect(getItemAvailableStock(item).isSoldOut).toBe(false);
+
+    await setListingStatus(item.id, 'sold', 'user_marketplace_items');
+    expect(getListingStatus(item.id)).toBe('sold');
+    expect(getItemAvailableStock(item).isSoldOut).toBe(true);
   });
 });

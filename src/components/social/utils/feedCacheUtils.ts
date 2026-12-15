@@ -78,7 +78,7 @@ export async function loadFeedCache(portalRole: string, userId?: string, workspa
     const key = getFeedCacheKey(portalRole, userId, workspaceEntityId);
     const stored = await socialFeedStore.getItem<FeedItem[]>(key);
     if (stored && Array.isArray(stored)) {
-      const deletedPosts = getDeletedPostIdsLocal();
+      const deletedPosts = getDeletedPostIdsLocal(userId);
       const cleaned = stored.filter(p => p && !deletedPosts.includes(p.id) && !isBrokenOrDeletedPost(p));
       if (cleaned.length !== stored.length) {
         // Immediately persist cleaned cache back to IndexedDB
@@ -107,12 +107,17 @@ export async function saveFeedCache(portalRole: string, feed: FeedItem[], userId
 }
 
 /**
- * Get locally deleted post IDs from localStorage
+ * Get locally deleted post IDs from localStorage, scoped per user/workspace key when provided
  */
-export function getDeletedPostIdsLocal(): string[] {
+export function getDeletedPostIdsLocal(scopeKey?: string): string[] {
   try {
-    const saved = localStorage.getItem('nexus_deleted_posts');
-    if (saved) return JSON.parse(saved);
+    const cleanScope = String(scopeKey || '').trim();
+    const storageKey = cleanScope ? `nexus_deleted_posts_${cleanScope}` : 'nexus_deleted_posts';
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
   } catch (e) {
     console.warn('Error reading nexus_deleted_posts from localStorage:', e);
   }
@@ -120,14 +125,16 @@ export function getDeletedPostIdsLocal(): string[] {
 }
 
 /**
- * Mark a post as deleted in localStorage
+ * Mark a post as deleted in localStorage, scoped per user/workspace key when provided
  */
-export function addDeletedPostIdLocal(postId: string): void {
+export function addDeletedPostIdLocal(postId: string, scopeKey?: string): void {
   try {
-    const existing = getDeletedPostIdsLocal();
+    const cleanScope = String(scopeKey || '').trim();
+    const storageKey = cleanScope ? `nexus_deleted_posts_${cleanScope}` : 'nexus_deleted_posts';
+    const existing = getDeletedPostIdsLocal(cleanScope || undefined);
     if (!existing.includes(postId)) {
       const updated = [...existing, postId];
-      localStorage.setItem('nexus_deleted_posts', JSON.stringify(updated));
+      localStorage.setItem(storageKey, JSON.stringify(updated));
     }
   } catch (e) {
     console.warn('Error saving nexus_deleted_posts to localStorage:', e);

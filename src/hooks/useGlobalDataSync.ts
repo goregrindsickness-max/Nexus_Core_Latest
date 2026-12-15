@@ -58,8 +58,13 @@ export function useGlobalDataSync({
   const hasPendingSyncRef = useRef<boolean>(true);
   const isSyncRunningRef = useRef<boolean>(false);
   const permanentlyFailedSyncKeysRef = useRef<Set<string>>(new Set());
+  const syncRetryMetaRef = useRef<Map<string, { retryCount: number; nextRetryAt: number }>>(new Map());
+
+  const GLOBAL_SYNC_BACKOFF_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000] as const;
+  const MAX_GLOBAL_SYNC_RETRIES = GLOBAL_SYNC_BACKOFF_MS.length;
 
   const syncOfflineQueue = async () => {
+    if (isEgressCircuitBreakerActive()) return;
     const supabase = getSupabase();
     if (!supabase || !navigator.onLine) return;
 
@@ -360,14 +365,27 @@ export function useGlobalDataSync({
 
         // Push snake_case flight row to Supabase immediately if online
         const supabase = getSupabase();
-        if (supabase && navigator.onLine) {
+        if (supabase && navigator.onLine && !isEgressCircuitBreakerActive()) {
           const cleanPayload = sanitizeFlightForDb(mutatedItem);
+          const targetId = mutatedItem.id;
           executeWithSchemaResilience(
             async (p) => await supabase.from('flights').upsert([p]),
             cleanPayload
-          ).catch((err) => {
-            console.warn('[Flight Sync] Deferred flight upsert to background queue:', err);
-          });
+          )
+            .then((res: any) => {
+              if (res?.error) {
+                console.warn('[Flight Sync] Deferred flight upsert to background queue:', res.error);
+                return;
+              }
+              setFlights((curr) => {
+                const next = curr.map((f) => (f.id === targetId ? { ...f, is_synced: true } : f));
+                itinerariesStore.setItem('nexus_master_itineraries', JSON.stringify(next)).catch(() => {});
+                return next;
+              });
+            })
+            .catch((err) => {
+              console.warn('[Flight Sync] Deferred flight upsert to background queue:', err);
+            });
         }
       });
       itinerariesStore.setItem('nexus_master_itineraries', JSON.stringify(updated)).catch(e => console.warn('Storage limit exceeded during itineraries commit', e));
@@ -394,10 +412,12 @@ export function useGlobalDataSync({
       
       // Push to Supabase if online
       const supabase = getSupabase();
-      if (supabase && navigator.onLine) {
+      if (supabase && navigator.onLine && !isEgressCircuitBreakerActive()) {
+        const syncedIds: string[] = [];
         supabase.auth.getUser().then(async ({ data: authData }) => {
           const activeAuthId = authData?.user?.id;
           for (const m of mutations) {
+            if (isEgressCircuitBreakerActive()) break;
             const uploadedShow = await ensureShowFlyerUploaded(m, activeAuthId);
             const prunedDbShow = sanitizeShowForDb(uploadedShow);
             if (!prunedDbShow.creator_id && activeAuthId) {
@@ -422,7 +442,22 @@ export function useGlobalDataSync({
               console.warn('Failed to sync show to Supabase:', error.message);
             } else {
               invalidateSupabaseQueryCache('shows:');
+              if (m.id) syncedIds.push(String(m.id));
+              if (prunedDbShow.id) syncedIds.push(String(prunedDbShow.id));
             }
+          }
+
+          if (syncedIds.length > 0) {
+            const syncedSet = new Set(syncedIds);
+            setShows(curr => {
+              const next = curr.map(s =>
+                syncedSet.has(String(s.id)) || (s.client_id && syncedSet.has(String(s.client_id)))
+                  ? { ...s, is_synced: true }
+                  : s
+              );
+              showsStore.setItem('nexus_master_shows', JSON.stringify(next)).catch(() => {});
+              return next;
+            });
           }
         }).catch(() => {});
       }
@@ -464,15 +499,23 @@ export function useGlobalDataSync({
     try {
 
     const processQueueForModule = async (store: any, storageKey: string, tableName: string, idPrefix: string, stateUpdateFn?: Function) => {
+      if (isEgressCircuitBreakerActive()) return;
       const masterCache = await store.getItem(storageKey);
       if (!masterCache) return;
       let items: any[] = JSON.parse(masterCache as string);
       let needsUpdate = false;
+      const nowMs = Date.now();
 
       for (let i = 0; i < items.length; i++) {
+        if (isEgressCircuitBreakerActive()) break;
         let item = items[i];
         const syncKey = `${tableName}:${item?.id ?? i}`;
+        const retryMeta = syncRetryMetaRef.current.get(syncKey);
         if (item.is_synced === false && !permanentlyFailedSyncKeysRef.current.has(syncKey)) {
+          if (retryMeta && retryMeta.nextRetryAt > nowMs) {
+            remainingUnsyncedCount++;
+            continue;
+          }
           remainingUnsyncedCount++;
           try {
             const payload = { ...item };
@@ -632,7 +675,9 @@ export function useGlobalDataSync({
             const { data, error } = res;
 
             if (error) {
-              const errCode = String(error.code || '');
+              const errCode = String(error.code || '').toUpperCase();
+              const errStatus = Number((error as any).status || (error as any).statusCode);
+              const errMsg = String(error.message || '').toLowerCase();
               const isPermanentClientError =
                 errCode === '402' ||
                 errCode === '411' ||
@@ -641,17 +686,43 @@ export function useGlobalDataSync({
                 errCode === '23505' ||
                 errCode.startsWith('22') ||
                 errCode.startsWith('23') ||
+                errCode.startsWith('42') ||
+                errCode.startsWith('PGRST') ||
+                errStatus === 400 ||
+                errStatus === 401 ||
+                errStatus === 403 ||
+                errStatus === 404 ||
+                errStatus === 409 ||
+                errStatus === 422 ||
+                errMsg.includes('row-level security') ||
+                errMsg.includes('permission denied') ||
                 isBypassRequiredError(error);
               if (isPermanentClientError) {
                 permanentlyFailedSyncKeysRef.current.add(syncKey);
+                syncRetryMetaRef.current.delete(syncKey);
                 remainingUnsyncedCount = Math.max(0, remainingUnsyncedCount - 1);
-                console.warn(`[GLOBAL SYNC API BLOCK] ${errCode || 'Bypass'} for ${tableName} (deferring item ${syncKey} for session).`);
-                break;
+                console.warn(`[GLOBAL SYNC QUARANTINE] ${errCode || errStatus || 'Permanent'} for ${tableName} (${syncKey}); quarantined for session.`);
+                continue;
               }
-              console.warn(`[GLOBAL SYNC] Queue sync warning for ${tableName} (bypassed):`, error);
+              const nextRetry = (retryMeta?.retryCount ?? 0) + 1;
+              if (nextRetry > MAX_GLOBAL_SYNC_RETRIES) {
+                permanentlyFailedSyncKeysRef.current.add(syncKey);
+                syncRetryMetaRef.current.delete(syncKey);
+                remainingUnsyncedCount = Math.max(0, remainingUnsyncedCount - 1);
+                console.warn(`[GLOBAL SYNC QUARANTINE] Exceeded ${MAX_GLOBAL_SYNC_RETRIES} retries on ${tableName} (${syncKey}); quarantined.`);
+                continue;
+              }
+              const backoffMs =
+                GLOBAL_SYNC_BACKOFF_MS[Math.min(nextRetry - 1, GLOBAL_SYNC_BACKOFF_MS.length - 1)];
+              syncRetryMetaRef.current.set(syncKey, {
+                retryCount: nextRetry,
+                nextRetryAt: Date.now() + backoffMs,
+              });
+              console.warn(`[GLOBAL SYNC] Backoff (${Math.round(backoffMs / 1000)}s) for ${tableName} (${syncKey}):`, error.message || error);
               break;
             }
             if (data) {
+               syncRetryMetaRef.current.delete(syncKey);
                items[i] =
                  tableName === 'flights'
                    ? mapDbFlightToClient(data, item)
@@ -660,6 +731,19 @@ export function useGlobalDataSync({
                needsUpdate = true;
             }
           } catch (e) {
+            const nextRetry = (retryMeta?.retryCount ?? 0) + 1;
+            if (nextRetry > MAX_GLOBAL_SYNC_RETRIES) {
+              permanentlyFailedSyncKeysRef.current.add(syncKey);
+              syncRetryMetaRef.current.delete(syncKey);
+              remainingUnsyncedCount = Math.max(0, remainingUnsyncedCount - 1);
+            } else {
+              const backoffMs =
+                GLOBAL_SYNC_BACKOFF_MS[Math.min(nextRetry - 1, GLOBAL_SYNC_BACKOFF_MS.length - 1)];
+              syncRetryMetaRef.current.set(syncKey, {
+                retryCount: nextRetry,
+                nextRetryAt: Date.now() + backoffMs,
+              });
+            }
             console.error(`[GLOBAL SYNC] Queue sync exception for ${tableName} (halting):`, e);
             break; // HALT loop
           }

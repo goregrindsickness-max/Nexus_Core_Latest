@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   isIndustryChecklistRole,
   resolveOnboardingChecklistSteps,
+  resolveWorkspaceChecklistRole,
+  resolveWorkspaceChecklistSteps,
+  resolveActiveChecklistStorageKey,
   calculateChecklistSummary,
   getChecklistPersistedState,
   setChecklistMinimized,
@@ -299,6 +302,154 @@ describe('INVARIANT: Role-Aware 7-Step Profile Activation Checklist & Birthday S
     expect(updatedCore.show_birthday_shoutout).toBe(true);
     expect(updatedCore.promoter_metadata?.birthday_month).toBe(11);
     expect(updatedCore.promoter_metadata?.birthday_day).toBe(15);
+  });
+
+  it('locks personal/industry_pro checklist at 7/7 once Scene Pioneer is unlocked', () => {
+    const lockedSteps = resolveOnboardingChecklistSteps({
+      role: 'industry_pro',
+      avatar_url: 'https://example.com/avatar.jpg',
+      cover_url: '',
+      subscribedCircles: [],
+      pushEnabled: false,
+      hasCreatedOrClaimedEntity: false,
+      hasPublishedFlyerTrackOrMerch: false,
+      lockAllCompleted: true,
+    });
+    const summary = calculateChecklistSummary(lockedSteps);
+    expect(summary.completedCount).toBe(7);
+    expect(summary.totalCount).toBe(7);
+    expect(summary.percentage).toBe(100);
+    expect(summary.isComplete).toBe(true);
+  });
+
+  it('resolves distinct 4-step workspace checklists for band, label, promoter, and creative workspaces', () => {
+    const storage = createMemoryStorage();
+
+    expect(resolveWorkspaceChecklistRole('band')).toBe('band');
+    expect(resolveWorkspaceChecklistRole('label')).toBe('label');
+    expect(resolveWorkspaceChecklistRole('promoter')).toBe('promoter');
+    expect(resolveWorkspaceChecklistRole('creative')).toBe('creative');
+    expect(resolveWorkspaceChecklistRole('fan_only')).toBeNull();
+    expect(resolveWorkspaceChecklistRole('industry_pro')).toBeNull();
+    expect(resolveWorkspaceChecklistRole(undefined, { active_workspace: 'band' })).toBe('band');
+
+    // Scoped storage keys keep workspace checklists isolated from personal onboarding
+    expect(
+      resolveActiveChecklistStorageKey('band', { id: 'u1' }, { id: 'band-99' })
+    ).toBe('u1__ws_band_band-99');
+    expect(resolveActiveChecklistStorageKey('industry_pro', { id: 'u1' })).toBe('u1');
+
+    // 1. Band Workspace (0/4 initially -> 4/4 when band assets/bio/show/merch are set)
+    const bandIncomplete = resolveWorkspaceChecklistSteps({
+      workspaceRole: 'band',
+      userProfile: { id: 'u1' },
+      activeBand: { id: 'b1', name: 'Grave Ritual' },
+      storage,
+    });
+    expect(bandIncomplete).toHaveLength(4);
+    expect(bandIncomplete.map((s) => s.id)).toEqual([
+      'band_branding',
+      'band_identity',
+      'band_show_calendar',
+      'band_merch_release',
+    ]);
+    expect(bandIncomplete.every((s) => !s.completed)).toBe(true);
+
+    const bandComplete = resolveWorkspaceChecklistSteps({
+      workspaceRole: 'band',
+      userProfile: { id: 'u1' },
+      activeBand: {
+        id: 'b1',
+        name: 'Grave Ritual',
+        logo_url: 'https://cdn.example.com/band-logo.png',
+        cover_url: 'https://cdn.example.com/band-cover.png',
+        bio: 'Old-school brutal death metal from Dallas.',
+        genre: 'Death Metal',
+      },
+      liveEvents: [{ id: 'ev1', band_id: 'b1', headliner: 'Grave Ritual' }],
+      shopItems: [{ id: 'm1', band_id: 'b1', title: 'Tour Tee' }],
+      storage,
+    });
+    const bandSummary = calculateChecklistSummary(bandComplete, {
+      pillPrefix: 'Band Setup',
+      badgeLabel: 'Band Ready',
+    });
+    expect(bandSummary.completedCount).toBe(4);
+    expect(bandSummary.totalCount).toBe(4);
+    expect(bandSummary.percentage).toBe(100);
+    expect(bandSummary.pillLabel).toBe('Band Setup • 4/4 (100%)');
+    expect(bandSummary.unlockedBadge).toBe('Band Ready');
+
+    // 2. Label Workspace
+    storage.setItem('label_catalog_releases', JSON.stringify([{ id: 'rel-1', title: 'Demo LP' }]));
+    const labelSteps = resolveWorkspaceChecklistSteps({
+      workspaceRole: 'label',
+      userProfile: {
+        id: 'u1',
+        label_id: 'lbl-1',
+        label_avatar: 'https://cdn.example.com/label-logo.png',
+        label_banner: 'https://cdn.example.com/label-banner.png',
+        label_band_roster: ['b1'],
+        label_stripe_connected: true,
+      },
+      storage,
+    });
+    expect(labelSteps.map((s) => s.id)).toEqual([
+      'label_branding',
+      'label_roster',
+      'label_catalog',
+      'label_payouts',
+    ]);
+    expect(labelSteps.every((s) => s.completed)).toBe(true);
+
+    // 3. Promoter Workspace
+    const promoterSteps = resolveWorkspaceChecklistSteps({
+      workspaceRole: 'promoter',
+      userProfile: {
+        id: 'u1',
+        promoter_id: 'prom-1',
+        promoter_logo: 'https://cdn.example.com/prom-logo.png',
+        promoter_cover_image: 'https://cdn.example.com/prom-cover.png',
+        promoter_metadata: {
+          brand_name: 'Doom Circuit Booking',
+          booking_email: 'book@doomcircuit.io',
+          saved_venues: ['The Crypt'],
+        },
+      },
+      liveEvents: [{ id: 'ev-prom', promoter_id: 'prom-1' }],
+      storage,
+    });
+    expect(promoterSteps.map((s) => s.id)).toEqual([
+      'promoter_branding',
+      'promoter_agency_details',
+      'promoter_first_event',
+      'promoter_venues_routing',
+    ]);
+    expect(promoterSteps.every((s) => s.completed)).toBe(true);
+
+    // 4. Creative Workspace
+    const creativeSteps = resolveWorkspaceChecklistSteps({
+      workspaceRole: 'creative',
+      userProfile: {
+        id: 'u1',
+        creative_avatar: 'https://cdn.example.com/studio-logo.png',
+        creative_banner: 'https://cdn.example.com/studio-banner.png',
+        creative_metadata: {
+          primary_category: 'Album Art & Merch Design',
+          day_rate: '$350/day',
+          portfolio_link: 'https://art.example.com',
+          booking_email: 'art@studio.io',
+        },
+      },
+      storage,
+    });
+    expect(creativeSteps.map((s) => s.id)).toEqual([
+      'creative_branding',
+      'creative_craft_rates',
+      'creative_portfolio',
+      'creative_bookings',
+    ]);
+    expect(creativeSteps.every((s) => s.completed)).toBe(true);
   });
 });
 

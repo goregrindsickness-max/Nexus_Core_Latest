@@ -7,18 +7,26 @@ import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
 
 
 /**
- * Resolves ALL valid active user IDs (primary Supabase session UID + local profile ID)
- * so messaging queries never miss threads across persona switches or async auth hydration.
+ * Resolves the active authenticated user ID from the live Supabase session (or explicit expectedUserId),
+ * avoiding cross-account leaks from unrelated legacy localStorage keys on shared devices.
  */
-export const getAllValidUserIds = async (client?: any): Promise<string[]> => {
+export const getAllValidUserIds = async (
+  client?: any,
+  expectedUserId?: string | null
+): Promise<string[]> => {
   const ids = new Set<string>();
   const supabase = client || getSupabase();
+
+  if (expectedUserId && !String(expectedUserId).startsWith('ey')) {
+    ids.add(String(expectedUserId).trim());
+  }
 
   if (supabase) {
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user?.id) ids.add(session.user.id);
-      if (!session?.user?.id) {
+      if (session?.user?.id) {
+        ids.add(session.user.id);
+      } else {
         const { data: { user } } = await supabase.auth.getUser();
         if (user?.id) ids.add(user.id);
       }
@@ -27,22 +35,15 @@ export const getAllValidUserIds = async (client?: any): Promise<string[]> => {
     }
   }
 
-  if (typeof localStorage !== 'undefined') {
+  // Only consult cached profile if no live auth session or explicit user ID was resolved
+  if (ids.size === 0 && typeof localStorage !== 'undefined') {
     try {
-      const authTokenRaw = localStorage.getItem('nexus_core_auth_token');
-      if (authTokenRaw) {
-        const parsed = JSON.parse(authTokenRaw);
-        if (parsed?.user?.id) ids.add(parsed.user.id);
-      }
       const savedProfile = localStorage.getItem('nexus_core_user_profile');
       if (savedProfile) {
         const parsed = JSON.parse(savedProfile);
-        if (parsed?.id) ids.add(parsed.id);
-      }
-      const savedUser = localStorage.getItem('nexus_user');
-      if (savedUser) {
-        const parsed = JSON.parse(savedUser);
-        if (parsed?.id) ids.add(parsed.id);
+        if (parsed?.id && !String(parsed.id).startsWith('ey')) {
+          ids.add(String(parsed.id).trim());
+        }
       }
     } catch (e) {
       console.warn('Messaging Warning: Failed to parse local storage profile for user ID:', e);
@@ -84,31 +85,21 @@ export const sendDirectMessage = async (
   senderId: string,
   recipientId: string,
   text: string,
-  options?: { skipPush?: boolean; senderName?: string; recipientEmail?: string }
-) => {
-  console.warn('=== [SEND MESSAGE DIAGNOSTIC] ===');
-  console.warn('1. Sender ID:', senderId);
-  console.warn('2. Recipient ID:', recipientId);
-  console.warn('3. Message Text:', text);
-
-  const supabase = getSupabase();
-  if (supabase) {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const sessionUid = session?.user?.id || 'NO_AUTH_SESSION';
-      console.warn('4. Supabase Auth UID:', sessionUid);
-      if (sessionUid !== 'NO_AUTH_SESSION' && sessionUid !== senderId) {
-        console.warn('⚠️ RLS MISMATCH WARNING: senderId (', senderId, ') differs from authenticated Supabase session UID (', sessionUid, '). If Supabase RLS is enabled on nexus_chats, Supabase will reject this insert!');
-      }
-    } catch (e) {}
+  options?: {
+    skipPush?: boolean;
+    senderName?: string;
+    senderAvatar?: string;
+    recipientEmail?: string;
+    bandId?: string | null;
+    workspaceType?: 'band' | 'personal' | 'industry_pro';
   }
+) => {
+  const supabase = getSupabase();
 
   if (!senderId || !recipientId || !text || !text.trim()) {
     console.error('[Direct Chat] Send aborted: Missing senderId, recipientId, or empty message text.');
     return { success: false, error: 'Missing senderId, recipientId, or empty message text' };
   }
-
-  console.log(`[Direct Chat] Attempting DB insert from ${senderId} -> ${recipientId}`);
 
   if (!supabase) {
     console.error('[Direct Chat] Supabase client unavailable.');
@@ -116,8 +107,8 @@ export const sendDirectMessage = async (
   }
 
   const trimmed = text.trim();
-  if (trimmed.includes('data:image/')) {
-    console.error('[Direct Chat] Send aborted: Inline base64 data:image/ payloads are not allowed in nexus_chats.');
+  if (trimmed.includes('data:image/') || trimmed.includes('data:audio/')) {
+    console.error('[Direct Chat] Send aborted: Inline base64 data:image/ or data:audio/ payloads are not allowed in nexus_chats.');
     return { success: false, error: 'Inline base64 images are not allowed in messages; upload to Storage first.' };
   }
 

@@ -629,6 +629,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                     <UnifiedPortalSwitcher
                       userProfile={userProfile}
                       setUserProfile={setUserProfile}
+                      portalRole="band"
                       setActiveTab={setActiveTab}
                       setDashboardV2ActiveNav={setDashboardV2ActiveNav}
                       activeBand={activeBand}

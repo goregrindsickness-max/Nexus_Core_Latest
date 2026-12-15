@@ -12,6 +12,8 @@ import {
   Sparkles 
 } from 'lucide-react';
 import { usePinchZoom } from '../../../hooks/usePinchZoom';
+import { registerBackHandler } from '../../../utils/swipeBackRegistry';
+import { triggerSafeRemoteFileDownload } from '../../../utils/financeExport';
 
 export interface PhotoLightboxModalProps {
   previewImage: string | null;
@@ -57,6 +59,21 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [setPreviewImage]);
 
+  useEffect(() => {
+    if (!previewImage) return;
+    return registerBackHandler('photo-lightbox-modal', {
+      priority: 35,
+      canGoBack: () => true,
+      goBack: () => {
+        if (showExifDrawer) {
+          setShowExifDrawer(false);
+          return;
+        }
+        setPreviewImage(null);
+      },
+    });
+  }, [previewImage, showExifDrawer, setPreviewImage]);
+
   const activeFilterStyle = STAGE_FILTERS.find(f => f.id === activeFilterId)?.filter || 'none';
 
   const handleCopyLink = () => {
@@ -68,13 +85,11 @@ export const PhotoLightboxModal: React.FC<PhotoLightboxModalProps> = ({
 
   const handleDownload = () => {
     if (!previewImage) return;
-    const a = document.createElement('a');
-    a.href = previewImage;
-    a.download = `nexus-pit-photo-${Date.now()}.jpg`;
-    a.target = '_blank';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    void triggerSafeRemoteFileDownload({
+      url: previewImage,
+      filename: `nexus-pit-photo-${Date.now()}.jpg`,
+      mimeType: 'image/jpeg',
+    });
   };
 
   return (

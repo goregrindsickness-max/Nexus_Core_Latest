@@ -23,6 +23,7 @@ import { supabase } from '../../../lib/supabaseClient';
 import { authFetch } from '../../../utils/apiConfig';
 import {
   calculateCartShippingBreakdown,
+  getCurrencyShippingDefaults,
   type CartFulfillmentMap,
 } from '../../../services/shopCommerceService';
 import {
@@ -90,6 +91,7 @@ export function StripeCartCheckoutModal({
   const initialPersonalShipping = getInitialPersonalShipping(userProfile);
   const personalBuyerName = resolvePersonalBuyerName(userProfile);
   const personalBuyerEmail = resolvePersonalBuyerEmail(userProfile);
+  const [contactEmail, setContactEmail] = useState<string>(() => personalBuyerEmail || '');
   const [useWalletAddress, setUseWalletAddress] = useState<boolean>(!hasCompletePersonalShipping(initialPersonalShipping));
   const [shippingName, setShippingName] = useState<string>(initialPersonalShipping.name || personalBuyerName);
   const [shippingStreet, setShippingStreet] = useState<string>(initialPersonalShipping.street);
@@ -99,6 +101,12 @@ export function StripeCartCheckoutModal({
   const [shippingPhone, setShippingPhone] = useState<string>(initialPersonalShipping.phone);
   const [saveShippingToProfile, setSaveShippingToProfile] = useState<boolean>(true);
   const [addressErrors, setAddressErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (personalBuyerEmail && !contactEmail) {
+      setContactEmail(personalBuyerEmail);
+    }
+  }, [personalBuyerEmail, contactEmail]);
 
   useEffect(() => {
     let active = true;
@@ -126,10 +134,12 @@ export function StripeCartCheckoutModal({
   );
   const stripeCurrency = activeCurrency.toLowerCase();
   const fmtMoney = (amt: number) => formatCurrency(amt, activeCurrency);
+  const { freeThreshold: currencyFreeThreshold } = getCurrencyShippingDefaults(activeCurrency);
 
-  const { groups, subtotal, shippingTotal, grandTotal } = calculateCartShippingBreakdown(
+  const { groups, subtotal, shippingTotal, grandTotal, currencies, hasMixedCurrencies } = calculateCartShippingBreakdown(
     cartItems,
-    fulfillmentMap
+    fulfillmentMap,
+    activeCurrency
   );
   const requiresShipping = groups.some((g) => g.fulfillment.mode !== 'booth_pickup');
   const totalAmount = grandTotal;
@@ -189,6 +199,15 @@ export function StripeCartCheckoutModal({
   };
 
   const handlePay = async (method: 'GOOGLE_WALLET' | 'APPLE_PAY' | 'PAYPAL' | 'STRIPE') => {
+    if (hasMixedCurrencies) {
+      setCheckoutError(`Your cart mixes currencies (${currencies.join(', ')}). Please keep one currency per checkout.`);
+      return;
+    }
+    const resolvedContactEmail = (personalBuyerEmail || contactEmail).trim();
+    if (!personalBuyerEmail && (!resolvedContactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedContactEmail))) {
+      setCheckoutError('Please enter a valid contact email address for receipt & order updates.');
+      return;
+    }
     if (!validateCustomAddress()) return;
 
     if (method === 'GOOGLE_WALLET' && !walletsState.google.linked) {
@@ -265,11 +284,11 @@ export function StripeCartCheckoutModal({
           stripeAccountId: primaryPayoutRoute.stripeAccountId,
           paymentMethodPreference: method,
           shippingAddress: resolvedShippingPayload,
-          customerEmail: personalBuyerEmail || undefined,
+          customerEmail: resolvedContactEmail || undefined,
           orderType: isAllCloset ? 'closet' : 'cart',
           metadata: {
             customerName: shippingName.trim() || personalBuyerName || 'Customer',
-            customerEmail: personalBuyerEmail,
+            customerEmail: resolvedContactEmail,
             paymentMethodPreference: method,
             currency: stripeCurrency,
             shippingCost: String(shippingTotal),
@@ -379,7 +398,7 @@ export function StripeCartCheckoutModal({
               <div className="flex justify-between items-center text-zinc-400">
                 <span>Shipping</span>
                 <span className={shippingTotal === 0 ? 'text-emerald-400 font-bold' : 'text-zinc-200'}>
-                  {shippingTotal === 0 ? (requiresShipping ? `FREE (${fmtMoney(75)}+ Unlocked)` : 'FREE (Merch Booth Pickup)') : fmtMoney(shippingTotal)}
+                  {shippingTotal === 0 ? (requiresShipping ? `FREE (${fmtMoney(currencyFreeThreshold)}+ Unlocked)` : 'FREE (Merch Booth Pickup)') : fmtMoney(shippingTotal)}
                 </span>
               </div>
               <div className="flex justify-between items-center pt-1.5 border-t border-zinc-800/80">
@@ -396,6 +415,22 @@ export function StripeCartCheckoutModal({
                 </span>
               </div>
             </div>
+
+            {!personalBuyerEmail && (
+              <div className="p-3 bg-zinc-950/80 rounded-2xl border border-zinc-800/90 space-y-1.5">
+                <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 block">
+                  Contact Email (for Receipt &amp; Tracking) *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder="you@domain.com"
+                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none"
+                />
+              </div>
+            )}
 
             {/* Merch Booth Pickup Notice if selected */}
             {groups.some((g) => g.fulfillment.mode === 'booth_pickup') && (

@@ -28,6 +28,7 @@ import {
   Handshake,
   Loader2,
   ClipboardCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   fetchOfficialShopItems,
@@ -35,9 +36,12 @@ import {
 } from '../../services/shopMerchService';
 import {
   getItemAvailableStock,
+  getItemFormatPrice,
+  getCurrencyShippingDefaults,
   findUpcomingShowsForBand,
   getWishlistIds,
   toggleWishlistItem,
+  syncWishlistFromSupabase,
   getListingStatus,
   setListingStatus,
   getListingOffersMap,
@@ -45,12 +49,12 @@ import {
   isPhysicalMediaItem,
   resolveItemTracks,
   deduplicateStorefrontItems,
-  FREE_SHIPPING_THRESHOLD_PER_BAND,
   type ListingOfferRecord,
 } from '../../services/shopCommerceService';
 import { AddMarketplaceItemModal, SCENE_EXCHANGE_SUBCATEGORIES } from '../profile/AddMarketplaceItemModal';
 import { ShopOrdersConfirmationPanel } from './ShopOrdersConfirmationPanel';
 import { useLocalePreferences, formatCurrency, normalizeCurrencyCode, getCurrencySymbol } from '../../utils/localePreferences';
+import { invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
 
 type ChatType = any;
 type ActiveShopLane = 'official' | 'exchange' | 'everything';
@@ -192,6 +196,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     triggerNotification,
     addToCart = () => {},
     openCheckout = () => {},
+    cartItems = [],
+    setIsCartOpen = () => {},
     chats = [],
     setChats = () => {},
     allProfiles = [],
@@ -201,7 +207,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     feed = [],
   } = props;
 
-  const localePrefs = useLocalePreferences({ userProfile });
+  const { preferences: localePrefs } = useLocalePreferences({ userProfile });
+  const currentUserId = userProfile?.id ? String(userProfile.id) : null;
 
   // One Roof, Two Lanes switcher (Default: Official Drops)
   const [activeLane, setActiveLane] = useState<ActiveShopLane>('official');
@@ -209,8 +216,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const [activeFulfillmentPills, setActiveFulfillmentPills] = useState<FulfillmentPill[]>([]);
   const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price_asc' | 'price_desc' | 'urgency'>('featured');
   const [sizeFilter, setSizeFilter] = useState<string>('all');
+  const [isFiltersOpen, setIsFiltersOpen] = useState<boolean>(false);
+  const [heroSlideIdx, setHeroSlideIdx] = useState<number>(0);
   const [showWishlistOnly, setShowWishlistOnly] = useState<boolean>(false);
-  const [wishlistIds, setWishlistIds] = useState<string[]>(() => getWishlistIds());
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => getWishlistIds(userProfile?.id));
   const [showOrdersPanel, setShowOrdersPanel] = useState<boolean>(false);
   const [isClosetModalOpen, setIsClosetModalOpen] = useState<boolean>(false);
 
@@ -260,21 +269,36 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       rawCat.includes('media') ||
       nameLower.includes('vinyl') ||
       nameLower.includes(' lp') ||
-      nameLower.includes('cassette');
+      nameLower.includes('cassette') ||
+      Boolean(m.formats) ||
+      (Array.isArray(m.tracks) && m.tracks.length > 0);
     return {
       ...m,
       id: String(m.id),
       name: m.name,
       price: Number(m.price) || 0,
+      currency: m.currency ? String(m.currency).toUpperCase() : undefined,
       category: isPhysical ? 'media' : 'apparel',
       subcategory: resolveCanonicalSubcategory(m),
       rawCategory: m.category,
       condition: m.condition || 'New',
       description: m.description || '',
-      sizes: Array.isArray(m.sizes) && m.sizes.length > 0 ? m.sizes : ['S', 'M', 'L', 'XL', '2XL'],
+      sizes:
+        Array.isArray(m.sizes) && m.sizes.length > 0
+          ? m.sizes
+          : isPhysical
+            ? ['Vinyl LP', 'CD Digipak', 'Cassette Tape']
+            : ['S', 'M', 'L', 'XL', '2XL'],
       thumbnail: m.thumbnail,
       images: Array.isArray(m.images) && m.images.length > 0 ? m.images : m.thumbnail ? [m.thumbnail] : [],
       stock: m.stock !== undefined ? Number(m.stock) : 25,
+      variants: m.variants,
+      variantStocks: m.variantStocks,
+      formats: m.formats,
+      formatPrices: m.formatPrices,
+      tracks: m.tracks,
+      pressingInfo: m.pressingInfo,
+      isPreOrder: Boolean(m.isPreOrder),
       isLimited: Boolean(m.is_timed || (m.stock !== undefined && Number(m.stock) <= 25)),
       seller: m.seller_name || m.band_name || 'Nexus Merchant',
       seller_name: m.seller_name || m.band_name || 'Nexus Merchant',
@@ -507,7 +531,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     async (pageNum: number, append: boolean) => {
       setExchangeLoading(true);
       try {
-        const res = await fetchSceneExchangeClosetItems({ page: pageNum, pageSize: 24 });
+        const res = await fetchSceneExchangeClosetItems({
+          page: pageNum,
+          pageSize: 48,
+        });
         const mapped = res.items.map(mapServiceClosetItem);
         setExchangeItems((prev) => (append ? deduplicateStorefrontItems([...prev, ...mapped]) : mapped));
         setExchangeHasMore(res.hasMore);
@@ -521,7 +548,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     [mapServiceClosetItem]
   );
 
-  // Lazy load ONLY when Shop tab is opened
+  // Sync user-scoped wishlist from localStorage & Supabase
+  useEffect(() => {
+    setWishlistIds(getWishlistIds(currentUserId));
+    if (currentUserId) {
+      let active = true;
+      syncWishlistFromSupabase(currentUserId).then((synced) => {
+        if (active && Array.isArray(synced)) {
+          setWishlistIds(synced);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+  }, [currentUserId]);
+
+  // Lazy load ONLY when Shop tab is opened; subcategory & fulfillment pills filter client-side
   useEffect(() => {
     if (activeTab !== 'shop') return;
     loadLocalRealCatalog();
@@ -539,6 +582,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       setStoreVersion((v) => v + 1);
     };
     const onMerchDropCreated = () => {
+      invalidateSupabaseQueryCache('shop:official:');
       loadLocalRealCatalog();
       if (activeTab === 'shop' || hasLoadedOnOpenRef.current) {
         loadOfficialPage(0, false);
@@ -546,13 +590,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       setStoreVersion((v) => v + 1);
     };
     const onClosetUpdated = () => {
+      invalidateSupabaseQueryCache('shop:closet:');
       if (activeTab === 'shop' || hasLoadedOnOpenRef.current) {
         loadExchangePage(0, false);
       }
       setStoreVersion((v) => v + 1);
     };
     const onWishlistUpdate = (e: any) => {
-      setWishlistIds(Array.isArray(e?.detail) ? e.detail : getWishlistIds());
+      const detailIds = Array.isArray(e?.detail?.ids)
+        ? e.detail.ids
+        : Array.isArray(e?.detail)
+          ? e.detail
+          : null;
+      setWishlistIds(detailIds || getWishlistIds(currentUserId));
     };
     const onListingStatusUpdate = () => setStoreVersion((v) => v + 1);
     const onOffersUpdate = (e: any) => {
@@ -575,7 +625,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       window.removeEventListener('nexus_listing_status_updated', onListingStatusUpdate);
       window.removeEventListener('nexus_listing_offers_updated', onOffersUpdate);
     };
-  }, [activeTab, loadLocalRealCatalog, loadOfficialPage, loadExchangePage]);
+  }, [activeTab, currentUserId, loadLocalRealCatalog, loadOfficialPage, loadExchangePage]);
 
   // 1-second tick for live drop countdowns when viewing shop
   useEffect(() => {
@@ -691,8 +741,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     return deduplicateStorefrontItems([...officialLaneCatalog, ...exchangeLaneCatalog]);
   }, [activeLane, officialLaneCatalog, exchangeLaneCatalog]);
 
-  // Derive user city + upcoming tour stop cities for "Near Me / Tour Stop" pill
-  const nearMeCityTokens = useMemo(() => {
+  // Derive user home city tokens (strictly from user's location profile) for "Near Me / Tour Stop"
+  const userCityTokens = useMemo(() => {
     const tokens = new Set<string>();
     const addToken = (val?: string) => {
       if (!val) return;
@@ -705,19 +755,50 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     addToken(userProfile?.city);
     addToken(userProfile?.state_province || userProfile?.state);
     addToken(userProfile?.location);
-    (liveEvents || []).forEach((ev: any) => {
-      addToken(ev?.city);
-      addToken(ev?.state || ev?.state_province);
-      addToken(ev?.location);
-    });
     return Array.from(tokens);
-  }, [userProfile, liveEvents]);
+  }, [userProfile]);
 
   const toggleFulfillmentPill = (pill: FulfillmentPill) => {
     setActiveFulfillmentPills((prev) =>
       prev.includes(pill) ? prev.filter((p) => p !== pill) : [...prev, pill]
     );
   };
+
+  // Curated Featured Drops for Hero Spotlight Carousel
+  const featuredDrops = useMemo(() => {
+    const candidates = officialLaneCatalog.filter((item) => {
+      if (!item || item.hidden) return false;
+      const stockInfo = getItemAvailableStock(item);
+      if (stockInfo.isSoldOut || item.is_sold || item.status === 'sold') return false;
+      if (shopBrandFilter) {
+        const bf = shopBrandFilter.toLowerCase().trim();
+        const hayBrand = `${item.artist || ''} ${item.bandName || ''} ${item.brand || ''} ${item.seller || ''} ${item.name || ''}`.toLowerCase();
+        if (!hayBrand.includes(bf)) return false;
+      }
+      return true;
+    });
+    return [...candidates]
+      .sort((a, b) => {
+        const score = (x: any) =>
+          (x.is_timed ? 4 : 0) +
+          (x.isPreOrder ? 3 : 0) +
+          (x.isLimited ? 2 : 0) +
+          (x.thumbnail && !String(x.thumbnail).includes('unsplash') ? 1 : 0);
+        return score(b) - score(a);
+      })
+      .slice(0, 4);
+  }, [officialLaneCatalog, shopBrandFilter, storeVersion]);
+
+  useEffect(() => {
+    if (heroSlideIdx >= featuredDrops.length && featuredDrops.length > 0) {
+      setHeroSlideIdx(0);
+    }
+  }, [heroSlideIdx, featuredDrops.length]);
+
+  const cartItemCount = useMemo(
+    () => (cartItems || []).reduce((sum: number, ci: any) => sum + Math.max(1, Number(ci?.quantity || 1)), 0),
+    [cartItems]
+  );
 
   // Filtered & sorted unified items
   const filteredItems = useMemo(() => {
@@ -755,13 +836,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       // Fulfillment pills
       if (activeFulfillmentPills.includes('near_me')) {
         const itemLoc = `${item.city || ''} ${item.state_province || ''} ${item.location || ''}`.toLowerCase();
-        const hasTourBooth =
-          item.lane === 'official' &&
-          findUpcomingShowsForBand(item.artist || item.bandName || item.seller, liveEvents).length > 0;
-        const matchesCity =
-          nearMeCityTokens.length > 0 &&
-          nearMeCityTokens.some((tok) => itemLoc.includes(tok));
-        if (!matchesCity && !hasTourBooth) return false;
+        const bandShows =
+          item.lane === 'official'
+            ? findUpcomingShowsForBand(item.artist || item.bandName || item.seller, liveEvents)
+            : [];
+        if (userCityTokens.length > 0) {
+          const matchesCity = userCityTokens.some((tok) => itemLoc.includes(tok));
+          const hasLocalTourStop = bandShows.some((ev) => {
+            const showLoc = `${ev.city || ''} ${ev.venue || ''}`.toLowerCase();
+            return userCityTokens.some((tok) => showLoc.includes(tok));
+          });
+          if (!matchesCity && !hasLocalTourStop) return false;
+        } else {
+          // When user profile has no city set yet, surface active tour stops and city-tagged listings
+          const hasAnyTourStop = bandShows.length > 0;
+          const hasSpecificCity = Boolean(item.city || item.state_province);
+          if (!hasAnyTourStop && !hasSpecificCity) return false;
+        }
       }
 
       if (activeFulfillmentPills.includes('ships_to_me')) {
@@ -774,9 +865,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
         const isLocalOnly =
           item.shipping_scope === 'Local Pick-up Only' || item.deliveryOption === 'local_meetup';
         if (isLocalOnly) return false;
+        const itemCur = normalizeCurrencyCode(item.currency || localePrefs.currency);
+        const { freeThreshold } = getCurrencyShippingDefaults(itemCur);
         if (item.sourceTable === 'user_marketplace_items') {
           if (Number(item.shipping_price || 0) > 0) return false;
-        } else if (Number(item.price || 0) < FREE_SHIPPING_THRESHOLD_PER_BAND) {
+        } else if (Number(item.price || 0) < freeThreshold) {
           return false;
         }
       }
@@ -819,8 +912,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     shopBrandFilter,
     shopSearchQuery,
     activeFulfillmentPills,
-    nearMeCityTokens,
+    userCityTokens,
     liveEvents,
+    localePrefs.currency,
     sortBy,
     storeVersion,
   ]);
@@ -971,16 +1065,29 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     );
   };
 
+  const getDefaultVariantForItem = useCallback((item: any): string | undefined => {
+    if (Array.isArray(item?.sizes) && item.sizes.length > 0) {
+      const firstAvail = item.sizes.find((sz: string) => !getItemAvailableStock(item, sz).isVariantSoldOut);
+      return firstAvail || item.sizes[0];
+    }
+    return item?.size ? String(item.size) : undefined;
+  }, []);
+
   const buildCheckoutPayload = (item: any, chosenSize?: string, qty: number = 1) => {
     const isCloset = item?.sourceTable === 'user_marketplace_items';
+    const effectiveSize = chosenSize || item.size || undefined;
+    const resolvedPrice = getItemFormatPrice(item, effectiveSize);
+    const resolvedCurrency = normalizeCurrencyCode(item.currency || localePrefs.currency);
     return {
       ...item,
       id: item.id,
+      price: resolvedPrice,
+      currency: resolvedCurrency,
       marketplaceItemId: isCloset ? item.marketplaceItemId || item.id : undefined,
       sourceTable: item.sourceTable,
-      size: chosenSize || item.size || undefined,
+      size: effectiveSize,
       quantity: isCloset ? 1 : qty,
-      sizes: Array.isArray(item.sizes) && item.sizes.length > 0 ? item.sizes : chosenSize ? [chosenSize] : [],
+      sizes: Array.isArray(item.sizes) && item.sizes.length > 0 ? item.sizes : effectiveSize ? [effectiveSize] : [],
       sellerId: item.seller_id || item.sellerId || item.band_id || item.bandId || '',
       sellerName: item.seller_name || item.seller || item.bandName || item.artist || item.brand || 'Merchant',
       bandName: item.bandName || item.artist || item.seller_name || item.seller || item.brand || 'Merchant',
@@ -1053,59 +1160,108 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
             .trim() === currentUserHandle))
   );
 
+  const modalCurrency = selectedShopItem
+    ? normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency)
+    : localePrefs.currency;
+  const modalResolvedPrice = selectedShopItem
+    ? getItemFormatPrice(selectedShopItem, selectedSize || selectedShopItem.size)
+    : 0;
+  const activeHeroItem = featuredDrops[heroSlideIdx] || featuredDrops[0] || null;
+  const advancedFilterCount = activeFulfillmentPills.length + (sizeFilter !== 'all' ? 1 : 0);
+  const hasAnyFilterActive =
+    selectedSubcategory !== 'All' ||
+    advancedFilterCount > 0 ||
+    Boolean(shopSearchQuery) ||
+    showWishlistOnly ||
+    Boolean(shopBrandFilter);
+
   return (
     <>
       <div className="max-w-6xl mx-auto px-4 py-6 pb-24">
-        {/* Brutalist Industrial Storefront Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-5 border-b border-zinc-800/80">
-          <div>
-            <p className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#00ffcc]">
-              One Roof, Two Lanes · Protected Payout (92.23% Net)
-            </p>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-1 flex items-center gap-2.5">
-              <ShoppingBag className="w-6 h-6 text-[#A855F7]" />
-              <span>NEXUS SHOP &amp; SCENE EXCHANGE</span>
+        {/* Centered Cyberpunk Obsidian Storefront Header */}
+        <div className="relative overflow-hidden rounded-2xl bg-[#09090b] border border-zinc-800/90 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_32px_rgba(168,85,247,0.12)]">
+          {/* Cyberpunk Grid & Dual-Neon Aura */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(168,85,247,0.16),transparent_62%),radial-gradient(ellipse_at_bottom,rgba(0,255,204,0.09),transparent_65%)]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(0,255,204,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(168,85,247,0.035)_1px,transparent_1px)] bg-[size:24px_24px]"
+          />
+
+          {/* HUD Corner Reticle Brackets */}
+          <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#00ffcc]/75" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#A855F7]/75" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#A855F7]/75" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#00ffcc]/75" />
+
+          <div className="relative z-10 flex flex-col items-center">
+            <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-[#00ffcc]/80 to-transparent" />
+
+            <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_14px_rgba(168,85,247,0.35)]">
+              <ShoppingBag className="w-6 h-6 text-[#00ffcc] shrink-0 drop-shadow-[0_0_8px_rgba(0,255,204,0.55)]" />
+              <span>NEXUS SHOP</span>
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00ffcc] via-purple-400 to-[#A855F7]">
+                &amp; SCENE EXCHANGE
+              </span>
             </h1>
-            <p className="text-xs text-zinc-400 mt-1">
-              Verified Band/Label Drops alongside peer-to-peer Fan &amp; Crew Closet listings.
+
+            <p className="text-xs text-zinc-400 mt-2 max-w-lg mx-auto leading-relaxed">
+              Official physical media, merch drops, and peer-to-peer touring gear under one roof.
             </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsClosetModalOpen(true)}
-              className="px-3.5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border border-purple-400/30 transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
-              <span>+ List in Closet</span>
-            </button>
+            <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-zinc-700/80 to-transparent" />
 
-            <button
-              type="button"
-              onClick={() => setShowOrdersPanel((prev) => !prev)}
-              className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono ${
-                showOrdersPanel
-                  ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc]'
-                  : 'bg-[#121216] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
-              }`}
-            >
-              <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>My Orders</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCartOpen(true)}
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                  cartItemCount > 0
+                    ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.18)]'
+                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
+                }`}
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <span>Bag ({cartItemCount})</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowWishlistOnly((prev) => !prev)}
-              className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono tabular-nums ${
-                showWishlistOnly
-                  ? 'bg-[#E11D48]/20 border-[#E11D48]/60 text-rose-300'
-                  : 'bg-[#121216] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
-              }`}
-            >
-              <Heart className={`w-3.5 h-3.5 ${showWishlistOnly ? 'fill-[#E11D48] text-[#E11D48]' : ''}`} />
-              <span>Saved ({wishlistIds.length})</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowOrdersPanel((prev) => !prev)}
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono whitespace-nowrap shrink-0 ${
+                  showOrdersPanel
+                    ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.18)]'
+                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
+                }`}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <span>My Orders</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowWishlistOnly((prev) => !prev)}
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                  showWishlistOnly
+                    ? 'bg-[#E11D48]/20 border-[#E11D48]/60 text-rose-300 shadow-[0_0_14px_rgba(225,29,72,0.2)]'
+                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#A855F7]/50 hover:text-white'
+                }`}
+              >
+                <Heart className={`w-3.5 h-3.5 ${showWishlistOnly ? 'fill-[#E11D48] text-[#E11D48]' : 'text-[#A855F7]'}`} />
+                <span>Saved ({wishlistIds.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsClosetModalOpen(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border border-[#00ffcc]/40 shadow-[0_0_18px_rgba(168,85,247,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <span>List in Closet</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1116,74 +1272,185 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           triggerNotification={triggerNotification}
         />
 
-        {/* Top Lane Switcher: Official Drops | Scene Exchange (Closet & Gear) | Everything */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-[#09090b] border border-zinc-800 rounded-2xl mb-5">
-          <button
-            type="button"
-            onClick={() => setActiveLane('official')}
-            className={`px-4 py-3 rounded-xl text-left transition-all cursor-pointer border ${
-              activeLane === 'official'
-                ? 'bg-[#18181b] border-[#00ffcc]/60 text-white shadow-lg'
-                : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-[#121216]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-black uppercase tracking-wider">Official Drops</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/30">
-                {officialLaneCatalog.length}
-              </span>
-            </div>
-            <p className="text-[10px] text-zinc-500 mt-0.5 font-mono">
-              Verified Band, Label &amp; Promoter Releases
-            </p>
-          </button>
+        {/* Featured Drop Hero Spotlight Carousel */}
+        {activeHeroItem && !shopSearchQuery && !showWishlistOnly && activeLane !== 'exchange' && (
+          (() => {
+            const heroDefaultVariant = getDefaultVariantForItem(activeHeroItem);
+            const heroPrice = getItemFormatPrice(activeHeroItem, heroDefaultVariant);
+            const heroCurrency = normalizeCurrencyCode(activeHeroItem.currency || localePrefs.currency);
+            const heroImg = activeHeroItem.thumbnail || activeHeroItem.image || getShopCategoryFallback(activeHeroItem);
+            const heroSeller =
+              activeHeroItem.bandName ||
+              activeHeroItem.artist ||
+              activeHeroItem.brand ||
+              activeHeroItem.seller_name ||
+              activeHeroItem.seller ||
+              'Official Artist';
+            const heroCountdown = activeHeroItem.is_timed
+              ? formatCountdownRemaining(
+                  activeHeroItem.expires_at,
+                  activeHeroItem.created_at,
+                  activeHeroItem.duration_hours
+                )
+              : null;
+            const heroVerified = isSellerVerified(heroSeller, activeHeroItem.seller_id || activeHeroItem.band_id);
+            const isHeroOwner = Boolean(currentUserId && activeHeroItem.seller_id === currentUserId);
 
-          <button
-            type="button"
-            onClick={() => setActiveLane('exchange')}
-            className={`px-4 py-3 rounded-xl text-left transition-all cursor-pointer border ${
-              activeLane === 'exchange'
-                ? 'bg-[#18181b] border-[#A855F7]/70 text-white shadow-lg'
-                : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-[#121216]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-black uppercase tracking-wider">
-                Scene Exchange (Closet &amp; Gear)
-              </span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/15 text-[#A855F7] border border-[#A855F7]/40">
-                {exchangeLaneCatalog.length}
-              </span>
-            </div>
-            <p className="text-[10px] text-zinc-500 mt-0.5 font-mono">
-              Peer-to-Peer Fan &amp; Crew Closet Listings
-            </p>
-          </button>
+            return (
+              <div className="bg-[#121216] border border-zinc-800 rounded-2xl overflow-hidden mb-5">
+                <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
+                  <div
+                    onClick={() => openProductModal(activeHeroItem)}
+                    className="md:col-span-5 bg-[#09090b] relative aspect-[4/3] md:aspect-auto md:min-h-[240px] flex items-center justify-center p-4 border-b md:border-b-0 md:border-r border-zinc-800 cursor-pointer group"
+                  >
+                    <img
+                      src={heroImg}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = getShopCategoryFallback(activeHeroItem);
+                      }}
+                      alt={activeHeroItem.name}
+                      referrerPolicy="no-referrer"
+                      className="max-h-56 w-full object-contain transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-[#09090b]/90 border border-[#00ffcc]/50 text-[#00ffcc] text-[9px] font-mono font-black uppercase tracking-wider">
+                      Featured Drop
+                    </span>
+                    {featuredDrops.length > 1 && (
+                      <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHeroSlideIdx((prev) => (prev - 1 + featuredDrops.length) % featuredDrops.length);
+                          }}
+                          aria-label="Previous featured drop"
+                          className="w-7 h-7 rounded-lg bg-[#09090b]/90 border border-zinc-700 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHeroSlideIdx((prev) => (prev + 1) % featuredDrops.length);
+                          }}
+                          aria-label="Next featured drop"
+                          className="w-7 h-7 rounded-lg bg-[#09090b]/90 border border-zinc-700 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveLane('everything')}
-            className={`px-4 py-3 rounded-xl text-left transition-all cursor-pointer border ${
-              activeLane === 'everything'
-                ? 'bg-[#18181b] border-[#E11D48]/60 text-white shadow-lg'
-                : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-[#121216]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-black uppercase tracking-wider">Everything</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#E11D48]/15 text-rose-300 border border-[#E11D48]/40">
-                {officialLaneCatalog.length + exchangeLaneCatalog.length}
-              </span>
-            </div>
-            <p className="text-[10px] text-zinc-500 mt-0.5 font-mono">
-              Unified Global Shop &amp; Exchange Catalog
-            </p>
-          </button>
-        </div>
+                  <div className="md:col-span-7 p-5 sm:p-6 flex flex-col justify-between gap-4">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                        <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                          <span className="text-[#A855F7] font-bold">{heroSeller}</span>
+                          {heroVerified && <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />}
+                          <span className="text-zinc-600">·</span>
+                          <span className="text-zinc-400">{resolveCanonicalSubcategory(activeHeroItem)}</span>
+                        </span>
+                        {heroCountdown ? (
+                          <span className="inline-flex items-center gap-1 text-amber-400 text-[11px] font-mono tabular-nums">
+                            <Clock className="w-3 h-3" />
+                            {heroCountdown}
+                          </span>
+                        ) : activeHeroItem.isPreOrder ? (
+                          <span className="text-[11px] font-mono text-sky-400">Pre-Order Edition</span>
+                        ) : activeHeroItem.isLimited ? (
+                          <span className="text-[11px] font-mono text-amber-400">Limited Pressing</span>
+                        ) : null}
+                      </div>
+
+                      <h2
+                        onClick={() => openProductModal(activeHeroItem)}
+                        className="text-xl sm:text-2xl font-black text-white leading-tight cursor-pointer hover:text-[#00ffcc] transition-colors"
+                      >
+                        {activeHeroItem.name}
+                      </h2>
+
+                      {activeHeroItem.description && (
+                        <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
+                          {activeHeroItem.description}
+                        </p>
+                      )}
+
+                      {Array.isArray(activeHeroItem.sizes) && activeHeroItem.sizes.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {activeHeroItem.sizes.slice(0, 4).map((sz: string) => (
+                            <span
+                              key={`hero-sz-${sz}`}
+                              className="px-2 py-0.5 rounded bg-[#09090b] border border-zinc-800 text-[10px] font-mono text-zinc-300"
+                            >
+                              {sz}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-zinc-800/80">
+                      <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
+                        <span className="text-2xl font-black text-[#00ffcc]">
+                          {formatCurrency(heroPrice, heroCurrency)}
+                        </span>
+                        {isPhysicalMediaItem(activeHeroItem) && (
+                          <span className="text-[11px] text-zinc-400">+ Digital Master</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openProductModal(activeHeroItem)}
+                          className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider border border-purple-400/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Shop Drop
+                        </button>
+                        {!isHeroOwner && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const payload = buildCheckoutPayload(activeHeroItem, heroDefaultVariant, 1);
+                              addToCart(payload, heroDefaultVariant, 1);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <ShoppingCart className="w-3.5 h-3.5 text-[#00ffcc]" />
+                            <span>Quick Add</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {featuredDrops.length > 1 && (
+                      <div className="flex items-center gap-1.5">
+                        {featuredDrops.map((d, idx) => (
+                          <button
+                            key={`hero-dot-${d.id || idx}`}
+                            type="button"
+                            onClick={() => setHeroSlideIdx(idx)}
+                            aria-label={`View featured drop ${idx + 1}`}
+                            className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                              idx === heroSlideIdx ? 'w-6 bg-[#00ffcc]' : 'w-2 bg-zinc-700 hover:bg-zinc-500'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        )}
 
         {/* Dedicated Artist / Brand Filter Banner */}
         {shopBrandFilter && (
-          <div className="w-full bg-[#121216] border border-zinc-800 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="w-full bg-[#121216] border border-zinc-800 rounded-2xl p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-[10px] font-mono uppercase tracking-widest text-[#A855F7]">
                 Active Storefront Filter
@@ -1204,67 +1471,191 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           </div>
         )}
 
-        {/* Unified Search, Sort & Size Toolbar */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 mb-3.5">
-          <div className="md:col-span-6 relative">
-            <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={shopSearchQuery}
-              onChange={(e) => setShopSearchQuery(e.target.value)}
-              placeholder="Search drops, vinyl, amps, pedals, city, or seller..."
-              className="w-full bg-[#121216] border border-zinc-800 focus:border-[#A855F7] rounded-xl pl-10 pr-9 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none transition-colors"
-            />
-            {shopSearchQuery && (
-              <button
-                type="button"
-                onClick={() => setShopSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
-                aria-label="Clear search"
+        {/* Compact Segmented Lane Switcher + Single-Row Search, Sort & Filters */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
+          <div className="inline-flex items-center p-1 bg-[#09090b] border border-zinc-800 rounded-xl overflow-x-auto no-scrollbar shrink-0">
+            {(
+              [
+                {
+                  id: 'official' as const,
+                  label: 'Official Drops',
+                  count: officialLaneCatalog.length,
+                  activeClass: 'bg-[#18181b] text-white border-[#00ffcc]/50',
+                  badgeClass: 'bg-[#00ffcc]/15 text-[#00ffcc]',
+                },
+                {
+                  id: 'exchange' as const,
+                  label: 'Scene Exchange',
+                  count: exchangeLaneCatalog.length,
+                  activeClass: 'bg-[#18181b] text-white border-[#A855F7]/60',
+                  badgeClass: 'bg-purple-500/15 text-[#A855F7]',
+                },
+                {
+                  id: 'everything' as const,
+                  label: 'All',
+                  count: officialLaneCatalog.length + exchangeLaneCatalog.length,
+                  activeClass: 'bg-[#18181b] text-white border-zinc-600',
+                  badgeClass: 'bg-zinc-800 text-zinc-200',
+                },
+              ] as const
+            ).map((laneTab) => {
+              const isActive = activeLane === laneTab.id;
+              return (
+                <button
+                  key={laneTab.id}
+                  type="button"
+                  onClick={() => setActiveLane(laneTab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? laneTab.activeClass
+                      : 'border-transparent text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span>{laneTab.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums ${
+                      isActive ? laneTab.badgeClass : 'bg-zinc-900 text-zinc-500'
+                    }`}
+                  >
+                    {laneTab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-1 items-center gap-2 min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={shopSearchQuery}
+                onChange={(e) => setShopSearchQuery(e.target.value)}
+                placeholder="Search drops, vinyl, amps, city, or seller..."
+                className="w-full bg-[#121216] border border-zinc-800 focus:border-[#A855F7] rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none transition-colors"
+              />
+              {shopSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setShopSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-[#121216] border border-zinc-800 rounded-xl px-2.5 shrink-0">
+              <ArrowUpDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="bg-transparent py-2 text-xs text-zinc-200 focus:outline-none cursor-pointer"
+                aria-label="Sort products"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+                <option value="featured" className="bg-[#09090b]">Featured</option>
+                <option value="newest" className="bg-[#09090b]">Newest</option>
+                <option value="price_asc" className="bg-[#09090b]">Price: Low–High</option>
+                <option value="price_desc" className="bg-[#09090b]">Price: High–Low</option>
+                <option value="urgency" className="bg-[#09090b]">Low Stock</option>
+              </select>
+            </div>
 
-          <div className="md:col-span-3 flex items-center gap-2 bg-[#121216] border border-zinc-800 rounded-xl px-3">
-            <ArrowUpDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="w-full bg-transparent py-2.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
-              aria-label="Sort products"
+            <button
+              type="button"
+              onClick={() => setIsFiltersOpen((prev) => !prev)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
+                isFiltersOpen || advancedFilterCount > 0
+                  ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc]'
+                  : 'bg-[#121216] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
+              }`}
             >
-              <option value="featured" className="bg-[#09090b]">Sort: Featured</option>
-              <option value="newest" className="bg-[#09090b]">Sort: Newest</option>
-              <option value="price_asc" className="bg-[#09090b]">Price: Low to High</option>
-              <option value="price_desc" className="bg-[#09090b]">Price: High to Low</option>
-              <option value="urgency" className="bg-[#09090b]">Low Stock First</option>
-            </select>
-          </div>
-
-          <div className="md:col-span-3">
-            <select
-              value={sizeFilter}
-              onChange={(e) => setSizeFilter(e.target.value)}
-              className="w-full bg-[#121216] border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
-              aria-label="Filter by size or format"
-            >
-              <option value="all" className="bg-[#09090b]">All Sizes / Formats</option>
-              <option value="S" className="bg-[#09090b]">Size S</option>
-              <option value="M" className="bg-[#09090b]">Size M</option>
-              <option value="L" className="bg-[#09090b]">Size L</option>
-              <option value="XL" className="bg-[#09090b]">Size XL</option>
-              <option value="2XL" className="bg-[#09090b]">Size 2XL</option>
-              <option value="Vinyl" className="bg-[#09090b]">Vinyl LP</option>
-              <option value="CD" className="bg-[#09090b]">CD Digipak</option>
-              <option value="Cassette" className="bg-[#09090b]">Cassette</option>
-            </select>
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}</span>
+            </button>
           </div>
         </div>
 
-        {/* Sub-Category Filter Strip */}
-        <div className="flex gap-1.5 mb-2.5 overflow-x-auto pb-1 no-scrollbar">
+        {/* Collapsible Filters Popover Panel */}
+        {isFiltersOpen && (
+          <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-4 mb-3 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+                  Size / Format:
+                </span>
+                <select
+                  value={sizeFilter}
+                  onChange={(e) => setSizeFilter(e.target.value)}
+                  className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none cursor-pointer"
+                  aria-label="Filter by size or format"
+                >
+                  <option value="all" className="bg-[#09090b]">All Sizes / Formats</option>
+                  <option value="S" className="bg-[#09090b]">Size S</option>
+                  <option value="M" className="bg-[#09090b]">Size M</option>
+                  <option value="L" className="bg-[#09090b]">Size L</option>
+                  <option value="XL" className="bg-[#09090b]">Size XL</option>
+                  <option value="2XL" className="bg-[#09090b]">Size 2XL</option>
+                  <option value="Vinyl" className="bg-[#09090b]">Vinyl LP</option>
+                  <option value="CD" className="bg-[#09090b]">CD Digipak</option>
+                  <option value="Cassette" className="bg-[#09090b]">Cassette Tape</option>
+                </select>
+              </div>
+
+              {hasAnyFilterActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSubcategory('All');
+                    setActiveFulfillmentPills([]);
+                    setSizeFilter('all');
+                    setShopSearchQuery('');
+                    setShowWishlistOnly(false);
+                    setShopBrandFilter(null);
+                  }}
+                  className="self-start sm:self-auto text-xs font-mono text-[#E11D48] hover:text-rose-300 font-bold cursor-pointer"
+                >
+                  Reset All Filters
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-800/80">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                Fulfillment:
+              </span>
+              {(
+                [
+                  { id: 'near_me', label: 'Near Me / Tour Stop', icon: MapPin },
+                  { id: 'ships_to_me', label: 'Ships to Me', icon: Truck },
+                  { id: 'free_shipping', label: 'Free Shipping', icon: ShieldCheck },
+                  { id: 'local_pickup', label: 'Local Pickup', icon: Handshake },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const active = activeFulfillmentPills.includes(id);
+                return (
+                  <button
+                    key={`fulfill-${id}`}
+                    type="button"
+                    onClick={() => toggleFulfillmentPill(id)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                      active
+                        ? 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/60'
+                        : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Single Horizontal Category Strip */}
+        <div className="flex items-center gap-1.5 mb-5 overflow-x-auto pb-1 no-scrollbar">
           {(['All', ...SCENE_EXCHANGE_SUBCATEGORIES] as const).map((sub) => (
             <button
               type="button"
@@ -1279,45 +1670,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               {sub}
             </button>
           ))}
-        </div>
-
-        {/* Fulfillment Filter Strip */}
-        <div className="flex flex-wrap items-center gap-2 mb-6">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-            Fulfillment:
-          </span>
-          {(
-            [
-              { id: 'near_me', label: 'Near Me / Tour Stop', icon: MapPin },
-              { id: 'ships_to_me', label: 'Ships to Me', icon: Truck },
-              { id: 'free_shipping', label: 'Free Shipping', icon: ShieldCheck },
-              { id: 'local_pickup', label: 'Local Pickup', icon: Handshake },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => {
-            const active = activeFulfillmentPills.includes(id);
-            return (
-              <button
-                key={`fulfill-${id}`}
-                type="button"
-                onClick={() => toggleFulfillmentPill(id)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
-                  active
-                    ? 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/60'
-                    : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
-                }`}
-              >
-                <Icon className="w-3 h-3" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-
-          {(selectedSubcategory !== 'All' ||
-            activeFulfillmentPills.length > 0 ||
-            sizeFilter !== 'all' ||
-            shopSearchQuery ||
-            showWishlistOnly ||
-            shopBrandFilter) && (
+          {!isFiltersOpen && hasAnyFilterActive && (
             <button
               type="button"
               onClick={() => {
@@ -1328,9 +1681,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                 setShowWishlistOnly(false);
                 setShopBrandFilter(null);
               }}
-              className="ml-auto text-xs font-mono text-[#E11D48] hover:text-rose-300 font-bold cursor-pointer"
+              className="ml-auto px-2.5 py-1.5 rounded-lg text-[11px] font-mono text-[#E11D48] hover:text-rose-300 font-bold shrink-0 cursor-pointer"
             >
-              Reset Filters
+              Clear
             </button>
           )}
         </div>
@@ -1357,6 +1710,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                   : null;
                 const sellerLabel =
                   item.seller_name || item.artist || item.bandName || item.brand || item.seller || 'Nexus';
+                const sellerVerified = isSellerVerified(
+                  sellerLabel,
+                  item.seller_id || item.band_id || item.bandId
+                );
                 const subLabel = resolveCanonicalSubcategory(item);
                 const hasFailed = Boolean(brokenImageIds[idStr]);
                 const imgSrc = item.thumbnail || item.image || getShopCategoryFallback(item);
@@ -1365,6 +1722,26 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                   (item.location && item.location !== 'Local' ? item.location : '');
                 const shippingNum = Number(item.shipping_price || 0);
                 const isLocalOnly = item.shipping_scope === 'Local Pick-up Only';
+                const defaultVariant = getDefaultVariantForItem(item);
+                const resolvedCardPrice = getItemFormatPrice(item, defaultVariant);
+                const cardCurrency = normalizeCurrencyCode(item.currency || localePrefs.currency);
+                const isCardOwner = Boolean(currentUserId && item.seller_id === currentUserId);
+
+                const formatSummary = (() => {
+                  const sizesArr: string[] = Array.isArray(item.sizes) ? item.sizes : [];
+                  if (isPhysicalMediaItem(item)) {
+                    const tags: string[] = [];
+                    if (sizesArr.some((s) => /vinyl|lp/i.test(s))) tags.push('LP');
+                    if (sizesArr.some((s) => /cd|digipak/i.test(s))) tags.push('CD');
+                    if (sizesArr.some((s) => /cassette|tape/i.test(s))) tags.push('CS');
+                    return tags.length > 0 ? tags.join(' · ') : 'Physical';
+                  }
+                  if (sizesArr.length > 1) {
+                    return `${sizesArr[0]}–${sizesArr[sizesArr.length - 1]}`;
+                  }
+                  if (sizesArr.length === 1) return sizesArr[0];
+                  return null;
+                })();
 
                 return (
                   <div
@@ -1408,7 +1785,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         aria-label={isSaved ? 'Remove from saved' : 'Save item'}
                         onClick={(e) => {
                           e.stopPropagation();
-                          const res = toggleWishlistItem(idStr);
+                          const res = toggleWishlistItem(idStr, currentUserId);
                           setWishlistIds(res.ids);
                           triggerNotification?.(res.added ? `Saved "${item.name}"` : 'Removed from Saved');
                         }}
@@ -1429,19 +1806,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                     {/* Card Details */}
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-2 border-t border-zinc-800/80">
                       <div>
-                        <div className="text-[10px] font-mono text-zinc-400 truncate">
-                          <span>{subLabel}</span>
-                          <span className="mx-1.5 text-zinc-600">·</span>
-                          <span>{sellerLabel}</span>
+                        <div className="flex items-center gap-1 text-[10px] font-mono text-zinc-400 truncate">
+                          <span className="truncate">{subLabel}</span>
+                          <span className="text-zinc-600 shrink-0">·</span>
+                          <span className="truncate inline-flex items-center gap-1">
+                            {sellerLabel}
+                            {sellerVerified && (
+                              <ShieldCheck className="w-3 h-3 text-[#00ffcc] shrink-0" />
+                            )}
+                          </span>
                         </div>
                         <h3 className="text-sm font-bold text-white mt-1 leading-snug line-clamp-2 group-hover:text-[#00ffcc] transition-colors">
                           {item.name}
                         </h3>
 
-                        {isCloset && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono text-zinc-400">
-                            {item.condition && <span className="text-zinc-300">{item.condition}</span>}
-                            {locationText && (
+                        {(formatSummary || (isCloset && (item.condition || locationText))) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-mono text-zinc-400">
+                            {formatSummary && <span className="text-zinc-300">{formatSummary}</span>}
+                            {isCloset && item.condition && (
+                              <span className="text-zinc-300">{item.condition}</span>
+                            )}
+                            {isCloset && locationText && (
                               <span className="inline-flex items-center gap-0.5 text-zinc-400">
                                 <MapPin className="w-2.5 h-2.5 text-[#A855F7]" />
                                 {locationText}
@@ -1451,17 +1836,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         )}
                       </div>
 
-                      <div className="space-y-1 pt-1 border-t border-zinc-800/60 font-mono tabular-nums">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-sm font-black text-[#00ffcc]">
-                            {formatCurrency(Number(item.price || 0), normalizeCurrencyCode(item.currency || localePrefs.currency))}
-                          </span>
-                          <span className="text-[10px] truncate text-zinc-400">
+                      <div className="pt-2 border-t border-zinc-800/60 flex items-center justify-between gap-2 font-mono tabular-nums">
+                        <div className="min-w-0">
+                          <div className="text-sm font-black text-[#00ffcc]">
+                            {formatCurrency(resolvedCardPrice, cardCurrency)}
+                          </div>
+                          <div className="text-[10px] truncate text-zinc-400">
                             {isCloset ? (
                               isLocalOnly ? (
                                 <span className="text-purple-300">Local Pickup</span>
                               ) : shippingNum > 0 ? (
-                                `+${formatCurrency(shippingNum, normalizeCurrencyCode(item.currency || localePrefs.currency))} ship`
+                                `+${formatCurrency(shippingNum, cardCurrency)} ship`
                               ) : (
                                 <span className="text-emerald-400">Free Ship</span>
                               )
@@ -1472,8 +1857,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             ) : isPhysicalMediaItem(item) ? (
                               <span className="text-zinc-400">+ Digital</span>
                             ) : null}
-                          </span>
+                          </div>
                         </div>
+
+                        {!isSoldOut && !isCardOwner && (
+                          <button
+                            type="button"
+                            aria-label={`Quick add ${item.name} to bag`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const payload = buildCheckoutPayload(item, defaultVariant, 1);
+                              addToCart(payload, defaultVariant, 1);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#09090b] hover:bg-purple-600 border border-zinc-700 hover:border-[#A855F7] text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <ShoppingCart className="w-3 h-3 text-[#00ffcc]" />
+                            <span>Add</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1524,7 +1925,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                 onClick={() => setIsClosetModalOpen(true)}
                 className="px-5 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
               >
-                <Plus className="w-4 h-4 text-[#00ffcc]" /> + List in Closet
+                <Plus className="w-4 h-4 text-[#00ffcc]" /> List in Closet
               </button>
               {activeLane !== 'everything' && (
                 <button
@@ -1646,7 +2047,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         <button
                           type="button"
                           onClick={() => {
-                            const res = toggleWishlistItem(String(selectedShopItem.id));
+                            const res = toggleWishlistItem(String(selectedShopItem.id), currentUserId);
                             setWishlistIds(res.ids);
                           }}
                           className="text-xs text-zinc-400 hover:text-[#E11D48] flex items-center gap-1 cursor-pointer"
@@ -1664,14 +2065,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
                       <div className="flex items-center gap-3 mt-2 font-mono tabular-nums">
                         <span className="text-2xl font-black text-[#00ffcc]">
-                          {formatCurrency(Number(selectedShopItem.price || 0), normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))}
+                          {formatCurrency(modalResolvedPrice, modalCurrency)}
                         </span>
                         {modalIsCloset && (
                           <span className="text-xs text-zinc-400">
                             {selectedShopItem.shipping_scope === 'Local Pick-up Only'
                               ? 'Local Pickup Only'
                               : Number(selectedShopItem.shipping_price || 0) > 0
-                                ? `+${formatCurrency(Number(selectedShopItem.shipping_price), normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))} shipping`
+                                ? `+${formatCurrency(Number(selectedShopItem.shipping_price), modalCurrency)} shipping`
                                 : 'Free Shipping'}
                           </span>
                         )}
@@ -1735,6 +2136,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         <div className="flex flex-wrap gap-1.5">
                           {selectedShopItem.sizes.map((size: string) => {
                             const vStock = getItemAvailableStock(selectedShopItem, size);
+                            const vPrice = getItemFormatPrice(selectedShopItem, size);
                             return (
                               <button
                                 type="button"
@@ -1747,7 +2149,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                     : 'bg-[#18181b] border-zinc-800 text-zinc-300 hover:border-zinc-700'
                                 }`}
                               >
-                                {size}
+                                <span>{size}</span>
+                                {modalIsMedia && (
+                                  <span className="ml-1.5 opacity-80">
+                                    {formatCurrency(vPrice, modalCurrency)}
+                                  </span>
+                                )}
                               </button>
                             );
                           })}
@@ -1835,7 +2242,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                   type="button"
                                   key={st}
                                   onClick={async () => {
-                                    await setListingStatus(String(selectedShopItem.id), st);
+                                    await setListingStatus(
+                                      String(selectedShopItem.id),
+                                      st,
+                                      selectedShopItem.sourceTable
+                                    );
+                                    setSelectedShopItem((prev: any) =>
+                                      prev ? { ...prev, status: st, is_sold: st === 'sold' } : prev
+                                    );
+                                    setExchangeItems((prev) =>
+                                      prev.map((ex) =>
+                                        String(ex.id) === String(selectedShopItem.id)
+                                          ? { ...ex, status: st, is_sold: st === 'sold' }
+                                          : ex
+                                      )
+                                    );
                                     setStoreVersion((v) => v + 1);
                                     triggerNotification?.(`Listing marked as ${st.toUpperCase()}`);
                                   }}
@@ -2021,6 +2442,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
         sellerRole={portalRole || userProfile?.role}
         defaultCity={userProfile?.city}
         defaultStateProvince={userProfile?.state_province || userProfile?.state}
+        userProfile={userProfile}
       />
     </>
   );

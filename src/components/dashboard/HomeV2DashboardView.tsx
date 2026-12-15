@@ -1036,10 +1036,15 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
             )}
 
             {/* V2 Viewport / Workspace */}
-            <div className="pb-24 flex-grow w-full">
+            <div className={activeTab === 'studio' ? 'flex-grow w-full' : 'pb-24 flex-grow w-full'}>
                {activeTab === 'studio' ? (
                  <Suspense fallback={null}>
                    <StudioView
+                     activeBand={activeBand}
+                     activeBandId={activeBand?.id || activeBandId}
+                     userProfile={userProfile}
+                     bandViewMode={bandViewMode}
+                     activeClearanceLevel={activeClearanceLevel}
                      onBack={() => setActiveTab('home-v2')}
                      triggerNotification={triggerNotification}
                    />

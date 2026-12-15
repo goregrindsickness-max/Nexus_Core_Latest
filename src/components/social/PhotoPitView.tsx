@@ -25,21 +25,44 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
-  ChevronDown
+  ChevronDown,
+  Camera,
+  Heart,
+  Maximize2,
+  Minimize2,
+  Tag,
+  MapPin,
+  Calendar,
+  Music,
+  ExternalLink
 } from 'lucide-react';
 import { usePinchZoom } from '../../hooks/usePinchZoom';
 import { getSupabase, testPhotoPitStorageConnection } from '../../supabase';
+import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
 import { socialFeedStore, profileStore } from '../../utils/indexedDB';
 import { getDeletedPostIdsLocal, addDeletedPostIdLocal } from './utils/feedCacheUtils';
 import { normalizeImageUrl, cleanDeletedPhotoFromStores, purgeStaleIndexedDBPhotos } from '../../utils/photoPitSyncUtils';
-import { loadSavedPhotoPitFolders, persistPhotoPitFolders, normalizeFolderName, MOCK_FOLDERS_TO_REMOVE } from './utils/photoPitAlbums';
+import {
+  loadSavedPhotoPitFolders,
+  persistPhotoPitFolders,
+  normalizeFolderName,
+  MOCK_FOLDERS_TO_REMOVE,
+  resolvePhotoPitScope,
+  isPostInPhotoPitVault,
+  getDeletedFoldersStorageKey,
+} from './utils/photoPitAlbums';
 import { GENERAL_IMAGE_MAX_DIMENSION, guardAndPrepareUpload, isUploadSizeLimitError } from '../../lib/uploadGuard';
+import { PHOTO_PIT_FALLBACK_SVG, SILHOUETTE_USER_SVG } from '../../utils/imageFallbacks';
+import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
 
 export const loadSavedFolders = loadSavedPhotoPitFolders;
 
 interface PhotoPitViewProps {
   userProfile?: any;
   setUserProfile?: (profile: any) => void;
+  activeBand?: any;
+  bands?: any[];
+  liveEvents?: any[];
   feed?: any[];
   setFeed?: React.Dispatch<React.SetStateAction<any[]>>;
   triggerNotification?: (msg: string) => void;
@@ -50,6 +73,8 @@ interface PhotoPitViewProps {
   uploadBase64ToStorage?: (base64: string, bucket: string, userId: string, filename: string) => Promise<string | null>;
   compressImageInSocialFeed?: (base64: string, maxWidth?: number, maxHeight?: number, quality?: number) => Promise<string>;
   triggerPictureViewer?: (data: any) => void;
+  handleReaction?: (postId: string, type: string) => void;
+  handleReportSubmit?: (reportData: any) => void;
   setActiveTab?: (tab: any) => void;
 }
 
@@ -58,6 +83,20 @@ const DEFAULT_FOLDERS = [
   'Profile Pics',
   'Cover Images',
 ];
+
+const extractSupabaseStorageLocation = (url?: string | null): { bucket: string; objectPath: string } | null => {
+  if (!url || typeof url !== 'string') return null;
+  const marker = '/storage/v1/object/public/';
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+  const after = url.slice(idx + marker.length).split('?')[0];
+  const slashIdx = after.indexOf('/');
+  if (slashIdx <= 0) return null;
+  const bucket = decodeURIComponent(after.slice(0, slashIdx));
+  const objectPath = decodeURIComponent(after.slice(slashIdx + 1));
+  if (!bucket || !objectPath) return null;
+  return { bucket, objectPath };
+};
 
 const isHardcodedPlaceholder = (imgUrl?: string, title?: string, id?: string) => {
   if (!imgUrl || typeof imgUrl !== 'string') return true;
@@ -228,6 +267,9 @@ const PhotoPitLightboxStage: React.FC<{
 export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   userProfile,
   setUserProfile,
+  activeBand,
+  bands = [],
+  liveEvents = [],
   feed = [],
   setFeed,
   triggerNotification,
@@ -238,12 +280,47 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   uploadBase64ToStorage,
   compressImageInSocialFeed,
   triggerPictureViewer,
+  handleReaction,
+  handleReportSubmit,
   setActiveTab,
 }) => {
   const currentUserId = userProfile?.id || userProfile?.uuid || userProfile?.user_id || '';
 
+  const vaultScope = useMemo(
+    () => resolvePhotoPitScope(userProfile, portalRole, activeBand),
+    [
+      userProfile?.id,
+      userProfile?.uuid,
+      userProfile?.user_id,
+      userProfile?.creative_id,
+      userProfile?.registered_creative_id,
+      userProfile?.promoter_id,
+      userProfile?.label_id,
+      userProfile?.band_id,
+      userProfile?.bandId,
+      userProfile?.band_name,
+      portalRole,
+      activeBand?.id,
+      activeBand?.band_id,
+      activeBand?.name,
+      activeBand?.band_name,
+    ]
+  );
+
+  const {
+    scopeKey,
+    workspaceType,
+    isBandWorkspace,
+    isCreativeWorkspace,
+    isPromoterWorkspace,
+    activeBandId,
+    activeBandName,
+  } = vaultScope;
+
   const [selectedFolder, setSelectedFolder] = useState('All Photos');
-  const [foldersList, setFoldersList] = useState<string[]>(() => loadSavedFolders(userProfile, portalRole));
+  const [foldersList, setFoldersList] = useState<string[]>(() =>
+    loadSavedFolders(userProfile, portalRole, activeBand)
+  );
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
   const [photoToDelete, setPhotoToDelete] = useState<any | null>(null);
   const [showFolderCreator, setShowFolderCreator] = useState(false);
@@ -252,34 +329,53 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   const [gallerySearchQuery, setGallerySearchQuery] = useState('');
   const [galleryLimit, setGalleryLimit] = useState(24);
   const [dbUserPosts, setDbUserPosts] = useState<any[]>([]);
+  const [gridFitMode, setGridFitMode] = useState<'cover' | 'contain'>(() => {
+    try {
+      return localStorage.getItem('nexus_photopit_fit_mode') === 'contain' ? 'contain' : 'cover';
+    } catch {
+      return 'cover';
+    }
+  });
 
-  // Helper to persist folder modifications scoped to current workspace role and user UUID
+  useEffect(() => {
+    try {
+      localStorage.setItem('nexus_photopit_fit_mode', gridFitMode);
+    } catch {}
+  }, [gridFitMode]);
+
+  // Re-scope folders & folder selection cleanly when switching between Personal / Industry Pro / Bands
+  useEffect(() => {
+    setFoldersList(loadSavedFolders(userProfile, portalRole, activeBand));
+    setSelectedFolder('All Photos');
+    setSelectedGalleryItem(null);
+  }, [scopeKey]);
+
+  // Helper to persist folder modifications scoped to current workspace/band and surface any sync error
   const saveFolders = async (updatedList: string[]) => {
-    const finalFolders = await persistPhotoPitFolders(updatedList, userProfile, portalRole, setUserProfile);
+    const finalFolders = await persistPhotoPitFolders(
+      updatedList,
+      userProfile,
+      portalRole,
+      setUserProfile,
+      activeBand,
+      (errMsg) => triggerNotification?.(`⚠️ ${errMsg}`)
+    );
     setFoldersList(finalFolders);
   };
 
-  // Helper function: Strictly verify that a post belongs to the current user's UUID
-  const isUserPhotoPost = useCallback((post: any): boolean => {
-    if (!post) return false;
-    // Exclude mock placeholder posts
-    if (String(post.id).startsWith('mock_') || post.isMock) return false;
+  // Verify post belongs to the active workspace / band vault without cross-band or personal bleed
+  const isUserPhotoPost = useCallback(
+    (post: any): boolean =>
+      isPostInPhotoPitVault(post, {
+        currentUserId,
+        portalRole,
+        activeBand,
+        userProfile,
+      }),
+    [currentUserId, portalRole, activeBand?.id, activeBand?.band_id, activeBand?.name, activeBand?.band_name, userProfile?.id, userProfile?.uuid, userProfile?.user_id]
+  );
 
-    if (currentUserId) {
-      const pProfileId = post.profile_id || post.data?.profile_id || post.data?.postedBy;
-      const pUserId = post.user_id || post.data?.user_id;
-      const pAuthorId = post.author?.id || post.data?.author?.id;
-
-      if (pProfileId && pProfileId === currentUserId) return true;
-      if (pUserId && pUserId === currentUserId) return true;
-      if (pAuthorId && pAuthorId === currentUserId) return true;
-      return false;
-    } else {
-      return false;
-    }
-  }, [currentUserId]);
-
-  // Fetch photos owned strictly by current user's UUID from Supabase nexus_posts and IndexedDB stores
+  // Fetch photos strictly for active identity/band using stable primitives + cachedSupabaseQuery
   useEffect(() => {
     let isMounted = true;
     const fetchUserMediaPosts = async () => {
@@ -289,54 +385,99 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       const seenUrls = new Set<string>();
       const deletedPostIds = new Set<string>(getDeletedPostIdsLocal());
 
-      // 1. Supabase query
+      // 1. Supabase query (coalesced via cachedSupabaseQuery; includes `data` JSONB for folder/band/tag persistence)
       const supabase = getSupabase();
       let dbDataList: any[] = [];
       if (supabase) {
         try {
-          const { data, error } = await supabase
-            .from('nexus_posts')
-            .select('id, profile_id, content, media_url, reactions, created_at')
-            .or(`profile_id.eq.${currentUserId},user_id.eq.${currentUserId}`)
-            .not('media_url', 'is', null)
-            .order('created_at', { ascending: false })
-            .limit(30);
+          const cacheKey = `photopit:posts:${scopeKey}:${currentUserId}`;
+          const { data, error } = await cachedSupabaseQuery(
+            cacheKey,
+            async () => {
+              const profileIds =
+                isBandWorkspace && activeBandId && activeBandId !== currentUserId
+                  ? [currentUserId, activeBandId]
+                  : [currentUserId];
 
-          if (!error && data && Array.isArray(data)) {
+              let query = supabase
+                .from('nexus_posts')
+                .select('id, profile_id, content, media_url, reactions, data, created_at');
+
+              query = profileIds.length > 1
+                ? query.in('profile_id', profileIds)
+                : query.eq('profile_id', profileIds[0]);
+
+              return await query
+                .not('media_url', 'is', null)
+                .order('created_at', { ascending: false })
+                .limit(40);
+            },
+            45_000
+          );
+
+          if (error) {
+            console.warn('[PhotoPitView] Supabase posts query error:', error);
+            if (isMounted) {
+              triggerNotification?.(`⚠️ Photo Pit cloud sync warning: ${error.message}`);
+            }
+          } else if (Array.isArray(data)) {
             dbDataList = data;
             data
               .filter((row: any) => !String(row.id).startsWith('mock_') && !deletedPostIds.has(String(row.id)))
               .forEach((row: any) => {
-                const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
+                let postObj: Record<string, any> = {};
+                try {
+                  postObj = typeof row.data === 'string' ? JSON.parse(row.data) : row.data || {};
+                } catch {
+                  postObj = {};
+                }
                 const media = row.media_url || postObj.image || postObj.media_url;
                 const postId = String(row.id || postObj.id);
-                if (postId) seenIds.add(postId);
-                const norm = normalizeImageUrl(media);
-                if (norm) seenUrls.add(norm);
-
-                combinedUserPosts.push({
+                const normalizedRow = {
                   ...postObj,
                   id: postId,
-                  profile_id: row.profile_id || currentUserId,
-                  user_id: row.user_id || currentUserId,
+                  profile_id: row.profile_id || postObj.profile_id || currentUserId,
+                  user_id: postObj.user_id || row.profile_id || currentUserId,
+                  workspace_type: postObj.workspace_type || postObj.workspaceType || row.workspace_type,
+                  band_id: postObj.band_id || postObj.bandId || row.band_id,
                   media_url: media,
                   image: media,
                   images: postObj.images || (media ? [media] : []),
                   content: row.content || postObj.content || '',
-                  gallery_folder: postObj.gallery_folder || postObj.folder || 'All Photos',
+                  gallery_folder: postObj.gallery_folder || postObj.folder || row.gallery_folder || 'All Photos',
+                  tagged_band: postObj.tagged_band || postObj.taggedBand || '',
+                  tagged_band_id: postObj.tagged_band_id || postObj.taggedBandId || '',
+                  tagged_venue: postObj.tagged_venue || postObj.taggedVenue || '',
+                  tagged_event: postObj.tagged_event || postObj.taggedEvent || '',
                   timestamp: row.created_at || postObj.timestamp || new Date().toISOString(),
+                  reactions: row.reactions || postObj.reactions,
                   author: {
-                    id: currentUserId,
-                    name: userProfile?.name || postObj.author?.name || 'Nexus Member',
-                    avatar: userProfile?.avatar_url || userProfile?.avatar || postObj.author?.avatar || '',
-                    role: userProfile?.role || postObj.author?.role || 'Fan Listener',
-                    isYou: true
-                  }
-                });
+                    id: postObj.author?.id || row.profile_id || currentUserId,
+                    name:
+                      postObj.author?.name ||
+                      (isBandWorkspace && activeBandName ? activeBandName : userProfile?.name) ||
+                      'Nexus Member',
+                    avatar:
+                      postObj.author?.avatar ||
+                      (isBandWorkspace ? activeBand?.logo_url || activeBand?.avatar_url : userProfile?.avatar_url || userProfile?.avatar) ||
+                      '',
+                    role: postObj.author?.role || (isBandWorkspace ? '💀 Artist' : userProfile?.role) || 'Fan Listener',
+                    isYou: true,
+                  },
+                };
+
+                if (!isPostInPhotoPitVault(normalizedRow, { currentUserId, portalRole, activeBand, userProfile })) {
+                  return;
+                }
+
+                if (postId) seenIds.add(postId);
+                const norm = normalizeImageUrl(media);
+                if (norm) seenUrls.add(norm);
+                combinedUserPosts.push(normalizedRow);
               });
           }
-        } catch (err) {
-          console.warn("[PhotoPitView] Error querying user posts from Supabase:", err);
+        } catch (err: any) {
+          console.warn('[PhotoPitView] Error querying user posts from Supabase:', err);
         }
       }
 
@@ -347,7 +488,29 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         purgeStaleIndexedDBPhotos(currentUserId, authIds, authUrls).catch(() => {});
       }
 
-      // 2. Scan IndexedDB socialFeedStore & profileStore (only if not deleted and not already in combined posts)
+      // 2. Scan IndexedDB socialFeedStore & scoped localStorage cache
+      try {
+        const scopedLocalRaw = localStorage.getItem(`nexus_dbUserPosts_${scopeKey}`);
+        if (scopedLocalRaw) {
+          const parsedLocal = JSON.parse(scopedLocalRaw);
+          if (Array.isArray(parsedLocal)) {
+            parsedLocal.forEach((post: any) => {
+              if (!post) return;
+              const postId = String(post.id || post.data?.id || '');
+              if (deletedPostIds.has(postId) || seenIds.has(postId)) return;
+              if (!isPostInPhotoPitVault(post, { currentUserId, portalRole, activeBand, userProfile })) return;
+              const media = post.media_url || post.image || (post.images && post.images[0]);
+              const norm = normalizeImageUrl(media);
+              if (media && (!norm || !seenUrls.has(norm))) {
+                seenIds.add(postId || norm);
+                if (norm) seenUrls.add(norm);
+                combinedUserPosts.push(post);
+              }
+            });
+          }
+        }
+      } catch (_) {}
+
       try {
         const feedKeys = await socialFeedStore.keys();
         for (const fk of feedKeys) {
@@ -358,11 +521,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
               const postId = String(post.id || post.data?.id || '');
               if (deletedPostIds.has(postId) || seenIds.has(postId)) return;
 
-              const pProfileId = post.profile_id || post.data?.profile_id || post.data?.postedBy || post.author?.id;
-              const pUserId = post.user_id || post.data?.user_id;
-              const isMatch = Boolean((pProfileId && pProfileId === currentUserId) || (pUserId && pUserId === currentUserId));
-
-              if (isMatch) {
+              if (isPostInPhotoPitVault(post, { currentUserId, portalRole, activeBand, userProfile })) {
                 const media = post.media_url || post.image || (post.images && post.images[0]);
                 const norm = normalizeImageUrl(media);
                 if (media && (!norm || !seenUrls.has(norm))) {
@@ -372,20 +531,23 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   combinedUserPosts.push({
                     ...post,
                     id: postId || `idb_${Date.now()}_${Math.random()}`,
-                    profile_id: pProfileId || currentUserId,
-                    user_id: pUserId || currentUserId,
+                    profile_id: post.profile_id || post.data?.profile_id || currentUserId,
+                    user_id: post.user_id || post.data?.user_id || currentUserId,
                     media_url: media,
                     image: media,
                     images: post.images || [media],
-                    gallery_folder: post.gallery_folder || post.folder || 'All Photos',
+                    gallery_folder: post.gallery_folder || post.folder || post.data?.gallery_folder || 'All Photos',
+                    tagged_band: post.tagged_band || post.data?.tagged_band || '',
+                    tagged_venue: post.tagged_venue || post.data?.tagged_venue || '',
+                    tagged_event: post.tagged_event || post.data?.tagged_event || '',
                     timestamp: post.timestamp || new Date().toISOString(),
                     author: {
-                      id: currentUserId,
-                      name: userProfile?.name || post.author?.name || 'Nexus Member',
-                      avatar: userProfile?.avatar_url || userProfile?.avatar || post.author?.avatar || '',
-                      role: userProfile?.role || post.author?.role || 'Fan Listener',
-                      isYou: true
-                    }
+                      id: post.author?.id || currentUserId,
+                      name: post.author?.name || (isBandWorkspace && activeBandName ? activeBandName : userProfile?.name) || 'Nexus Member',
+                      avatar: post.author?.avatar || userProfile?.avatar_url || userProfile?.avatar || '',
+                      role: post.author?.role || userProfile?.role || 'Fan Listener',
+                      isYou: true,
+                    },
                   });
                 }
               }
@@ -393,7 +555,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           }
         }
       } catch (idbErr) {
-        console.warn("[PhotoPitView] IndexedDB socialFeedStore fetch notice:", idbErr);
+        console.warn('[PhotoPitView] IndexedDB socialFeedStore fetch notice:', idbErr);
       }
 
       if (isMounted) {
@@ -401,23 +563,30 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       }
     };
     fetchUserMediaPosts();
-    return () => { isMounted = false; };
-  }, [currentUserId, userProfile]);
+    return () => {
+      isMounted = false;
+    };
+  }, [currentUserId, activeBandId, portalRole, scopeKey]);
 
-  // Combine user-owned posts from feed & database
+  // Combine workspace-scoped posts from feed & database
   const allUserPosts = useMemo(() => {
     const map = new Map<string, any>();
-    
+
     const hasValidImage = (post: any): boolean => {
       if (!post) return false;
-      const imagesList = post.images && post.images.length > 0
-        ? post.images
-        : (post.image ? [post.image] : (post.media_url ? [post.media_url] : []));
+      const imagesList =
+        post.images && post.images.length > 0
+          ? post.images
+          : post.image
+            ? [post.image]
+            : post.media_url
+              ? [post.media_url]
+              : [];
       return imagesList.some(isActualImageUrl);
     };
 
     dbUserPosts.forEach((p) => {
-      if (p.id && hasValidImage(p)) {
+      if (p.id && isUserPhotoPost(p) && hasValidImage(p)) {
         map.set(p.id, p);
       }
     });
@@ -429,15 +598,15 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     return Array.from(map.values());
   }, [dbUserPosts, feed, isUserPhotoPost]);
 
-  // Sync folders dynamically from user's own items
+  // Sync folders dynamically from user's own items (scoped to active workspace/band)
   useEffect(() => {
     if (allUserPosts && allUserPosts.length > 0) {
       let deletedFolders: string[] = [];
       try {
-        const deletedKey = `nexus_deleted_folders_${currentUserId || 'guest'}`;
+        const deletedKey = getDeletedFoldersStorageKey(scopeKey);
         const parsedDeleted = JSON.parse(localStorage.getItem(deletedKey) || '[]');
         if (Array.isArray(parsedDeleted)) {
-          deletedFolders = parsedDeleted.map((d: string) => d.toLowerCase());
+          deletedFolders = parsedDeleted.map((d: string) => String(d).toLowerCase());
         }
       } catch (_) {}
 
@@ -465,14 +634,17 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         }
       }
     }
-  }, [allUserPosts, foldersList, currentUserId]);
+  }, [allUserPosts, foldersList, scopeKey]);
 
-  // Upload drawer state (supports single and batch uploads)
+  // Upload drawer state (supports single batch uploads + optional Band / Venue / Event tags)
   const [pendingPhotos, setPendingPhotos] = useState<string[]>([]);
   const [postToFeed, setPostToFeed] = useState<boolean>(false); // Quiet vault upload by default to avoid flooding feed
   const [isSubmittingPhotos, setIsSubmittingPhotos] = useState<boolean>(false);
   const [pendingFolder, setPendingFolder] = useState('Profile Pics');
   const [pendingCaption, setPendingCaption] = useState('');
+  const [pendingTaggedBand, setPendingTaggedBand] = useState('');
+  const [pendingTaggedVenue, setPendingTaggedVenue] = useState('');
+  const [pendingTaggedEvent, setPendingTaggedEvent] = useState('');
 
   // Album Duplication to Creative Workspace state
   const [albumToDuplicate, setAlbumToDuplicate] = useState<string | null>(null);
@@ -480,10 +652,24 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   const [duplicateBroadcastFeed, setDuplicateBroadcastFeed] = useState<boolean>(false);
   const [isDuplicating, setIsDuplicating] = useState<boolean>(false);
 
-  // Lightbox modal state
+  // Lightbox / Manage modal state
   const [selectedGalleryItem, setSelectedGalleryItem] = useState<any | null>(null);
+  const [manageTaggedBand, setManageTaggedBand] = useState('');
+  const [manageTaggedVenue, setManageTaggedVenue] = useState('');
+  const [manageTaggedEvent, setManageTaggedEvent] = useState('');
+  const [isSavingTags, setIsSavingTags] = useState(false);
+  const [isLikingManagedPhoto, setIsLikingManagedPhoto] = useState(false);
+  const [likedManagedPhotoMap, setLikedManagedPhotoMap] = useState<Record<string, boolean>>({});
   const replacePhotoInputRef = useRef<HTMLInputElement>(null);
   const [isReplacingPhoto, setIsReplacingPhoto] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (selectedGalleryItem) {
+      setManageTaggedBand(selectedGalleryItem.taggedBand || '');
+      setManageTaggedVenue(selectedGalleryItem.taggedVenue || '');
+      setManageTaggedEvent(selectedGalleryItem.taggedEvent || '');
+    }
+  }, [selectedGalleryItem?.id]);
 
   // Storage Diagnostics Modal State
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState<boolean>(false);
@@ -561,93 +747,133 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           acc.push({
             id: itemId,
             url: img,
-            authorName: post.author?.name || userProfile?.name || 'Nexus Member',
-            authorAvatar: post.author?.avatar || userProfile?.avatar_url || userProfile?.avatar || '',
-            authorRole: post.author?.role || userProfile?.role || 'Fan Listener',
+            authorName: post.author?.name || (isBandWorkspace && activeBandName ? activeBandName : userProfile?.name) || 'Nexus Member',
+            authorAvatar:
+              post.author?.avatar ||
+              (isBandWorkspace
+                ? activeBand?.logo_url || activeBand?.avatar_url
+                : userProfile?.avatar_url || userProfile?.avatar) ||
+              '',
+            authorRole: post.author?.role || (isBandWorkspace ? '💀 Artist' : userProfile?.role) || 'Fan Listener',
             content: post.content || '',
             timestamp: post.timestamp || 'Just now',
             folder: assignedFolder,
+            bandId: post.band_id || post.bandId || post.data?.band_id || '',
+            workspaceType: post.workspace_type || post.data?.workspace_type || '',
+            taggedBand: post.tagged_band || post.taggedBand || post.data?.tagged_band || '',
+            taggedVenue: post.tagged_venue || post.taggedVenue || post.data?.tagged_venue || '',
+            taggedEvent: post.tagged_event || post.taggedEvent || post.data?.tagged_event || '',
             post,
           });
         });
       }
     });
 
-    // Also include user's active Profile Avatar and Cover Banner if present (excluding default placeholders)
-    const userAvatar = userProfile?.avatar_url || userProfile?.avatar;
+    // Include strictly workspace-matched active Profile/Band Avatar and Cover Banner
+    const activeAvatar = isBandWorkspace
+      ? activeBand?.logo_url || activeBand?.avatar_url || activeBand?.avatar || userProfile?.band_logo || userProfile?.bandLogo
+      : isCreativeWorkspace
+        ? userProfile?.creative_avatar || userProfile?.avatar_url || userProfile?.avatar
+        : isPromoterWorkspace
+          ? userProfile?.promoter_logo || userProfile?.avatar_url || userProfile?.avatar
+          : userProfile?.avatar_url || userProfile?.avatar;
+
+    const activeAvatarOwnerName = isBandWorkspace
+      ? activeBandName || 'Band Profile'
+      : userProfile?.name || 'Nexus Member';
+
     if (
-      userAvatar &&
-      typeof userAvatar === 'string' &&
-      userAvatar.trim() &&
-      !userAvatar.startsWith('data:') &&
-      !isHardcodedPlaceholder(userAvatar, 'Current Profile Picture')
+      activeAvatar &&
+      typeof activeAvatar === 'string' &&
+      activeAvatar.trim() &&
+      !activeAvatar.startsWith('data:') &&
+      !isHardcodedPlaceholder(activeAvatar, 'Current Profile Picture')
     ) {
-      const normAvatar = cleanUrlForDedupe(userAvatar);
-      if (!seenUrls.has(normAvatar) && !seenUrls.has(userAvatar)) {
+      const normAvatar = cleanUrlForDedupe(activeAvatar);
+      if (!seenUrls.has(normAvatar) && !seenUrls.has(activeAvatar)) {
         if (normAvatar) seenUrls.add(normAvatar);
-        seenUrls.add(userAvatar);
-        let avatarId = `profile_avatar_${currentUserId || 'self'}`;
+        seenUrls.add(activeAvatar);
+        let avatarId = `profile_avatar_${scopeKey}`;
         if (seenImageIds.has(avatarId)) avatarId = `${avatarId}_${Date.now()}`;
         seenImageIds.add(avatarId);
         acc.push({
           id: avatarId,
-          url: userAvatar,
-          authorName: userProfile?.name || 'Nexus Member',
-          authorAvatar: userAvatar,
-          authorRole: userProfile?.role || 'Fan Listener',
-          content: 'Current Profile Picture',
+          url: activeAvatar,
+          authorName: activeAvatarOwnerName,
+          authorAvatar: activeAvatar,
+          authorRole: isBandWorkspace ? '💀 Artist' : userProfile?.role || 'Fan Listener',
+          content: isBandWorkspace ? `${activeAvatarOwnerName} Logo / Avatar` : 'Current Profile Picture',
           timestamp: 'Active',
           folder: 'Profile Pics',
+          bandId: isBandWorkspace ? activeBandId : '',
+          workspaceType,
+          taggedBand: isBandWorkspace ? activeBandName : '',
+          isSyntheticProfileAsset: true,
           post: {
             id: avatarId,
             profile_id: currentUserId,
             user_id: currentUserId,
-            content: 'Current Profile Picture',
+            band_id: isBandWorkspace ? activeBandId : undefined,
+            workspace_type: workspaceType,
+            content: isBandWorkspace ? `${activeAvatarOwnerName} Logo / Avatar` : 'Current Profile Picture',
             gallery_folder: 'Profile Pics',
-            image: userAvatar,
-          }
+            image: activeAvatar,
+          },
         });
       }
     }
 
-    const userCover = userProfile?.banner_url || userProfile?.cover_url || userProfile?.creative_banner || userProfile?.label_banner || userProfile?.banner;
+    const activeCover = isBandWorkspace
+      ? activeBand?.cover_url || activeBand?.banner_url || userProfile?.band_cover
+      : isCreativeWorkspace
+        ? userProfile?.creative_banner || userProfile?.banner_url || userProfile?.cover_url
+        : isPromoterWorkspace
+          ? userProfile?.promoter_cover_image || userProfile?.banner_url || userProfile?.cover_url
+          : userProfile?.banner_url || userProfile?.cover_url || userProfile?.banner;
+
     if (
-      userCover &&
-      typeof userCover === 'string' &&
-      userCover.trim() &&
-      !userCover.startsWith('data:') &&
-      !isHardcodedPlaceholder(userCover, 'Current Cover Banner')
+      activeCover &&
+      typeof activeCover === 'string' &&
+      activeCover.trim() &&
+      !activeCover.startsWith('data:') &&
+      !isHardcodedPlaceholder(activeCover, 'Current Cover Banner')
     ) {
-      const normCover = cleanUrlForDedupe(userCover);
-      if (!seenUrls.has(normCover) && !seenUrls.has(userCover)) {
+      const normCover = cleanUrlForDedupe(activeCover);
+      if (!seenUrls.has(normCover) && !seenUrls.has(activeCover)) {
         if (normCover) seenUrls.add(normCover);
-        seenUrls.add(userCover);
-        let coverId = `profile_cover_${currentUserId || 'self'}`;
+        seenUrls.add(activeCover);
+        let coverId = `profile_cover_${scopeKey}`;
         if (seenImageIds.has(coverId)) coverId = `${coverId}_${Date.now()}`;
         seenImageIds.add(coverId);
         acc.push({
           id: coverId,
-          url: userCover,
-          authorName: userProfile?.name || 'Nexus Member',
-          authorAvatar: userAvatar || '',
-          authorRole: userProfile?.role || 'Fan Listener',
-          content: 'Current Cover Banner',
+          url: activeCover,
+          authorName: activeAvatarOwnerName,
+          authorAvatar: activeAvatar || '',
+          authorRole: isBandWorkspace ? '💀 Artist' : userProfile?.role || 'Fan Listener',
+          content: isBandWorkspace ? `${activeAvatarOwnerName} Cover Banner` : 'Current Cover Banner',
           timestamp: 'Active',
           folder: 'Cover Images',
+          bandId: isBandWorkspace ? activeBandId : '',
+          workspaceType,
+          taggedBand: isBandWorkspace ? activeBandName : '',
+          isSyntheticProfileAsset: true,
           post: {
             id: coverId,
             profile_id: currentUserId,
             user_id: currentUserId,
-            content: 'Current Cover Banner',
+            band_id: isBandWorkspace ? activeBandId : undefined,
+            workspace_type: workspaceType,
+            content: isBandWorkspace ? `${activeAvatarOwnerName} Cover Banner` : 'Current Cover Banner',
             gallery_folder: 'Cover Images',
-            image: userCover,
-          }
+            image: activeCover,
+          },
         });
       }
     }
 
     return acc;
-  }, [allUserPosts, userProfile, currentUserId]);
+  }, [allUserPosts, userProfile, currentUserId, activeBand, scopeKey, isBandWorkspace, isCreativeWorkspace, isPromoterWorkspace, activeBandId, activeBandName, workspaceType]);
 
   // Calculate photo counts per folder
   const folderCounts = foldersList.reduce((acc: Record<string, number>, folder) => {
@@ -667,76 +893,82 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     return items[0]?.url || null;
   };
 
-  // Filter items based on active folder selection and search query
+  // Filter items based on active folder selection and search query (caption, author, folder, or tags)
   const folderItems = selectedFolder.toLowerCase() === 'all photos'
     ? galleryItems
     : galleryItems.filter((item: any) => item.folder && item.folder.toLowerCase() === selectedFolder.toLowerCase());
 
-  const filteredItems = folderItems.filter((item: any) =>
-    item.authorName.toLowerCase().includes(gallerySearchQuery.toLowerCase()) ||
-    item.content.toLowerCase().includes(gallerySearchQuery.toLowerCase())
-  );
+  const queryLower = gallerySearchQuery.trim().toLowerCase();
+  const filteredItems = queryLower
+    ? folderItems.filter((item: any) =>
+        (item.authorName || '').toLowerCase().includes(queryLower) ||
+        (item.content || '').toLowerCase().includes(queryLower) ||
+        (item.folder || '').toLowerCase().includes(queryLower) ||
+        (item.taggedBand || '').toLowerCase().includes(queryLower) ||
+        (item.taggedVenue || '').toLowerCase().includes(queryLower) ||
+        (item.taggedEvent || '').toLowerCase().includes(queryLower)
+      )
+    : folderItems;
 
   // Slice for memory conservation
   const paginatedItems = filteredItems.slice(0, galleryLimit);
 
   // Handle initial photo selection for upload workflow (supports single or multi-files)
-  const handleImageUploadInit = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+  const handleImageUploadInit = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.target;
+    const files = inputEl.files;
     if (!files || files.length === 0) return;
 
     const fileList = Array.from(files);
-    const compressedList: string[] = [];
-    let processedCount = 0;
+    // Reset input immediately so re-selecting the exact same file works every time
+    inputEl.value = '';
 
-    fileList.forEach(async (file) => {
-      try {
-        const guard = await guardAndPrepareUpload(file, {
-          bucketName: 'photo-pit',
-          pathOrToken: file.name,
-          maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
-        });
-        if (!guard.ok) {
-          processedCount++;
-          if (processedCount === fileList.length && compressedList.length > 0) {
-            setPendingPhotos(compressedList);
-            setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
-            setPendingCaption('');
+    const compressedList: string[] = [];
+    const errors: string[] = [];
+
+    await Promise.allSettled(
+      fileList.map(async (file) => {
+        try {
+          const guard = await guardAndPrepareUpload(file, {
+            bucketName: 'photo-pit',
+            pathOrToken: file.name,
+            maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+          });
+          if (!guard.ok) {
+            errors.push(guard.errorMessage || `${file.name} failed validation`);
+            return;
           }
-          return;
-        }
-        const blobPayload = guard.payload instanceof Blob ? guard.payload : file;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          const dataUrl = event.target?.result as string;
+          const blobPayload = guard.payload instanceof Blob ? guard.payload : file;
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (event) => resolve(String(event.target?.result || ''));
+            reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+            reader.readAsDataURL(blobPayload);
+          });
           if (dataUrl) {
             compressedList.push(dataUrl);
+          } else {
+            errors.push(`${file.name} produced empty data`);
           }
-          processedCount++;
-          if (processedCount === fileList.length && compressedList.length > 0) {
-            setPendingPhotos(compressedList);
-            setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
-            setPendingCaption('');
-          }
-        };
-        reader.onerror = () => {
-          processedCount++;
-          if (processedCount === fileList.length && compressedList.length > 0) {
-            setPendingPhotos(compressedList);
-            setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
-            setPendingCaption('');
-          }
-        };
-        reader.readAsDataURL(blobPayload);
-      } catch {
-        processedCount++;
-        if (processedCount === fileList.length && compressedList.length > 0) {
-          setPendingPhotos(compressedList);
-          setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
-          setPendingCaption('');
+        } catch (err: any) {
+          errors.push(err?.message || `Failed preparing ${file.name}`);
         }
+      })
+    );
+
+    if (compressedList.length > 0) {
+      setPendingPhotos(compressedList);
+      setPendingFolder(selectedFolder !== 'All Photos' ? selectedFolder : 'Profile Pics');
+      setPendingCaption('');
+      setPendingTaggedBand(isBandWorkspace ? activeBandName : '');
+      setPendingTaggedVenue('');
+      setPendingTaggedEvent('');
+      if (errors.length > 0) {
+        triggerNotification?.(`⚠️ ${errors.length} photo(s) skipped: ${errors[0]}`);
       }
-    });
+    } else if (errors.length > 0) {
+      triggerNotification?.(`⚠️ Upload rejected: ${errors[0]}`);
+    }
   };
 
   // Submit newly organized photos
@@ -779,43 +1011,66 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         uploadedUrls.push(finalImage);
       }
 
-      const authorName = `${userProfile?.console_handle || userProfile?.name || 'NexusMember'} (${userProfile?.full_name || profileFullLegalName || userProfile?.name || 'Nexus Member'})`;
-      const authorAvatar = profileAvatarUrl || userProfile?.avatar || userProfile?.avatar_url || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100';
-      const effectiveWorkspace = portalRole || 'fan';
-      const authorRole = portalRole === 'band' 
-        ? '💀 Artist' 
-        : portalRole === 'creative' 
-        ? 'Creative Pro' 
-        : portalRole === 'promoter' 
-        ? 'Promoter Pro' 
-        : portalRole === 'label' 
-        ? 'Record Label' 
-        : (userProfile?.role || 'Fan Listener');
+      const authorName =
+        isBandWorkspace && activeBandName
+          ? activeBandName
+          : `${userProfile?.console_handle || userProfile?.name || 'NexusMember'} (${userProfile?.full_name || profileFullLegalName || userProfile?.name || 'Nexus Member'})`;
+      const authorAvatar = isBandWorkspace
+        ? activeBand?.logo_url || activeBand?.avatar_url || profileAvatarUrl || SILHOUETTE_USER_SVG
+        : profileAvatarUrl || userProfile?.avatar || userProfile?.avatar_url || SILHOUETTE_USER_SVG;
+      const effectiveWorkspace = workspaceType;
+      const authorRole = isBandWorkspace
+        ? '💀 Artist'
+        : portalRole === 'creative'
+          ? 'Creative Pro'
+          : portalRole === 'promoter'
+            ? 'Promoter Pro'
+            : portalRole === 'label'
+              ? 'Record Label'
+              : userProfile?.role || 'Fan Listener';
       const userLocation = userProfile?.location || userProfile?.city || '';
 
+      const cleanTaggedBand = pendingTaggedBand.trim();
+      const cleanTaggedVenue = pendingTaggedVenue.trim();
+      const cleanTaggedEvent = pendingTaggedEvent.trim();
+      const matchedTaggedBandObj = cleanTaggedBand
+        ? (bands || []).find((b: any) => String(b?.name || b?.band_name || '').toLowerCase() === cleanTaggedBand.toLowerCase())
+        : null;
+      const resolvedTaggedBandId = matchedTaggedBandObj?.id || (isBandWorkspace && (!cleanTaggedBand || cleanTaggedBand.toLowerCase() === activeBandName.toLowerCase()) ? activeBandId : undefined);
+
       const createdPostObjs: any[] = [];
+      let anySyncFailed = false;
 
       // Create individual distinct entries for each uploaded image to ensure they are accessible in the gallery
       for (let i = 0; i < uploadedUrls.length; i++) {
         const imgUrl = uploadedUrls[i];
-        const postUuid = typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : 'f' + Date.now().toString(16) + '-4000-8000-8000-' + Math.floor(Math.random() * 1e12).toString(16).padStart(12, '0');
+        const postUuid =
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : 'f' + Date.now().toString(16) + '-4000-8000-8000-' + Math.floor(Math.random() * 1e12).toString(16).padStart(12, '0');
 
         const newPost: any = {
           id: postUuid,
           profile_id: userProfileId,
           user_id: userProfileId,
           workspace_type: effectiveWorkspace,
+          band_id: isBandWorkspace && activeBandId ? activeBandId : undefined,
+          bandId: isBandWorkspace && activeBandId ? activeBandId : undefined,
           author: {
             id: userProfileId,
             name: authorName,
             avatar: authorAvatar,
             role: authorRole,
-            isYou: true
+            workspace_type: effectiveWorkspace,
+            band_id: isBandWorkspace && activeBandId ? activeBandId : undefined,
+            isYou: true,
           },
           location: userLocation,
-          content: pendingCaption || (postToFeed ? `Shared a new memory in the "${pendingFolder}" folder.` : `Vault memory in "${pendingFolder}"`),
+          content:
+            pendingCaption ||
+            (postToFeed
+              ? `Shared a new memory in the "${pendingFolder}" folder.`
+              : `Vault memory in "${pendingFolder}"`),
           timestamp: new Date().toISOString(),
           timeAgo: 'Just now',
           comments: [],
@@ -823,6 +1078,10 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           images: [imgUrl],
           media_url: imgUrl,
           gallery_folder: pendingFolder,
+          tagged_band: cleanTaggedBand || undefined,
+          tagged_band_id: resolvedTaggedBandId || undefined,
+          tagged_venue: cleanTaggedVenue || undefined,
+          tagged_event: cleanTaggedEvent || undefined,
           is_gallery_only: !postToFeed,
           post_to_feed: postToFeed,
           hidden_from_feed: !postToFeed,
@@ -833,19 +1092,26 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         let syncedId: string | null = null;
         if (syncPostToSupabase) {
           syncedId = await syncPostToSupabase(newPost, userProfileId);
+          if (!syncedId) {
+            anySyncFailed = true;
+          }
         }
 
         const finalPostObj = {
           ...newPost,
-          id: syncedId || postUuid
+          id: syncedId || postUuid,
         };
         createdPostObjs.push(finalPostObj);
+      }
+
+      if (currentUserId) {
+        invalidateSupabaseQueryCache(`photopit:posts:${scopeKey}:${currentUserId}`);
       }
 
       // If user enabled Post to Feed, also prepend to the live social feed
       if (postToFeed && setFeed) {
         setFeed((prev) => {
-          const ids = new Set(createdPostObjs.map(p => p.id));
+          const ids = new Set(createdPostObjs.map((p) => p.id));
           const filtered = prev.filter((p) => !ids.has(p.id));
           return [...createdPostObjs, ...filtered];
         });
@@ -853,21 +1119,32 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
       // Always add to dbUserPosts so it immediately displays in Photo Pit
       setDbUserPosts((prev) => {
-        const ids = new Set(createdPostObjs.map(p => p.id));
+        const ids = new Set(createdPostObjs.map((p) => p.id));
         const filtered = prev.filter((p) => !ids.has(p.id));
-        return [...createdPostObjs, ...filtered];
+        const next = [...createdPostObjs, ...filtered];
+        try {
+          localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(next));
+        } catch {}
+        return next;
       });
 
       // Ensure the target folder is preserved in folder list
       if (!foldersList.includes(pendingFolder)) {
-        saveFolders([...foldersList, pendingFolder]);
+        await saveFolders([...foldersList, pendingFolder]);
+      }
+
+      if (anySyncFailed) {
+        triggerNotification?.('⚠️ Photo uploaded to storage, but post metadata sync reported a warning.');
       }
 
       setPendingPhotos([]);
       setPendingCaption('');
-    } catch (err) {
-      console.error("Failed to submit photo pit items:", err);
-      triggerNotification?.("⚠️ Error uploading photos. Please try again.");
+      setPendingTaggedBand('');
+      setPendingTaggedVenue('');
+      setPendingTaggedEvent('');
+    } catch (err: any) {
+      console.error('Failed to submit photo pit items:', err);
+      triggerNotification?.(`⚠️ Error uploading photos: ${err?.message || 'Please try again.'}`);
     } finally {
       setIsSubmittingPhotos(false);
     }
@@ -937,16 +1214,17 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
         if (supabase) {
           try {
-            await supabase.from('nexus_posts').upsert([{
+            const { error: dupError } = await supabase.from('nexus_posts').upsert([{
               id: newUuid,
               profile_id: targetCreativeId,
-              user_id: currentUserId,
-              workspace_type: 'creative',
               content: postData.content,
               media_url: item.url,
               data: postData,
               created_at: new Date().toISOString()
             }], { onConflict: 'id' });
+            if (dupError) {
+              console.warn("Failed duplicating post row to Supabase:", dupError);
+            }
           } catch (e) {
             console.warn("Failed duplicating post row to Supabase:", e);
           }
@@ -954,8 +1232,8 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       }
 
       // Persist target folder into Creative workspace photo folders
-      const creativeFolderKey1 = `nexus_photo_folders_${targetCreativeId}`;
-      const creativeFolderKey2 = `nexus_photo_folders_${currentUserId}_creative`;
+      const creativeFolderKey1 = `nexus_photo_folders_creative_${targetCreativeId}`;
+      const creativeFolderKey2 = `nexus_photo_folders_${targetCreativeId}`;
       
       const updateStoredFolders = (key: string) => {
         try {
@@ -969,6 +1247,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       };
       updateStoredFolders(creativeFolderKey1);
       updateStoredFolders(creativeFolderKey2);
+      invalidateSupabaseQueryCache('photopit:');
 
       // If user is currently in creative workspace portal, update live views
       if (portalRole === 'creative') {
@@ -979,6 +1258,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       }
 
       setAlbumToDuplicate(null);
+      triggerNotification?.(`✅ Duplicated ${duplicatedPostObjs.length} photo${duplicatedPostObjs.length === 1 ? '' : 's'} to Creative "${targetFolder}".`);
     } catch (err) {
       console.error("Failed to duplicate album to Creative Workspace:", err);
       triggerNotification?.("⚠️ Error duplicating album to Creative Workspace.");
@@ -999,7 +1279,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     saveFolders(updated);
 
     try {
-      const deletedKey = `nexus_deleted_folders_${currentUserId || 'guest'}`;
+      const deletedKey = getDeletedFoldersStorageKey(scopeKey);
       const existingDeleted = JSON.parse(localStorage.getItem(deletedKey) || '[]');
       if (!existingDeleted.includes(folderName)) {
         existingDeleted.push(folderName);
@@ -1014,7 +1294,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     setFolderToDelete(null);
   };
 
-  // Delete individual photo function
+  // Delete individual photo function (ownership enforced + Supabase Storage cleanup)
   const handleDeletePhoto = async (targetItem: any) => {
     if (!targetItem) return;
 
@@ -1022,6 +1302,12 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     const parentPost = targetItem.post;
 
     if (parentPost) {
+      if (!targetItem.isSyntheticProfileAsset && !isUserPhotoPost(parentPost)) {
+        triggerNotification?.('⛔ You can only delete photos owned by the active vault.');
+        setPhotoToDelete(null);
+        return;
+      }
+
       const parentPostId = parentPost.id;
 
       // Clean from IndexedDB stores and localStorage caches
@@ -1031,15 +1317,23 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         console.warn('[handleDeletePhoto] Store cleaning error:', cleanErr);
       }
 
-      // Check if parent post has multiple images
-      const parentImages: string[] = Array.isArray(parentPost.images) && parentPost.images.length > 0
-        ? parentPost.images
-        : (parentPost.image ? [parentPost.image] : (parentPost.media_url ? [parentPost.media_url] : []));
+      const parentImages: string[] =
+        Array.isArray(parentPost.images) && parentPost.images.length > 0
+          ? parentPost.images
+          : parentPost.image
+            ? [parentPost.image]
+            : parentPost.media_url
+              ? [parentPost.media_url]
+              : [];
 
       const remainingImages = parentImages.filter((img) => img !== targetUrl);
+      const supabase = getSupabase();
+      const ownerProfileId =
+        parentPost.profile_id && activeBandId && parentPost.profile_id === activeBandId
+          ? activeBandId
+          : currentUserId;
 
       if (remainingImages.length > 0) {
-        // Update post with remaining images
         if (setFeed) {
           setFeed((prev) =>
             prev.map((p) => {
@@ -1055,22 +1349,19 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
             })
           );
         }
-        setDbUserPosts((prev) =>
-          prev.map((p) => {
-            if (p.id === parentPostId) {
-              return {
-                ...p,
-                image: remainingImages[0],
-                images: remainingImages,
-                media_url: remainingImages[0],
-              };
-            }
-            return p;
-          })
-        );
+        setDbUserPosts((prev) => {
+          const next = prev.map((p) =>
+            p.id === parentPostId
+              ? { ...p, image: remainingImages[0], images: remainingImages, media_url: remainingImages[0] }
+              : p
+          );
+          try {
+            localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
 
-        const supabase = getSupabase();
-        if (supabase && parentPostId) {
+        if (supabase && parentPostId && ownerProfileId && !targetItem.isSyntheticProfileAsset) {
           try {
             const updatedPostData = {
               ...parentPost,
@@ -1078,70 +1369,116 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
               images: remainingImages,
               media_url: remainingImages[0],
             };
-            await supabase
+            const { error: updErr } = await supabase
               .from('nexus_posts')
               .update({
                 data: updatedPostData,
                 media_url: remainingImages[0],
               })
-              .eq('id', parentPostId);
-          } catch (e) {
-            console.warn('[handleDeletePhoto] Supabase image update error:', e);
+              .eq('id', parentPostId)
+              .eq('profile_id', ownerProfileId);
+            if (updErr) {
+              triggerNotification?.(`⚠️ Failed updating photo album in cloud: ${updErr.message}`);
+            }
+          } catch (e: any) {
+            triggerNotification?.(`⚠️ Cloud update failed: ${e?.message || 'Unknown error'}`);
           }
         }
       } else {
-        // Remove post entirely if no remaining images
         if (setFeed) {
           setFeed((prev) => prev.filter((p) => p.id !== parentPostId));
         }
-        setDbUserPosts((prev) => prev.filter((p) => p.id !== parentPostId));
-
-        const supabase = getSupabase();
-        if (supabase && parentPostId) {
+        setDbUserPosts((prev) => {
+          const next = prev.filter((p) => p.id !== parentPostId);
           try {
-            await supabase.from('nexus_posts').delete().eq('id', parentPostId);
-          } catch (e) {
-            console.warn('[handleDeletePhoto] Supabase post delete error:', e);
+            localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+
+        if (supabase && parentPostId && ownerProfileId && !targetItem.isSyntheticProfileAsset) {
+          try {
+            const { error: delErr } = await supabase
+              .from('nexus_posts')
+              .delete()
+              .eq('id', parentPostId)
+              .eq('profile_id', ownerProfileId);
+            if (delErr) {
+              triggerNotification?.(`⚠️ Failed deleting post from database: ${delErr.message}`);
+            }
+          } catch (e: any) {
+            triggerNotification?.(`⚠️ Database delete failed: ${e?.message || 'Unknown error'}`);
+          }
+        }
+      }
+
+      // Remove uploaded asset from Supabase Storage (photo-pit bucket or matched storage bucket)
+      if (supabase && targetUrl) {
+        const storageLoc = extractSupabaseStorageLocation(targetUrl);
+        if (storageLoc && (storageLoc.bucket === 'photo-pit' || !targetItem.isSyntheticProfileAsset)) {
+          try {
+            const { error: storageErr } = await supabase.storage
+              .from(storageLoc.bucket)
+              .remove([storageLoc.objectPath]);
+            if (storageErr) {
+              console.warn('[handleDeletePhoto] Storage remove warning:', storageErr.message);
+            }
+          } catch (stErr) {
+            console.warn('[handleDeletePhoto] Storage cleanup exception:', stErr);
           }
         }
       }
     } else {
-      // If no parent post was attached, still clean target URL across stores
       try {
         await cleanDeletedPhotoFromStores(targetUrl);
       } catch (_) {}
     }
 
-    // Clean active user profile fields if they match the deleted photo URL
+    if (currentUserId) {
+      invalidateSupabaseQueryCache(`photopit:posts:${scopeKey}:${currentUserId}`);
+    }
+
+    // Clean workspace-appropriate avatar/cover fields ONLY if deleting an active avatar/banner
     if (userProfile && setUserProfile) {
       const normTarget = normalizeImageUrl(targetUrl);
-      const avatarField = userProfile.avatar_url || userProfile.avatar;
-      const isAvatar = avatarField && normalizeImageUrl(avatarField) === normTarget;
+      const avatarField = isBandWorkspace
+        ? activeBand?.logo_url || activeBand?.avatar_url
+        : userProfile.avatar_url || userProfile.avatar;
+      const isAvatar = Boolean(avatarField && normalizeImageUrl(avatarField) === normTarget);
 
-      const coverField = userProfile.banner_url || userProfile.cover_url || userProfile.creative_banner || userProfile.label_banner || userProfile.banner;
-      const isCover = coverField && normalizeImageUrl(coverField) === normTarget;
+      const coverField = isBandWorkspace
+        ? activeBand?.cover_url || activeBand?.banner_url
+        : isCreativeWorkspace
+          ? userProfile.creative_banner || userProfile.banner_url
+          : isPromoterWorkspace
+            ? userProfile.promoter_cover_image || userProfile.banner_url
+            : userProfile.banner_url || userProfile.cover_url || userProfile.banner;
+      const isCover = Boolean(coverField && normalizeImageUrl(coverField) === normTarget);
 
-      if (isAvatar || isCover) {
+      if ((isAvatar || isCover) && !isBandWorkspace) {
         const updatedProf = { ...userProfile };
-        if (isAvatar) {
+        if (isAvatar && !isCreativeWorkspace && !isPromoterWorkspace) {
           if (updatedProf.avatar_url) updatedProf.avatar_url = '';
           if (updatedProf.avatar) updatedProf.avatar = '';
         }
         if (isCover) {
-          if (updatedProf.banner_url) updatedProf.banner_url = '';
-          if (updatedProf.cover_url) updatedProf.cover_url = '';
-          if (updatedProf.creative_banner) updatedProf.creative_banner = '';
-          if (updatedProf.label_banner) updatedProf.label_banner = '';
-          if (updatedProf.banner) updatedProf.banner = '';
+          if (isCreativeWorkspace) {
+            updatedProf.creative_banner = '';
+          } else if (isPromoterWorkspace) {
+            updatedProf.promoter_cover_image = '';
+          } else {
+            if (updatedProf.banner_url) updatedProf.banner_url = '';
+            if (updatedProf.cover_url) updatedProf.cover_url = '';
+            if (updatedProf.banner) updatedProf.banner = '';
+          }
         }
 
         setUserProfile(updatedProf);
         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProf));
 
-        const activeKey = 'nexus_core_user_profile';
         const userId = userProfile.id || userProfile.uuid || userProfile.user_id;
         try {
-          await profileStore.setItem(activeKey, updatedProf);
+          await profileStore.setItem('nexus_core_user_profile', updatedProf);
           if (userId) {
             await profileStore.setItem(`nexus_core_${userId}_profile`, updatedProf);
           }
@@ -1152,26 +1489,45 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         const supabase = getSupabase();
         if (supabase) {
           try {
-            if (userProfile.user_id) {
+            if (!isCreativeWorkspace && !isPromoterWorkspace && (userProfile.id || userProfile.user_id)) {
               const profilePayload: any = {};
               if (isAvatar) profilePayload.avatar_url = null;
               if (isCover) profilePayload.banner_url = null;
-              await supabase.from('profiles').update(profilePayload).eq('user_id', userProfile.user_id);
+              if (Object.keys(profilePayload).length > 0) {
+                const keyField = userProfile.id ? 'id' : 'user_id';
+                await supabase.from('profiles').update(profilePayload).eq(keyField, userProfile.id || userProfile.user_id);
+              }
             }
 
-            const creativeId = userProfile.creative_id || userProfile.registered_creative_id;
-            if (creativeId) {
-              const creativePayload: any = {};
-              if (isAvatar) creativePayload.avatar_url = null;
-              if (isCover) {
-                creativePayload.cover_url = null;
-                creativePayload.creative_banner = null;
-                creativePayload.label_banner = null;
+            // Only update `creatives` when actively editing a Creative workspace asset
+            if (isCreativeWorkspace) {
+              const creativeId = userProfile.creative_id || userProfile.registered_creative_id;
+              if (creativeId) {
+                const creativePayload: any = {};
+                if (isAvatar) creativePayload.avatar_url = null;
+                if (isCover) {
+                  creativePayload.cover_url = null;
+                  creativePayload.creative_banner = null;
+                }
+                if (Object.keys(creativePayload).length > 0) {
+                  await supabase.from('creatives').update(creativePayload).eq('id', creativeId);
+                }
               }
-              await supabase.from('creatives').update(creativePayload).eq('id', creativeId);
             }
-          } catch (supaErr) {
-            console.warn('[handleDeletePhoto] Failed to sync profile updates to Supabase:', supaErr);
+          } catch (supaErr: any) {
+            triggerNotification?.(`⚠️ Profile cleanup warning: ${supaErr?.message || 'sync deferred'}`);
+          }
+        }
+      } else if ((isAvatar || isCover) && isBandWorkspace && activeBandId) {
+        const supabase = getSupabase();
+        if (supabase) {
+          try {
+            const bandPayload: any = {};
+            if (isAvatar) bandPayload.logo_url = null;
+            if (isCover) bandPayload.cover_url = null;
+            await supabase.from('bands').update(bandPayload).eq('id', activeBandId);
+          } catch (bandErr: any) {
+            triggerNotification?.(`⚠️ Band asset cleanup warning: ${bandErr?.message || 'sync deferred'}`);
           }
         }
       }
@@ -1181,82 +1537,89 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       setSelectedGalleryItem(null);
     }
 
-    // Broadcast photo deletion event to update all profile tabs and cards
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_photos_updated', {
-        detail: { deletedUrl: targetUrl, parentPostId: parentPost?.id }
-      }));
+      window.dispatchEvent(
+        new CustomEvent('nexus_photos_updated', {
+          detail: { deletedUrl: targetUrl, parentPostId: parentPost?.id },
+        })
+      );
     }
 
     setPhotoToDelete(null);
   };
 
-  // Replace / Re-upload a photo on an existing post without losing captions or metadata
+  // Replace / Re-upload a photo on an existing post (strict guardAndPrepareUpload + no raw base64 fallback)
   const handleReplacePhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedGalleryItem) return;
 
+    if (selectedGalleryItem.post && !selectedGalleryItem.isSyntheticProfileAsset && !isUserPhotoPost(selectedGalleryItem.post)) {
+      triggerNotification?.('⛔ You can only replace photos owned by the active vault.');
+      if (replacePhotoInputRef.current) replacePhotoInputRef.current.value = '';
+      return;
+    }
+
     setIsReplacingPhoto(true);
 
     try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        let base64 = reader.result as string;
-        if (compressImageInSocialFeed) {
-          try {
-            base64 = await compressImageInSocialFeed(base64, 1600, 1600, 0.85);
-          } catch (compErr) {
-            console.warn('[handleReplacePhotoFile] Compression fallback:', compErr);
-          }
+      const guard = await guardAndPrepareUpload(file, {
+        bucketName: 'photo-pit',
+        pathOrToken: file.name,
+        maxDimension: GENERAL_IMAGE_MAX_DIMENSION,
+      });
+
+      if (!guard.ok) {
+        triggerNotification?.(`⚠️ ${guard.errorMessage || 'Replacement photo exceeds 5 MB upload limit.'}`);
+        return;
+      }
+
+      const blobPayload = guard.payload instanceof Blob ? guard.payload : file;
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed reading compressed photo.'));
+        reader.readAsDataURL(blobPayload);
+      });
+
+      if (!base64 || !uploadBase64ToStorage) {
+        triggerNotification?.('⚠️ Cloud storage uploader is unavailable. Cannot replace photo.');
+        return;
+      }
+
+      const userProfileId = currentUserId || userProfile?.id || userProfile?.uuid || 'guest';
+      let newImageUrl = '';
+      try {
+        const publicUrl = await uploadBase64ToStorage(
+          base64,
+          'photo-pit',
+          userProfileId,
+          `replaced-photo-${Date.now()}`
+        );
+        if (publicUrl && !publicUrl.startsWith('data:')) {
+          newImageUrl = publicUrl;
         }
-
-        const userProfileId = currentUserId || userProfile?.id || userProfile?.uuid || 'guest';
-        let newImageUrl = base64;
-
-        if (uploadBase64ToStorage) {
-          try {
-            const publicUrl = await uploadBase64ToStorage(
-              base64,
-              'photo-pit',
-              userProfileId,
-              `replaced-photo-${Date.now()}`
-            );
-            if (publicUrl) {
-              newImageUrl = publicUrl;
-            }
-          } catch (uploadErr) {
-            console.warn('[handleReplacePhotoFile] Storage upload error:', uploadErr);
-          }
+      } catch (uploadErr: any) {
+        if (!isUploadSizeLimitError(uploadErr)) {
+          triggerNotification?.(`⚠️ Storage upload failed: ${uploadErr?.message || 'Permission or network error'}`);
         }
+        return;
+      }
 
-        const targetPost = selectedGalleryItem.post;
-        const parentPostId = targetPost?.id;
-        const oldUrl = selectedGalleryItem.url;
+      if (!newImageUrl || (!newImageUrl.startsWith('http://') && !newImageUrl.startsWith('https://'))) {
+        triggerNotification?.('⚠️ Replacement aborted: Cloud Storage did not return a valid URL.');
+        return;
+      }
 
-        // 1. Update in local feed & dbUserPosts
-        if (parentPostId) {
-          if (setFeed) {
-            setFeed((prev) =>
-              prev.map((p) => {
-                if (p.id === parentPostId) {
-                  const currImages = (p.images && p.images.length > 0) ? p.images : (p.image ? [p.image] : [p.media_url]);
-                  const updatedImages = currImages.map((img: string) => (img === oldUrl ? newImageUrl : img));
-                  return {
-                    ...p,
-                    image: p.image === oldUrl ? newImageUrl : p.image || newImageUrl,
-                    media_url: p.media_url === oldUrl ? newImageUrl : p.media_url || newImageUrl,
-                    images: updatedImages,
-                  };
-                }
-                return p;
-              })
-            );
-          }
+      const targetPost = selectedGalleryItem.post;
+      const parentPostId = targetPost?.id;
+      const oldUrl = selectedGalleryItem.url;
 
-          setDbUserPosts((prev) =>
+      if (parentPostId) {
+        if (setFeed) {
+          setFeed((prev) =>
             prev.map((p) => {
               if (p.id === parentPostId) {
-                const currImages = (p.images && p.images.length > 0) ? p.images : (p.image ? [p.image] : [p.media_url]);
+                const currImages = p.images && p.images.length > 0 ? p.images : p.image ? [p.image] : [p.media_url];
                 const updatedImages = currImages.map((img: string) => (img === oldUrl ? newImageUrl : img));
                 return {
                   ...p,
@@ -1268,120 +1631,231 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
               return p;
             })
           );
+        }
 
-          // 2. Persist update to Supabase nexus_posts
-          const supabase = getSupabase();
-          if (supabase) {
-            try {
-              const updatedData = {
-                ...targetPost,
-                image: targetPost.image === oldUrl ? newImageUrl : targetPost.image || newImageUrl,
-                media_url: targetPost.media_url === oldUrl ? newImageUrl : targetPost.media_url || newImageUrl,
-                images: (targetPost.images || [targetPost.image || targetPost.media_url]).map((img: string) => (img === oldUrl ? newImageUrl : img)),
+        setDbUserPosts((prev) => {
+          const next = prev.map((p) => {
+            if (p.id === parentPostId) {
+              const currImages = p.images && p.images.length > 0 ? p.images : p.image ? [p.image] : [p.media_url];
+              const updatedImages = currImages.map((img: string) => (img === oldUrl ? newImageUrl : img));
+              return {
+                ...p,
+                image: p.image === oldUrl ? newImageUrl : p.image || newImageUrl,
+                media_url: p.media_url === oldUrl ? newImageUrl : p.media_url || newImageUrl,
+                images: updatedImages,
               };
-              await supabase
-                .from('nexus_posts')
-                .update({
-                  data: updatedData,
-                  media_url: newImageUrl,
-                })
-                .eq('id', parentPostId);
-            } catch (supaErr) {
-              console.warn('[handleReplacePhotoFile] Supabase update exception:', supaErr);
             }
-          }
-
-          // 3. Update localStorage feed & user post caches to ensure ProfileCard / GalleryTab syncs immediately
+            return p;
+          });
           try {
-            const cacheKeys = [
-              'nexus_feed',
-              'nexus_feed_posts',
-              'nexus_social_feed_cache',
-              'nexus_social_feed_v2',
-              'nexus_dbUserPosts',
-            ];
-            cacheKeys.forEach((key) => {
-              const raw = localStorage.getItem(key);
-              if (raw) {
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed)) {
-                  const updated = parsed.map((p: any) => {
-                    if (p && (p.id === parentPostId || p.data?.id === parentPostId)) {
-                      const currImages = (p.images && p.images.length > 0) ? p.images : (p.image ? [p.image] : [p.media_url]);
-                      const updatedImages = (currImages || []).map((img: string) => (img === oldUrl ? newImageUrl : img));
-                      return {
-                        ...p,
-                        image: p.image === oldUrl ? newImageUrl : p.image || newImageUrl,
-                        media_url: p.media_url === oldUrl ? newImageUrl : p.media_url || newImageUrl,
-                        images: updatedImages,
-                        data: p.data ? {
-                          ...p.data,
-                          image: p.data.image === oldUrl ? newImageUrl : p.data.image || newImageUrl,
-                          media_url: p.data.media_url === oldUrl ? newImageUrl : p.data.media_url || newImageUrl,
-                          images: updatedImages,
-                        } : undefined,
-                      };
-                    }
-                    return p;
-                  });
-                  localStorage.setItem(key, JSON.stringify(updated));
-                }
-              }
-            });
+            localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
 
-            // Also update IndexedDB social feed store
-            try {
-              const idbKeys = await socialFeedStore.keys();
-              for (const ik of idbKeys) {
-                const cachedList = await socialFeedStore.getItem<any[]>(ik);
-                if (Array.isArray(cachedList)) {
-                  const updatedList = cachedList.map((p: any) => {
-                    if (p && (p.id === parentPostId || p.data?.id === parentPostId)) {
-                      const currImages = (p.images && p.images.length > 0) ? p.images : (p.image ? [p.image] : [p.media_url]);
-                      const updatedImages = (currImages || []).map((img: string) => (img === oldUrl ? newImageUrl : img));
-                      return {
-                        ...p,
-                        image: p.image === oldUrl ? newImageUrl : p.image || newImageUrl,
-                        media_url: p.media_url === oldUrl ? newImageUrl : p.media_url || newImageUrl,
-                        images: updatedImages,
-                      };
-                    }
-                    return p;
-                  });
-                  await socialFeedStore.setItem(ik, updatedList);
-                }
-              }
-            } catch (_) {}
-
-            // Broadcast real-time photo change event to profile card and gallery
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('nexus_photos_updated', {
-                detail: { parentPostId, oldUrl, newImageUrl }
-              }));
-            }
-          } catch (cacheErr) {
-            console.warn('[handleReplacePhotoFile] Local cache update notice:', cacheErr);
+        const supabase = getSupabase();
+        const ownerProfileId =
+          targetPost.profile_id && activeBandId && targetPost.profile_id === activeBandId
+            ? activeBandId
+            : currentUserId;
+        if (supabase && ownerProfileId && !selectedGalleryItem.isSyntheticProfileAsset) {
+          const updatedData = {
+            ...targetPost,
+            image: targetPost.image === oldUrl ? newImageUrl : targetPost.image || newImageUrl,
+            media_url: targetPost.media_url === oldUrl ? newImageUrl : targetPost.media_url || newImageUrl,
+            images: (targetPost.images || [targetPost.image || targetPost.media_url]).map((img: string) =>
+              img === oldUrl ? newImageUrl : img
+            ),
+          };
+          const { error: updErr } = await supabase
+            .from('nexus_posts')
+            .update({
+              data: updatedData,
+              media_url: newImageUrl,
+            })
+            .eq('id', parentPostId)
+            .eq('profile_id', ownerProfileId);
+          if (updErr) {
+            triggerNotification?.(`⚠️ Photo uploaded, but metadata update failed: ${updErr.message}`);
           }
         }
 
-        // Update active lightbox view
-        setSelectedGalleryItem((prev: any) => (prev ? { ...prev, url: newImageUrl } : null));
-        
-        const isRemoteUrl = newImageUrl && (newImageUrl.startsWith('http://') || newImageUrl.startsWith('https://'));
-        if (!isRemoteUrl) {
-          triggerNotification?.('⚠️ Supabase Storage permissions blocked direct bucket upload. Image saved as local fallback. Check storage connection.');
+        try {
+          const cacheKeys = [
+            'nexus_feed',
+            'nexus_feed_posts',
+            'nexus_social_feed_cache',
+            'nexus_social_feed_v2',
+            `nexus_dbUserPosts_${scopeKey}`,
+          ];
+          cacheKeys.forEach((key) => {
+            const raw = localStorage.getItem(key);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) {
+                const updated = parsed.map((p: any) => {
+                  if (p && (p.id === parentPostId || p.data?.id === parentPostId)) {
+                    const currImages = p.images && p.images.length > 0 ? p.images : p.image ? [p.image] : [p.media_url];
+                    const updatedImages = (currImages || []).map((img: string) => (img === oldUrl ? newImageUrl : img));
+                    return {
+                      ...p,
+                      image: p.image === oldUrl ? newImageUrl : p.image || newImageUrl,
+                      media_url: p.media_url === oldUrl ? newImageUrl : p.media_url || newImageUrl,
+                      images: updatedImages,
+                      data: p.data
+                        ? {
+                            ...p.data,
+                            image: p.data.image === oldUrl ? newImageUrl : p.data.image || newImageUrl,
+                            media_url: p.data.media_url === oldUrl ? newImageUrl : p.data.media_url || newImageUrl,
+                            images: updatedImages,
+                          }
+                        : undefined,
+                    };
+                  }
+                  return p;
+                });
+                localStorage.setItem(key, JSON.stringify(updated));
+              }
+            }
+          });
+
+          const idbKeys = await socialFeedStore.keys();
+          for (const ik of idbKeys) {
+            const cachedList = await socialFeedStore.getItem<any[]>(ik);
+            if (Array.isArray(cachedList)) {
+              const updatedList = cachedList.map((p: any) => {
+                if (p && (p.id === parentPostId || p.data?.id === parentPostId)) {
+                  const currImages = p.images && p.images.length > 0 ? p.images : p.image ? [p.image] : [p.media_url];
+                  const updatedImages = (currImages || []).map((img: string) => (img === oldUrl ? newImageUrl : img));
+                  return {
+                    ...p,
+                    image: p.image === oldUrl ? newImageUrl : p.image || newImageUrl,
+                    media_url: p.media_url === oldUrl ? newImageUrl : p.media_url || newImageUrl,
+                    images: updatedImages,
+                  };
+                }
+                return p;
+              });
+              await socialFeedStore.setItem(ik, updatedList);
+            }
+          }
+
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('nexus_photos_updated', {
+                detail: { parentPostId, oldUrl, newImageUrl },
+              })
+            );
+          }
+        } catch (cacheErr) {
+          console.warn('[handleReplacePhotoFile] Local cache update notice:', cacheErr);
         }
-        setIsReplacingPhoto(false);
-      };
-      reader.readAsDataURL(file);
+      }
+
+      if (currentUserId) {
+        invalidateSupabaseQueryCache(`photopit:posts:${scopeKey}:${currentUserId}`);
+      }
+
+      setSelectedGalleryItem((prev: any) => (prev ? { ...prev, url: newImageUrl } : null));
+      triggerNotification?.('Photo replaced in cloud vault.');
     } catch (err: any) {
       console.error('[handleReplacePhotoFile] Error replacing photo:', err);
-      setIsReplacingPhoto(false);
-      triggerNotification?.('❌ Error replacing photo. Please try again.');
+      triggerNotification?.(`❌ Error replacing photo: ${err?.message || 'Please try again.'}`);
     } finally {
+      setIsReplacingPhoto(false);
       if (replacePhotoInputRef.current) {
         replacePhotoInputRef.current.value = '';
       }
+    }
+  };
+
+  // Persist Band / Venue / Event tag edits on an existing gallery item
+  const handleSaveManageTags = async () => {
+    if (!selectedGalleryItem) return;
+    const parentPost = selectedGalleryItem.post;
+    const parentPostId = parentPost?.id;
+    const nextBand = manageTaggedBand.trim();
+    const nextVenue = manageTaggedVenue.trim();
+    const nextEvent = manageTaggedEvent.trim();
+
+    setIsSavingTags(true);
+    try {
+      const matchedBand = nextBand
+        ? (bands || []).find((b: any) => String(b?.name || b?.band_name || '').toLowerCase() === nextBand.toLowerCase())
+        : null;
+      const nextBandTagId = matchedBand?.id || '';
+
+      if (parentPostId && !selectedGalleryItem.isSyntheticProfileAsset) {
+        const supabase = getSupabase();
+        const ownerProfileId =
+          parentPost.profile_id && activeBandId && parentPost.profile_id === activeBandId
+            ? activeBandId
+            : currentUserId;
+        if (supabase && ownerProfileId) {
+          const updatedData = {
+            ...parentPost,
+            tagged_band: nextBand || undefined,
+            tagged_band_id: nextBandTagId || undefined,
+            tagged_venue: nextVenue || undefined,
+            tagged_event: nextEvent || undefined,
+          };
+          const { error } = await supabase
+            .from('nexus_posts')
+            .update({ data: updatedData })
+            .eq('id', parentPostId)
+            .eq('profile_id', ownerProfileId);
+          if (error) {
+            triggerNotification?.(`⚠️ Failed saving tags: ${error.message}`);
+            return;
+          }
+        }
+
+        const patchPost = (p: any) =>
+          p.id === parentPostId
+            ? {
+                ...p,
+                tagged_band: nextBand || undefined,
+                tagged_band_id: nextBandTagId || undefined,
+                tagged_venue: nextVenue || undefined,
+                tagged_event: nextEvent || undefined,
+                data: p.data
+                  ? {
+                      ...p.data,
+                      tagged_band: nextBand || undefined,
+                      tagged_band_id: nextBandTagId || undefined,
+                      tagged_venue: nextVenue || undefined,
+                      tagged_event: nextEvent || undefined,
+                    }
+                  : undefined,
+              }
+            : p;
+
+        if (setFeed) setFeed((prev) => prev.map(patchPost));
+        setDbUserPosts((prev) => {
+          const next = prev.map(patchPost);
+          try {
+            localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        if (currentUserId) {
+          invalidateSupabaseQueryCache(`photopit:posts:${scopeKey}:${currentUserId}`);
+        }
+      }
+
+      setSelectedGalleryItem((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              taggedBand: nextBand,
+              taggedVenue: nextVenue,
+              taggedEvent: nextEvent,
+            }
+          : null
+      );
+      triggerNotification?.('Photo tags updated.');
+    } finally {
+      setIsSavingTags(false);
     }
   };
 
@@ -1390,12 +1864,10 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     e.preventDefault();
     const trimmed = newFolderName.trim();
     if (!trimmed) return;
-
     if ((foldersList || []).some((f) => f.toLowerCase() === trimmed.toLowerCase())) {
-      triggerNotification?.("⚠️ This folder already exists!");
+      triggerNotification?.('⚠️ This folder already exists!');
       return;
     }
-
     const updated = [...foldersList, trimmed];
     saveFolders(updated);
     setSelectedFolder(trimmed);
@@ -1410,30 +1882,58 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     try {
       const supabase = getSupabase();
       const userProfileId = currentUserId || userProfile?.id || userProfile?.uuid || 'guest';
-      
-      if (supabase && userProfileId && userProfileId !== 'guest') {
-        const { data: dbData, error: dbErr } = await supabase
-          .from('nexus_posts')
-          .select('id, profile_id, content, media_url, reactions, created_at')
-          .or(`profile_id.eq.${userProfileId},user_id.eq.${userProfileId}`)
-          .order('created_at', { ascending: false })
-          .limit(30);
 
-        if (!dbErr && Array.isArray(dbData)) {
-          const freshPosts = dbData.map((row: any) => {
-            const pObj = typeof row.data === 'string' ? JSON.parse(row.data) : row.data || {};
-            return {
-              ...pObj,
-              ...row,
-              data: pObj,
-              id: row.id,
-              profile_id: row.profile_id,
-              user_id: row.user_id,
-              media_url: row.media_url || pObj.media_url || pObj.image,
-              image: row.media_url || pObj.image || pObj.media_url,
-              gallery_folder: row.gallery_folder || pObj.gallery_folder || 'All Photos',
-            };
-          });
+      if (supabase && userProfileId && userProfileId !== 'guest') {
+        invalidateSupabaseQueryCache(`photopit:posts:${scopeKey}:${userProfileId}`);
+        const profileIds =
+          isBandWorkspace && activeBandId && activeBandId !== userProfileId
+            ? [userProfileId, activeBandId]
+            : [userProfileId];
+
+        let query = supabase
+          .from('nexus_posts')
+          .select('id, profile_id, content, media_url, reactions, data, created_at');
+
+        query = profileIds.length > 1
+          ? query.in('profile_id', profileIds)
+          : query.eq('profile_id', profileIds[0]);
+
+        const { data: dbData, error: dbErr } = await query
+          .not('media_url', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(40);
+
+        if (dbErr) {
+          triggerNotification?.(`⚠️ Cloud re-sync error: ${dbErr.message}`);
+        } else if (Array.isArray(dbData)) {
+          const freshPosts = dbData
+            .map((row: any) => {
+              let pObj: Record<string, any> = {};
+              try {
+                pObj = typeof row.data === 'string' ? JSON.parse(row.data) : row.data || {};
+              } catch {
+                pObj = {};
+              }
+              return {
+                ...pObj,
+                ...row,
+                data: pObj,
+                id: row.id,
+                profile_id: row.profile_id,
+                user_id: pObj.user_id || row.profile_id,
+                workspace_type: pObj.workspace_type || pObj.workspaceType || row.workspace_type,
+                band_id: pObj.band_id || pObj.bandId || row.band_id,
+                media_url: row.media_url || pObj.media_url || pObj.image,
+                image: row.media_url || pObj.image || pObj.media_url,
+                gallery_folder: pObj.gallery_folder || pObj.folder || row.gallery_folder || 'All Photos',
+                tagged_band: pObj.tagged_band || pObj.taggedBand || '',
+                tagged_venue: pObj.tagged_venue || pObj.taggedVenue || '',
+                tagged_event: pObj.tagged_event || pObj.taggedEvent || '',
+              };
+            })
+            .filter((post: any) =>
+              isPostInPhotoPitVault(post, { currentUserId: userProfileId, portalRole, activeBand, userProfile })
+            );
 
           setDbUserPosts(freshPosts);
           if (setFeed) {
@@ -1446,17 +1946,14 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
             });
           }
 
-          // Update local cache
-          localStorage.setItem('nexus_dbUserPosts', JSON.stringify(freshPosts));
+          localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(freshPosts));
 
-          // Purge obsolete and duplicate records from IndexedDB
           const freshIds = freshPosts.map((p) => String(p.id));
           const freshUrls = freshPosts.map((p) => p.media_url || p.image).filter(Boolean);
           await purgeStaleIndexedDBPhotos(userProfileId, freshIds, freshUrls);
         }
       }
 
-      // Dispatch global sync event to all open Profile Cards & Gallery tabs
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('nexus_photos_updated'));
       }
@@ -1478,10 +1975,10 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   );
 
   return (
-    <div className="max-w-5xl mx-auto px-6 sm:px-8 py-5 pb-24 animate-in fade-in duration-300">
-      {/* Option 1: Live Blurred Photo Backdrop Hero */}
-      <div className="relative mb-6 rounded-3xl bg-[#07080d] border border-white/15 p-4 sm:p-6 overflow-hidden shadow-[0_16px_48px_rgba(0,0,0,0.6)]">
-        {/* Dynamic blurred collage from user's latest vault photos */}
+    <div className="max-w-5xl mx-auto px-4 sm:px-8 py-5 pb-32 sm:pb-24 animate-in fade-in duration-300">
+      {/* Centered Cyberpunk Obsidian Photo Pit Header (matches Storefront Shop header) */}
+      <div className="relative overflow-hidden rounded-2xl bg-[#09090b] border border-zinc-800/90 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_32px_rgba(168,85,247,0.12)]">
+        {/* Subtle Vault Aura + Cyberpunk Grid & Dual-Neon Wash */}
         {heroBackdropPhotos.length > 0 && (
           <div
             aria-hidden="true"
@@ -1491,7 +1988,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 : heroBackdropPhotos.length === 2
                   ? 'grid-cols-2'
                   : 'grid-cols-3'
-            } gap-0 opacity-45 blur-xl scale-110 saturate-150`}
+            } gap-0 opacity-15 blur-2xl scale-110 saturate-125`}
           >
             {heroBackdropPhotos.map((src, bIdx) => (
               <img
@@ -1504,96 +2001,51 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
             ))}
           </div>
         )}
-
-        {/* Cinematic dark gradient scrim & teal/purple top rim */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07080d]/65 via-[#080910]/80 to-[#06070b]/95 backdrop-blur-sm"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(168,85,247,0.16),transparent_62%),radial-gradient(ellipse_at_bottom,rgba(0,255,204,0.09),transparent_65%)]"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-purple-400/50 via-teal-300/65 to-purple-400/50"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-0 w-56 h-56 rounded-full bg-teal-400/15 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -left-10 w-56 h-56 rounded-full bg-purple-600/20 blur-3xl"
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(0,255,204,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(168,85,247,0.035)_1px,transparent_1px)] bg-[size:24px_24px]"
         />
 
-        <div className="relative z-10">
-          {/* Hero Title + Live Preview Stack */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-teal-300 mb-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.9)]" />
-                <span>Live Media Vault</span>
-                <span className="text-zinc-500">·</span>
-                <span className="text-zinc-300">
-                  {galleryItems.length} Asset{galleryItems.length === 1 ? '' : 's'}
-                </span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.7)]">
-                Photo{' '}
-                <span className="bg-gradient-to-r from-teal-300 via-cyan-200 to-purple-300 bg-clip-text text-transparent">
-                  Pit
-                </span>
-              </h2>
-            </div>
+        {/* HUD Corner Reticle Brackets */}
+        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#00ffcc]/75" />
+        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#A855F7]/75" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#A855F7]/75" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#00ffcc]/75" />
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              {selectedFolder !== 'All Photos' && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolder('All Photos')}
-                  className="text-[10px] font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white hover:border-teal-400/50 transition-colors cursor-pointer"
-                >
-                  <span className="text-teal-300">{selectedFolder}</span> ×
-                </button>
-              )}
+        <div className="relative z-10 flex flex-col items-center">
+          <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-[#00ffcc]/80 to-transparent" />
 
-              {/* Stacked miniature thumbnail cluster from latest vault photos */}
-              {heroBackdropPhotos.length > 0 && (
-                <div className="flex items-center -space-x-2.5">
-                  {heroBackdropPhotos.map((src, idx) => (
-                    <div
-                      key={`pit_hero_thumb_${idx}`}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden border border-white/25 bg-zinc-900 shadow-lg ring-1 ring-black/50"
-                      style={{
-                        transform:
-                          idx === 0
-                            ? 'rotate(-6deg)'
-                            : idx === 2
-                              ? 'rotate(6deg)'
-                              : 'translateY(-2px)',
-                        zIndex: 3 - idx,
-                      }}
-                    >
-                      <img
-                        src={src}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_14px_rgba(168,85,247,0.35)]">
+            <Camera className="w-6 h-6 text-[#00ffcc] shrink-0 drop-shadow-[0_0_8px_rgba(0,255,204,0.55)]" />
+            <span>PHOTO</span>
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00ffcc] via-purple-400 to-[#A855F7]">
+              PIT
+            </span>
+          </h2>
 
-          {/* Unified Single-Row Search & Upload Command Bar */}
-          <div className="mt-4 flex items-center gap-2">
+          <p className="text-xs text-zinc-400 mt-2 max-w-lg mx-auto leading-relaxed">
+            Live media vault for press shots, flyers, and artwork ·{' '}
+            <span className="font-mono text-[#00ffcc] font-bold tabular-nums">
+              {galleryItems.length} Asset{galleryItems.length === 1 ? '' : 's'}
+            </span>
+          </p>
+
+          <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-zinc-700/80 to-transparent" />
+
+          {/* Centered Search & Upload Bar */}
+          <div className="w-full max-w-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2">
             <div className="relative flex-1 min-w-0">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#00ffcc]/70 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search vault photos..."
                 value={gallerySearchQuery}
                 onChange={(e) => setGallerySearchQuery(e.target.value)}
-                className="w-full bg-black/55 backdrop-blur-md border border-white/15 focus:border-teal-400/70 rounded-2xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-teal-400/25 transition-all"
+                className="w-full bg-[#121216]/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#00ffcc]/20 transition-all text-left"
               />
               {gallerySearchQuery && (
                 <button
@@ -1607,10 +2059,9 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
               )}
             </div>
 
-            <label className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-purple-600/95 via-fuchsia-600/85 to-teal-500/90 hover:brightness-110 border border-teal-300/50 text-white font-black text-[11px] uppercase tracking-wider px-3.5 sm:px-4 py-2.5 rounded-2xl transition-all duration-150 cursor-pointer shrink-0 shadow-[0_0_18px_rgba(20,184,166,0.28),0_0_14px_rgba(168,85,247,0.24)]">
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add</span>
-              <span className="hidden sm:inline">Photos</span>
+            <label className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 border border-[#00ffcc]/40 shadow-[0_0_18px_rgba(168,85,247,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0">
+              <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
+              <span>Add Photos</span>
               <input
                 type="file"
                 accept="image/*"
@@ -1621,8 +2072,8 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
             </label>
           </div>
 
-          {/* Horizontal Quick-Filter Folder Pills */}
-          <div className="mt-3.5 pt-3 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+          {/* Centered Quick-Filter Folder Buttons */}
+          <div className="mt-4 w-full flex items-center justify-start sm:justify-center gap-2 overflow-x-auto sm:flex-wrap scrollbar-none pb-0.5">
             {foldersList.map((folder, idx) => {
               const count = folderCounts[folder] || 0;
               const isActive = selectedFolder.toLowerCase() === folder.toLowerCase();
@@ -1631,19 +2082,19 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   key={`pit_chip_${folder}_${idx}`}
                   type="button"
                   onClick={() => setSelectedFolder(folder)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all cursor-pointer ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
                     isActive
-                      ? 'bg-teal-500/20 border-teal-300/60 text-teal-100 shadow-[0_0_14px_rgba(20,184,166,0.22)]'
-                      : 'bg-black/45 border-white/10 text-zinc-300 hover:text-white hover:border-white/25'
+                      ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.18)]'
+                      : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
                   }`}
                 >
-                  <span className="truncate max-w-[130px]">{folder}</span>
+                  <span className="truncate max-w-[140px]">{folder}</span>
                   <span
-                    className={`font-mono text-[9px] ${
-                      isActive ? 'text-teal-200' : 'text-zinc-400'
+                    className={`text-[10px] ${
+                      isActive ? 'text-[#00ffcc]' : 'text-zinc-500'
                     }`}
                   >
-                    {count}
+                    ({count})
                   </span>
                 </button>
               );
@@ -1704,15 +2155,15 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       {/* FOLDER SELECTION GRID (Collapsed by default when viewing All Photos) */}
       {selectedFolder === 'All Photos' && (
         <div className="mb-6 space-y-3 animate-in fade-in duration-300">
-          <div className="flex items-center justify-between gap-2 bg-zinc-950/60 border border-zinc-900 rounded-2xl px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2 bg-zinc-950/60 border border-zinc-900 rounded-2xl px-3 sm:px-3.5 py-2.5">
             <button
               type="button"
               onClick={() => setIsFoldersExpanded((prev) => !prev)}
               aria-expanded={isFoldersExpanded}
-              className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-zinc-300 hover:text-white transition-colors cursor-pointer min-w-0"
+              className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black uppercase tracking-wide sm:tracking-widest text-zinc-300 hover:text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               <Folder className="w-4 h-4 text-rose-500 shrink-0" />
-              <span className="truncate">Memory Folders</span>
+              <span>Memory Folders</span>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
                 {foldersList.length}
               </span>
@@ -1730,10 +2181,11 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 setIsFoldersExpanded(true);
                 setShowFolderCreator((prev) => !prev);
               }}
-              className="text-[10px] font-black uppercase text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+              className="text-[10px] font-black uppercase text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors shrink-0 cursor-pointer whitespace-nowrap px-2 py-1 rounded-lg bg-rose-950/30 border border-rose-900/40 sm:bg-transparent sm:border-transparent sm:p-0"
             >
-              <Plus className="w-3 h-3" />
-              <span>New Folder</span>
+              <Plus className="w-3 h-3 shrink-0" />
+              <span className="sm:hidden">New</span>
+              <span className="hidden sm:inline">New Folder</span>
             </button>
           </div>
 
@@ -1819,7 +2271,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                                 setAlbumToDuplicate(folder);
                                 setTargetDuplicateFolder(folder);
                               }}
-                              className="opacity-0 group-hover:opacity-100 transition-opacity p-1 bg-fuchsia-950/90 hover:bg-fuchsia-600 text-fuchsia-400 hover:text-white border border-fuchsia-800/50 rounded-lg text-xs cursor-pointer"
+                              className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-1 bg-fuchsia-950/90 hover:bg-fuchsia-600 text-fuchsia-400 hover:text-white border border-fuchsia-800/50 rounded-lg text-xs cursor-pointer"
                               title={`Duplicate "${folder}" to Creative Workspace`}
                             >
                               <Copy className="w-3 h-3" />
@@ -1830,7 +2282,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                                 e.stopPropagation();
                                 setFolderToDelete(folder);
                               }}
-                              className="opacity-0 group-hover:opacity-100 transition-opacity p-1 bg-rose-950/80 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/50 rounded-lg text-xs cursor-pointer"
+                              className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-1 bg-rose-950/80 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-800/50 rounded-lg text-xs cursor-pointer"
                               title={`Delete folder "${folder}"`}
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1870,14 +2322,61 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="space-y-6">
-          {selectedFolder === 'All Photos' && (
-            <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-              <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest">
-                Displaying All vault images ({filteredItems.length})
-              </span>
+        <div className="space-y-5">
+          {/* Grid Display Toolbar: Asset Count, Active Scope Indicator & Fill/Fit Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900 pb-2.5">
+            <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest">
+              {selectedFolder === 'All Photos'
+                ? `Displaying All vault images (${filteredItems.length})`
+                : `${selectedFolder} (${filteredItems.length})`}
+            </span>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleFullResyncWithProfile}
+                disabled={isResyncingProfile}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090a0f] border border-zinc-800 hover:border-[#00ffcc]/50 text-[10px] font-mono uppercase text-zinc-400 hover:text-[#00ffcc] transition-colors cursor-pointer disabled:opacity-50"
+                title="Refresh vault from cloud"
+              >
+                <RefreshCw className={`w-3 h-3 ${isResyncingProfile ? 'animate-spin text-[#00ffcc]' : ''}`} />
+                <span className="hidden sm:inline">Sync</span>
+              </button>
+
+              <div
+                className="inline-flex items-center rounded-lg bg-[#090a0f] border border-zinc-800 p-0.5"
+                role="group"
+                aria-label="Grid image framing"
+              >
+                <button
+                  type="button"
+                  onClick={() => setGridFitMode('cover')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer ${
+                    gridFitMode === 'cover'
+                      ? 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/40'
+                      : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
+                  }`}
+                  title="Fill square tiles (crop edges)"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Fill</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGridFitMode('contain')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer ${
+                    gridFitMode === 'contain'
+                      ? 'bg-purple-500/20 text-purple-300 border border-purple-500/50'
+                      : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
+                  }`}
+                  title="Fit entire logo/flyer inside frame"
+                >
+                  <Minimize2 className="w-3 h-3" />
+                  <span>Fit</span>
+                </button>
+              </div>
             </div>
-          )}
+          </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {paginatedItems.map((item: any, idx: number) => (
@@ -1885,62 +2384,110 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 key={item.id ? `pit_img_cell_${item.id}_${idx}` : `pit_img_idx_${idx}`}
                 onClick={() => {
                   if (triggerPictureViewer) {
+                    const lightboxItems = filteredItems.map((fi: any) => ({
+                      photoId: fi.id || `gallery_${encodeURIComponent(fi.url.slice(-30))}`,
+                      profileId: fi.post?.profile_id || currentUserId,
+                      username: fi.authorName || 'User',
+                      imageUrl: fi.url,
+                      avatarUrl: fi.authorAvatar,
+                      title: `Gallery Photo (${fi.folder || 'Vault'})`,
+                      caption: fi.content || undefined,
+                      createdAt: fi.timestamp || undefined,
+                      folder: fi.folder || undefined,
+                      bandId: fi.bandId || undefined,
+                      taggedBand: fi.taggedBand || undefined,
+                      taggedVenue: fi.taggedVenue || undefined,
+                      taggedEvent: fi.taggedEvent || undefined,
+                    }));
                     triggerPictureViewer({
-                      photoId: item.id || `gallery_${encodeURIComponent(item.url.slice(-30))}`,
-                      username: item.authorName || 'User',
-                      imageUrl: item.url,
-                      avatarUrl: item.authorAvatar,
-                      title: `Gallery Photo (${item.folder || 'Vault'})`,
-                      caption: item.content || undefined,
+                      ...lightboxItems[idx],
+                      items: lightboxItems,
+                      initialIndex: idx,
+                      onReportPhoto: (reportedItem: any, reason: string) => {
+                        if (handleReportSubmit) {
+                          handleReportSubmit({
+                            targetType: 'photo_pit_asset',
+                            targetId: reportedItem.photoId,
+                            reason,
+                            imageUrl: reportedItem.imageUrl,
+                          });
+                        } else {
+                          triggerNotification?.('Violation report submitted for moderator review.');
+                        }
+                      },
                     });
                   }
                 }}
-                className="group relative aspect-square bg-[#0b0c10] border border-zinc-900 hover:border-teal-400/50 ring-1 ring-inset ring-white/[0.06] rounded-xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_4px_18px_rgba(20,184,166,0.12)]"
+                className="group relative aspect-square bg-[#090a0f] border border-zinc-900 hover:border-[#00ffcc]/50 ring-1 ring-inset ring-white/[0.06] rounded-xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_4px_18px_rgba(0,255,204,0.12)]"
               >
                 <img
                   src={item.url}
-                  alt={item.content}
+                  alt={item.content || 'Photo Pit asset'}
                   loading="lazy"
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     e.currentTarget.onerror = null;
-                    e.currentTarget.src = 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?auto=format&fit=crop&q=80&w=800';
+                    e.currentTarget.src = PHOTO_PIT_FALLBACK_SVG;
                   }}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 group-hover:brightness-110"
+                  className={`w-full h-full transition-transform duration-500 ${
+                    gridFitMode === 'contain'
+                      ? 'object-contain p-1.5 bg-[#090a0f]'
+                      : 'object-cover group-hover:scale-105 group-hover:brightness-110'
+                  }`}
                 />
 
                 {selectedFolder === 'All Photos' && item.folder && (
-                  <span className="absolute top-2 right-2 text-[8px] font-mono font-bold bg-black/75 backdrop-blur-sm text-zinc-200 border border-white/10 px-2 py-0.5 rounded-full z-10 uppercase truncate max-w-[100px]">
+                  <span className="absolute top-2 right-2 text-[8px] font-mono font-bold bg-black/75 backdrop-blur-sm text-zinc-200 border border-white/10 px-2 py-0.5 rounded-full z-10 uppercase truncate max-w-[92px]">
                     {item.folder}
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPhotoToDelete(item);
-                  }}
-                  className="absolute top-2 left-2 p-1.5 bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800/60 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity z-20 cursor-pointer shadow-md"
-                  title="Delete photo"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                {/* Touch-accessible top-left action pill bar (always visible on mobile, hover on desktop) */}
+                <div className="absolute top-2 left-2 z-20 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedGalleryItem(item);
+                    }}
+                    className="px-2 py-1 bg-black/85 backdrop-blur-md hover:bg-zinc-900 text-[#00ffcc] hover:text-white border border-[#00ffcc]/40 rounded-full text-[9px] font-mono font-bold uppercase cursor-pointer shadow-md"
+                    title="Manage photo, tags, replace, or delete"
+                  >
+                    Manage
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPhotoToDelete(item);
+                    }}
+                    className="p-1.5 bg-rose-950/90 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800/60 rounded-full cursor-pointer shadow-md"
+                    title="Delete photo"
+                    aria-label="Delete photo"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
 
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/60 to-transparent p-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end gap-1">
+                {/* Scene Tag / Caption Strip */}
+                {(item.taggedBand || item.taggedVenue || item.taggedEvent) && (
+                  <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1 z-10 pointer-events-none sm:group-hover:opacity-0 transition-opacity">
+                    {item.taggedBand && (
+                      <span className="px-1.5 py-0.5 rounded bg-black/80 border border-purple-500/40 text-[8px] font-mono text-purple-300 truncate max-w-[110px]">
+                        {item.taggedBand}
+                      </span>
+                    )}
+                    {item.taggedEvent && (
+                      <span className="px-1.5 py-0.5 rounded bg-black/80 border border-[#00ffcc]/40 text-[8px] font-mono text-[#00ffcc] truncate max-w-[110px]">
+                        {item.taggedEvent}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="hidden sm:flex absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/65 to-transparent p-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex-col justify-end gap-1 pointer-events-none">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[10px] font-bold text-white truncate font-display">{item.authorName}</span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedGalleryItem(item);
-                      }}
-                      className="px-2 py-0.5 bg-zinc-900/90 hover:bg-zinc-800 text-amber-300 hover:text-white border border-zinc-700 rounded text-[8px] font-mono font-bold uppercase cursor-pointer shrink-0 shadow"
-                      title="Manage / Info (Memory Saver Health, Replace, Delete)"
-                    >
-                      Manage
-                    </button>
                   </div>
                   <span className="text-[8px] font-mono text-zinc-400 truncate">{item.timestamp}</span>
                 </div>
@@ -2052,6 +2599,62 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                     disabled={isSubmittingPhotos}
                     className="w-full bg-zinc-900 border border-zinc-850 focus:border-rose-900 rounded-xl p-2.5 text-xs text-white placeholder-zinc-600 h-16 resize-none focus:outline-none"
                   />
+                </div>
+
+                {/* Optional Scene Tags: Band / Venue / Event */}
+                <div className="p-3 rounded-2xl bg-[#090a0f] border border-zinc-800/90 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-[9px] font-mono font-bold uppercase tracking-wider text-[#00ffcc]">
+                    <Tag className="w-3 h-3" />
+                    <span>Optional Band / Venue / Event Tags</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="relative">
+                      <Music className="w-3 h-3 text-purple-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        list="photopit-band-suggestions"
+                        placeholder="Tag Band..."
+                        value={pendingTaggedBand}
+                        onChange={(e) => setPendingTaggedBand(e.target.value)}
+                        disabled={isSubmittingPhotos}
+                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-purple-500/60 rounded-xl pl-7 pr-2.5 py-2 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="relative">
+                      <MapPin className="w-3 h-3 text-[#00ffcc] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        placeholder="Tag Venue..."
+                        value={pendingTaggedVenue}
+                        onChange={(e) => setPendingTaggedVenue(e.target.value)}
+                        disabled={isSubmittingPhotos}
+                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-xl pl-7 pr-2.5 py-2 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="relative">
+                      <Calendar className="w-3 h-3 text-amber-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        list="photopit-event-suggestions"
+                        placeholder="Tag Event / Show..."
+                        value={pendingTaggedEvent}
+                        onChange={(e) => setPendingTaggedEvent(e.target.value)}
+                        disabled={isSubmittingPhotos}
+                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-amber-500/60 rounded-xl pl-7 pr-2.5 py-2 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <datalist id="photopit-band-suggestions">
+                    {activeBandName && <option value={activeBandName} />}
+                    {(bands || []).slice(0, 20).map((b: any, bIdx: number) => (
+                      <option key={`band-opt-${bIdx}`} value={b?.name || b?.band_name || ''} />
+                    ))}
+                  </datalist>
+                  <datalist id="photopit-event-suggestions">
+                    {(liveEvents || []).slice(0, 20).map((ev: any, eIdx: number) => (
+                      <option key={`ev-opt-${eIdx}`} value={ev?.show_name || ev?.title || ev?.name || ''} />
+                    ))}
+                  </datalist>
                 </div>
 
                 {/* FEED BROADCAST TOGGLE (Quiet vault vs Post to feed) */}
@@ -2319,17 +2922,54 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   <div className="bg-[#051109] border border-emerald-950/80 p-3 rounded-xl space-y-1.5">
                     <span className="text-[8px] font-mono text-emerald-400 font-extrabold uppercase tracking-widest block">MEMORY SAVER HEALTH</span>
                     <div className="flex justify-between text-[10px] font-mono text-emerald-300">
-                      <span>Resolution:</span>
-                      <span>Scale-fitted (1024 max)</span>
+                      <span>Optimization:</span>
+                      <span>1600px max • WebP optimized</span>
                     </div>
                     <div className="flex justify-between text-[10px] font-mono text-emerald-300">
-                      <span>Format:</span>
-                      <span>JPEG Compression</span>
+                      <span>Storage Guard:</span>
+                      <span>5 MB max • Cloud Vault</span>
                     </div>
-                    <div className="flex justify-between text-[10px] font-mono text-emerald-300">
-                      <span>Browser Footprint:</span>
-                      <span>Optimal (No leaks)</span>
+                  </div>
+
+                  {/* Optional Band / Venue / Event Tags Editor */}
+                  <div className="bg-[#090a0f] border border-zinc-800/90 p-3 rounded-xl space-y-2">
+                    <span className="text-[8px] font-mono text-[#00ffcc] font-bold uppercase tracking-widest flex items-center gap-1">
+                      <Tag className="w-3 h-3" />
+                      <span>Scene Tags (Band / Venue / Event)</span>
+                    </span>
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        list="photopit-band-suggestions"
+                        placeholder="Band name..."
+                        value={manageTaggedBand}
+                        onChange={(e) => setManageTaggedBand(e.target.value)}
+                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-purple-500/60 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Venue name..."
+                        value={manageTaggedVenue}
+                        onChange={(e) => setManageTaggedVenue(e.target.value)}
+                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        list="photopit-event-suggestions"
+                        placeholder="Event / show..."
+                        value={manageTaggedEvent}
+                        onChange={(e) => setManageTaggedEvent(e.target.value)}
+                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-amber-500/60 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                      />
                     </div>
+                    <button
+                      type="button"
+                      disabled={isSavingTags || selectedGalleryItem.isSyntheticProfileAsset}
+                      onClick={handleSaveManageTags}
+                      className="w-full py-1.5 rounded-lg bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/40 text-[#00ffcc] text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40"
+                    >
+                      {isSavingTags ? 'Saving Tags...' : 'Save Scene Tags'}
+                    </button>
                   </div>
                 </div>
 
@@ -2349,7 +2989,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                       disabled={isReplacingPhoto}
                       onClick={() => replacePhotoInputRef.current?.click()}
                       className="flex-1 bg-amber-950/40 hover:bg-amber-900/60 border border-amber-800/60 text-amber-300 hover:text-white rounded-xl py-2.5 px-3 text-xs font-black uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      title="Upload a new photo to replace this broken image while keeping the exact same caption and folder"
+                      title="Upload a new photo to replace this image while keeping caption and folder"
                     >
                       {isReplacingPhoto ? (
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -2374,20 +3014,83 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => {}}
-                      className="flex-1 bg-zinc-900 hover:bg-zinc-850 border border-zinc-850 text-white rounded-xl py-2.5 text-xs font-black uppercase tracking-wider transition-colors cursor-pointer"
+                      disabled={isLikingManagedPhoto}
+                      onClick={async () => {
+                        const targetId = selectedGalleryItem.id;
+                        const postId = selectedGalleryItem.post?.id;
+                        setIsLikingManagedPhoto(true);
+                        try {
+                          if (handleReaction && postId && !selectedGalleryItem.isSyntheticProfileAsset) {
+                            handleReaction(postId, 'flame');
+                          }
+                          const token = await getSupabaseAccessToken();
+                          if (token && targetId) {
+                            await authFetch(`/api/avatar-interactions/${encodeURIComponent(targetId)}/react`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ reactionType: 'heart', emoji: '❤️' }),
+                            });
+                          }
+                          setLikedManagedPhotoMap((prev) => ({
+                            ...prev,
+                            [targetId]: !prev[targetId],
+                          }));
+                        } catch (_) {
+                        } finally {
+                          setIsLikingManagedPhoto(false);
+                        }
+                      }}
+                      className={`flex-1 border rounded-xl py-2.5 text-xs font-black uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                        likedManagedPhotoMap[selectedGalleryItem.id]
+                          ? 'bg-purple-950/60 border-purple-500 text-purple-200'
+                          : 'bg-zinc-900 hover:bg-zinc-850 border-zinc-800 text-white'
+                      }`}
                     >
-                      Like
+                      <Heart className={`w-3.5 h-3.5 ${likedManagedPhotoMap[selectedGalleryItem.id] ? 'fill-purple-400 text-purple-400' : 'text-[#00ffcc]'}`} />
+                      <span>{likedManagedPhotoMap[selectedGalleryItem.id] ? 'Liked' : 'Like'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => {
+                        const current = selectedGalleryItem;
                         setSelectedGalleryItem(null);
-                        if (setActiveTab) setActiveTab('feed');
+                        if (current?.post?.post_to_feed && setActiveTab) {
+                          setActiveTab('feed');
+                        } else if (triggerPictureViewer && current) {
+                          const idx = filteredItems.findIndex((fi: any) => fi.id === current.id);
+                          const lightboxItems = filteredItems.map((fi: any) => ({
+                            photoId: fi.id,
+                            profileId: fi.post?.profile_id || currentUserId,
+                            username: fi.authorName || 'User',
+                            imageUrl: fi.url,
+                            avatarUrl: fi.authorAvatar,
+                            title: `Gallery Photo (${fi.folder || 'Vault'})`,
+                            caption: fi.content || undefined,
+                            createdAt: fi.timestamp || undefined,
+                            folder: fi.folder || undefined,
+                            bandId: fi.bandId || undefined,
+                            taggedBand: fi.taggedBand || undefined,
+                            taggedVenue: fi.taggedVenue || undefined,
+                            taggedEvent: fi.taggedEvent || undefined,
+                          }));
+                          triggerPictureViewer({
+                            ...(lightboxItems[idx >= 0 ? idx : 0] || {
+                              photoId: current.id,
+                              username: current.authorName || 'User',
+                              imageUrl: current.url,
+                              avatarUrl: current.authorAvatar,
+                              title: `Gallery Photo (${current.folder || 'Vault'})`,
+                              caption: current.content || undefined,
+                            }),
+                            items: lightboxItems.length > 0 ? lightboxItems : undefined,
+                            initialIndex: idx >= 0 ? idx : 0,
+                          });
+                        }
                       }}
-                      className="flex-1 bg-rose-600 hover:bg-rose-500 text-white rounded-xl py-2.5 text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+                      className="flex-1 bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white rounded-xl py-2.5 text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5"
                     >
-                      Thread
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>{selectedGalleryItem.post?.post_to_feed ? 'Open in Feed' : 'Open Lightbox'}</span>
                     </button>
                   </div>
                 </div>

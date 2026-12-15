@@ -129,8 +129,15 @@ export const SongEmbedCard: React.FC<SongEmbedCardProps> = ({
   onToggleMute,
   onOpenAlbumModal,
 }) => {
-  if (!post.songData) return null;
-  const songData = post.songData;
+  const rawSongData = post.songData || (post as any).song_data || (post as any).attached_song;
+  if (!rawSongData || typeof rawSongData !== 'object') return null;
+  const songData: SongEmbedData = {
+    ...rawSongData,
+    title: rawSongData.title || (rawSongData as any).trackName || (rawSongData as any).name || 'Untitled Track',
+    band: rawSongData.band || (rawSongData as any).artist || post.authorName || 'Unknown Artist',
+    album: rawSongData.album || (rawSongData as any).albumName || 'Single',
+    coverArt: rawSongData.coverArt || (rawSongData as any).coverUrl || (rawSongData as any).artwork || (rawSongData as any).cover,
+  };
 
   const rawPlaybackUrl = songData.audioUrl || songData.previewUrl || songData.streamUrl || '';
   const isItunesPreview = Boolean(

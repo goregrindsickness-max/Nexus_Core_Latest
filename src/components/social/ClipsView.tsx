@@ -50,8 +50,13 @@ import {
   isGhostOrDeletedClip,
   markClipDeleted,
   resolveValidClipUserId,
+  isClipOwnedByActiveIdentity,
+  setClipLikedState,
+  syncClipMetadataToBackend,
 } from './utils/clipsPersistenceService';
 import { extractYouTubeId } from './utils/postSyncUtils';
+import { invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
+import { PHOTO_PIT_FALLBACK_SVG, SILHOUETTE_BAND_SVG } from '../../utils/imageFallbacks';
 import {
   InboxConversation,
   createClientMsgId,
@@ -88,6 +93,8 @@ export interface ClipItem {
   created_at?: string;
   user_id?: string;
   profile_id?: string;
+  band_id?: string | null;
+  workspace_type?: string | null;
   isFollowed?: boolean;
   bandName?: string;
   band_name?: string;
@@ -98,6 +105,8 @@ export interface ClipItem {
   trimEndSec?: number;
   breakdownDropSec?: number;
   pinnedAttachment?: ClipPinnedAttachmentInput;
+  comments_list?: ClipCommentItem[];
+  liked_by?: string[];
 }
 
 export interface ClipCommentItem {
@@ -112,6 +121,7 @@ export interface ClipCommentItem {
 
 interface ClipsViewProps {
   userProfile?: any;
+  activeBand?: any;
   clips?: ClipItem[];
   setClips?: React.Dispatch<React.SetStateAction<ClipItem[]>>;
   triggerNotification?: (msg: string) => void;
@@ -170,8 +180,7 @@ const DEFAULT_CLIPS: ClipItem[] = [
     id: 'c2',
     creator: 'Devourment',
     role: '💀 Band',
-    avatar:
-      'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=300&q=80',
+    avatar: SILHOUETTE_BAND_SVG,
     caption: 'Official performance cut! Slamming technical death metal execution. 🔥 #Devourment #Slam',
     videoUrl: 'https://www.youtube.com/watch?v=jQ26iMGJbW4',
     likes: 1850,
@@ -199,8 +208,7 @@ const DEFAULT_CLIPS: ClipItem[] = [
     id: 'c3',
     creator: 'Pathology',
     role: '💀 Band',
-    avatar:
-      'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=120&h=120&q=80',
+    avatar: SILHOUETTE_BAND_SVG,
     caption: 'Tyrannical Decay live! Brutal blasting surgical precision. 💀 #Pathology #DeathMetal',
     videoUrl: 'https://www.youtube.com/watch?v=sUNAHriFXj0',
     likes: 980,
@@ -270,6 +278,7 @@ const SingleClipPlayerCard: React.FC<{
   clip: ClipItem;
   index: number;
   isActive: boolean;
+  isAdjacent: boolean;
   isMuted: boolean;
   playbackRate: number;
   isBookmarked: boolean;
@@ -278,6 +287,7 @@ const SingleClipPlayerCard: React.FC<{
   onToggleDismissPinned: (clipId: any) => void;
   resolvedAvatarUrl?: string;
   onToggleMute: () => void;
+  onForceMute: () => void;
   onCyclePlaybackRate: () => void;
   onToggleBookmark: (clipId: any) => void;
   onOpenPinnedAttachment: (clip: ClipItem) => void;
@@ -286,6 +296,8 @@ const SingleClipPlayerCard: React.FC<{
   onTimeUpdateSec?: (sec: number) => void;
   seekRequest?: { clipId: any; seconds: number; nonce: number } | null;
   userProfile?: any;
+  activeBand?: any;
+  portalRole?: string;
   onSelectProfile?: (userPayload: any) => void;
   handleLikeClip: (clipId: any, forceLike?: boolean) => void;
   setActiveClipComments: (clipId: any) => void;
@@ -298,6 +310,7 @@ const SingleClipPlayerCard: React.FC<{
   clip,
   index,
   isActive,
+  isAdjacent,
   isMuted,
   playbackRate,
   isBookmarked,
@@ -306,6 +319,7 @@ const SingleClipPlayerCard: React.FC<{
   onToggleDismissPinned,
   resolvedAvatarUrl,
   onToggleMute,
+  onForceMute,
   onCyclePlaybackRate,
   onToggleBookmark,
   onOpenPinnedAttachment,
@@ -314,6 +328,8 @@ const SingleClipPlayerCard: React.FC<{
   onTimeUpdateSec,
   seekRequest,
   userProfile,
+  activeBand,
+  portalRole,
   onSelectProfile,
   handleLikeClip,
   setActiveClipComments,
@@ -339,6 +355,8 @@ const SingleClipPlayerCard: React.FC<{
   const singleTapTimerRef = useRef<any>(null);
   const lastTapTimeRef = useRef<number>(0);
 
+  const ytId = extractYouTubeId(currentSrc);
+
   useEffect(() => {
     setAvatarLoadError(false);
   }, [clip.id, resolvedAvatarUrl]);
@@ -357,7 +375,6 @@ const SingleClipPlayerCard: React.FC<{
     }
   }, [playbackRate, isActive]);
 
-  // Honor external timestamp seek requests (from timestamped comments or Breakdown Drop button)
   useEffect(() => {
     if (
       seekRequest &&
@@ -373,10 +390,24 @@ const SingleClipPlayerCard: React.FC<{
     }
   }, [seekRequest, clip.id]);
 
+  // Pause SceneRadioPlayer when a YouTube clip becomes active and track view
+  useEffect(() => {
+    if (isActive && ytId) {
+      requestPauseSceneRadio('clips_video_play');
+      trackRealClipView(clip.id, clip.views, (newViews) => {
+        setClips((prev) =>
+          prev.map((c) =>
+            c.id === clip.id ? { ...c, views: newViews, views_count: newViews } : c
+          )
+        );
+      });
+    }
+  }, [isActive, ytId, clip.id]);
+
   // Autoplay / Pause management based on viewport intersection
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || ytId) return;
 
     if (isActive) {
       video.muted = isMuted;
@@ -393,7 +424,9 @@ const SingleClipPlayerCard: React.FC<{
             setIsPlaying(true);
             setIsBuffering(false);
             setHasError(false);
-            requestPauseSceneRadio('clips_video_play');
+            if (!video.muted && !isMuted) {
+              requestPauseSceneRadio('clips_video_play');
+            }
             trackRealClipView(clip.id, clip.views, (newViews) => {
               setClips((prev) =>
                 prev.map((c) =>
@@ -405,6 +438,7 @@ const SingleClipPlayerCard: React.FC<{
           .catch(() => {
             if (!video.muted) {
               video.muted = true;
+              onForceMute();
               video
                 .play()
                 .then(() => setIsPlaying(true))
@@ -418,13 +452,16 @@ const SingleClipPlayerCard: React.FC<{
       video.pause();
       setIsPlaying(false);
     }
-  }, [isActive, isMuted, currentSrc, clip.id]);
+  }, [isActive, isMuted, currentSrc, clip.id, ytId]);
 
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.muted = isMuted;
+      if (isActive && !isMuted && !videoRef.current.paused) {
+        requestPauseSceneRadio('clips_video_play');
+      }
     }
-  }, [isMuted]);
+  }, [isMuted, isActive]);
 
   const spawnBurstAt = (x: number, y: number) => {
     const burstId = Date.now() + Math.random();
@@ -447,7 +484,9 @@ const SingleClipPlayerCard: React.FC<{
         .then(() => {
           setIsPlaying(true);
           setPlayPauseAnim('play');
-          requestPauseSceneRadio('clips_video_play');
+          if (!video.muted && !isMuted) {
+            requestPauseSceneRadio('clips_video_play');
+          }
           animTimeoutRef.current = setTimeout(() => setPlayPauseAnim(null), 650);
         })
         .catch(() => {});
@@ -544,22 +583,8 @@ const SingleClipPlayerCard: React.FC<{
     }
   };
 
-  const ytId = extractYouTubeId(currentSrc);
-  const isOwner = Boolean(
-    (clip.user_id &&
-      userProfile?.id &&
-      String(clip.user_id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-      ((clip as any).profile_id &&
-        userProfile?.id &&
-        String((clip as any).profile_id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-      (clip.creator &&
-        userProfile?.name &&
-        String(clip.creator).toLowerCase() === String(userProfile.name).toLowerCase()) ||
-      (userProfile?.name && userProfile.name.toLowerCase().includes('miguel')) ||
-      (userProfile?.email && userProfile.email.toLowerCase().includes('goregrind'))
-  );
+  const isOwner = isClipOwnedByActiveIdentity(clip, userProfile, activeBand, portalRole);
 
-  // Resolve pinned attachment (support either clip.pinnedAttachment or fallback to matching default clip attachment)
   const resolvedPinned: ClipPinnedAttachmentInput | undefined =
     clip.pinnedAttachment ||
     DEFAULT_CLIPS.find((d) => String(d.id) === String(clip.id))?.pinnedAttachment;
@@ -584,7 +609,7 @@ const SingleClipPlayerCard: React.FC<{
 
   return (
     <div
-      className="h-full w-full shrink-0 snap-start snap-always relative flex items-center justify-center bg-zinc-950 border-b border-zinc-900 group select-none overflow-hidden"
+      className="h-full w-full shrink-0 snap-start snap-always relative flex items-center justify-center bg-[#090a0f] border-b border-zinc-900 group select-none overflow-hidden"
       data-clip-index={index}
     >
       {/* Video Content Container */}
@@ -592,26 +617,38 @@ const SingleClipPlayerCard: React.FC<{
         className="absolute inset-0 flex items-center justify-center bg-black overflow-hidden cursor-pointer"
         onClick={handleSurfaceTap}
       >
-        {/* Ambient Vertical Backdrop so 16:9 / mock horizontal clips feel cohesive in 9:16 */}
         {ambientBackdropUrl && (
           <div
             className="absolute inset-0 bg-cover bg-center scale-125 blur-2xl opacity-35 pointer-events-none"
             style={{ backgroundImage: `url('${ambientBackdropUrl}')` }}
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/90 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/95 pointer-events-none" />
 
         {ytId ? (
           <div className="relative w-full h-full flex items-center justify-center pb-14 overflow-hidden pointer-events-auto">
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=${
-                isActive ? 1 : 0
-              }&mute=${isMuted ? 1 : 0}&loop=1&playlist=${ytId}&controls=1&modestbranding=1&rel=0`}
-              className="w-full aspect-video max-h-[62%] object-cover rounded-lg shadow-[0_0_40px_rgba(0,0,0,0.85)] border border-white/10"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              title={clip.title || clip.caption || 'Clip'}
-            />
+            {isActive ? (
+              <iframe
+                src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&mute=${
+                  isMuted ? 1 : 0
+                }&loop=1&playlist=${ytId}&controls=1&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`}
+                className="w-full aspect-video max-h-[62%] object-cover rounded-lg shadow-[0_0_40px_rgba(0,0,0,0.85)] border border-[#00ffcc]/20"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                title={clip.title || clip.caption || 'Clip'}
+              />
+            ) : (
+              <div className="relative w-full aspect-video max-h-[62%] rounded-lg overflow-hidden border border-white/10 bg-zinc-950 flex items-center justify-center">
+                <img
+                  src={clip.thumbnailUrl || (clip as any).thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`}
+                  alt={clip.title || clip.caption || 'Clip poster'}
+                  className="w-full h-full object-cover opacity-80"
+                />
+                <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                  <PlayCircle className="w-12 h-12 text-[#00ffcc] drop-shadow-[0_0_16px_rgba(0,255,204,0.6)]" />
+                </div>
+              </div>
+            )}
           </div>
         ) : currentSrc && !currentSrc.match(/\.(jpg|jpeg|png|webp|gif|svg)$/i) ? (
           <>
@@ -619,11 +656,10 @@ const SingleClipPlayerCard: React.FC<{
               ref={videoRef}
               src={currentSrc}
               poster={clip.thumbnailUrl || (clip as any).thumbnail_url || undefined}
-              className="w-full h-full object-contain sm:object-cover pb-10"
+              className="w-full h-full object-contain sm:object-cover pb-12"
               loop
               playsInline
-              crossOrigin="anonymous"
-              preload="auto"
+              preload={isActive ? 'auto' : isAdjacent ? 'metadata' : 'none'}
               onWaiting={() => setIsBuffering(true)}
               onLoadedMetadata={() => {
                 const v = videoRef.current;
@@ -661,18 +697,16 @@ const SingleClipPlayerCard: React.FC<{
             />
           </>
         ) : (
-          <div className="relative w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-900 via-zinc-950 to-black">
+          <div className="relative w-full h-full flex items-center justify-center bg-gradient-to-br from-[#090a0f] via-zinc-950 to-black">
             <div
               className="absolute inset-0 bg-cover bg-center opacity-40 mix-blend-overlay"
               style={{
                 backgroundImage: `url('${
-                  currentSrc ||
-                  ambientBackdropUrl ||
-                  'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800'
+                  currentSrc || ambientBackdropUrl || PHOTO_PIT_FALLBACK_SVG
                 }')`,
               }}
             />
-            <PlayCircle className="w-16 h-16 text-rose-500/80 drop-shadow-[0_0_20px_rgba(244,63,94,0.6)]" />
+            <PlayCircle className="w-16 h-16 text-[#00ffcc]/80 drop-shadow-[0_0_20px_rgba(0,255,204,0.5)]" />
           </div>
         )}
 
@@ -856,9 +890,9 @@ const SingleClipPlayerCard: React.FC<{
         </div>
       </div>
 
-      {/* Bottom Content Overlay — Compact & Uncluttered */}
-      <div className="absolute bottom-0 left-0 right-0 px-3.5 pb-3.5 pt-14 bg-gradient-to-t from-black/95 via-black/65 to-transparent flex items-end justify-between pointer-events-none z-20">
-        <div className="flex-1 max-w-[81%] pr-2.5 pointer-events-auto">
+      {/* Bottom Content Overlay — Compact & Uncluttered with scrubber clearance */}
+      <div className="absolute bottom-0 left-0 right-0 px-3.5 pb-5 pt-14 bg-gradient-to-t from-black/95 via-black/70 to-transparent flex items-end justify-between pointer-events-none z-20">
+        <div className="flex-1 max-w-[78%] pr-2.5 pointer-events-auto">
           {/* DISMISSIBLE COMPACT PINNED SHOW OR MERCH CHIP */}
           <AnimatePresence initial={false}>
             {resolvedPinned && !isPinnedDismissed && (
@@ -1206,10 +1240,12 @@ const SingleClipPlayerCard: React.FC<{
 
 export const ClipsView: React.FC<ClipsViewProps> = ({
   userProfile,
+  activeBand,
   clips: propClips,
   setClips: propSetClips,
   triggerNotification,
   setActiveTab,
+  portalRole,
   deleteClip,
   getSupabase,
   allProfiles = [],
@@ -1247,9 +1283,9 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [activeAudioFilter, setActiveAudioFilter] = useState<string | null>(null);
 
-  // Playback Controls
+  // Playback Controls — default muted for reliable mobile/Capacitor WebView autoplay
   const [activeClipIndex, setActiveClipIndex] = useState<number>(0);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(true);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [activeClipPlaybackSec, setActiveClipPlaybackSec] = useState<number>(0);
   const [seekRequest, setSeekRequest] = useState<{
@@ -1606,18 +1642,28 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
           }
         : undefined;
 
+    let updatedClipSnapshot: any = {
+      ...editingClipModal,
+      tags: cleanTags,
+      caption: updatedCaption,
+      breakdownDropSec: parsedDrop,
+      pinnedAttachment: updatedPin,
+    };
+
     setClips((prev) =>
-      prev.map((c) =>
-        c.id === editingClipModal.id
-          ? {
-              ...c,
-              tags: cleanTags,
-              caption: updatedCaption,
-              breakdownDropSec: parsedDrop,
-              pinnedAttachment: updatedPin,
-            }
-          : c
-      )
+      prev.map((c) => {
+        if (c.id === editingClipModal.id) {
+          updatedClipSnapshot = {
+            ...c,
+            tags: cleanTags,
+            caption: updatedCaption,
+            breakdownDropSec: parsedDrop,
+            pinnedAttachment: updatedPin,
+          };
+          return updatedClipSnapshot;
+        }
+        return c;
+      })
     );
 
     try {
@@ -1651,6 +1697,9 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       } catch (_) {}
     }
 
+    invalidateSupabaseQueryCache('social_clips_');
+    await syncClipMetadataToBackend(editingClipModal.id, updatedClipSnapshot, client);
+
     setEditingClipModal(null);
   };
 
@@ -1660,7 +1709,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
   const [newClipCaption, setNewClipCaption] = useState('');
   const [newClipSong, setNewClipSong] = useState('Original Audio');
   const [newClipBandName, setNewClipBandName] = useState(
-    userProfile?.band_name || userProfile?.name || ''
+    (portalRole === 'band' && activeBand?.name) || userProfile?.band_name || userProfile?.name || ''
   );
   const [newClipTags, setNewClipTags] = useState('SLAM, LIVE, DEATHCORE');
 
@@ -1680,54 +1729,171 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
     }
   );
 
-  // Track viewport intersection to update active clip
+  // Merge hydrated clip.comments_list from backend into local comments state
+  useEffect(() => {
+    if (!Array.isArray(allClips) || allClips.length === 0) return;
+    setClipCommentsList((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const c of allClips) {
+        if (Array.isArray(c.comments_list) && c.comments_list.length > 0) {
+          const key = String(c.id);
+          const existing = next[key] || [];
+          const existingIds = new Set(existing.map((item) => item.id));
+          const merged = [...existing];
+          for (const remoteComment of c.comments_list) {
+            if (remoteComment && remoteComment.id && !existingIds.has(remoteComment.id)) {
+              merged.push(remoteComment);
+              changed = true;
+            }
+          }
+          if (changed) next[key] = merged;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [allClips]);
+
+  // Deep-link to ?clip=<id> when arriving from a shared clip URL
+  const handledDeepLinkClipRef = useRef<string | null>(null);
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const targetClipId = sp.get('clip');
+      if (!targetClipId || handledDeepLinkClipRef.current === targetClipId) return;
+      const matchIdx = filteredClips.findIndex(
+        (c) => String(c.id).toLowerCase() === String(targetClipId).trim().toLowerCase()
+      );
+      if (matchIdx >= 0) {
+        handledDeepLinkClipRef.current = targetClipId;
+        jumpToClipInReel(filteredClips[matchIdx].id);
+      }
+    } catch (_) {}
+  }, [filteredClips]);
+
+  // Track viewport intersection with IntersectionObserver to update active clip
   useEffect(() => {
     const container = containerRef.current;
     if (!container || viewLayout !== 'reel') return;
+    if (typeof IntersectionObserver === 'undefined') return;
 
-    const handleScroll = () => {
-      const children = Array.from(container.children) as HTMLElement[];
-      const containerTop = container.scrollTop;
-      const containerHeight = container.clientHeight;
-      const centerPos = containerTop + containerHeight / 2;
-
-      let closestIndex = 0;
-      let minDistance = Infinity;
-
-      children.forEach((child, idx) => {
-        const childTop = child.offsetTop;
-        const childCenter = childTop + child.clientHeight / 2;
-        const distance = Math.abs(centerPos - childCenter);
-        if (distance < minDistance) {
-          minDistance = distance;
-          closestIndex = idx;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
+            const idxAttr = (entry.target as HTMLElement).getAttribute('data-clip-index');
+            const parsedIdx = idxAttr !== null ? Number(idxAttr) : NaN;
+            if (Number.isFinite(parsedIdx)) {
+              setActiveClipIndex((prev) => (prev === parsedIdx ? prev : parsedIdx));
+            }
+          }
         }
-      });
+      },
+      { root: container, threshold: 0.65 }
+    );
 
-      if (closestIndex !== activeClipIndex) {
-        setActiveClipIndex(closestIndex);
-      }
-    };
+    const cards = Array.from(container.querySelectorAll('[data-clip-index]'));
+    cards.forEach((el) => observer.observe(el));
 
-    container.addEventListener('scroll', handleScroll, { passive: true });
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, [activeClipIndex, viewLayout]);
+    return () => observer.disconnect();
+  }, [viewLayout, filteredClips.length]);
 
   const handleLikeClip = (clipId: any, forceLike?: boolean) => {
+    let targetUpdatedClip: any = null;
+    let nextLikedResult: boolean | null = null;
+    let nextLikesCountResult: number | null = null;
+    const activeUid = userProfile?.id ? String(userProfile.id).toLowerCase() : '';
+
     setClips((prev) => {
       const updated = prev.map((c) => {
-        if (c.id === clipId) {
+        if (String(c.id) === String(clipId)) {
           const nextHasLiked = forceLike !== undefined ? forceLike : !c.hasLiked;
           if (nextHasLiked === c.hasLiked) return c;
-          const nextLikesCount = nextHasLiked
-            ? (c.likes || 0) + 1
-            : Math.max(0, (c.likes || 1) - 1);
-          return {
+          const baseLikes = Number(c.likes ?? (c as any).likes_count ?? 0);
+          const nextLikesCount = nextHasLiked ? baseLikes + 1 : Math.max(0, baseLikes - 1);
+          const existingLikedBy = Array.isArray(c.liked_by) ? c.liked_by : [];
+          const nextLikedBy = activeUid
+            ? nextHasLiked
+              ? Array.from(new Set([...existingLikedBy, activeUid]))
+              : existingLikedBy.filter((uid) => String(uid).toLowerCase() !== activeUid)
+            : existingLikedBy;
+
+          nextLikedResult = nextHasLiked;
+          nextLikesCountResult = nextLikesCount;
+          targetUpdatedClip = {
             ...c,
             hasLiked: nextHasLiked,
             likes: nextLikesCount,
             likes_count: nextLikesCount,
+            liked_by: nextLikedBy,
           };
+          return targetUpdatedClip;
+        }
+        return c;
+      });
+      try {
+        localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
+      } catch (_) {}
+      return updated;
+    });
+
+    if (nextLikedResult !== null) {
+      setClipLikedState(userProfile?.id, clipId, nextLikedResult);
+    }
+
+    const client = getSupabase ? getSupabase() : null;
+    if (client && typeof clipId === 'string' && nextLikesCountResult !== null) {
+      try {
+        client
+          .from('clips')
+          .update({ likes_count: nextLikesCountResult })
+          .eq('id', clipId)
+          .then(() => {}, () => {});
+      } catch (_) {}
+    }
+
+    if (targetUpdatedClip) {
+      syncClipMetadataToBackend(clipId, targetUpdatedClip, client);
+    }
+  };
+
+  const handleAddComment = (clipId: any) => {
+    if (!commentInput.trim()) return;
+    const newComm: ClipCommentItem = {
+      id: `cc_${Date.now()}`,
+      author: userProfile?.full_name || userProfile?.name || 'Scene Member',
+      avatar: userProfile?.avatar_url || userProfile?.avatar,
+      text: commentInput.trim(),
+      time: 'Just now',
+      videoTimestampSec: attachTimestampToComment ? activeClipPlaybackSec : null,
+    };
+
+    let updatedClipCommentsArr: ClipCommentItem[] = [];
+    setClipCommentsList((prev) => {
+      updatedClipCommentsArr = [...(prev[clipId] || []), newComm];
+      const next = {
+        ...prev,
+        [clipId]: updatedClipCommentsArr,
+      };
+      try {
+        localStorage.setItem(CLIP_COMMENTS_STORAGE_KEY, JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+
+    let targetUpdatedClip: any = null;
+    let nextCommentsCount = 1;
+    setClips((prev) => {
+      const updated = prev.map((c) => {
+        if (String(c.id) === String(clipId)) {
+          nextCommentsCount = Number(c.comments ?? (c as any).comments_count ?? 0) + 1;
+          targetUpdatedClip = {
+            ...c,
+            comments: nextCommentsCount,
+            comments_count: nextCommentsCount,
+            comments_list: updatedClipCommentsArr.length > 0 ? updatedClipCommentsArr : [...(c.comments_list || []), newComm],
+          };
+          return targetUpdatedClip;
         }
         return c;
       });
@@ -1742,76 +1908,14 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       try {
         client
           .from('clips')
-          .select('likes_count')
+          .update({ comments_count: nextCommentsCount })
           .eq('id', clipId)
-          .maybeSingle()
-          .then(({ data }: any) => {
-            if (data) {
-              client
-                .from('clips')
-                .update({ likes_count: (data.likes_count || 0) + 1 })
-                .eq('id', clipId)
-                .then();
-            }
-          });
+          .then(() => {}, () => {});
       } catch (_) {}
     }
-  };
 
-  const handleAddComment = (clipId: any) => {
-    if (!commentInput.trim()) return;
-    const newComm: ClipCommentItem = {
-      id: `cc_${Date.now()}`,
-      author: userProfile?.full_name || userProfile?.name || 'Scene Member',
-      avatar: userProfile?.avatar_url || userProfile?.avatar,
-      text: commentInput.trim(),
-      time: 'Just now',
-      videoTimestampSec: attachTimestampToComment ? activeClipPlaybackSec : null,
-    };
-    setClipCommentsList((prev) => {
-      const next = {
-        ...prev,
-        [clipId]: [...(prev[clipId] || []), newComm],
-      };
-      try {
-        localStorage.setItem(CLIP_COMMENTS_STORAGE_KEY, JSON.stringify(next));
-      } catch (_) {}
-      return next;
-    });
-    setClips((prev) => {
-      const updated = prev.map((c) =>
-        c.id === clipId
-          ? {
-              ...c,
-              comments: (c.comments || 0) + 1,
-              comments_count: ((c as any).comments_count || 0) + 1,
-            }
-          : c
-      );
-      try {
-        localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
-      } catch (_) {}
-      return updated;
-    });
-
-    const client = getSupabase ? getSupabase() : null;
-    if (client && typeof clipId === 'string') {
-      try {
-        client
-          .from('clips')
-          .select('comments_count')
-          .eq('id', clipId)
-          .maybeSingle()
-          .then(({ data }: any) => {
-            if (data) {
-              client
-                .from('clips')
-                .update({ comments_count: (data.comments_count || 0) + 1 })
-                .eq('id', clipId)
-                .then();
-            }
-          });
-      } catch (_) {}
+    if (targetUpdatedClip) {
+      syncClipMetadataToBackend(clipId, targetUpdatedClip, client);
     }
 
     setCommentInput('');
@@ -1819,21 +1923,29 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
   };
 
   const handleIncrementShare = (clipId: any) => {
+    let targetUpdatedClip: any = null;
     setClips((prev) => {
-      const updated = prev.map((c) =>
-        c.id === clipId
-          ? {
-              ...c,
-              shares: (c.shares || 0) + 1,
-              shares_count: ((c as any).shares_count || 0) + 1,
-            }
-          : c
-      );
+      const updated = prev.map((c) => {
+        if (String(c.id) === String(clipId)) {
+          const nextShares = Number(c.shares ?? (c as any).shares_count ?? 0) + 1;
+          targetUpdatedClip = {
+            ...c,
+            shares: nextShares,
+            shares_count: nextShares,
+          };
+          return targetUpdatedClip;
+        }
+        return c;
+      });
       try {
         localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
       } catch (_) {}
       return updated;
     });
+    const client = getSupabase ? getSupabase() : null;
+    if (targetUpdatedClip) {
+      syncClipMetadataToBackend(clipId, targetUpdatedClip, client);
+    }
   };
 
   const cyclePlaybackRate = () => {
@@ -1856,9 +1968,9 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
   };
 
   return (
-    <div className="w-full bg-[#030303] flex flex-col items-center animate-in fade-in duration-300">
+    <div className="w-full bg-[#090a0f] flex flex-col items-center animate-in fade-in duration-300 pb-24">
       {/* Top Bar Action & Discovery Controls */}
-      <div className="w-full max-w-[480px] flex flex-col gap-2 px-3 py-2.5 bg-zinc-950/90 border border-zinc-900 rounded-2xl mb-3 shadow-lg">
+      <div className="w-full max-w-[480px] flex flex-col gap-2 px-3 py-2.5 bg-[#0d0f17]/95 border border-[#00ffcc]/20 rounded-2xl mb-3 shadow-[0_0_24px_rgba(0,255,204,0.08)]">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -1890,7 +2002,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
                 }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                   feedScope === tab.id
-                    ? 'bg-rose-600 text-white shadow'
+                    ? 'bg-[#00ffcc] text-black shadow-[0_0_12px_rgba(0,255,204,0.35)]'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -1907,26 +2019,26 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
               title={viewLayout === 'reel' ? 'Switch to Grid Browser' : 'Switch to Vertical Reels'}
             >
               {viewLayout === 'reel' ? (
-                <LayoutGrid className="w-4 h-4 text-cyan-400" />
+                <LayoutGrid className="w-4 h-4 text-[#00ffcc]" />
               ) : (
-                <Film className="w-4 h-4 text-rose-400" />
+                <Film className="w-4 h-4 text-purple-400" />
               )}
             </button>
 
             <button
               type="button"
               onClick={() => setShowUploadClipModal(true)}
-              className="flex items-center gap-1 px-2.5 py-2 bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 rounded-xl transition-all font-black text-xs uppercase tracking-wider cursor-pointer shrink-0"
+              className="flex items-center gap-1 px-2.5 py-2 bg-purple-600/25 hover:bg-purple-600/35 border border-purple-500/50 text-purple-200 rounded-xl transition-all font-black text-xs uppercase tracking-wider cursor-pointer shrink-0"
               title="Upload New Clip"
             >
-              <Plus className="w-4 h-4 text-rose-400" />
+              <Plus className="w-4 h-4 text-[#00ffcc]" />
               <span className="hidden sm:inline">Add</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowClipsAnalyticsModal(true)}
-              className="w-9 h-9 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-400 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0"
+              className="w-9 h-9 bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/35 text-[#00ffcc] rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0"
               title="Creator Clips Dashboard"
             >
               <Activity className="w-4 h-4" />
@@ -2043,7 +2155,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       ) : (
         <div
           ref={containerRef}
-          className="w-full max-w-[480px] h-[calc(100dvh-215px)] min-h-[450px] max-h-[780px] relative bg-black rounded-2xl overflow-hidden shadow-2xl flex flex-col snap-y snap-mandatory overflow-y-scroll no-scrollbar mb-20 border border-zinc-900"
+          className="w-full max-w-[480px] h-[calc(100dvh-250px)] min-h-[420px] max-h-[760px] relative bg-black rounded-2xl overflow-hidden shadow-2xl flex flex-col snap-y snap-mandatory overflow-y-scroll no-scrollbar mb-6 border border-zinc-800/80"
         >
           {filteredClips.map((clip, cIdx) => (
             <SingleClipPlayerCard
@@ -2051,6 +2163,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
               clip={clip}
               index={cIdx}
               isActive={cIdx === activeClipIndex}
+              isAdjacent={Math.abs(cIdx - activeClipIndex) === 1}
               isMuted={isMuted}
               playbackRate={playbackRate}
               isBookmarked={Boolean(bookmarkedClipIds[String(clip.id)])}
@@ -2059,6 +2172,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
               onToggleDismissPinned={handleToggleDismissPinned}
               resolvedAvatarUrl={resolveClipAvatar(clip)}
               onToggleMute={() => setIsMuted((prev) => !prev)}
+              onForceMute={() => setIsMuted(true)}
               onCyclePlaybackRate={cyclePlaybackRate}
               onToggleBookmark={handleToggleBookmark}
               onOpenPinnedAttachment={(c) => {
@@ -2073,6 +2187,8 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
               onTimeUpdateSec={cIdx === activeClipIndex ? setActiveClipPlaybackSec : undefined}
               seekRequest={seekRequest}
               userProfile={userProfile}
+              activeBand={activeBand}
+              portalRole={portalRole}
               onSelectProfile={onSelectProfile}
               handleLikeClip={handleLikeClip}
               setActiveClipComments={setActiveClipComments}
@@ -2109,6 +2225,8 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
         setNewClipTags={setNewClipTags}
         setClips={setClips}
         userProfile={userProfile}
+        activeBand={activeBand}
+        portalRole={portalRole}
         triggerNotification={triggerNotification}
         getSupabase={getSupabase}
       />
@@ -2117,7 +2235,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       <AnimatePresence>
         {activePinnedClip && activePinnedClip.pinnedAttachment && (
           <div
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex items-end sm:items-center justify-center p-0 sm:p-4"
             onClick={() => setActivePinnedClip(null)}
           >
             <motion.div
@@ -2291,7 +2409,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       <AnimatePresence>
         {activeClipComments && (
           <div
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex justify-center items-end md:items-center p-4"
+            className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex justify-center items-end md:items-center p-4"
             onClick={() => setActiveClipComments(null)}
           >
             <motion.div
@@ -2299,7 +2417,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#121214] border border-zinc-800 rounded-2xl w-full max-w-md max-h-[75vh] flex flex-col overflow-hidden shadow-2xl"
+              className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-md max-h-[75vh] flex flex-col overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between p-4 border-b border-zinc-900">
                 <span className="text-xs font-black uppercase text-white tracking-wider flex items-center gap-2">
@@ -2409,7 +2527,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
             )}`;
             return (
               <div
-                className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[110] flex items-end sm:items-center justify-center p-0 sm:p-4"
+                className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex items-end sm:items-center justify-center p-0 sm:p-4"
                 onClick={() => setActiveClipShare(null)}
               >
                 <motion.div
@@ -2417,7 +2535,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
                   animate={{ scale: 1, opacity: 1 }}
                   exit={{ scale: 0.95, opacity: 0 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="bg-[#121214] border border-zinc-800 rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+                  className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
                 >
                   <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-900 bg-zinc-950 shrink-0">
                     <span className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5 text-white">
@@ -2646,7 +2764,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
 
             return (
               <div
-                className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[110] flex items-center justify-center p-4"
+                className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex items-center justify-center p-4"
                 onClick={() => setActiveClipMetrics(null)}
               >
                 <motion.div
@@ -2654,7 +2772,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
                   animate={{ scale: 1, opacity: 1 }}
                   exit={{ scale: 0.95, opacity: 0 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="bg-[#121214] border border-zinc-800 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl p-5 space-y-4"
+                  className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl p-5 space-y-4"
                 >
                   <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
                     <span className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-2">
@@ -2719,11 +2837,13 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
             const stats = calculateClipsDashboardStats(
               allClips as any,
               userProfile?.id,
-              userProfile
+              userProfile,
+              activeBand,
+              portalRole
             );
             return (
               <div
-                className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex justify-center items-center p-4"
+                className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex justify-center items-center p-4"
                 onClick={() => setShowClipsAnalyticsModal(false)}
               >
                 <motion.div
@@ -2731,7 +2851,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
                   animate={{ scale: 1, opacity: 1 }}
                   exit={{ scale: 0.95, opacity: 0 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="bg-[#121214] border border-emerald-900/40 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-[0_0_40px_rgba(52,211,153,0.1)]"
+                  className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-[0_0_40px_rgba(0,255,204,0.12)]"
                 >
                   <div className="flex justify-between items-center border-b border-zinc-900 pb-3">
                     <span className="text-xs font-black uppercase text-emerald-400 tracking-wider flex items-center gap-2">
@@ -2801,7 +2921,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       <AnimatePresence>
         {inspectedAudioName && (
           <div
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[110] flex items-center justify-center p-4"
+            className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex items-center justify-center p-4"
             onClick={() => setInspectedAudioName(null)}
           >
             <motion.div
@@ -2809,7 +2929,7 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#121214] border border-rose-900/40 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl p-5 space-y-4"
+              className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl p-5 space-y-4"
             >
               <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
                 <span className="text-xs font-black uppercase text-rose-400 tracking-wider flex items-center gap-2">
@@ -2882,16 +3002,16 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
       {/* EDIT CLIP TAGS, BREAKDOWN MARKER & PINNED SHOW/MERCH MODAL */}
       <AnimatePresence>
         {editingClipModal && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[110] flex justify-center items-center p-4">
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10010] flex justify-center items-center p-4">
             <motion.div
               initial={{ scale: 0.95, opacity: 0, y: 10 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              className="bg-[#121214] border border-rose-900/50 rounded-2xl w-full max-w-md max-h-[88vh] overflow-y-auto shadow-[0_0_40px_rgba(244,63,94,0.2)] flex flex-col no-scrollbar"
+              className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-md max-h-[88vh] overflow-y-auto shadow-[0_0_40px_rgba(0,255,204,0.14)] flex flex-col no-scrollbar"
             >
-              <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-900 bg-zinc-950/60 shrink-0">
-                <span className="text-xs font-black uppercase text-rose-400 tracking-wider flex items-center gap-1.5 font-display">
-                  <Sparkles className="w-4 h-4 text-rose-400" /> Edit Clip Studio Details
+              <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800/80 bg-[#0d0f17] shrink-0">
+                <span className="text-xs font-black uppercase text-[#00ffcc] tracking-wider flex items-center gap-1.5 font-display">
+                  <Sparkles className="w-4 h-4 text-[#00ffcc]" /> Edit Clip Studio Details
                 </span>
                 <button
                   type="button"

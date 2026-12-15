@@ -15,10 +15,13 @@ import { useSocialClipsState } from "./hooks/useSocialClipsState";
 import { useSocialStoriesState } from "./hooks/useSocialStoriesState";
 import { useSocialFeedSync } from "./hooks/useSocialFeedSync";
 import { filterAndDeduplicateNotifications } from "./utils/notificationUtils";
-import { initialForumThreads } from '../../data/forumMockData';
 import { deduplicateStorefrontItems, isPhysicalMediaItem } from '../../services/shopCommerceService';
 import { getAvatarBorderColorClass, getRoleBorderAndGlowClass, compressImage, isValidUUID, isValidUUIDLocal } from './utils/socialUtils';
-import { SHOW_LIST_COLUMNS, cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
+import {
+  SHOW_LIST_COLUMNS,
+  cachedSupabaseQuery,
+  invalidateSupabaseQueryCache,
+} from '../../lib/supabaseQueryCache';
 import { generateDeterministicUUID } from './follows/followService';
 import { fanTheme, royalBlueTheme, getSocialTheme } from './utils/themeUtils';
 import { useSocialPortalRole } from './hooks/useSocialPortalRole';
@@ -221,13 +224,14 @@ export function UniversalSocialFeed({
   const isEmbedded = isPropEmbedded === true;
 
   const handleLogout = () => {};
-  const { feed, setFeed, _setFeed } = useFeedLocalCache({
+  const { feed, setFeed, _setFeed, loadMoreFeedPosts, hasMoreFeed, isLoadingMoreFeed } = useFeedLocalCache({
     portalRole,
     userProfile,
     activeBand,
     activeBandId,
     defaultFeed: mockFeed
   });
+  const [highlightedPostId, setHighlightedPostId] = useState<string | null>(null);
   const [labelPosts, setLabelPosts] = useState<any[]>(() => DEFAULT_LABEL_POSTS.map(p => mergePostWithReactions(p, userProfile?.id)));
   const [liveEvents, setLiveEvents] = useState<any[]>(() => {
     try {
@@ -860,12 +864,6 @@ export function UniversalSocialFeed({
     setNewClipThumbnailUrl,
     clipDuration,
     setClipDuration,
-    compressionProgress,
-    setCompressionProgress,
-    isCompressingClip,
-    setIsCompressingClip,
-    shouldCompressClip,
-    setShouldCompressClip,
     newClipSongTitle,
     setNewClipSongTitle,
     newClipBandName,
@@ -884,10 +882,10 @@ export function UniversalSocialFeed({
     setActiveClipMetrics,
     newClipCommentText,
     setNewClipCommentText,
-    compressVideoFile,
     deleteClip
   } = useSocialClipsState({
-    triggerNotification
+    triggerNotification,
+    userProfile,
   });
 
   // Custom Stories State Hook
@@ -1992,14 +1990,6 @@ export function UniversalSocialFeed({
     setCommunityCategory,
     shopSearchQuery,
     setShopSearchQuery,
-    forumSearch,
-    setForumSearch,
-    forumCategory,
-    setForumCategory,
-    forumPrimaryGenre,
-    setForumPrimaryGenre,
-    forumMicroGenre,
-    setForumMicroGenre,
 
     // DIY Event states
     showEventModal,
@@ -2287,7 +2277,7 @@ export function UniversalSocialFeed({
               avatar: newAvatarUrl,
               avatar_url: newAvatarUrl,
               profile_avatar: newAvatarUrl,
-              logo_url: newAvatarUrl
+              personal_avatar_url: newAvatarUrl,
             } : prev);
           }
           setSelectedUserProfile((prev: any) => {
@@ -2851,7 +2841,17 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
   const [isConnectingPayment, setIsConnectingPayment] = useState<string | null>(null); // 'google' | 'apple' | 'paypal' | null
 
   // NEW TAB NAVIGATION STATE
-  const [activeTab, setActiveTab] = useState<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels'>('feed');
+  const [activeTab, setActiveTab] = useState<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels' | 'clips'>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const urlTab = String(sp.get('tab') || '').trim().toLowerCase();
+      if (urlTab === 'clips' || urlTab === 'reels') return 'clips';
+      if (urlTab === 'photopit' || urlTab === 'gallery') return 'gallery';
+      if (urlTab === 'shop' || urlTab === 'forum' || urlTab === 'messages') return urlTab as any;
+      if (!urlTab && sp.get('thread')) return 'forum';
+    } catch (_) {}
+    return 'feed';
+  });
   const [isLiveTonightOpen, setIsLiveTonightOpen] = useState(true);
 
   useEffect(() => {
@@ -2863,8 +2863,8 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
   }, [activeTab]);
 
   // Social sub-tab & overlay stack for swipe-right-to-go-back
-  const socialTabHistoryRef = useRef<Array<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels'>>([]);
-  const prevSocialTabRef = useRef<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels'>(activeTab);
+  const socialTabHistoryRef = useRef<Array<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels' | 'clips'>>([]);
+  const prevSocialTabRef = useRef<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels' | 'clips'>(activeTab);
   const isRestoringSocialTabRef = useRef(false);
 
   useEffect(() => {
@@ -2950,9 +2950,9 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     };
 
     const handleNavigateFeedTab = (e: any) => {
-      const nextTab = String(e?.detail || '').trim();
-      if (nextTab === 'feed' || nextTab === 'shop' || nextTab === 'forum' || nextTab === 'messages' || nextTab === 'gallery' || nextTab === 'reels') {
-        setActiveTab(nextTab);
+      const nextTab = String(e?.detail || '').trim().toLowerCase();
+      if (nextTab === 'feed' || nextTab === 'shop' || nextTab === 'forum' || nextTab === 'messages' || nextTab === 'gallery' || nextTab === 'reels' || nextTab === 'clips') {
+        setActiveTab(nextTab as any);
       } else if (nextTab === 'photopit') {
         setActiveTab('gallery');
       }
@@ -5852,11 +5852,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     setNewListingCustomImage('');
   };
 
-  // Reddit-style Forum states and interfaces
-  const [forumThreads, setForumThreads] = useState<any[]>(initialForumThreads);
-
-  const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
-
   // 100% foolproof display-level deduplication & user-scoping layer for social notifications
   const deduplicatedNotifications = useMemo(() => {
     return filterAndDeduplicateNotifications(notifications, userProfile, feed);
@@ -5895,14 +5890,18 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       if (!supabaseClient) return;
 
       try {
-        const { data: sessionData } = await supabaseClient.auth.getSession();
-        if (!sessionData?.session?.user?.id) return;
-        const { data } = await supabaseClient
-          .from('nexus_notifications')
-          .select('id, user_id, actor_id, title, message, content, type, category, is_read, data, created_at')
-          .eq('user_id', userUUID)
-          .order('created_at', { ascending: false })
-          .limit(40);
+        if (!(await hasAuthenticatedSupabaseSession(supabaseClient))) return;
+        const { data } = await cachedSupabaseQuery(
+          `social_user_notifs_${userUUID}`,
+          async () =>
+            await supabaseClient
+              .from('nexus_notifications')
+              .select('id, user_id, actor_id, actor_email, type, category, title, message, content, body, is_read, created_at, data')
+              .eq('user_id', userUUID)
+              .order('created_at', { ascending: false })
+              .limit(40),
+          30_000
+        );
 
         if (data && Array.isArray(data)) {
           const remoteNotifs = filterAndDeduplicateNotifications(data, userProfile, feed);
@@ -5918,23 +5917,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     loadNotificationsFromSupabase();
   }, [userProfile?.id]);
   
-  // Create Thread states
-  const [showCreateThread, setShowCreateThread] = useState(false);
-  const [newThreadTitle, setNewThreadTitle] = useState('');
-  const [newThreadContent, setNewThreadContent] = useState('');
-  const [newThreadCategory, setNewThreadCategory] = useState('Album Reviews');
-  const [newThreadPrimaryGenre, setNewThreadPrimaryGenre] = useState('Extreme Metal');
-  const [newThreadMicroGenre, setNewThreadMicroGenre] = useState('Death Metal');
-  const [newThreadMediaUrl, setNewThreadMediaUrl] = useState('');
-  const [newThreadYoutubeUrl, setNewThreadYoutubeUrl] = useState('');
-  const [showThreadMediaInput, setShowThreadMediaInput] = useState(false);
-  const [showThreadYoutubeInput, setShowThreadYoutubeInput] = useState(false);
-
-  // Comment on Thread state
-  const [threadCommentInput, setThreadCommentInput] = useState('');
-  const [threadReplyInputs, setThreadReplyInputs] = useState<Record<string, string>>({});
-  const [activeThreadReplyCommentId, setActiveThreadReplyCommentId] = useState<string | null>(null);
-
   const {
     handleLikePost,
     handleBookmarkPost,
@@ -5949,12 +5931,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     handleShareExternal,
     handleImageClickInFeed,
     handleConnectPayment,
-    handleCreateThread,
-    handleVote,
-    handleAddThreadComment,
-    handleVoteThreadComment,
-    handleVoteThreadReply,
-    handleAddThreadReply,
     handleEpkSubmit,
     handleReportSubmit,
     handleVerifyAdminPIN,
@@ -5963,6 +5939,9 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     feed,
     setFeed,
     userProfile,
+    activeBand: resolvedActiveBand || activeBand,
+    portalRole,
+    bands: effectiveBands,
     profileHandle,
     profileAvatarUrl,
     commentInputs,
@@ -5974,26 +5953,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     setSharingPost,
     triggerNotification,
     triggerPictureViewer,
-    setForumThreads,
     setNotifications,
-    newThreadTitle,
-    setNewThreadTitle,
-    newThreadContent,
-    setNewThreadContent,
-    newThreadCategory,
-    newThreadMicroGenre,
-    setNewThreadMicroGenre,
-    newThreadMediaUrl,
-    setNewThreadMediaUrl,
-    newThreadYoutubeUrl,
-    setNewThreadYoutubeUrl,
-    setNewThreadPrimaryGenre,
-    setShowCreateThread,
-    threadCommentInput,
-    setThreadCommentInput,
-    threadReplyInputs,
-    setThreadReplyInputs,
-    setActiveThreadReplyCommentId,
     isGooglePayConnected,
     setIsGooglePayConnected,
     isApplePayConnected,
@@ -6010,24 +5970,102 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     setPan
   });
 
-  const getGenreMetadata = (primary: string, micro: string) => {
-    if (primary === 'All') {
-      return {
-        title: 'Collective Music Boards',
-        desc: 'The ultimate space for heavy, experimental, and underground music. Switch genre circles below to explore!'
-      };
-    }
-    if (micro === 'All') {
-      return {
-        title: `${primary} Hub`,
-        desc: `Everything related to ${primary} acts, labels, and gear.`
-      };
-    }
-    return {
-      title: `${micro} Board`,
-      desc: `Discuss ${micro} album arts, reviews, gear setup, upcoming shows, and labels.`
+  // Deep-link handler for /post/:id URLs & notifications
+  useEffect(() => {
+    let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const focusPostById = async (rawPostId?: string | null) => {
+      const targetId = String(rawPostId || '').trim();
+      if (!targetId) return;
+
+      setActiveTab('feed');
+      setHighlightedPostId(targetId);
+
+      // Ensure post is in feed (fetch single post from Supabase if outside first page)
+      const existsInFeed = feed.some((p) => p.id === targetId || p.id === `nexus_post_${targetId}`);
+      if (!existsInFeed) {
+        const cleanId = targetId.replace(/^nexus_post_/, '');
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)) {
+          try {
+            const sb = getSupabase();
+            if (sb) {
+              const { data: row } = await sb
+                .from('nexus_posts')
+                .select('id, profile_id, content, media_url, reactions, created_at, data, profiles:profile_id(id, full_name, console_handle, avatar_url, account_type)')
+                .eq('id', cleanId)
+                .maybeSingle();
+              if (row) {
+                const postObj = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
+                const hydrated = mergePostWithReactions(
+                  {
+                    ...postObj,
+                    id: row.id,
+                    profile_id: row.profile_id,
+                    content: row.content || postObj.content || '',
+                    media_url: row.media_url || postObj.media_url || postObj.image || null,
+                    mediaUrl: row.media_url || postObj.mediaUrl || postObj.image || null,
+                    image: row.media_url || postObj.image || null,
+                    timestamp: row.created_at || postObj.timestamp || new Date().toISOString(),
+                    created_at: row.created_at || postObj.created_at || new Date().toISOString(),
+                    songData: postObj.songData || postObj.song_data || postObj.attached_song,
+                    tapeData: postObj.tapeData || postObj.tape_data,
+                    albumData: postObj.albumData || postObj.album_data,
+                    pollData: postObj.pollData || postObj.poll_data,
+                    author: {
+                      ...(postObj.author || {}),
+                      id: postObj.author?.id || (row as any).profiles?.id || row.profile_id,
+                      name: postObj.author?.name || (row as any).profiles?.full_name || (row as any).profiles?.console_handle || 'Scene Member',
+                      avatar: (row as any).profiles?.avatar_url || postObj.author?.avatar || undefined,
+                    },
+                  },
+                  userProfile?.id
+                );
+                setFeed((prev) => (prev.some((p) => p.id === hydrated.id) ? prev : [hydrated, ...prev]));
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      setTimeout(() => {
+        try {
+          const el = document.querySelector(`[data-post-id="${CSS.escape(targetId)}"]`);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        } catch (_) {}
+      }, 280);
+
+      if (highlightTimer) clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
+        setHighlightedPostId((curr) => (curr === targetId ? null : curr));
+      }, 4500);
     };
-  };
+
+    const handleOpenFeedPost = (e: any) => {
+      const pid = e?.detail?.postId || e?.detail?.id;
+      if (pid) {
+        try {
+          sessionStorage.removeItem('nexus_pending_feed_post_id');
+        } catch (_) {}
+        focusPostById(pid);
+      }
+    };
+
+    window.addEventListener('nexus_open_feed_post', handleOpenFeedPost as EventListener);
+    try {
+      const pendingId = sessionStorage.getItem('nexus_pending_feed_post_id');
+      if (pendingId) {
+        sessionStorage.removeItem('nexus_pending_feed_post_id');
+        focusPostById(pendingId);
+      }
+    } catch (_) {}
+
+    return () => {
+      if (highlightTimer) clearTimeout(highlightTimer);
+      window.removeEventListener('nexus_open_feed_post', handleOpenFeedPost as EventListener);
+    };
+  }, [feed, setFeed, userProfile?.id]);
 
   // Venue Pit Wall real-time sync is handled directly inside EventCompanionModal via /api/shows/:eventId/pitwall + Supabase Realtime
   useEffect(() => {
@@ -6803,7 +6841,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         })()}
 
         {/* Sub-view control panels & Live Tonight Header inside unified sticky header */}
-        {activeTab !== 'forum' && activeTab !== 'messages' && activeTab !== 'reels' && activeTab !== 'shop' && activeTab !== 'gallery' && (activeTab as string) !== 'photopit' && (
+        {activeTab !== 'forum' && activeTab !== 'messages' && activeTab !== 'reels' && (activeTab as string) !== 'clips' && activeTab !== 'shop' && activeTab !== 'gallery' && (activeTab as string) !== 'photopit' && (
           <UpcomingShowsCarousel
             isLiveTonightOpen={isLiveTonightOpen}
             setIsLiveTonightOpen={setIsLiveTonightOpen}
@@ -6896,6 +6934,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
   profileBlurb={profileBlurb}
   activeTab={activeTab}
   setActiveTab={setActiveTab}
+  setSelectedChatId={setSelectedChatId}
   userProfile={userProfile}
   postIdentity={postIdentity}
   setPostIdentity={setPostIdentity}
@@ -7070,6 +7109,11 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
   prefPushNotifications={prefPushNotifications}
   setPrefPushNotifications={setPrefPushNotifications}
   setShowMapModal={setShowMapModal}
+  handleReportSubmit={(reportData: any) => handleReportSubmit(reportData, setReports)}
+  loadMoreFeedPosts={loadMoreFeedPosts}
+  hasMoreFeed={hasMoreFeed}
+  isLoadingMoreFeed={isLoadingMoreFeed}
+  highlightedPostId={highlightedPostId}
 />
 
       )}
@@ -7231,6 +7275,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setSelectedClipFile={setSelectedClipFile}
         triggerNotification={triggerNotification}
         portalRole={portalRole}
+        activeBand={resolvedActiveBand || activeBand}
 
         // Stories
         showUploadStoryModal={showUploadStoryModal}

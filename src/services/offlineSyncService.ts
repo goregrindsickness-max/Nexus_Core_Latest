@@ -13,7 +13,18 @@ export interface OfflineAction {
   payload: any;
   eqFilters: { column: string; value: any }[];
   timestamp: string;
+  retryCount?: number;
+  nextRetryAt?: number;
+  lastError?: string;
 }
+
+export interface QuarantinedOfflineAction extends OfflineAction {
+  quarantinedAt: string;
+  reason: string;
+}
+
+const OFFLINE_RETRY_BACKOFF_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000] as const;
+const MAX_OFFLINE_RETRY_ATTEMPTS = OFFLINE_RETRY_BACKOFF_MS.length;
 
 // Helper to resolve and ensure band_name is present
 export const resolveBandName = (item: any, bandIdFallback?: string): any => {
@@ -95,12 +106,19 @@ export const offlineQueueStore = localforage.createInstance({
 });
 
 let memoryQueue: OfflineAction[] = [];
+let quarantinedQueue: QuarantinedOfflineAction[] = [];
 let memoryQueueInitialized = false;
 
 export async function initOfflineQueue() {
   if (memoryQueueInitialized) return;
   try {
-    const fromIdb = await offlineQueueStore.getItem<OfflineAction[]>('queue');
+    const [fromIdb, quarantinedFromIdb] = await Promise.all([
+      offlineQueueStore.getItem<OfflineAction[]>('queue'),
+      offlineQueueStore.getItem<QuarantinedOfflineAction[]>('quarantined_queue'),
+    ]);
+    if (Array.isArray(quarantinedFromIdb)) {
+      quarantinedQueue = quarantinedFromIdb;
+    }
     if (fromIdb) {
       memoryQueue = fromIdb;
     } else {
@@ -126,11 +144,45 @@ export function getOfflineQueue(): OfflineAction[] {
   return memoryQueue;
 }
 
+export function getQuarantinedOfflineQueue(): QuarantinedOfflineAction[] {
+  return quarantinedQueue;
+}
+
+export function clearQuarantinedOfflineQueue(): void {
+  quarantinedQueue = [];
+  offlineQueueStore
+    .setItem('quarantined_queue', [])
+    .catch((e) => console.error('Error clearing quarantined queue in IDB:', e));
+}
+
 export function saveOfflineQueue(queue: OfflineAction[]) {
   memoryQueue = queue;
   offlineQueueStore
     .setItem('queue', queue)
     .catch((e) => console.error('Error saving offline write queue to IDB:', e));
+}
+
+function saveQuarantinedQueue(queue: QuarantinedOfflineAction[]) {
+  quarantinedQueue = queue.slice(-50); // Keep bounded history
+  offlineQueueStore
+    .setItem('quarantined_queue', quarantinedQueue)
+    .catch((e) => console.error('Error saving quarantined offline queue to IDB:', e));
+}
+
+function quarantineAction(action: OfflineAction, reason: string): void {
+  const entry: QuarantinedOfflineAction = {
+    ...action,
+    quarantinedAt: new Date().toISOString(),
+    reason,
+    lastError: reason,
+  };
+  const alreadyLogged = quarantinedQueue.some((q) => q.id === action.id);
+  saveQuarantinedQueue([...quarantinedQueue.filter((q) => q.id !== action.id), entry]);
+  if (!alreadyLogged) {
+    console.warn(
+      `[Offline Sync Queue] Quarantined ${action.action} on '${action.table}' (${reason}). Will not retry in background.`
+    );
+  }
 }
 
 export function normalizeArrayPayload(raw: any): any {
@@ -177,14 +229,102 @@ export function enqueueOfflineAction(action: OfflineAction) {
 
 let isSyncing = false;
 
+function isPermanentClientOrRlsError(err: any): boolean {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  const code = String(err.code || '').toUpperCase();
+  const status = Number(err.status || err.statusCode);
+
+  if (
+    code === '42501' || // PostgreSQL insufficient_privilege / RLS policy denial
+    code === '23505' || // unique_violation
+    code.startsWith('22') || // data_exception (invalid UUID, syntax, type)
+    code.startsWith('23') || // integrity_constraint_violation
+    code.startsWith('42') || // syntax_error_or_access_rule_violation (42703 missing column, etc.)
+    code.startsWith('PGRST')
+  ) {
+    return true;
+  }
+
+  if (
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    status === 404 ||
+    status === 409 ||
+    status === 422
+  ) {
+    return true;
+  }
+
+  if (
+    msg.includes('row-level security') ||
+    msg.includes('permission denied') ||
+    msg.includes('not authorized') ||
+    msg.includes('violates') ||
+    msg.includes('constraint') ||
+    msg.includes('does not exist') ||
+    msg.includes('invalid input syntax') ||
+    msg.includes('jwt')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function scheduleRetryOrQuarantine(
+  action: OfflineAction,
+  err: any,
+  activeQueue: OfflineAction[]
+): void {
+  const reason = String(err?.message || err?.code || `status:${err?.status || 'unknown'}`);
+  if (isPermanentClientOrRlsError(err)) {
+    quarantineAction(action, reason);
+    return;
+  }
+
+  const nextAttempt = (action.retryCount ?? 0) + 1;
+  if (nextAttempt > MAX_OFFLINE_RETRY_ATTEMPTS) {
+    quarantineAction(action, `Exceeded ${MAX_OFFLINE_RETRY_ATTEMPTS} retries (${reason})`);
+    return;
+  }
+
+  const backoffMs =
+    OFFLINE_RETRY_BACKOFF_MS[Math.min(nextAttempt - 1, OFFLINE_RETRY_BACKOFF_MS.length - 1)];
+  activeQueue.push({
+    ...action,
+    retryCount: nextAttempt,
+    nextRetryAt: Date.now() + backoffMs,
+    lastError: reason,
+  });
+}
+
 export async function processOfflineQueue(): Promise<void> {
   if (isSyncing) return;
   if (typeof document !== 'undefined' && document.hidden) return;
   if (isEgressCircuitBreakerActive()) return;
+
+  await initOfflineQueue();
   const queue = getOfflineQueue();
   if (queue.length === 0) return;
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+
+  const now = Date.now();
+  const dueActions: OfflineAction[] = [];
+  const deferredActions: OfflineAction[] = [];
+  for (const item of queue) {
+    if (item.nextRetryAt && item.nextRetryAt > now) {
+      deferredActions.push(item);
+    } else {
+      dueActions.push(item);
+    }
+  }
+
+  if (dueActions.length === 0) {
     return;
   }
 
@@ -199,28 +339,17 @@ export async function processOfflineQueue(): Promise<void> {
       new CustomEvent('nexus_core_offline_sync_status_changed', { detail: { syncing: true } })
     );
   }
-  console.log(`[Offline Sync Queue] Online connection state active! Syncing ${queue.length} actions...`);
+  console.log(`[Offline Sync Queue] Syncing ${dueActions.length} due action(s) (${deferredActions.length} backed off)...`);
 
-  const pendingActions = [...queue];
-  const activeQueue: OfflineAction[] = [];
+  const activeQueue: OfflineAction[] = [...deferredActions];
 
-  const isAuthOrRlsRetryableError = (err: any) => {
-    if (!err) return false;
-    const msg = String(err.message || '').toLowerCase();
-    const code = String(err.code || '').toLowerCase();
-    const status = Number(err.status || err.statusCode);
-    return (
-      code === '42501' ||
-      status === 401 ||
-      status === 403 ||
-      msg.includes('row-level security') ||
-      msg.includes('jwt') ||
-      msg.includes('not authorized') ||
-      msg.includes('auth session')
-    );
-  };
+  for (let idx = 0; idx < dueActions.length; idx++) {
+    if (isEgressCircuitBreakerActive()) {
+      activeQueue.push(...dueActions.slice(idx));
+      break;
+    }
 
-  for (const action of pendingActions) {
+    const action = dueActions[idx];
     try {
       let builder = rawSupabase.from(action.table);
       let payload = normalizeArrayPayload(action.payload);
@@ -240,7 +369,7 @@ export async function processOfflineQueue(): Promise<void> {
         payload = Array.isArray(payload) ? payload.map(sanitizeBandExpenseForDb) : sanitizeBandExpenseForDb(payload);
       }
 
-      // Handle Array payloads with bulk execution + sequential individual fallback
+      // Handle Array payloads with bulk execution + bounded chunked upsert fallback (no per-item sequential storm)
       if (Array.isArray(payload)) {
         let cleanArray = payload.filter(Boolean);
         if (cleanArray.length === 0) continue;
@@ -251,7 +380,6 @@ export async function processOfflineQueue(): Promise<void> {
         for (const item of cleanArray) {
           if (item && typeof item === 'object' && item.id) {
             if (seenIds.has(item.id)) {
-              console.warn(`[Offline Sync Queue] Filtered duplicate item id '${item.id}' from batch on '${action.table}'`);
               continue;
             }
             seenIds.add(item.id);
@@ -271,37 +399,46 @@ export async function processOfflineQueue(): Promise<void> {
         }
 
         if (batchError) {
+          if (isPermanentClientOrRlsError(batchError)) {
+            quarantineAction(action, String(batchError.message || batchError.code || 'Batch rejected by RLS/schema'));
+            continue;
+          }
+
           if (isNetworkOrConnectivityError(batchError)) {
-            console.warn(`[Offline Sync Queue] Network issue during batch sync on '${action.table}'. Pausing queue.`);
-            activeQueue.push(...pendingActions.slice(pendingActions.indexOf(action)));
+            scheduleRetryOrQuarantine(action, batchError, activeQueue);
+            // Defer remaining due actions with backoff as well when network is down
+            for (const rem of dueActions.slice(idx + 1)) {
+              scheduleRetryOrQuarantine(rem, batchError, activeQueue);
+            }
             break;
           }
 
-          console.warn(`[Offline Sync Queue] Bulk operation rejected on '${action.table}', falling back to sequential item requests:`, batchError.message);
-
-          // Sequential fallback for array elements
-          let anySucceeded = false;
-          for (const item of cleanArray) {
-            let singleRes: any;
-            if (action.action === 'insert') {
-              singleRes = await rawSupabase.from(action.table).insert(item);
-            } else if (action.action === 'upsert') {
-              singleRes = await rawSupabase.from(action.table).upsert(item, { onConflict: 'id' });
+          // Bounded chunked upsert retry (at most 2-3 chunks, never 1 REST call per item)
+          const CHUNK_SIZE = Math.max(5, Math.ceil(cleanArray.length / 2));
+          const failedChunks: any[] = [];
+          let lastChunkErr: any = batchError;
+          for (let c = 0; c < cleanArray.length; c += CHUNK_SIZE) {
+            if (isEgressCircuitBreakerActive()) {
+              failedChunks.push(...cleanArray.slice(c));
+              break;
             }
-
-            if (singleRes?.error) {
-              if (isNetworkOrConnectivityError(singleRes.error)) {
-                activeQueue.push(...pendingActions.slice(pendingActions.indexOf(action)));
-                break;
+            const chunk = cleanArray.slice(c, c + CHUNK_SIZE);
+            const chunkRes =
+              action.action === 'insert'
+                ? await rawSupabase.from(action.table).upsert(chunk, { onConflict: 'id', ignoreDuplicates: true })
+                : await rawSupabase.from(action.table).upsert(chunk, { onConflict: 'id' });
+            if (chunkRes?.error) {
+              lastChunkErr = chunkRes.error;
+              if (isPermanentClientOrRlsError(chunkRes.error)) {
+                quarantineAction({ ...action, payload: chunk }, String(chunkRes.error.message || chunkRes.error.code));
+              } else {
+                failedChunks.push(...chunk);
               }
-              console.error(`[Offline Sync Queue] Sequential item error on '${action.table}':`, singleRes.error);
-            } else {
-              anySucceeded = true;
             }
           }
 
-          if (anySucceeded) {
-            console.log(`[Offline Sync Queue] Successfully synchronized item(s) sequentially on ${action.table}`);
+          if (failedChunks.length > 0) {
+            scheduleRetryOrQuarantine({ ...action, payload: failedChunks }, lastChunkErr, activeQueue);
           }
         } else {
           console.log(`[Offline Sync Queue] Synchronized batch action successfully: ${action.action} on table ${action.table} (${cleanArray.length} items)`);
@@ -333,32 +470,31 @@ export async function processOfflineQueue(): Promise<void> {
       const { error } = await resPromise;
 
       if (error) {
-        if (isNetworkOrConnectivityError(error) || isAuthOrRlsRetryableError(error)) {
-          console.warn(
-            `[Offline Sync Queue] Retryable network/auth error encountered while processing. Retaining in queue.`,
-            error
-          );
-          activeQueue.push(...pendingActions.slice(pendingActions.indexOf(action)));
+        if (isPermanentClientOrRlsError(error)) {
+          quarantineAction(action, String(error.message || error.code || 'RLS/Schema error'));
+          continue;
+        }
+        if (isNetworkOrConnectivityError(error)) {
+          scheduleRetryOrQuarantine(action, error, activeQueue);
+          for (const rem of dueActions.slice(idx + 1)) {
+            scheduleRetryOrQuarantine(rem, error, activeQueue);
+          }
           break;
         }
-        console.error(`[Offline Sync Queue] Non-retryable database/schema error on sync item [${action.table} / ${action.action}]:`, error, action);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('nexus_core_toast', {
-              detail: {
-                message: `Sync notice on ${action.table} (${action.action}): ${error.message || 'Schema or constraint mismatch'}`,
-                type: 'error'
-              }
-            })
-          );
-        }
+        scheduleRetryOrQuarantine(action, error, activeQueue);
       } else {
         console.log(`[Offline Sync Queue] Synchronized action successfully: ${action.action} on table ${action.table}`);
       }
     } catch (err) {
-      console.error(`[Offline Sync Queue] Exception during sequence execution:`, err);
+      if (isPermanentClientOrRlsError(err)) {
+        quarantineAction(action, String((err as any)?.message || 'Permanent sync exception'));
+      } else {
+        scheduleRetryOrQuarantine(action, err, activeQueue);
+      }
       if (isNetworkOrConnectivityError(err)) {
-        activeQueue.push(...pendingActions.slice(pendingActions.indexOf(action)));
+        for (const rem of dueActions.slice(idx + 1)) {
+          scheduleRetryOrQuarantine(rem, err, activeQueue);
+        }
         break;
       }
     }

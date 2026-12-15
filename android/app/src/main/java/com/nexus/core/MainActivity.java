@@ -199,6 +199,36 @@ public class MainActivity extends BridgeActivity {
                 e.printStackTrace();
             }
         }
+
+        @JavascriptInterface
+        public void handleUnhandledBackPress() {
+            runOnUiThread(() -> handleRootBackFallback());
+        }
+    }
+
+    private void handleRootBackFallback() {
+        if (isAudioActive) {
+            moveTaskToBack(true);
+        } else {
+            MainActivity.super.finish();
+        }
+    }
+
+    private void dispatchBackToWebView() {
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.evaluateJavascript(
+                "(function(){try{return typeof window.__nexusDispatchNativeBack==='function' ? Boolean(window.__nexusDispatchNativeBack()) : false;}catch(e){return false;}})();",
+                result -> {
+                    boolean handledByJs = "true".equals(result);
+                    if (!handledByJs) {
+                        runOnUiThread(this::handleRootBackFallback);
+                    }
+                }
+            );
+        } else {
+            handleRootBackFallback();
+        }
     }
 
     @Override
@@ -272,16 +302,13 @@ public class MainActivity extends BridgeActivity {
         // Request Location permission first, followed sequentially by Notification permission
         requestStartupPermissions();
 
-        // Support for Android 13+ (API 33+) Predictive Back / OnBackPressedDispatcher
+        // Support for Android 13+ (API 33+) Predictive Back / OnBackPressedDispatcher:
+        // Always let JS registerBackHandler stack (modals, drawers, lightboxes, SongWorkspace) run FIRST,
+        // and only fall back to moveTaskToBack(true) / finish() when JS reports no handler consumed the press.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (isAudioActive) {
-                    moveTaskToBack(true);
-                } else {
-                    setEnabled(false);
-                    getOnBackPressedDispatcher().onBackPressed();
-                }
+                dispatchBackToWebView();
             }
         });
 
@@ -330,21 +357,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onBackPressed() {
-        // If background audio is active, move task to back instead of finishing/destroying Activity
-        if (isAudioActive) {
-            moveTaskToBack(true);
-            return;
-        }
-        super.onBackPressed();
-    }
-
-    @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && isAudioActive) {
-            moveTaskToBack(true);
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
+        dispatchBackToWebView();
     }
 
     private void keepWebViewAudioAlive() {

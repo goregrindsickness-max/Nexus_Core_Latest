@@ -880,18 +880,18 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                   if (status === 'granted') {
                     triggerNotification?.('✨ Device Push Notifications authorized!');
                   } else if (inIframe) {
-                    window.open(window.location.href, '_blank', 'noopener,noreferrer');
+                    triggerNotification?.('Open Nexus Core directly in a standalone browser tab to authorize OS push notifications.');
                   }
                 } catch (err) {
                   if (inIframe) {
-                    window.open(window.location.href, '_blank', 'noopener,noreferrer');
+                    triggerNotification?.('Open Nexus Core directly in a standalone browser tab to authorize OS push notifications.');
                   }
                 } finally {
                   setIsRequestingPush(false);
                 }
               }}
               disabled={isRequestingPush}
-              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md shrink-0 cursor-pointer disabled:opacity-60"
+              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md shrink-0 cursor-pointer disabled:opacity-60"
             >
               <Zap className="w-3 h-3 fill-current" />
               {isRequestingPush ? 'Authorizing...' : 'Allow Device Notifications'}

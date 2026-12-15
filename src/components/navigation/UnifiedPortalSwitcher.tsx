@@ -5,16 +5,22 @@ import { getSupabase } from '../../lib/supabaseClient';
 import { ensureValidSupabaseAuthSession } from '../../supabase';
 import { profileStore } from '../../utils/indexedDB';
 import {
+  cacheProfileImage,
   cacheProfileMetadata,
   getCachedProfileImage,
 } from '../../services/profileImageCacheService';
 import { saveWorkspacePreference } from '../../utils/workspacePreference';
 import { getUserManagedEntities } from '../../services/networkEntitiesService';
 import { loadProfileIndexedDBCache } from '../social/utils/feedCacheUtils';
+import { MIGUEL_DEFAULT_AVATAR } from '../../utils/bandProfileUtils';
+import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
 import {
   SwipableWorkspaceEntityCard,
   buildWorkspaceEntityItems,
   resolvePersonalPortalAvatar,
+  isExplicitPersonalAvatarUrl,
+  isExplicitWorkspaceAssetUrl,
+  isValidAvatarImageUrl,
   WORKSPACE_STYLE_META,
   WorkspaceEntityItem,
 } from '../social/navigation/SwipableWorkspaceEntityCard';
@@ -147,8 +153,8 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
   const [recoveredPersonalAvatarUrl, setRecoveredPersonalAvatarUrl] = useState<string | null>(null);
 
   const syncPersonalAvatar = useMemo(
-    () => resolvePersonalPortalAvatar(userProfile, personalAvatarUrl, activeBand),
-    [userProfile, personalAvatarUrl, activeBand]
+    () => resolvePersonalPortalAvatar(userProfile, personalAvatarUrl, activeBand, resolvedBands),
+    [userProfile, personalAvatarUrl, activeBand, resolvedBands]
   );
 
   // Listen for live personal avatar updates across the app
@@ -160,7 +166,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       const roleLower = String(detail.authorRole || detail.role || '').toLowerCase();
       if (['band', 'promoter', 'creative', 'label'].includes(roleLower)) return;
       const candidate = detail.avatarUrl || detail.avatar_url || detail.avatar;
-      const verified = resolvePersonalPortalAvatar(userProfile, candidate, activeBand);
+      const verified = resolvePersonalPortalAvatar(userProfile, candidate, activeBand, resolvedBands);
       if (verified) {
         setRecoveredPersonalAvatarUrl(verified);
       }
@@ -169,24 +175,57 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     return () => {
       window.removeEventListener('nexus_avatar_updated', handleAvatarUpdated);
     };
-  }, [userProfile, activeBand]);
+  }, [userProfile, activeBand, resolvedBands]);
 
-  // Asynchronously recover personal avatar from IndexedDB / Supabase if sync resolution returned null
+  // Asynchronously recover personal avatar from IndexedDB / Supabase DB / Storage / Posts
+  // on fresh devices or APKs where localStorage is clean or profiles.avatar_url was overwritten.
   useEffect(() => {
-    if (syncPersonalAvatar) {
+    const needsCloudRecovery = !syncPersonalAvatar || syncPersonalAvatar === MIGUEL_DEFAULT_AVATAR;
+    if (!needsCloudRecovery) {
       setRecoveredPersonalAvatarUrl(null);
       return;
     }
     const uid = String(userProfile?.id || '').trim();
-    if (!uid || uid === 'guest') return;
+    if (!uid || uid === 'guest') {
+      if (!syncPersonalAvatar && isMiguelNameOrProfile(userProfile)) {
+        setRecoveredPersonalAvatarUrl(MIGUEL_DEFAULT_AVATAR);
+      }
+      return;
+    }
 
     let cancelled = false;
+    const persistRecoveredLocal = (verifiedUrl: string) => {
+      if (verifiedUrl === MIGUEL_DEFAULT_AVATAR) return;
+      try {
+        cacheProfileImage(`profile_avatar_${uid}`, verifiedUrl).catch(() => {});
+        if (typeof window !== 'undefined') {
+          const rawCore = localStorage.getItem('nexus_core_user_profile');
+          const core = rawCore ? JSON.parse(rawCore) : null;
+          if (!core || !core.id || String(core.id).toLowerCase() === uid.toLowerCase()) {
+            const existingLocal = localStorage.getItem('nexus_user_avatar');
+            if (!existingLocal || isExplicitWorkspaceAssetUrl(existingLocal)) {
+              localStorage.setItem('nexus_user_avatar', verifiedUrl);
+              localStorage.setItem('nexus_avatar', verifiedUrl);
+            }
+          }
+          window.dispatchEvent(
+            new CustomEvent('nexus_avatar_updated', {
+              detail: { id: uid, avatarUrl: verifiedUrl, role: 'industry_pro' },
+            })
+          );
+        }
+      } catch {
+        // ignore storage write errors
+      }
+    };
+
     const recoverPersonalAvatar = async () => {
-      const tryCandidate = (cand?: string | null): boolean => {
+      const tryCandidate = (cand?: string | null, persist = true): boolean => {
         if (!cand || cancelled) return false;
-        const verified = resolvePersonalPortalAvatar(userProfile, cand, activeBand);
-        if (verified) {
+        const verified = resolvePersonalPortalAvatar(userProfile, cand, activeBand, resolvedBands);
+        if (verified && verified !== MIGUEL_DEFAULT_AVATAR) {
           setRecoveredPersonalAvatarUrl(verified);
+          if (persist) persistRecoveredLocal(verified);
           return true;
         }
         return false;
@@ -214,23 +253,123 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
 
       // 3. Check authoritative Supabase profiles.avatar_url & auth user_metadata
       const supabase = getSupabase?.();
-      if (!supabase || cancelled) return;
-      try {
-        const { data } = await supabase
-          .from('profiles')
-          .select('avatar_url')
-          .eq('id', uid)
-          .maybeSingle();
-        if (tryCandidate(data?.avatar_url)) return;
-      } catch {
-        // ignore network errors
+      let authUserId = '';
+      if (supabase && !cancelled) {
+        try {
+          const { data } = await supabase
+            .from('profiles')
+            .select('avatar_url')
+            .eq('id', uid)
+            .maybeSingle();
+          if (tryCandidate(data?.avatar_url)) return;
+        } catch {
+          // ignore network errors
+        }
+        try {
+          const { data: authData } = await supabase.auth.getUser();
+          authUserId = String(authData?.user?.id || '').trim();
+          const meta = authData?.user?.user_metadata;
+          if (tryCandidate(meta?.avatar_url || meta?.picture)) return;
+        } catch {
+          // ignore auth metadata errors
+        }
+
+        // 4. Scan Supabase Storage `avatars` bucket for the user's uploaded profile-avatar file
+        if (supabase.storage?.from) {
+          try {
+            const folderCandidates = Array.from(new Set([uid, authUserId].filter(Boolean)));
+            const collectedFiles: Array<{ path: string; name: string; ts: number; explicitPersonal: boolean }> = [];
+            const isImgFile = (name: string) => /\.(webp|png|jpe?g|gif)$/i.test(name);
+            const extractTs = (file: any): number => {
+              const nameMatch = String(file?.name || '').match(/_(\d{10,15})\./);
+              if (nameMatch) return Number(nameMatch[1]) || 0;
+              const dt = file?.updated_at || file?.created_at;
+              return dt ? new Date(dt).getTime() || 0 : 0;
+            };
+
+            for (const folder of folderCandidates) {
+              const { data: files } = await supabase.storage
+                .from('avatars')
+                .list(folder, { limit: 50, sortBy: { column: 'created_at', order: 'desc' } });
+              if (Array.isArray(files)) {
+                for (const f of files) {
+                  if (!f?.name || !isImgFile(f.name) || isExplicitWorkspaceAssetUrl(f.name)) continue;
+                  collectedFiles.push({
+                    path: `${folder}/${f.name}`,
+                    name: f.name,
+                    ts: extractTs(f),
+                    explicitPersonal: isExplicitPersonalAvatarUrl(f.name),
+                  });
+                }
+              }
+            }
+
+            if (collectedFiles.length === 0) {
+              const { data: rootFiles } = await supabase.storage
+                .from('avatars')
+                .list('', { limit: 50, search: uid });
+              if (Array.isArray(rootFiles)) {
+                for (const f of rootFiles) {
+                  if (!f?.name || !isImgFile(f.name) || isExplicitWorkspaceAssetUrl(f.name)) continue;
+                  collectedFiles.push({
+                    path: f.name,
+                    name: f.name,
+                    ts: extractTs(f),
+                    explicitPersonal: isExplicitPersonalAvatarUrl(f.name),
+                  });
+                }
+              }
+            }
+
+            collectedFiles.sort((a, b) => {
+              if (a.explicitPersonal !== b.explicitPersonal) return a.explicitPersonal ? -1 : 1;
+              return b.ts - a.ts;
+            });
+
+            for (const file of collectedFiles) {
+              const { data: pub } = supabase.storage.from('avatars').getPublicUrl(file.path);
+              const publicUrl = pub?.publicUrl;
+              if (isValidAvatarImageUrl(publicUrl) && tryCandidate(publicUrl)) {
+                return;
+              }
+            }
+          } catch {
+            // ignore storage listing errors
+          }
+        }
+
+        // 5. Recover from archived personal profile photos or personal posts in nexus_posts
+        try {
+          const { data: posts } = await supabase
+            .from('nexus_posts')
+            .select('content, media_url, workspace_type, data, created_at')
+            .eq('profile_id', uid)
+            .order('created_at', { ascending: false })
+            .limit(25);
+          if (Array.isArray(posts)) {
+            for (const p of posts) {
+              if (String(p?.content || '').toLowerCase().trim() === 'archived profile photo') {
+                if (tryCandidate(p?.media_url)) return;
+              }
+            }
+            for (const p of posts) {
+              const ws = String(p?.workspace_type || p?.data?.workspace_type || p?.data?.workspaceType || '')
+                .toLowerCase()
+                .trim();
+              if (!ws || ws === 'fan' || ws === 'fan_only' || ws === 'industry_pro') {
+                const authorAv = p?.data?.author?.avatar || p?.data?.authorAvatar;
+                if (tryCandidate(authorAv)) return;
+              }
+            }
+          }
+        } catch {
+          // ignore posts lookup errors
+        }
       }
-      try {
-        const { data: authData } = await supabase.auth.getUser();
-        const meta = authData?.user?.user_metadata;
-        if (tryCandidate(meta?.avatar_url || meta?.picture)) return;
-      } catch {
-        // ignore auth metadata errors
+
+      // 6. Clean owner fallback when no custom personal photo exists on this device or cloud
+      if (!cancelled && !syncPersonalAvatar && isMiguelNameOrProfile(userProfile)) {
+        setRecoveredPersonalAvatarUrl(MIGUEL_DEFAULT_AVATAR);
       }
     };
 
@@ -238,9 +377,12 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [syncPersonalAvatar, userProfile, activeBand]);
+  }, [syncPersonalAvatar, userProfile, activeBand, resolvedBands]);
 
-  const effectivePersonalAvatarUrl = recoveredPersonalAvatarUrl || personalAvatarUrl;
+  const effectivePersonalAvatarUrl =
+    recoveredPersonalAvatarUrl ||
+    personalAvatarUrl ||
+    (!syncPersonalAvatar && isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : null);
 
   const entityBuildOptions = useMemo(
     () => ({

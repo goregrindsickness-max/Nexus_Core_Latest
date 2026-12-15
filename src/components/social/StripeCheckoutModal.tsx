@@ -40,8 +40,8 @@ import { getActiveAffiliateRefForShow } from '../../utils/eventDiscoveryUtils';
 import {
   findUpcomingShowsForBand,
   getItemAvailableStock,
-  FREE_SHIPPING_THRESHOLD_PER_BAND,
-  FLAT_SHIPPING_PER_BAND,
+  getItemFormatPrice,
+  getCurrencyShippingDefaults,
   isPhysicalMediaItem,
   type FulfillmentMode,
 } from '../../services/shopCommerceService';
@@ -65,6 +65,18 @@ import {
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
 const isRealStripeKey = typeof stripePublicKey === 'string' && stripePublicKey.startsWith('pk_') && !stripePublicKey.includes('placeholder');
 const stripePromise = isRealStripeKey ? loadStripe(stripePublicKey) : null;
+
+function getCurrencyTicketFee(currency?: string | null): number {
+  const code = String(currency || 'USD').trim().toUpperCase();
+  if (code === 'JPY' || code === 'ISK') return 350;
+  if (code === 'KRW') return 3000;
+  if (code === 'CLP') return 2200;
+  if (code === 'VND') return 60000;
+  if (code === 'MXN') return 45;
+  if (code === 'SEK' || code === 'NOK' || code === 'DKK') return 25;
+  if (code === 'BRL') return 12;
+  return 2.5;
+}
 
 export interface StripeCheckoutModalProps {
   post?: any;
@@ -211,6 +223,12 @@ export function StripeCheckoutModal({
   // Attendees list state for tickets (names & sizes) — always personal human name, never business entity
   const personalBuyerName = resolvePersonalBuyerName(userProfile);
   const personalBuyerEmail = resolvePersonalBuyerEmail(userProfile);
+  const [contactEmail, setContactEmail] = useState<string>(() => personalBuyerEmail || '');
+  useEffect(() => {
+    if (personalBuyerEmail && !contactEmail) {
+      setContactEmail(personalBuyerEmail);
+    }
+  }, [personalBuyerEmail, contactEmail]);
   const defaultUserName = personalBuyerName || 'Attendee 1';
   const [attendeeDetails, setAttendeeDetails] = useState<Array<{ name: string; size: string }>>([
     { name: defaultUserName, size: 'L' }
@@ -240,7 +258,11 @@ export function StripeCheckoutModal({
   const merchFallbackPrice = parsePrice(
     baseInitialPrice ?? rawItem?.price ?? post?.price ?? 25
   ) || 25;
-  const unitPrice = isTicket ? activeTierConfig.price : merchFallbackPrice;
+  const merchResolvedPrice =
+    isMerch && (rawItem?.formatPrices || isPhysicalMediaItem(rawItem))
+      ? getItemFormatPrice({ ...rawItem, price: merchFallbackPrice }, selectedMerchSize)
+      : merchFallbackPrice;
+  const unitPrice = isTicket ? activeTierConfig.price : merchResolvedPrice;
   const isTicketPurchasableInApp = isTicket && !externalTicketUrl && ticketTierOptions.length > 0;
 
   // Closet P2P item detection & seller resolution
@@ -300,14 +322,16 @@ export function StripeCheckoutModal({
     ? 1
     : (!isMerch || stockInfo.isUnlimited ? 8 : Math.max(1, Math.min(8, stockInfo.variantStock ?? stockInfo.totalStock ?? 8)));
 
+  const { freeThreshold: currencyFreeThreshold, flatRate: currencyFlatShipping } =
+    getCurrencyShippingDefaults(activeCurrency);
   const subtotal = unitPrice * quantity + bundleAddonPrice;
-  const processingFee = isTicketPurchasableInApp && subtotal > 0 ? 2.5 : 0;
+  const processingFee = isTicketPurchasableInApp && subtotal > 0 ? getCurrencyTicketFee(activeCurrency) : 0;
   const isBoothPickup = isMerch && !isClosetItem && merchFulfillmentMode === 'booth_pickup' && upcomingShowsForSeller.length > 0;
   const closetRawShippingPrice = Number(rawItem?.shippingPrice ?? rawItem?.shipping_price ?? post?.shippingPrice ?? 0);
   const merchShippingCost = isClosetItem
     ? (isLocalPickupOnly ? 0 : Math.max(0, Number.isFinite(closetRawShippingPrice) ? closetRawShippingPrice : 0))
-    : (isMerch && !isBoothPickup && subtotal > 0 && subtotal < FREE_SHIPPING_THRESHOLD_PER_BAND
-        ? FLAT_SHIPPING_PER_BAND
+    : (isMerch && !isBoothPickup && subtotal > 0 && subtotal < currencyFreeThreshold
+        ? currencyFlatShipping
         : 0);
   const grandTotal = subtotal + processingFee + merchShippingCost;
 
@@ -420,6 +444,11 @@ export function StripeCheckoutModal({
       return;
     }
     if (isTicket && !isTicketPurchasableInApp) {
+      return;
+    }
+    const resolvedContactEmail = (personalBuyerEmail || contactEmail).trim();
+    if (!personalBuyerEmail && (!resolvedContactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedContactEmail))) {
+      setCheckoutError('Please enter a valid contact email address for receipt & order updates.');
       return;
     }
     if (!validateCustomAddress()) return;
@@ -551,11 +580,11 @@ export function StripeCheckoutModal({
           ...(resolvedTicketShowId ? { showId: resolvedTicketShowId } : {}),
           ...(resolvedAffiliateRef ? { affiliateRef: resolvedAffiliateRef } : {}),
           shippingAddress: resolvedShippingPayload,
-          customerEmail: personalBuyerEmail || undefined,
+          customerEmail: resolvedContactEmail || undefined,
           orderType: isClosetItem ? 'closet' : (isTicket ? 'ticket' : 'merch'),
           metadata: {
             customerName: shippingName.trim() || personalBuyerName || 'Customer',
-            customerEmail: personalBuyerEmail,
+            customerEmail: resolvedContactEmail,
             paymentMethodPreference: method,
             tier: activeTierConfig.id,
             tierName: activeTierConfig.name,
@@ -1090,7 +1119,7 @@ export function StripeCheckoutModal({
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Ship ({subtotal >= FREE_SHIPPING_THRESHOLD_PER_BAND ? 'FREE' : formatCurrency(FLAT_SHIPPING_PER_BAND, activeCurrency)})
+                        Ship ({subtotal >= currencyFreeThreshold ? 'FREE' : formatCurrency(currencyFlatShipping, activeCurrency)})
                       </button>
                       <button
                         type="button"
@@ -1291,6 +1320,22 @@ export function StripeCheckoutModal({
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {!personalBuyerEmail && (
+              <div className="p-3 bg-zinc-950/80 rounded-2xl border border-zinc-800/90 space-y-1.5">
+                <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 block">
+                  Contact Email (for Receipt &amp; Tracking) *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder="you@domain.com"
+                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none"
+                />
               </div>
             )}
 

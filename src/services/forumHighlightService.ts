@@ -4,14 +4,22 @@ import {
   FORUM_COMMENT_COLUMNS,
   FORUM_THREAD_COLUMNS,
   cachedSupabaseQuery,
+  invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
 
 export interface ForumComment {
   id: string;
   author: string;
   authorAvatar?: string;
+  userId?: string;
+  user_id?: string;
+  band_id?: string | null;
+  workspace_type?: string | null;
   text: string;
   timeAgo: string;
+  likes?: number;
+  myVote?: 'up' | 'down' | null;
+  parentCommentId?: string | null;
   replies?: any[];
 }
 
@@ -26,6 +34,8 @@ export interface ForumHighlightThread {
   authorAvatar?: string;
   userId?: string;
   user_id?: string;
+  band_id?: string | null;
+  workspace_type?: string | null;
   isUserCreated?: boolean;
   image?: string;
   images?: string[];
@@ -33,12 +43,48 @@ export interface ForumHighlightThread {
   youtubeId?: string;
   timeAgo: string;
   created_at?: string;
+  createdAt?: string;
   votes: number;
   userVote?: 'up' | 'down' | null;
   comments: ForumComment[];
 }
 
+export interface ForumSyncPayload {
+  threadsData: any[];
+  commentsData: any[];
+  hadError?: boolean;
+}
+
+export interface ForumIdentityScope {
+  isBandWorkspace: boolean;
+  bandId: string | null;
+  workspaceType: string;
+  authorHandle: string;
+  authorDisplay: string;
+  avatarUrl: string;
+}
+
 export const FORUM_CACHE_KEY = 'nexus_forum_threads_cache';
+export const FORUM_SYNC_CACHE_KEY = 'forum:sync:default';
+
+const CORE_FORUM_THREAD_COLUMNS =
+  'id, title, content, category, genre, author, user_id, image_url, youtube_id, votes, created_at';
+const CORE_FORUM_COMMENT_COLUMNS =
+  'id, thread_id, parent_comment_id, author_name, user_id, text, likes, created_at';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isForumUUID(val: unknown): boolean {
+  return typeof val === 'string' && UUID_REGEX.test(val.trim());
+}
+
+export function isForumSchemaMissingColumnError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || '').trim();
+  if (code === '42703' || code === 'PGRST204') return true;
+  const msg = String(err.message || err.details || '');
+  return /column .* does not exist|could not find the .* column|42703/i.test(msg);
+}
 
 // Pre-seeded mock templates (retired non-extreme posts are purged; active extreme metal seeds stay in ForumsView until 10 real posts exist, never in Timeline Highlight Section)
 export const LEGACY_MOCK_THREAD_IDS = new Set([
@@ -132,6 +178,130 @@ export const BRUTAL_DEATH_METAL_HIGHLIGHTS: ForumHighlightThread[] = [
   },
 ];
 
+export function resolveForumIdentityScope(
+  userProfile?: any,
+  activeBand?: any,
+  portalRole?: string,
+  profileHandle?: string,
+  profileAvatarUrl?: string
+): ForumIdentityScope {
+  const isBandWorkspace = portalRole === 'band' && Boolean(activeBand?.id);
+  if (isBandWorkspace && activeBand) {
+    const bandName = String(activeBand.name || userProfile?.band_name || 'Scene Band').trim();
+    const rawHandle = String(activeBand.custom_slug || activeBand.handle || bandName).trim();
+    const normalizedHandle = rawHandle.startsWith('@')
+      ? rawHandle
+      : `@${rawHandle.replace(/\s+/g, '_').toLowerCase()}`;
+    const avatarCandidate =
+      activeBand.avatar_url ||
+      activeBand.logo_url ||
+      activeBand.avatar ||
+      '';
+    return {
+      isBandWorkspace: true,
+      bandId: String(activeBand.id),
+      workspaceType: 'band',
+      authorHandle: bandName,
+      authorDisplay: bandName || normalizedHandle,
+      avatarUrl: typeof avatarCandidate === 'string' ? avatarCandidate : '',
+    };
+  }
+
+  const rawHandle = String(
+    userProfile?.console_handle ||
+      profileHandle ||
+      userProfile?.handle ||
+      (userProfile?.name ? userProfile.name.replace(/\s+/g, '_').toLowerCase() : 'scene_member')
+  ).trim();
+  const authorHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+  const avatarCandidate =
+    profileAvatarUrl ||
+    userProfile?.avatar_url ||
+    userProfile?.avatar ||
+    userProfile?.profile_avatar ||
+    '';
+
+  return {
+    isBandWorkspace: false,
+    bandId: null,
+    workspaceType: String(portalRole || userProfile?.account_type || 'personal'),
+    authorHandle,
+    authorDisplay: String(userProfile?.full_name || userProfile?.name || authorHandle).trim(),
+    avatarUrl: typeof avatarCandidate === 'string' ? avatarCandidate : '',
+  };
+}
+
+function getVotesStorageKey(prefix: string, userId?: string): string {
+  const cleanUid = String(userId || 'anon').trim().toLowerCase() || 'anon';
+  return `${prefix}_${cleanUid}`;
+}
+
+export function getForumUserVotesMap(userId?: string): Record<string, 'up' | 'down'> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = localStorage.getItem(getVotesStorageKey('nexus_forum_votes', userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setForumUserVote(
+  userId: string | undefined,
+  threadId: string | number,
+  vote: 'up' | 'down' | null
+): void {
+  if (typeof window === 'undefined' || !window.localStorage || !threadId) return;
+  try {
+    const key = getVotesStorageKey('nexus_forum_votes', userId);
+    const current = getForumUserVotesMap(userId);
+    const idStr = String(threadId);
+    if (vote === 'up' || vote === 'down') {
+      current[idStr] = vote;
+    } else {
+      delete current[idStr];
+    }
+    localStorage.setItem(key, JSON.stringify(current));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getForumCommentVotesMap(userId?: string): Record<string, 'up' | 'down'> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = localStorage.getItem(getVotesStorageKey('nexus_forum_comment_votes', userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setForumCommentVote(
+  userId: string | undefined,
+  commentId: string | number,
+  vote: 'up' | 'down' | null
+): void {
+  if (typeof window === 'undefined' || !window.localStorage || !commentId) return;
+  try {
+    const key = getVotesStorageKey('nexus_forum_comment_votes', userId);
+    const current = getForumCommentVotesMap(userId);
+    const idStr = String(commentId);
+    if (vote === 'up' || vote === 'down') {
+      current[idStr] = vote;
+    } else {
+      delete current[idStr];
+    }
+    localStorage.setItem(key, JSON.stringify(current));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function isRetiredNonExtremeMock(thread: any): boolean {
   if (!thread || thread.isUserCreated === true) return false;
   const title = String(thread.title || '').trim().toLowerCase();
@@ -158,56 +328,59 @@ export function isLegacyNonBdmMock(thread: any): boolean {
 }
 
 /**
- * Checks if a forum thread was created by the active user
+ * Checks if a forum thread/comment was created by the active identity (strictly scoped, no hardcoded owner bypasses).
  */
 export function isUserForumThread(
   thread: ForumHighlightThread | any,
   userProfile?: any,
   currentUserName?: string,
-  currentUserId?: string
+  currentUserId?: string,
+  activeBand?: any,
+  portalRole?: string
 ): boolean {
   if (!thread) return false;
 
-  // 1. Explicit user-created flag
-  if (thread.isUserCreated === true) return true;
+  const isBandWorkspace = portalRole === 'band' && Boolean(activeBand?.id);
+  const activeBandId = activeBand?.id ? String(activeBand.id).trim().toLowerCase() : '';
+  const itemBandId = thread.band_id ? String(thread.band_id).trim().toLowerCase() : '';
 
-  // 2. Direct user ID match
-  const activeUid = currentUserId || userProfile?.id;
-  if (activeUid && (thread.userId === activeUid || thread.user_id === activeUid)) {
-    return true;
+  if (isBandWorkspace && activeBandId && itemBandId) {
+    return itemBandId === activeBandId;
   }
 
-  // 3. User handle & name comparison
-  const rawAuthor = (thread.author || '').toLowerCase().replace(/^@+/, '').trim();
-  if (rawAuthor) {
+  // Direct user ID match
+  const activeUid = String(currentUserId || userProfile?.id || '').trim().toLowerCase();
+  const itemUid = String(thread.userId || thread.user_id || '').trim().toLowerCase();
+  if (activeUid && itemUid) {
+    return itemUid === activeUid;
+  }
+
+  // Explicit user-created flag (when item has no conflicting owner ID)
+  if (thread.isUserCreated === true) return true;
+
+  // Explicit handle/name match against active identity (ignoring generic fallback tokens)
+  const rawAuthor = String(thread.author || '').toLowerCase().replace(/^@+/, '').trim();
+  const genericTokens = new Set(['fan', 'scene member', 'scene_member', 'user', 'anonymous', 'you', 'anon']);
+  if (rawAuthor && !genericTokens.has(rawAuthor)) {
     const candidates: (string | undefined)[] = [
       currentUserName,
       userProfile?.name,
       userProfile?.full_name,
       userProfile?.handle,
       userProfile?.console_handle,
+      isBandWorkspace ? activeBand?.name : undefined,
+      isBandWorkspace ? activeBand?.custom_slug : undefined,
       userProfile?.email ? userProfile.email.split('@')[0] : undefined,
-      'goregrind',
-      'goregrinder',
-      'goregrindsickness',
-      'bdmceo',
-      'miguel',
-      'you',
-      'fan', // Default fallback user handle assigned when posting in ForumView without a custom handle
     ];
 
     for (const c of candidates) {
       if (!c) continue;
-      const cleanCandidate = c.toLowerCase().replace(/^@+/, '').trim();
-      if (cleanCandidate && (rawAuthor === cleanCandidate || rawAuthor.includes(cleanCandidate) || cleanCandidate.includes(rawAuthor))) {
+      const cleanCandidate = String(c).toLowerCase().replace(/^@+/, '').trim();
+      if (!cleanCandidate || genericTokens.has(cleanCandidate)) continue;
+      if (rawAuthor === cleanCandidate) {
         return true;
       }
     }
-  }
-
-  // 4. Any newly created thread (UUID format, not in mock set) where user voted up initially
-  if (!MOCK_THREAD_IDS.has(String(thread.id)) && !isLegacyNonBdmMock(thread) && thread.userVote === 'up') {
-    return true;
   }
 
   return false;
@@ -263,63 +436,152 @@ export function loadCachedForumThreads(): ForumHighlightThread[] {
   return initialForumThreads as ForumHighlightThread[];
 }
 
-// Save threads to localStorage and dispatch update event
-export function saveForumThreadsToCache(threads: ForumHighlightThread[]) {
+// Save threads to localStorage and dispatch update event with optional source identifier
+export function saveForumThreadsToCache(threads: ForumHighlightThread[], source: string = 'external') {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(FORUM_CACHE_KEY, JSON.stringify(threads));
-    window.dispatchEvent(new CustomEvent('nexus_forum_cache_updated', { detail: { count: threads.length } }));
+    window.dispatchEvent(
+      new CustomEvent('nexus_forum_cache_updated', {
+        detail: { count: threads.length, source },
+      })
+    );
   } catch (err) {
     console.warn('[forumHighlightService] Failed to save threads to cache:', err);
   }
 }
 
 /**
+ * Shared cached Supabase loader for forum_threads and forum_comments with 42703 column fallback.
+ * Both ForumView and forumHighlightService consume this identical payload shape under 'forum:sync:default'.
+ */
+export async function fetchForumThreadsAndComments(
+  supabaseClient?: any,
+  options?: { threadsLimit?: number; commentsLimit?: number }
+): Promise<ForumSyncPayload> {
+  const supabase = supabaseClient || getSupabase();
+  if (!supabase) {
+    return { threadsData: [], commentsData: [], hadError: false };
+  }
+
+  const threadsLimit = options?.threadsLimit ?? 50;
+  const commentsLimit = options?.commentsLimit ?? 150;
+
+  return cachedSupabaseQuery<ForumSyncPayload>(
+    FORUM_SYNC_CACHE_KEY,
+    async () => {
+      const fetchThreads = async () => {
+        let res = await supabase
+          .from('forum_threads')
+          .select(FORUM_THREAD_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(threadsLimit);
+        if (res.error && isForumSchemaMissingColumnError(res.error)) {
+          res = await supabase
+            .from('forum_threads')
+            .select(CORE_FORUM_THREAD_COLUMNS)
+            .order('created_at', { ascending: false })
+            .limit(threadsLimit);
+        }
+        if (res.error && isForumSchemaMissingColumnError(res.error)) {
+          res = await supabase
+            .from('forum_threads')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(threadsLimit);
+        }
+        return res;
+      };
+
+      const fetchComments = async () => {
+        let res = await supabase
+          .from('forum_comments')
+          .select(FORUM_COMMENT_COLUMNS)
+          .order('created_at', { ascending: true })
+          .limit(commentsLimit);
+        if (res.error && isForumSchemaMissingColumnError(res.error)) {
+          res = await supabase
+            .from('forum_comments')
+            .select(CORE_FORUM_COMMENT_COLUMNS)
+            .order('created_at', { ascending: true })
+            .limit(commentsLimit);
+        }
+        if (res.error && isForumSchemaMissingColumnError(res.error)) {
+          res = await supabase
+            .from('forum_comments')
+            .select('*')
+            .order('created_at', { ascending: true })
+            .limit(commentsLimit);
+        }
+        return res;
+      };
+
+      const [threadsRes, commentsRes] = await Promise.all([fetchThreads(), fetchComments()]);
+      return {
+        threadsData: Array.isArray(threadsRes?.data) ? threadsRes.data : [],
+        commentsData: Array.isArray(commentsRes?.data) ? commentsRes.data : [],
+        hadError: Boolean(threadsRes?.error),
+      };
+    },
+    60_000,
+    (res) => !res?.hadError
+  );
+}
+
+/**
  * Asynchronously syncs forum threads from Supabase into local cache if connected
  */
-export async function syncForumHighlightsFromSupabase(): Promise<ForumHighlightThread[]> {
+export async function syncForumHighlightsFromSupabase(userId?: string): Promise<ForumHighlightThread[]> {
   try {
     const supabase = getSupabase();
     if (!supabase) return loadCachedForumThreads();
 
-    const { threadsData, commentsData } = await cachedSupabaseQuery(
-      'forum:sync:default',
-      async () => {
-        const [threadsRes, commentsRes] = await Promise.all([
-          supabase
-            .from('forum_threads')
-            .select(FORUM_THREAD_COLUMNS)
-            .order('created_at', { ascending: false })
-            .limit(30),
-          supabase
-            .from('forum_comments')
-            .select(FORUM_COMMENT_COLUMNS)
-            .order('created_at', { ascending: true })
-            .limit(100),
-        ]);
-        return {
-          threadsData: threadsRes.data || [],
-          commentsData: commentsRes.data || [],
-        };
-      },
-      60_000
-    );
+    const { threadsData, commentsData } = await fetchForumThreadsAndComments(supabase);
 
     if (threadsData && threadsData.length > 0) {
+      const userVotesMap = getForumUserVotesMap(userId);
+      const commentVotesMap = getForumCommentVotesMap(userId);
       const commentsByThread: Record<string, ForumComment[]> = {};
+
       if (commentsData && commentsData.length > 0) {
+        const rawByThread: Record<string, any[]> = {};
         commentsData.forEach((c: any) => {
           const tid = c.thread_id;
           if (!tid) return;
-          if (!commentsByThread[tid]) commentsByThread[tid] = [];
-          commentsByThread[tid].push({
-            id: c.id,
-            author: c.author_name || c.author || 'Fan',
-            authorAvatar: c.author_avatar,
-            text: c.text || c.comment || c.content || '',
-            timeAgo: c.created_at ? new Date(c.created_at).toLocaleDateString() : 'Recently',
-            replies: [],
+          if (!rawByThread[tid]) rawByThread[tid] = [];
+          rawByThread[tid].push(c);
+        });
+
+        Object.keys(rawByThread).forEach((tid) => {
+          const topLevel: ForumComment[] = [];
+          const repliesMap: Record<string, ForumComment[]> = {};
+          rawByThread[tid].forEach((c: any) => {
+            const mapped: ForumComment = {
+              id: String(c.id),
+              author: c.author_name || c.author || 'Scene Member',
+              authorAvatar: c.author_avatar,
+              userId: c.user_id,
+              user_id: c.user_id,
+              band_id: c.band_id || null,
+              workspace_type: c.workspace_type || null,
+              text: c.text || c.comment || c.content || '',
+              timeAgo: c.created_at ? new Date(c.created_at).toLocaleDateString() : 'Recently',
+              likes: c.likes ?? 0,
+              myVote: commentVotesMap[String(c.id)] || null,
+              parentCommentId: c.parent_comment_id || null,
+              replies: [],
+            };
+            if (c.parent_comment_id) {
+              if (!repliesMap[c.parent_comment_id]) repliesMap[c.parent_comment_id] = [];
+              repliesMap[c.parent_comment_id].push(mapped);
+            } else {
+              topLevel.push(mapped);
+            }
           });
+          topLevel.forEach((top) => {
+            top.replies = repliesMap[top.id] || [];
+          });
+          commentsByThread[tid] = topLevel;
         });
       }
 
@@ -339,23 +601,26 @@ export async function syncForumHighlightsFromSupabase(): Promise<ForumHighlightT
           category: t.category || 'General',
           genre: t.genre || 'Metal',
           primaryGenre: t.primary_genre,
-          author: t.author_name || t.author || 'Fan',
+          author: t.author_name || t.author || 'Scene Member',
           authorAvatar: t.author_avatar || t.author_avatar_url,
           userId: t.user_id,
           user_id: t.user_id,
+          band_id: t.band_id || existing?.band_id || null,
+          workspace_type: t.workspace_type || existing?.workspace_type || null,
           image: t.image_url || t.image || t.media_url,
           youtubeId: t.youtube_id,
           votes: t.votes ?? 1,
           timeAgo: t.created_at ? new Date(t.created_at).toLocaleDateString() : 'Recently',
           created_at: t.created_at,
+          createdAt: t.created_at,
           comments: threadComments.length > 0 ? threadComments : (existing?.comments || []),
-          userVote: existing?.userVote || null,
+          userVote: userVotesMap[idStr] || existing?.userVote || null,
           isUserCreated: existing?.isUserCreated || (!MOCK_THREAD_IDS.has(idStr)),
         });
       });
 
       const updatedList = Array.from(cachedMap.values());
-      saveForumThreadsToCache(updatedList);
+      saveForumThreadsToCache(updatedList, 'highlight_sync');
       return updatedList;
     }
   } catch (err) {
@@ -374,7 +639,9 @@ export function getCuratedForumHighlights(
   limit = MAX_CURATED_HIGHLIGHTS,
   userProfile?: any,
   currentUserName?: string,
-  currentUserId?: string
+  currentUserId?: string,
+  activeBand?: any,
+  portalRole?: string
 ): ForumHighlightThread[] {
   const effectiveLimit = Math.max(1, Math.min(limit, MAX_CURATED_HIGHLIGHTS));
   const threads = loadCachedForumThreads();
@@ -391,7 +658,7 @@ export function getCuratedForumHighlights(
   validThreads.forEach((t) => {
     const isReal = isRealForumThread(t);
     if (!isReal) return;
-    if (isUserForumThread(t, userProfile, currentUserName, currentUserId)) {
+    if (isUserForumThread(t, userProfile, currentUserName, currentUserId, activeBand, portalRole)) {
       userRealThreads.push(t);
     } else {
       otherRealThreads.push(t);
@@ -441,12 +708,14 @@ export function getCuratedForumHighlights(
   return [...userSlots, ...otherSlots].slice(0, effectiveLimit);
 }
 
-// Cast upvote/downvote directly from feed card
+// Cast upvote/downvote directly from feed card & persist both locally and to Supabase
 export function voteForumHighlight(
   threadId: string,
-  targetVote: 'up' | 'down'
+  targetVote: 'up' | 'down',
+  userId?: string
 ): { updatedVotes: number; newUserVote: 'up' | 'down' | null } | null {
   const threads = loadCachedForumThreads();
+  const votesMap = getForumUserVotesMap(userId);
   let index = threads.findIndex((t) => String(t.id) === String(threadId));
   if (index === -1) {
     const fallbackBdm = BRUTAL_DEATH_METAL_HIGHLIGHTS.find((b) => String(b.id) === String(threadId));
@@ -456,24 +725,20 @@ export function voteForumHighlight(
   }
 
   const currentThread = threads[index];
-  const currentVote = currentThread.userVote;
+  const currentVote = votesMap[String(threadId)] ?? currentThread.userVote ?? null;
   let newVote: 'up' | 'down' | null = targetVote;
   let voteDelta = 0;
 
   if (currentVote === targetVote) {
-    // Undo current vote
     newVote = null;
     voteDelta = targetVote === 'up' ? -1 : 1;
   } else if (currentVote === 'up' && targetVote === 'down') {
-    // Switch up to down
     newVote = 'down';
     voteDelta = -2;
   } else if (currentVote === 'down' && targetVote === 'up') {
-    // Switch down to up
     newVote = 'up';
     voteDelta = 2;
   } else {
-    // Brand new vote
     newVote = targetVote;
     voteDelta = targetVote === 'up' ? 1 : -1;
   }
@@ -485,17 +750,28 @@ export function voteForumHighlight(
     userVote: newVote,
   };
 
-  saveForumThreadsToCache(threads);
+  setForumUserVote(userId, threadId, newVote);
+  saveForumThreadsToCache(threads, 'highlight_vote');
+
+  const supabase = getSupabase();
+  if (supabase && isForumUUID(threadId)) {
+    Promise.resolve(supabase.from('forum_threads').update({ votes: updatedVotes }).eq('id', threadId))
+      .then(() => invalidateSupabaseQueryCache('forum:'))
+      .catch(() => {});
+  }
 
   return { updatedVotes, newUserVote: newVote };
 }
 
-// Post a quick reply directly from the feed card
+// Post a quick reply directly from the feed card & persist to cache + Supabase
 export function addQuickCommentToThread(
   threadId: string,
   commentText: string,
-  authorName = 'You',
-  authorAvatar = ''
+  authorName = 'Scene Member',
+  authorAvatar = '',
+  userId?: string,
+  bandId?: string | null,
+  workspaceType?: string | null
 ): ForumComment | null {
   if (!commentText || !commentText.trim()) return null;
 
@@ -508,12 +784,29 @@ export function addQuickCommentToThread(
     index = threads.length - 1;
   }
 
+  const formattedAuthor =
+    workspaceType === 'band' && bandId
+      ? authorName.trim()
+      : authorName.startsWith('@')
+        ? authorName
+        : `@${authorName.replace(/\s+/g, '_')}`;
+
+  const commentId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `fc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
   const newComment: ForumComment = {
-    id: `fc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    author: authorName.startsWith('@') ? authorName : `@${authorName.replace(/\s+/g, '_')}`,
+    id: commentId,
+    author: formattedAuthor,
     authorAvatar: authorAvatar || undefined,
+    userId: userId || undefined,
+    user_id: userId || undefined,
+    band_id: bandId || null,
+    workspace_type: workspaceType || null,
     text: commentText.trim(),
     timeAgo: 'Just now',
+    likes: 0,
     replies: [],
   };
 
@@ -523,7 +816,40 @@ export function addQuickCommentToThread(
     comments: [newComment, ...currentComments],
   };
 
-  saveForumThreadsToCache(threads);
+  saveForumThreadsToCache(threads, 'highlight_comment');
+
+  const supabase = getSupabase();
+  if (supabase && isForumUUID(threadId) && isForumUUID(commentId)) {
+    const payload: Record<string, any> = {
+      id: commentId,
+      thread_id: threadId,
+      parent_comment_id: null,
+      author_name: formattedAuthor,
+      user_id: userId || null,
+      author_avatar: authorAvatar || null,
+      text: commentText.trim(),
+      likes: 0,
+      ...(bandId ? { band_id: bandId } : {}),
+      ...(workspaceType ? { workspace_type: workspaceType } : {}),
+    };
+    Promise.resolve(supabase.from('forum_comments').insert([payload]))
+      .then((res: any) => {
+        if (res?.error && isForumSchemaMissingColumnError(res.error)) {
+          const corePayload = {
+            id: commentId,
+            thread_id: threadId,
+            parent_comment_id: null,
+            author_name: formattedAuthor,
+            user_id: userId || null,
+            text: commentText.trim(),
+            likes: 0,
+          };
+          return supabase.from('forum_comments').insert([corePayload]);
+        }
+      })
+      .then(() => invalidateSupabaseQueryCache('forum:'))
+      .catch(() => {});
+  }
 
   return newComment;
 }

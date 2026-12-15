@@ -6,14 +6,19 @@ import {
   GENERAL_IMAGE_MAX_DIMENSION,
   IMAGE_COMPRESSION_QUALITY,
   MAX_UPLOAD_SIZE_BYTES,
+  MAX_CLIP_VIDEO_SIZE_BYTES,
+  MAX_AUDIO_UPLOAD_SIZE_BYTES,
   UploadSizeLimitError,
   compressImageViaCanvas,
   guardAndPrepareUpload,
+  guardAndPrepareVideoUpload,
   isUploadSizeLimitError,
 } from './uploadGuard';
 
 export {
   MAX_UPLOAD_SIZE_BYTES,
+  MAX_CLIP_VIDEO_SIZE_BYTES,
+  MAX_AUDIO_UPLOAD_SIZE_BYTES,
   UploadSizeLimitError,
   isUploadSizeLimitError,
 };
@@ -163,21 +168,35 @@ const getImageContentType = (fileName: string, mimeType?: string): string => {
   return 'image/jpeg';
 };
 
+export interface AudioVaultUploadOptions {
+  bandId?: string;
+  folder?: 'masters' | 'stems';
+  projectId?: string;
+}
+
+const sanitizeStorageSegment = (value?: string): string =>
+  String(value || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
+
 export const uploadAudioVault = async (
   file: File | Blob,
   customName?: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  options?: AudioVaultUploadOptions
 ): Promise<string | null> => {
   try {
     const originalName = (file as File).name || customName || 'master_audio.wav';
     const guard = await guardAndPrepareUpload(file, {
       bucketName: 'audio-vault',
       pathOrToken: originalName,
+      maxSizeBytes: MAX_AUDIO_UPLOAD_SIZE_BYTES,
     });
     if (!guard.ok) {
       throw new UploadSizeLimitError(
-        guard.errorMessage || 'File exceeds 5 MB upload limit.',
-        guard.byteSize
+        guard.errorMessage || 'Audio file exceeds 50 MB upload limit.',
+        guard.byteSize,
+        MAX_AUDIO_UPLOAD_SIZE_BYTES
       );
     }
     const preparedFile = guard.payload;
@@ -186,12 +205,23 @@ export const uploadAudioVault = async (
     const contentType = getAudioContentType(originalName, preparedFile?.type || file.type);
     const uniqueSalt = Math.random().toString(36).substring(2, 8);
     const timestamp = Date.now();
+    const cleanBandId = sanitizeStorageSegment(options?.bandId);
+    const cleanProjectId = sanitizeStorageSegment(options?.projectId);
+    const folder = options?.folder === 'stems' ? 'stems' : 'masters';
 
-    const flatFileName = `masters/${timestamp}_${uniqueSalt}_${cleanBaseName}`;
+    const scopedPath = cleanBandId
+      ? cleanProjectId && folder === 'stems'
+        ? `bands/${cleanBandId}/stems/${cleanProjectId}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
+        : `bands/${cleanBandId}/${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
+      : `${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`;
+
+    const flatFileName = `${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`;
     const simpleFileName = `${timestamp}_${uniqueSalt}_${cleanBaseName}`;
 
-    const pathOptions = [flatFileName, simpleFileName];
+    const pathOptions = Array.from(new Set([scopedPath, flatFileName, simpleFileName]));
     const targetBuckets = ['audio-vault', 'audio', 'feed_media', 'music', 'public-assets', 'posts'];
+
+    onProgress?.(15);
 
     for (let attempt = 1; attempt <= 3; attempt++) {
       for (const bucketName of targetBuckets) {
@@ -233,6 +263,25 @@ export const uploadAudioVault = async (
     if (isUploadSizeLimitError(err)) throw err;
     console.error('[AUDIO-VAULT CRITICAL EXCEPTION]:', err);
     return null;
+  }
+};
+
+export const deleteAudioVaultObject = async (publicUrl?: string | null): Promise<boolean> => {
+  if (!publicUrl || typeof publicUrl !== 'string') return false;
+  const trimmed = publicUrl.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return false;
+
+  try {
+    const match = trimmed.match(/\/storage\/v1\/object\/(?:public|sign)\/([^/]+)\/([^?#]+)/i);
+    if (!match) return false;
+    const bucket = decodeURIComponent(match[1]);
+    const objectPath = decodeURIComponent(match[2]);
+    if (!bucket || !objectPath) return false;
+    const { error } = await supabase.storage.from(bucket).remove([objectPath]);
+    return !error;
+  } catch (err) {
+    console.warn('[AUDIO-VAULT DELETE NOTICE]:', err);
+    return false;
   }
 };
 
@@ -866,6 +915,175 @@ export async function uploadChatAttachmentToStorage(
   throw new Error(`Chat image upload failed (${lastErrorMessage || 'no writable storage bucket'}).`);
 }
 
+/**
+ * Uploads chat audio (voice notes / song demos) to Supabase Storage via guardAndPrepareUpload.
+ * Never returns an inline data:audio/ URI.
+ */
+export async function uploadChatAudioToStorage(
+  audioInput: File | Blob,
+  userId: string = 'chat',
+  filenameHint: string = 'voice_note.webm'
+): Promise<string> {
+  if (!audioInput) {
+    throw new Error('No audio file provided.');
+  }
+
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
+  if (!client) {
+    throw new Error('Storage upload unavailable: Supabase client is not initialized.');
+  }
+
+  const guard = await guardAndPrepareUpload(audioInput, {
+    bucketName: 'audio-vault',
+    pathOrToken: filenameHint,
+    maxSizeBytes: 10 * 1024 * 1024, // 10 MB ceiling for demos/voice notes
+  });
+  if (!guard.ok) {
+    throw new UploadSizeLimitError(
+      guard.errorMessage || 'Audio attachment exceeds the 10 MB upload limit.',
+      guard.byteSize,
+      10 * 1024 * 1024
+    );
+  }
+
+  let authUserId = '';
+  try {
+    const activeSession = await ensureValidSupabaseAuthSession(client);
+    authUserId = activeSession?.user?.id || '';
+  } catch (_) {}
+
+  const cleanUserId = String(authUserId || userId || 'chat').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const uploadPayload: Blob = guard.payload instanceof Blob ? guard.payload : audioInput;
+  const contentType = guard.contentType || uploadPayload.type || 'audio/webm';
+  const extFromName = filenameHint.includes('.') ? filenameHint.split('.').pop()?.toLowerCase() : '';
+  const ext =
+    extFromName && /^[a-z0-9]{2,5}$/.test(extFromName)
+      ? extFromName
+      : contentType.includes('mpeg') || contentType.includes('mp3')
+        ? 'mp3'
+        : contentType.includes('wav')
+          ? 'wav'
+          : contentType.includes('ogg')
+            ? 'ogg'
+            : contentType.includes('mp4') || contentType.includes('m4a')
+              ? 'm4a'
+              : 'webm';
+
+  const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const folderPath = `chat_audio/${cleanUserId}/${uniqueSuffix}.${ext}`;
+  const flatPath = `chat_audio_${cleanUserId}_${uniqueSuffix}.${ext}`;
+  const targetBuckets = ['audio-vault', 'assets', 'marketplace', 'feed_media', 'archives', 'public-assets'];
+
+  let lastErrorMessage = '';
+  for (const bucketName of targetBuckets) {
+    for (const filePath of [folderPath, flatPath]) {
+      try {
+        const { data, error } = await client.storage
+          .from(bucketName)
+          .upload(filePath, uploadPayload, {
+            cacheControl: '31536000',
+            upsert: true,
+            contentType,
+          });
+        if (isUploadSizeLimitError(error)) {
+          throw error;
+        }
+        if (!error && data) {
+          const finalPath = data.path || filePath;
+          const { data: urlData } = client.storage.from(bucketName).getPublicUrl(finalPath);
+          if (urlData?.publicUrl && !urlData.publicUrl.startsWith('data:')) {
+            return urlData.publicUrl;
+          }
+        } else if (error) {
+          lastErrorMessage = error.message;
+        }
+      } catch (innerErr: any) {
+        if (isUploadSizeLimitError(innerErr)) throw innerErr;
+        lastErrorMessage = innerErr?.message || String(innerErr);
+      }
+    }
+  }
+
+  throw new Error(`Chat audio upload failed (${lastErrorMessage || 'no writable storage bucket'}).`);
+}
+
+/**
+ * Uploads chat documents (PDF riders, stage plots, contracts, etc.) to Supabase Storage via guardAndPrepareUpload.
+ */
+export async function uploadChatDocumentToStorage(
+  file: File,
+  userId: string = 'chat'
+): Promise<{ url: string; name: string; mimeType: string; sizeBytes: number }> {
+  if (!file) {
+    throw new Error('No file provided.');
+  }
+
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
+  if (!client) {
+    throw new Error('Storage upload unavailable: Supabase client is not initialized.');
+  }
+
+  const guard = await guardAndPrepareUpload(file, {
+    bucketName: 'assets',
+    pathOrToken: file.name,
+  });
+  if (!guard.ok) {
+    throw new UploadSizeLimitError(
+      guard.errorMessage || 'Document exceeds the 5 MB upload limit.',
+      guard.byteSize
+    );
+  }
+
+  let authUserId = '';
+  try {
+    const activeSession = await ensureValidSupabaseAuthSession(client);
+    authUserId = activeSession?.user?.id || '';
+  } catch (_) {}
+
+  const cleanUserId = String(authUserId || userId || 'chat').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeBaseName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'document.pdf';
+  const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const folderPath = `chat_docs/${cleanUserId}/${uniqueSuffix}_${safeBaseName}`;
+  const flatPath = `chat_doc_${cleanUserId}_${uniqueSuffix}_${safeBaseName}`;
+  const targetBuckets = ['assets', 'marketplace', 'feed_media', 'archives', 'public-assets'];
+  const contentType = guard.contentType || file.type || 'application/octet-stream';
+
+  let lastErrorMessage = '';
+  for (const bucketName of targetBuckets) {
+    for (const filePath of [folderPath, flatPath]) {
+      try {
+        const { data, error } = await client.storage
+          .from(bucketName)
+          .upload(filePath, guard.payload, {
+            cacheControl: '31536000',
+            upsert: true,
+            contentType,
+          });
+        if (isUploadSizeLimitError(error)) throw error;
+        if (!error && data) {
+          const finalPath = data.path || filePath;
+          const { data: urlData } = client.storage.from(bucketName).getPublicUrl(finalPath);
+          if (urlData?.publicUrl && !urlData.publicUrl.startsWith('data:')) {
+            return {
+              url: urlData.publicUrl,
+              name: file.name,
+              mimeType: contentType,
+              sizeBytes: guard.byteSize,
+            };
+          }
+        } else if (error) {
+          lastErrorMessage = error.message;
+        }
+      } catch (innerErr: any) {
+        if (isUploadSizeLimitError(innerErr)) throw innerErr;
+        lastErrorMessage = innerErr?.message || String(innerErr);
+      }
+    }
+  }
+
+  throw new Error(`Document upload failed (${lastErrorMessage || 'no writable storage bucket'}).`);
+}
+
 export async function testPhotoPitStorageConnection(): Promise<{
   success: boolean;
   bucketExists: boolean;
@@ -1352,14 +1570,15 @@ export async function uploadClipVideoFile(
     }
 
     const rawPayload = uploadPayload;
-    const guard = await guardAndPrepareUpload(rawPayload, {
+    const guard = await guardAndPrepareVideoUpload(rawPayload, {
       bucketName: 'clips',
       pathOrToken: fileNameToken,
     });
     if (!guard.ok) {
       throw new UploadSizeLimitError(
-        guard.errorMessage || 'Clip exceeds 5 MB upload limit.',
-        guard.byteSize
+        guard.errorMessage || 'Clip exceeds 50 MB upload limit.',
+        guard.byteSize,
+        MAX_CLIP_VIDEO_SIZE_BYTES
       );
     }
     uploadPayload = guard.payload;
@@ -1385,7 +1604,8 @@ export async function uploadClipVideoFile(
     }
 
     const flatPath = `${cleanToken}_${cleanAuthId}_${timestamp}_${safeFileName}`;
-    const candidateBuckets = ['clips', 'posts', 'photo-pit-media'];
+    const candidateBuckets = ['clips', 'marketplace', 'assets', 'posts'];
+    let lastStorageError = '';
 
     for (const bName of candidateBuckets) {
       try {
@@ -1407,9 +1627,12 @@ export async function uploadClipVideoFile(
           if (publicUrlData?.publicUrl) {
             return publicUrlData.publicUrl;
           }
+        } else if (uploadError) {
+          lastStorageError = uploadError.message;
         }
-      } catch (innerErr) {
+      } catch (innerErr: any) {
         if (isUploadSizeLimitError(innerErr)) throw innerErr;
+        lastStorageError = innerErr?.message || String(innerErr);
       }
     }
 
@@ -1417,7 +1640,7 @@ export async function uploadClipVideoFile(
       let base64String = '';
       if (typeof file === 'string' && file.startsWith('data:')) {
         base64String = file;
-      } else if (uploadPayload && uploadPayload.size <= MAX_UPLOAD_SIZE_BYTES) {
+      } else if (uploadPayload && uploadPayload.size <= MAX_CLIP_VIDEO_SIZE_BYTES) {
         base64String = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onloadend = () => resolve(reader.result as string);
@@ -1431,32 +1654,123 @@ export async function uploadClipVideoFile(
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            base64Data: base64String,
-            bucket: 'clips',
-            userId: cleanAuthId,
-            fileNameToken: cleanToken
-          })
+            fileData: base64String,
+            fileName: safeFileName,
+            mimeType: contentType,
+          }),
         });
 
         if (response.ok) {
           const resJson = await response.json();
-          if (resJson.publicUrl) {
-            return resJson.publicUrl;
+          const uploadedUrl = resJson?.url || resJson?.publicUrl;
+          if (uploadedUrl && !String(uploadedUrl).startsWith('blob:')) {
+            return uploadedUrl;
+          }
+        } else {
+          const errJson = await response.json().catch(() => null);
+          if (errJson?.error) {
+            lastStorageError = errJson.error;
           }
         }
       }
-    } catch (_) {}
-
-    if (typeof file === 'object' && file !== null) {
-      return URL.createObjectURL(file as Blob);
+    } catch (srvErr: any) {
+      lastStorageError = srvErr?.message || lastStorageError;
     }
 
-    return '';
+    throw new Error(
+      `Video upload failed: ${lastStorageError || 'unable to store clip video in cloud storage.'}`
+    );
   } catch (err: any) {
     if (isUploadSizeLimitError(err)) throw err;
     console.error('[STORAGE HELPER ERROR] Failed uploading clip file:', err);
-    return '';
+    throw err instanceof Error ? err : new Error(String(err || 'Clip video upload failed.'));
   }
+}
+
+export async function uploadClipThumbnailFile(
+  thumbnailInput: File | Blob | string,
+  userId: string = 'user',
+  fileNameToken: string = 'clip_thumb'
+): Promise<string> {
+  if (!thumbnailInput) return '';
+  if (typeof thumbnailInput === 'string' && (thumbnailInput.startsWith('http://') || thumbnailInput.startsWith('https://') || thumbnailInput.startsWith('/uploads/'))) {
+    return thumbnailInput;
+  }
+
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
+  try {
+    const guard = await guardAndPrepareUpload(thumbnailInput, {
+      bucketName: 'clips',
+      pathOrToken: fileNameToken,
+      maxDimension: 720,
+      quality: 0.8,
+      emitToast: false,
+    });
+    if (!guard.ok || !guard.payload) return '';
+
+    const payloadBlob: Blob =
+      guard.payload instanceof Blob
+        ? guard.payload
+        : typeof thumbnailInput === 'string'
+          ? base64ToBlob(thumbnailInput)
+          : thumbnailInput;
+
+    const mimeType = guard.contentType || payloadBlob.type || 'image/webp';
+    const fileExt = mimeType.includes('webp') ? 'webp' : 'jpg';
+    const timestamp = Date.now();
+    const cleanAuthId = String(userId || 'user').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanToken = String(fileNameToken || 'clip_thumb').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const storagePath = `thumbnails/${cleanAuthId}_${cleanToken}_${timestamp}.${fileExt}`;
+
+    if (client) {
+      for (const bName of ['clips', 'assets', 'marketplace', 'posts']) {
+        try {
+          const { data: uploadData, error: uploadError } = await client.storage
+            .from(bName)
+            .upload(storagePath, payloadBlob, {
+              upsert: true,
+              cacheControl: '31536000',
+              contentType: mimeType,
+            });
+          if (!uploadError && uploadData) {
+            const finalPath = uploadData.path || storagePath;
+            const { data: pubData } = client.storage.from(bName).getPublicUrl(finalPath);
+            if (pubData?.publicUrl && !pubData.publicUrl.startsWith('data:')) {
+              return pubData.publicUrl;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (await getSupabaseAccessToken()) {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(payloadBlob);
+      });
+      if (base64Data) {
+        const response = await authFetch('/api/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileData: base64Data,
+            fileName: `${cleanToken}_${timestamp}.${fileExt}`,
+            mimeType,
+          }),
+        });
+        if (response.ok) {
+          const resJson = await response.json();
+          const uploadedUrl = resJson?.url || resJson?.publicUrl;
+          if (uploadedUrl) return uploadedUrl;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[STORAGE] Clip thumbnail upload skipped:', err);
+  }
+  return '';
 }
 
 export async function uploadStoryMediaToStorage(

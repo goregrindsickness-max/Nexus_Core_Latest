@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ShoppingCart, X, Trash2, Minus, Plus, CreditCard, Truck, MapPin, ShoppingBag } from 'lucide-react';
+import { ShoppingCart, X, Trash2, Minus, Plus, CreditCard, Truck, MapPin, ShoppingBag, AlertTriangle } from 'lucide-react';
 import {
   calculateCartShippingBreakdown,
   findUpcomingShowsForBand,
-  FREE_SHIPPING_THRESHOLD_PER_BAND,
   type CartFulfillmentMap,
 } from '../../../services/shopCommerceService';
 import {
@@ -45,9 +44,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     cartItems.find((i: any) => i?.currency)?.currency || localePrefs.currency
   );
 
-  const { groups, subtotal, shippingTotal, grandTotal } = calculateCartShippingBreakdown(
+  const { groups, subtotal, shippingTotal, grandTotal, currencies, hasMixedCurrencies } = calculateCartShippingBreakdown(
     cartItems,
-    fulfillmentMap
+    fulfillmentMap,
+    activeCurrency
   );
 
   return (
@@ -94,9 +94,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               ) : (
                 <div className="space-y-5">
+                  {hasMixedCurrencies && (
+                    <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Your bag contains items priced in multiple currencies ({currencies.join(', ')}). Checkout supports one currency per order—please remove conflicting currency items first.
+                      </span>
+                    </div>
+                  )}
                   {groups.map((group) => {
                     const upcomingShows = findUpcomingShowsForBand(group.bandName, liveEvents);
                     const isBoothPickup = group.fulfillment.mode === 'booth_pickup';
+                    const groupCurrency = normalizeCurrencyCode(group.currency || activeCurrency);
 
                     return (
                       <div
@@ -109,7 +118,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             {group.bandName}
                           </span>
                           <span className="text-xs font-mono tabular-nums text-zinc-300 font-semibold shrink-0">
-                            {formatCurrency(group.subtotal, activeCurrency)}
+                            {formatCurrency(group.subtotal, groupCurrency)}
                           </span>
                         </div>
 
@@ -162,7 +171,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           {isBoothPickup && upcomingShows.length > 0 ? (
                             <div className="space-y-1">
                               <label className="block text-[10px] text-emerald-400 font-medium">
-                                Free Merch Booth Pickup ({formatCurrency(0, activeCurrency)} shipping)
+                                Free Merch Booth Pickup ({formatCurrency(0, groupCurrency)} shipping)
                               </label>
                               <select
                                 value={group.fulfillment.showId || upcomingShows[0].id}
@@ -194,8 +203,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                               <div className="flex items-center justify-between text-[10px] font-mono">
                                 <span className="text-zinc-400">
                                   {group.amountToFreeShipping > 0
-                                    ? `Add ${formatCurrency(group.amountToFreeShipping, activeCurrency)} more for free shipping`
-                                    : `Free shipping unlocked (${formatCurrency(FREE_SHIPPING_THRESHOLD_PER_BAND, activeCurrency)}+)`}
+                                    ? `Add ${formatCurrency(group.amountToFreeShipping, groupCurrency)} more for free shipping`
+                                    : `Free shipping unlocked (${formatCurrency(group.freeThreshold, groupCurrency)}+)`}
                                 </span>
                                 <span
                                   className={
@@ -204,7 +213,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                       : 'text-zinc-300'
                                   }
                                 >
-                                  {group.shippingFee === 0 ? 'FREE' : formatCurrency(group.shippingFee, activeCurrency)}
+                                  {group.shippingFee === 0 ? 'FREE' : formatCurrency(group.shippingFee, groupCurrency)}
                                 </span>
                               </div>
                               <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
@@ -349,13 +358,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
                 <button
                   type="button"
+                  disabled={hasMixedCurrencies}
                   onClick={() => {
                     setIsCartOpen(false);
                     setShowStripeCartCheckout(true);
                   }}
-                  className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-rose-950/45 cursor-pointer"
+                  className="w-full py-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-rose-950/45 cursor-pointer"
                 >
-                  <CreditCard className="w-4 h-4" /> Express Checkout ({formatCurrency(grandTotal, activeCurrency)})
+                  <CreditCard className="w-4 h-4" />{' '}
+                  {hasMixedCurrencies
+                    ? 'Mixed Currencies in Bag'
+                    : `Express Checkout (${formatCurrency(grandTotal, activeCurrency)})`}
                 </button>
               </div>
             )}

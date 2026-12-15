@@ -40,6 +40,28 @@ export interface OfferCardPayload {
   respondedBy?: string;
 }
 
+export type InboxWorkspaceType = 'band' | 'personal' | 'industry_pro';
+
+export interface InboxWorkspaceScope {
+  workspaceType: InboxWorkspaceType;
+  bandId?: string | null;
+  scopeKey: string;
+}
+
+export interface FileAttachmentPayload {
+  url: string;
+  name: string;
+  mimeType?: string;
+  sizeBytes?: number;
+}
+
+export interface ReactionUpdatePayload {
+  targetMsgId: string;
+  emoji: string;
+  action: 'add' | 'remove';
+  userId: string;
+}
+
 export interface GroupEnvelope {
   v: 1;
   groupId: string;
@@ -50,16 +72,25 @@ export interface GroupEnvelope {
   senderAvatar?: string;
   text: string;
   mediaUrl?: string;
+  attachment?: FileAttachmentPayload;
   systemAction?: GroupSystemAction;
   replyTo?: ReplyReference;
   audioCard?: AudioCardPayload;
   offerCard?: OfferCardPayload;
+  reactionUpdate?: ReactionUpdatePayload;
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
 }
 
 export interface MediaEnvelope {
   v: 1;
   text: string;
   mediaUrl?: string;
+  attachment?: FileAttachmentPayload;
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
+  senderName?: string;
+  senderAvatar?: string;
 }
 
 export interface RichMessageEnvelope {
@@ -67,18 +98,30 @@ export interface RichMessageEnvelope {
   msgId?: string;
   text: string;
   mediaUrl?: string;
+  attachment?: FileAttachmentPayload;
   replyTo?: ReplyReference;
   audioCard?: AudioCardPayload;
   offerCard?: OfferCardPayload;
+  reactionUpdate?: ReactionUpdatePayload;
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
+  senderName?: string;
+  senderAvatar?: string;
 }
 
 export interface ParsedChatPayload {
   text: string;
   mediaUrl?: string;
+  attachment?: FileAttachmentPayload;
   group?: GroupEnvelope;
   replyTo?: ReplyReference;
   audioCard?: AudioCardPayload;
   offerCard?: OfferCardPayload;
+  reactionUpdate?: ReactionUpdatePayload;
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
+  senderName?: string;
+  senderAvatar?: string;
   isSystemEvent: boolean;
 }
 
@@ -98,16 +141,72 @@ export interface InboxConversation {
   isPinned?: boolean;
   isBlocked?: boolean;
   isRestricted?: boolean;
+  isArchived?: boolean;
   nickname?: string;
   isGroup?: boolean;
   groupId?: string;
   groupName?: string;
   members?: GroupMember[];
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
 }
 
 export const GROUP_PREFIX = '[[NX_GROUP_V1]]';
 export const MEDIA_PREFIX = '[[NX_MEDIA_V1]]';
 export const RICH_PREFIX = '[[NX_RICH_V1]]';
+
+export function buildInboxScopeKey(
+  portalRole?: string | null,
+  activeBandId?: string | null,
+  userId?: string | null
+): InboxWorkspaceScope {
+  const normalizedRole = String(portalRole || '').toLowerCase().trim();
+  const cleanBandId = activeBandId ? String(activeBandId).trim() : '';
+  if (normalizedRole === 'band' && cleanBandId) {
+    return {
+      workspaceType: 'band',
+      bandId: cleanBandId,
+      scopeKey: `band:${cleanBandId.toLowerCase()}`,
+    };
+  }
+  const cleanUserId = userId ? String(userId).trim().toLowerCase() : 'default';
+  const workspaceType: InboxWorkspaceType =
+    normalizedRole === 'industry_pro' ||
+    normalizedRole === 'promoter' ||
+    normalizedRole === 'label' ||
+    normalizedRole === 'creative' ||
+    normalizedRole === 'venue'
+      ? 'industry_pro'
+      : 'personal';
+  return {
+    workspaceType,
+    bandId: null,
+    scopeKey: `personal:${cleanUserId}`,
+  };
+}
+
+export function doesRowMatchInboxScope(
+  row: any,
+  scope?: InboxWorkspaceScope | null
+): boolean {
+  if (!scope) return true;
+  const parsed = parseChatMessagePayload(row);
+  const rowBandId = parsed.bandId || row?.band_id || null;
+  const rowWorkspace = parsed.workspaceType || row?.workspace_type || null;
+
+  if (scope.workspaceType === 'band' && scope.bandId) {
+    if (rowBandId) {
+      return String(rowBandId).toLowerCase() === String(scope.bandId).toLowerCase();
+    }
+    return false;
+  }
+
+  // Personal / Industry Pro workspace excludes band-scoped messages
+  if (rowBandId || rowWorkspace === 'band') {
+    return false;
+  }
+  return true;
+}
 
 export function isValidUuid(str: string | undefined | null): boolean {
   if (!str || typeof str !== 'string') return false;
@@ -168,7 +267,15 @@ export function encodeMediaMessagePayload(text: string, mediaUrl?: string | null
 
 export function encodeRichMessagePayload(envelope: RichMessageEnvelope): string {
   const hasRichFields = Boolean(
-    envelope.replyTo || envelope.audioCard || envelope.offerCard
+    envelope.replyTo ||
+      envelope.audioCard ||
+      envelope.offerCard ||
+      envelope.attachment ||
+      envelope.reactionUpdate ||
+      envelope.bandId ||
+      envelope.workspaceType ||
+      envelope.senderName ||
+      envelope.senderAvatar
   );
   if (!hasRichFields) {
     return encodeMediaMessagePayload(envelope.text, envelope.mediaUrl);
@@ -248,11 +355,17 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
         return {
           text: String(parsed.text || ''),
           mediaUrl: parsed.mediaUrl || rowMedia,
+          attachment: parsed.attachment,
           group: parsed,
           replyTo: parsed.replyTo,
           audioCard: parsed.audioCard || legacy.audioCard,
           offerCard: parsed.offerCard || legacy.offerCard,
-          isSystemEvent: Boolean(parsed.systemAction),
+          reactionUpdate: parsed.reactionUpdate,
+          workspaceType: parsed.workspaceType,
+          bandId: parsed.bandId ?? null,
+          senderName: parsed.senderName,
+          senderAvatar: parsed.senderAvatar,
+          isSystemEvent: Boolean(parsed.systemAction || parsed.reactionUpdate),
         };
       }
     } catch {
@@ -268,10 +381,16 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
         return {
           text: String(parsed.text || ''),
           mediaUrl: parsed.mediaUrl || rowMedia,
+          attachment: parsed.attachment,
           replyTo: parsed.replyTo,
           audioCard: parsed.audioCard,
           offerCard: parsed.offerCard,
-          isSystemEvent: false,
+          reactionUpdate: parsed.reactionUpdate,
+          workspaceType: parsed.workspaceType,
+          bandId: parsed.bandId ?? null,
+          senderName: parsed.senderName,
+          senderAvatar: parsed.senderAvatar,
+          isSystemEvent: Boolean(parsed.reactionUpdate),
         };
       }
     } catch {
@@ -287,8 +406,13 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
       return {
         text: String(parsed?.text || ''),
         mediaUrl: parsed?.mediaUrl || rowMedia,
+        attachment: parsed?.attachment,
         audioCard: legacy.audioCard,
         offerCard: legacy.offerCard,
+        workspaceType: parsed?.workspaceType,
+        bandId: parsed?.bandId ?? null,
+        senderName: parsed?.senderName,
+        senderAvatar: parsed?.senderAvatar,
         isSystemEvent: false,
       };
     } catch {
@@ -330,7 +454,9 @@ export function getDisplayPreviewForMessage(rawRow: any): {
   const parsed = parseChatMessagePayload(rawRow);
   let preview = parsed.text.trim();
   if (!preview) {
-    if (parsed.audioCard) {
+    if (parsed.reactionUpdate) {
+      preview = `Reacted ${parsed.reactionUpdate.emoji}`;
+    } else if (parsed.audioCard) {
       preview =
         parsed.audioCard.kind === 'voice'
           ? '🎤 Voice note'
@@ -340,6 +466,8 @@ export function getDisplayPreviewForMessage(rawRow: any): {
         parsed.offerCard.type === 'show_share'
           ? `🎟 Show: ${parsed.offerCard.title}`
           : `📋 Offer: ${parsed.offerCard.title}`;
+    } else if (parsed.attachment) {
+      preview = `📎 ${parsed.attachment.name}`;
     } else if (parsed.mediaUrl) {
       preview = 'Sent an attachment';
     } else {
@@ -348,7 +476,7 @@ export function getDisplayPreviewForMessage(rawRow: any): {
   }
   return {
     preview,
-    senderName: parsed.group?.senderName,
+    senderName: parsed.group?.senderName || parsed.senderName,
     group: parsed.group,
     isSystemEvent: parsed.isSystemEvent,
   };
@@ -363,21 +491,99 @@ export interface HydratedThreadMessage {
   is_read: boolean;
   textContent: string;
   mediaUrl?: string;
+  attachment?: FileAttachmentPayload;
   group?: GroupEnvelope;
   replyTo?: ReplyReference;
   audioCard?: AudioCardPayload;
   offerCard?: OfferCardPayload;
+  senderName?: string;
+  senderAvatar?: string;
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
+  deliveryStatus?: 'sending' | 'sent' | 'failed';
+  deliveryError?: string;
+  retryPayload?: {
+    text: string;
+    mediaUrl?: string;
+    attachment?: FileAttachmentPayload;
+    replyTo?: ReplyReference;
+    audioCard?: AudioCardPayload;
+    offerCard?: OfferCardPayload;
+    isGroup?: boolean;
+  };
   isSystemEvent: boolean;
   raw: any;
 }
 
 /**
+ * Extracts persisted per-message emoji reactions from chronological reactionUpdate envelopes.
+ */
+export function extractPersistedReactions(
+  rows: any[],
+  options?: { groupId?: string; contactId?: string; myIds?: string[]; scope?: InboxWorkspaceScope | null }
+): Record<string, string[]> {
+  const myIdSet = new Set((options?.myIds || []).map((id) => String(id).toLowerCase()));
+  const byMsgAndEmoji = new Map<string, Set<string>>();
+
+  const sorted = [...(rows || [])].sort(
+    (a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+  );
+
+  for (const row of sorted) {
+    if (options?.scope && !doesRowMatchInboxScope(row, options.scope)) continue;
+    const parsed = parseChatMessagePayload(row);
+    if (!parsed.reactionUpdate) continue;
+
+    if (options?.groupId) {
+      if (!parsed.group || parsed.group.groupId !== options.groupId) continue;
+    } else if (options?.contactId) {
+      if (parsed.group) continue;
+      const targetLower = options.contactId.toLowerCase();
+      const senderLower = String(row.sender_id || '').toLowerCase();
+      const recLower = String(row.receiver_id || row.recipient_id || '').toLowerCase();
+      const involvesTarget = senderLower === targetLower || recLower === targetLower;
+      const involvesMe =
+        myIdSet.size === 0 || myIdSet.has(senderLower) || myIdSet.has(recLower);
+      if (!involvesTarget || !involvesMe) continue;
+    }
+
+    const { targetMsgId, emoji, action, userId } = parsed.reactionUpdate;
+    if (!targetMsgId || !emoji) continue;
+    const key = `${targetMsgId}:::${emoji}`;
+    const actor = String(userId || row.sender_id || 'anon').toLowerCase();
+    if (!byMsgAndEmoji.has(key)) byMsgAndEmoji.set(key, new Set());
+    const set = byMsgAndEmoji.get(key)!;
+    if (action === 'remove') {
+      set.delete(actor);
+    } else {
+      set.add(actor);
+    }
+  }
+
+  const result: Record<string, string[]> = {};
+  for (const [key, users] of byMsgAndEmoji.entries()) {
+    if (users.size === 0) continue;
+    const [msgId, emoji] = key.split(':::');
+    if (!result[msgId]) result[msgId] = [];
+    if (!result[msgId].includes(emoji)) {
+      result[msgId].push(emoji);
+    }
+  }
+  return result;
+}
+
+/**
  * Collapses fanned-out group rows that share the same `group.msgId` into one
- * chronological timeline and normalizes text, media, replies, audio, and offers.
+ * chronological timeline and normalizes text, media, attachments, replies, audio, and offers.
  */
 export function buildThreadTimeline(
   rows: any[],
-  options?: { groupId?: string; contactId?: string; myIds?: string[] }
+  options?: {
+    groupId?: string;
+    contactId?: string;
+    myIds?: string[];
+    scope?: InboxWorkspaceScope | null;
+  }
 ): HydratedThreadMessage[] {
   const myIdSet = new Set((options?.myIds || []).map((id) => String(id).toLowerCase()));
   const seenMsgKeys = new Set<string>();
@@ -388,7 +594,11 @@ export function buildThreadTimeline(
   );
 
   for (const row of sorted) {
+    if (options?.scope && !doesRowMatchInboxScope(row, options.scope)) continue;
+
     const parsed = parseChatMessagePayload(row);
+    // Reaction sync rows fold into reactions map instead of rendering as visible chat bubbles
+    if (parsed.reactionUpdate) continue;
 
     if (options?.groupId) {
       if (!parsed.group || parsed.group.groupId !== options.groupId) continue;
@@ -417,10 +627,16 @@ export function buildThreadTimeline(
       is_read: Boolean(row.is_read),
       textContent: parsed.text,
       mediaUrl: parsed.mediaUrl,
+      attachment: parsed.attachment,
       group: parsed.group,
       replyTo: parsed.replyTo,
       audioCard: parsed.audioCard,
       offerCard: parsed.offerCard,
+      senderName: parsed.senderName || parsed.group?.senderName,
+      senderAvatar: parsed.senderAvatar || parsed.group?.senderAvatar,
+      workspaceType: parsed.workspaceType,
+      bandId: parsed.bandId ?? null,
+      deliveryStatus: 'sent',
       isSystemEvent: parsed.isSystemEvent,
       raw: row,
     });
@@ -429,34 +645,73 @@ export function buildThreadTimeline(
   return normalized;
 }
 
+export interface OfferStatusEntry {
+  status: 'pending' | 'accepted' | 'countered';
+  guarantee?: string;
+  respondedBy?: string;
+  updatedAt?: string;
+}
+
+const OFFER_STATUS_STORAGE_PREFIX = 'nexus_inbox_offer_statuses_';
+
+export function readPersistedOfferStatuses(
+  scopeKey?: string
+): Record<string, OfferStatusEntry> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(`${OFFER_STATUS_STORAGE_PREFIX}${scopeKey || 'default'}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writePersistedOfferStatus(
+  offerId: string,
+  entry: OfferStatusEntry,
+  scopeKey?: string
+): void {
+  if (typeof localStorage === 'undefined' || !offerId) return;
+  try {
+    const key = `${OFFER_STATUS_STORAGE_PREFIX}${scopeKey || 'default'}`;
+    const existing = readPersistedOfferStatuses(scopeKey);
+    existing[offerId] = { ...entry, updatedAt: entry.updatedAt || new Date().toISOString() };
+    localStorage.setItem(key, JSON.stringify(existing));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 /**
- * Resolves latest offer acceptance/counter state across chronological thread messages.
+ * Resolves latest offer acceptance/counter state across chronological thread messages,
+ * merged with persisted offer status cache so offers survive past the 50-message window.
  */
 export function computeOfferStatuses(
-  timeline: HydratedThreadMessage[]
-): Record<
-  string,
-  { status: 'pending' | 'accepted' | 'countered'; guarantee?: string; respondedBy?: string }
-> {
-  const statuses: Record<
-    string,
-    { status: 'pending' | 'accepted' | 'countered'; guarantee?: string; respondedBy?: string }
-  > = {};
+  timeline: HydratedThreadMessage[],
+  scopeKey?: string
+): Record<string, OfferStatusEntry> {
+  const persisted = readPersistedOfferStatuses(scopeKey);
+  const statuses: Record<string, OfferStatusEntry> = { ...persisted };
 
   for (const msg of timeline) {
     const card = msg.offerCard;
     if (!card) continue;
     if (card.type === 'tour_offer') {
-      statuses[card.id] = {
-        status: card.status || 'pending',
-        guarantee: card.guarantee,
-        respondedBy: card.respondedBy,
-      };
+      if (!statuses[card.id]) {
+        statuses[card.id] = {
+          status: card.status || 'pending',
+          guarantee: card.guarantee,
+          respondedBy: card.respondedBy,
+        };
+      }
     } else if (card.type === 'offer_response' && card.targetOfferId) {
       statuses[card.targetOfferId] = {
         status: card.status || 'countered',
         guarantee: card.guarantee || statuses[card.targetOfferId]?.guarantee,
         respondedBy: card.respondedBy,
+        updatedAt: msg.created_at,
       };
     }
   }
@@ -489,13 +744,14 @@ export function extractSharedLinks(timeline: HydratedThreadMessage[]): SharedThr
 }
 
 /**
- * Aggregates raw `nexus_chats` rows across ALL identifiers of the current user
+ * Aggregates raw `nexus_chats` rows across active user identifiers & workspace scope
  * into unified 1-on-1 and Group conversation headers, deduplicating fanned-out messages.
  */
 export function aggregateInboxConversations(
   rows: any[],
   myIdentifiers: string[],
-  profileLookup: Map<string, any>
+  profileLookup: Map<string, any>,
+  scope?: InboxWorkspaceScope | null
 ): InboxConversation[] {
   const myIdSet = new Set(
     (myIdentifiers || []).map((id) => String(id || '').toLowerCase().trim()).filter(Boolean)
@@ -517,9 +773,14 @@ export function aggregateInboxConversations(
   );
 
   for (const row of sortedDesc) {
+    if (scope && !doesRowMatchInboxScope(row, scope)) continue;
+
     const senderLower = String(row.sender_id || '').toLowerCase().trim();
     const isMe = myIdSet.has(senderLower);
     const parsed = parseChatMessagePayload(row);
+    // Skip pure reaction sync envelopes from replacing conversation preview / unread counts
+    if (parsed.reactionUpdate) continue;
+
     const displayMeta = getDisplayPreviewForMessage(row);
     const msgUnread = !isMe && (row.is_read === false || row.is_read === null || row.is_read === undefined);
 
@@ -554,6 +815,8 @@ export function aggregateInboxConversations(
             unread: msgUnread ? 1 : 0,
             roleBadge: `GROUP · ${Math.max(2, memberMap.size || (grp.members || []).length)}`,
             members: Array.from(memberMap.values()),
+            workspaceType: parsed.workspaceType,
+            bandId: parsed.bandId ?? null,
           },
           seenMsgIds: new Set(grp.msgId ? [grp.msgId] : []),
           memberMap,
@@ -598,6 +861,7 @@ export function aggregateInboxConversations(
     if (!dmMap.has(otherLower)) {
       const profile = profileLookup.get(otherKey) || profileLookup.get(otherLower);
       const nameStr =
+        (!isMe && parsed.senderName) ||
         profile?.full_name ||
         profile?.name ||
         profile?.console_handle ||
@@ -608,7 +872,7 @@ export function aggregateInboxConversations(
         contactId: otherKey,
         email: profile?.email || (otherKey.includes('@') ? otherKey : undefined),
         profileName: nameStr,
-        avatarUrl: profile?.avatar_url || profile?.avatar || undefined,
+        avatarUrl: (!isMe && parsed.senderAvatar) || profile?.avatar_url || profile?.avatar || undefined,
         lastMessage: displayMeta.preview,
         timestamp: row.created_at || new Date().toISOString(),
         isRead: !msgUnread,
@@ -616,6 +880,8 @@ export function aggregateInboxConversations(
         unread: msgUnread ? 1 : 0,
         roleBadge: (profile?.account_type || profile?.role || 'USER').toUpperCase(),
         isGroup: false,
+        workspaceType: parsed.workspaceType,
+        bandId: parsed.bandId ?? null,
       });
     } else if (msgUnread) {
       const existing = dmMap.get(otherLower)!;
@@ -630,18 +896,23 @@ export function aggregateInboxConversations(
   );
 }
 
-export function getInboxCacheKey(identifiers: string[]): string {
+export function getInboxCacheKey(identifiers: string[], scopeKey?: string): string {
   const primary = (identifiers || []).find((id) => Boolean(id && String(id).trim()));
-  return `nexus_inbox_threads_${String(primary || 'default').toLowerCase().trim()}`;
+  const normScope = scopeKey ? `${String(scopeKey).toLowerCase().trim()}_` : '';
+  return `nexus_inbox_threads_${normScope}${String(primary || 'default').toLowerCase().trim()}`;
 }
 
-export function readCachedConversations(identifiers: string[]): InboxConversation[] {
+export function readCachedConversations(
+  identifiers: string[],
+  scopeKey?: string
+): InboxConversation[] {
   if (typeof localStorage === 'undefined') return [];
+  const normScope = scopeKey ? `${String(scopeKey).toLowerCase().trim()}_` : '';
   const keys = Array.from(
     new Set(
       (identifiers || [])
         .filter(Boolean)
-        .map((id) => `nexus_inbox_threads_${String(id).toLowerCase().trim()}`)
+        .map((id) => `nexus_inbox_threads_${normScope}${String(id).toLowerCase().trim()}`)
     )
   );
   for (const key of keys) {
@@ -662,10 +933,11 @@ export function readCachedConversations(identifiers: string[]): InboxConversatio
 
 export function writeCachedConversations(
   identifiers: string[],
-  conversations: InboxConversation[]
+  conversations: InboxConversation[],
+  scopeKey?: string
 ): void {
   if (typeof localStorage === 'undefined') return;
-  const key = getInboxCacheKey(identifiers);
+  const key = getInboxCacheKey(identifiers, scopeKey);
   try {
     localStorage.setItem(key, JSON.stringify(conversations.slice(0, 80)));
   } catch {

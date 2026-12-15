@@ -10,20 +10,42 @@ export interface PollWidgetProps {
   };
   pollVote?: { optionId: string; totalVotes: number; options: PollOption[] };
   onVote: (optionId: string, pollData: PollEmbedData) => void;
+  scopeKey?: string;
 }
 
 export const PollWidget: React.FC<PollWidgetProps> = ({
   post,
   pollVote,
   onVote,
+  scopeKey,
 }) => {
   if (!post.pollData) return null;
 
+  const normalizedScope = (scopeKey || 'guest').trim() || 'guest';
+  const storageKey = `nexus_poll_vote_${normalizedScope}_${post.id}`;
+
+  const resolveServerVote = (pd?: PollEmbedData) => {
+    if (!pd || !Array.isArray(pd.options) || pd.options.length === 0) return null;
+    let votedId = pd.userVotedOptionId;
+    if (!votedId && typeof pd.userVotedOptionIndex === 'number' && pd.options[pd.userVotedOptionIndex]) {
+      votedId = pd.options[pd.userVotedOptionIndex].id;
+    }
+    if (!votedId) return null;
+    const total = pd.totalVotes || pd.options.reduce((sum, opt) => sum + (opt.votes || 0), 0);
+    return {
+      optionId: votedId,
+      totalVotes: total,
+      options: pd.options,
+    };
+  };
+
   const [localVote, setLocalVote] = useState<{ optionId: string; totalVotes: number; options: PollOption[] } | null>(() => {
     if (pollVote) return pollVote;
+    const serverVote = resolveServerVote(post.pollData);
+    if (serverVote) return serverVote;
     if (typeof window !== 'undefined' && post?.id) {
       try {
-        const stored = localStorage.getItem(`nexus_poll_vote_${post.id}`);
+        const stored = localStorage.getItem(storageKey);
         if (stored) return JSON.parse(stored);
       } catch (e) {
         // ignore
@@ -35,8 +57,24 @@ export const PollWidget: React.FC<PollWidgetProps> = ({
   useEffect(() => {
     if (pollVote) {
       setLocalVote(pollVote);
+      return;
     }
-  }, [pollVote]);
+    const serverVote = resolveServerVote(post.pollData);
+    if (serverVote) {
+      setLocalVote(serverVote);
+      return;
+    }
+    if (typeof window !== 'undefined' && post?.id) {
+      try {
+        const stored = localStorage.getItem(storageKey);
+        setLocalVote(stored ? JSON.parse(stored) : null);
+      } catch {
+        setLocalVote(null);
+      }
+    } else {
+      setLocalVote(null);
+    }
+  }, [pollVote, storageKey, post.pollData?.userVotedOptionId, post.pollData?.userVotedOptionIndex, post.pollData?.totalVotes]);
 
   const activeVote = pollVote || localVote;
   const pollVotes: Record<string, { optionId: string; totalVotes: number; options: PollOption[] }> = activeVote 
@@ -56,7 +94,7 @@ export const PollWidget: React.FC<PollWidgetProps> = ({
     setLocalVote(newVote);
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(`nexus_poll_vote_${postId}`, JSON.stringify(newVote));
+        localStorage.setItem(`nexus_poll_vote_${normalizedScope}_${postId}`, JSON.stringify(newVote));
       } catch (e) {
         // ignore
       }

@@ -2,6 +2,18 @@ import React from 'react';
 import { Maximize2, MapPin, Ticket, Calendar } from 'lucide-react';
 import { isAudioUrl } from '../../../utils/socialFeedUtils';
 import { handleImageFallbackError } from '../../../utils/bandProfileUtils';
+import { requestPauseSceneRadio } from '../utils/mediaPlaybackCoordinator';
+
+const isVideoMediaUrl = (url?: string | null): boolean => {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.startsWith('data:video/')) return true;
+  if (/\.(mp4|mov|webm|m4v|ogv)(\?|#|$)/i.test(trimmed)) return true;
+  if (/feed-video-|\/videos?\//i.test(trimmed) && !/\.(jpg|jpeg|png|webp|gif|avif)(\?|#|$)/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+};
 
 interface MediaGalleryGridProps {
   images?: string[];
@@ -51,7 +63,34 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
     (ticketData.ticketUrl || ticketData.external_ticket_url || (ticketData.date && ticketData.date !== 'Upcoming Tour Date' && ticketData.venue))
   );
 
-  const renderSingleImage = (src: string) => (
+  const renderSingleImage = (src: string) => {
+    if (isVideoMediaUrl(src)) {
+      return (
+        <div
+          className="-mx-4 sm:-mx-5 my-2.5 relative overflow-hidden border-y border-zinc-800/80 bg-black flex flex-col items-center justify-center shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <video
+            src={src}
+            controls
+            playsInline
+            preload="metadata"
+            onPlay={() => requestPauseSceneRadio('feed_video_play')}
+            className="w-full max-h-[520px] aspect-video bg-black object-contain relative z-10"
+          />
+          {location && (
+            <div className="w-full px-3 sm:px-4 py-2 bg-[#090a0f]/95 border-t border-zinc-800/70 flex items-center gap-1.5">
+              <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="text-[11px] font-mono font-bold text-zinc-200 uppercase tracking-wider truncate">
+                {location}
+              </span>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return (
     <div 
       className="-mx-4 sm:-mx-5 my-2.5 relative group overflow-hidden border-y border-zinc-800/80 bg-zinc-950 max-h-[520px] min-h-[220px] sm:min-h-[280px] flex items-center justify-center cursor-pointer shadow-2xl transition-all"
       onClick={() => onOpenLightbox([src], 0)}
@@ -111,11 +150,7 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
                   : location}
               </span>
             </button>
-          ) : (
-            <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest hidden sm:inline-block">
-              Edge-to-Edge Showcase
-            </span>
-          )}
+          ) : null}
         </div>
 
         {/* Integrated 1-Tap Event Page & Tickets CTAs */}
@@ -175,7 +210,8 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   if (validImages.length > 0) {
     if (validImages.length === 1) {
@@ -187,15 +223,27 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
         <div className="-mx-4 sm:-mx-5 my-2.5 relative border-y border-zinc-800/80 bg-black">
           <div className="grid grid-cols-2 gap-[2px] bg-zinc-900 aspect-[3/2] cursor-pointer">
             {validImages.map((img, i) => (
-              <div key={`mg-2-${i}-${img.slice(0, 15)}`} className="relative h-full group overflow-hidden bg-black" onClick={() => onOpenLightbox(validImages, i)}>
-                <img 
-                  src={img} 
-                  alt={`Media ${i}`} 
-                  referrerPolicy="no-referrer"
-                  onError={(e) => handleImageFallbackError(e, 'banner')}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
-                />
-                <div className="absolute top-2 left-2 bg-black/75 backdrop-blur-sm px-1.5 py-0.5 rounded text-[9px] font-mono text-zinc-300 border border-white/10">
+              <div key={`mg-2-${i}-${img.slice(0, 15)}`} className="relative h-full group overflow-hidden bg-black" onClick={() => !isVideoMediaUrl(img) && onOpenLightbox(validImages.filter((u) => !isVideoMediaUrl(u)), i)}>
+                {isVideoMediaUrl(img) ? (
+                  <video
+                    src={img}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    onClick={(e) => e.stopPropagation()}
+                    onPlay={() => requestPauseSceneRadio('feed_video_play')}
+                    className="w-full h-full object-cover bg-black"
+                  />
+                ) : (
+                  <img 
+                    src={img} 
+                    alt={`Media ${i}`} 
+                    referrerPolicy="no-referrer"
+                    onError={(e) => handleImageFallbackError(e, 'banner')}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
+                  />
+                )}
+                <div className="absolute top-2 left-2 bg-black/75 backdrop-blur-sm px-1.5 py-0.5 rounded text-[9px] font-mono text-zinc-300 border border-white/10 pointer-events-none">
                   #{i + 1}
                 </div>
               </div>

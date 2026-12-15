@@ -1,7 +1,7 @@
 // Custom window event name string constant
 export const OPEN_AVATAR_POPUP_EVENT = 'nexus_open_avatar_popup';
 
-export interface OpenAvatarPopupPayload {
+export interface OpenAvatarPopupItem {
   profileId?: string;
   username: string;
   avatarUrl?: string | null;
@@ -10,6 +10,17 @@ export interface OpenAvatarPopupPayload {
   title?: string | null;
   caption?: string | null;
   createdAt?: string | null;
+  folder?: string | null;
+  bandId?: string | null;
+  taggedBand?: string | null;
+  taggedVenue?: string | null;
+  taggedEvent?: string | null;
+}
+
+export interface OpenAvatarPopupPayload extends OpenAvatarPopupItem {
+  items?: OpenAvatarPopupItem[];
+  initialIndex?: number;
+  onReportPhoto?: (item: OpenAvatarPopupItem, reason: string) => Promise<void> | void;
 }
 
 /**
@@ -26,4 +37,3 @@ export const triggerAvatarPopup = (payload: OpenAvatarPopupPayload) => {
 export const triggerPictureViewer = (payload: OpenAvatarPopupPayload) => {
   triggerAvatarPopup(payload);
 };
-

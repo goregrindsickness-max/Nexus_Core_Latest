@@ -53,6 +53,7 @@ export interface SceneRadioPlayerProps {
   showSceneRadio?: boolean;
   setShowSceneRadio?: (val: boolean) => void;
   activeTab?: string;
+  socialSubTab?: string | null;
   selectedChatId?: string | null;
   traysHiddenOnMobile?: boolean;
   triggerNotification?: (msg: string) => void;
@@ -256,6 +257,7 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
   showSceneRadio: externalShowSceneRadio,
   setShowSceneRadio: externalSetShowSceneRadio,
   activeTab = 'feed',
+  socialSubTab = null,
   selectedChatId = null,
   traysHiddenOnMobile = false,
   triggerNotification,
@@ -265,6 +267,41 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
   const isBandWorkspace = portalRole === 'band' || userProfile?.active_workspace === 'band';
   const theme = getRoleAccentTheme(portalRole, userProfile?.active_workspace);
   const [internalShowSceneRadio, setInternalShowSceneRadio] = useState(true);
+  const [syncedSubTab, setSyncedSubTab] = useState<string | null>(socialSubTab);
+  const [syncedChatId, setSyncedChatId] = useState<string | null>(selectedChatId);
+  const [userForceUntucked, setUserForceUntucked] = useState(false);
+
+  useEffect(() => {
+    setSyncedSubTab(socialSubTab);
+    setUserForceUntucked(false);
+  }, [socialSubTab]);
+
+  useEffect(() => {
+    setSyncedChatId(selectedChatId);
+    if (selectedChatId) setUserForceUntucked(false);
+  }, [selectedChatId]);
+
+  useEffect(() => {
+    const handleSubTabChange = (e: any) => {
+      const detail = e?.detail || {};
+      if (typeof detail.subTab === 'string') {
+        setSyncedSubTab(detail.subTab);
+        setUserForceUntucked(false);
+        if (detail.subTab !== 'messages') {
+          setSyncedChatId(null);
+        }
+      }
+      if ('activeThreadId' in detail) {
+        setSyncedChatId(detail.activeThreadId || null);
+        if (detail.activeThreadId) setUserForceUntucked(false);
+      }
+    };
+    window.addEventListener('nexus_social_subtab_changed', handleSubTabChange);
+    return () => {
+      window.removeEventListener('nexus_social_subtab_changed', handleSubTabChange);
+    };
+  }, []);
+
   const showSceneRadio = externalShowSceneRadio !== undefined ? externalShowSceneRadio : internalShowSceneRadio;
   const setShowSceneRadio = externalSetShowSceneRadio || setInternalShowSceneRadio;
 
@@ -1643,7 +1680,16 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
     };
   }, [selectedRadioGenre]);
 
-  const isAutoTucked = isTucked || activeTab === 'reels' || (activeTab === 'messages' && Boolean(selectedChatId));
+  const effectiveSubTab = syncedSubTab || socialSubTab;
+  const effectiveSelectedChatId = syncedChatId || selectedChatId;
+  const isContextAutoTucked =
+    activeTab === 'reels' ||
+    effectiveSubTab === 'reels' ||
+    effectiveSubTab === 'clips' ||
+    activeTab === 'messages' ||
+    effectiveSubTab === 'messages' ||
+    Boolean(effectiveSelectedChatId);
+  const isAutoTucked = isTucked || (isContextAutoTucked && !userForceUntucked);
 
   if (activeTab !== 'social' && activeTab !== 'feed') return null;
 
@@ -1741,7 +1787,10 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
             initial={{ y: 30, opacity: 0, scale: 0.9 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 30, opacity: 0, scale: 0.9 }}
-            onClick={() => setIsTucked(false)}
+            onClick={() => {
+              setIsTucked(false);
+              setUserForceUntucked(true);
+            }}
             className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 sm:right-6 z-[9995] px-3.5 py-1.5 rounded-full bg-zinc-950/95 border border-rose-500/60 shadow-[0_4px_25px_rgba(225,29,72,0.4)] flex items-center gap-2 backdrop-blur-xl hover:border-rose-400 transition-all cursor-pointer group active:scale-95 overflow-hidden"
             title="Restore Scene Radio Player"
           >

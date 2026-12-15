@@ -18,6 +18,8 @@ import {
   Minimize2
 } from 'lucide-react';
 import { usePinchZoom } from '../../../../hooks/usePinchZoom';
+import { registerBackHandler } from '../../../../utils/swipeBackRegistry';
+import { triggerSafeRemoteFileDownload } from '../../../../utils/financeExport';
 import { renderCommentText } from '../utils';
 import { CommentMentionInput } from '../CommentMentionInput';
 
@@ -80,6 +82,20 @@ export const FeedMediaLightboxModal: React.FC<FeedMediaLightboxModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lightbox.index, lightbox.images.length, scale, onClose, onSetIndex]);
 
+  useEffect(() => {
+    return registerBackHandler('feed-media-lightbox-modal', {
+      priority: 35,
+      canGoBack: () => true,
+      goBack: () => {
+        if (showExifDrawer) {
+          setShowExifDrawer(false);
+          return;
+        }
+        onClose();
+      },
+    });
+  }, [showExifDrawer, onClose]);
+
   const currentImageUrl = lightbox.images[lightbox.index] || '';
 
   const activeFilterStyle = STAGE_FILTERS.find(f => f.id === activeFilterId)?.filter || 'none';
@@ -93,13 +109,11 @@ export const FeedMediaLightboxModal: React.FC<FeedMediaLightboxModalProps> = ({
 
   const handleDownload = () => {
     if (!currentImageUrl) return;
-    const a = document.createElement('a');
-    a.href = currentImageUrl;
-    a.download = `nexus-photo-pit-master-${lightbox.index + 1}.jpg`;
-    a.target = '_blank';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    void triggerSafeRemoteFileDownload({
+      url: currentImageUrl,
+      filename: `nexus-photo-pit-master-${lightbox.index + 1}.jpg`,
+      mimeType: 'image/jpeg',
+    });
   };
 
   const handleAddComment = (e: React.FormEvent) => {

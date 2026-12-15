@@ -96,49 +96,37 @@ export function getStoredGlobalReactions(): Record<string, StoredPostReactionDat
 }
 
 /**
- * Reads all stored user reactions for a given user profile ID
+ * Reads stored user reactions strictly scoped to the provided userId
  */
 export function getStoredUserReactions(userId?: string): Record<string, UserReactionsState> {
-  const mergedMap: Record<string, UserReactionsState> = {};
-  if (typeof window === 'undefined') return mergedMap;
+  if (typeof window === 'undefined') return {};
+  const userKey = String(userId || '').trim();
+  if (!userKey) return {};
 
+  if (userReactionsCache[userKey]) {
+    return { ...userReactionsCache[userKey] };
+  }
+
+  const scopedMap: Record<string, UserReactionsState> = {};
   try {
-    // 1. Scan all user reaction storage keys in localStorage to collect user reaction state across all personas/IDs
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith(USER_REACTIONS_STORAGE_PREFIX)) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object') {
-              Object.entries(parsed).forEach(([pId, state]: [string, any]) => {
-                if (state && (state.user_liked || (state.user_reactions && Object.values(state.user_reactions).some(Boolean)))) {
-                  if (!mergedMap[pId] || (state.updatedAt || 0) >= (mergedMap[pId].updatedAt || 0)) {
-                    mergedMap[pId] = state;
-                  }
-                }
-              });
-            }
-          } catch (_) {}
-        }
+    const storageKey = `${USER_REACTIONS_STORAGE_PREFIX}${userKey}`;
+    const raw = localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.assign(scopedMap, parsed);
       }
     }
   } catch (e) {
-    console.warn(`[reactionStore] Error scanning user reactions:`, e);
+    console.warn(`[reactionStore] Error reading scoped user reactions for ${userKey}:`, e);
   }
 
-  // Also check direct cache or specific userId key if specified
-  const userKey = userId || 'current';
-  if (userReactionsCache[userKey]) {
-    Object.assign(mergedMap, userReactionsCache[userKey]);
-  }
-
-  return mergedMap;
+  userReactionsCache[userKey] = scopedMap;
+  return { ...scopedMap };
 }
 
 /**
- * Persists updated reaction counts globally and for the current user in both localStorage and IndexedDB
+ * Persists updated reaction counts globally and for the active user in both localStorage and IndexedDB
  */
 export async function savePostReaction(
   postId: string,
@@ -168,30 +156,25 @@ export async function savePostReaction(
     console.warn('[reactionStore] Error persisting global reaction data:', e);
   }
 
-  // 2. Update User-Specific Store (write to both specific userId and general 'current' key)
-  const keysToUpdate = new Set<string>();
-  if (userId) keysToUpdate.add(userId);
-  keysToUpdate.add('current');
-  const activeProfileId = typeof window !== 'undefined' ? (localStorage.getItem('nexus_active_profile_id') || localStorage.getItem('nexus_user_profile_id')) : null;
-  if (activeProfileId) keysToUpdate.add(activeProfileId);
-
-  keysToUpdate.forEach(key => {
-    const userMap = getStoredUserReactions(key);
+  // 2. Update User-Specific Store strictly for the active userId
+  const scopedUserId = String(userId || '').trim();
+  if (scopedUserId) {
+    const userMap = getStoredUserReactions(scopedUserId);
     userMap[postId] = {
       user_reactions: { ...userReacts },
       user_liked: isLiked,
       updatedAt: now,
     };
-    userReactionsCache[key] = userMap;
+    userReactionsCache[scopedUserId] = userMap;
 
     try {
-      const storageKey = `${USER_REACTIONS_STORAGE_PREFIX}${key}`;
+      const storageKey = `${USER_REACTIONS_STORAGE_PREFIX}${scopedUserId}`;
       localStorage.setItem(storageKey, JSON.stringify(userMap));
       socialFeedStore.setItem(storageKey, userMap).catch(() => {});
     } catch (e) {
-      console.warn(`[reactionStore] Error persisting user reaction data for ${key}:`, e);
+      console.warn(`[reactionStore] Error persisting user reaction data for ${scopedUserId}:`, e);
     }
-  });
+  }
 
   // 3. Dispatch window event for live synchronization across components
   if (typeof window !== 'undefined') {
@@ -203,7 +186,7 @@ export async function savePostReaction(
           likes_count: totalLikes,
           user_reactions: userReacts,
           user_liked: isLiked,
-          userId: userId || 'current',
+          userId: scopedUserId || undefined,
         },
       })
     );

@@ -9,6 +9,12 @@ import { setActiveDmThreadId, setFloatingChatHeadOpen } from '../../lib/pushClie
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
 import { getDisplayPreviewForMessage, parseChatMessagePayload } from '../../utils/groupMessagingUtils';
 import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
+import {
+  fetchCachedUserNexusChats,
+  getCachedSupabaseValue,
+  invalidateSupabaseQueryCache,
+} from '../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../lib/egressCircuitBreaker';
 import { 
   X, 
   Send, 
@@ -314,33 +320,29 @@ export const FloatingChatHead: React.FC = () => {
       } catch (e) {}
     }
 
-    // Also check Supabase unread counts if available
+    // Also check Supabase unread counts via shared nexus_chats cache (no duplicate HEAD query)
     const supabase = getSupabase();
     if (supabase && currentUserId && isValidUUID(currentUserId)) {
       try {
-        const { count, error } = await supabase
-          .from('nexus_chats')
-          .select('id', { count: 'exact', head: true })
-          .or(`receiver_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
-          .neq('sender_id', currentUserId)
-          .eq('is_read', false);
+        const cacheKey = `nexus_chats:user:${currentUserId.toLowerCase()}:50`;
+        const cachedMsgs = getCachedSupabaseValue<any[]>(cacheKey);
+        const recentMsgs =
+          cachedMsgs ??
+          (isEgressCircuitBreakerActive()
+            ? []
+            : await fetchCachedUserNexusChats(supabase, [currentUserId], { limit: 50 }));
 
-        if (!error && typeof count === 'number') {
-          unreadCount = Math.max(unreadCount, count);
-        }
-      } catch (e) {}
+        if (Array.isArray(recentMsgs) && recentMsgs.length > 0) {
+          const remoteUnread = recentMsgs.filter(
+            (m: any) =>
+              m.sender_id !== currentUserId &&
+              (m.receiver_id === currentUserId || m.recipient_id === currentUserId) &&
+              (m.is_read === false || m.is_read === null)
+          ).length;
+          unreadCount = Math.max(unreadCount, remoteUnread);
 
-      // If loadedList is empty and chat head is actively opened, fetch conversations directly from Supabase
-      if (isOpen && loadedList.length === 0) {
-        try {
-          const { data: recentMsgs } = await supabase
-            .from('nexus_chats')
-            .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
-            .or(`receiver_id.eq.${currentUserId},recipient_id.eq.${currentUserId},sender_id.eq.${currentUserId}`)
-            .order('created_at', { ascending: false })
-            .limit(30);
-
-          if (recentMsgs && recentMsgs.length > 0) {
+          // If loadedList is empty and chat head is actively opened, hydrate conversations from recentMsgs
+          if (isOpen && loadedList.length === 0) {
             const partnerIds = new Set<string>();
             recentMsgs.forEach((m: any) => {
               const partner = m.sender_id === currentUserId ? (m.receiver_id || m.recipient_id) : m.sender_id;
@@ -348,13 +350,26 @@ export const FloatingChatHead: React.FC = () => {
             });
 
             if (partnerIds.size > 0) {
-              const { data: partnerProfiles } = await supabase
-                .from('profiles')
-                .select('id, full_name, console_handle, email, avatar_url, account_type')
-                .in('id', Array.from(partnerIds));
-
+              const cachedDir = getCachedSupabaseValue<any[]>('profiles:dir:');
               const profileMap = new Map<string, any>();
-              partnerProfiles?.forEach((p: any) => profileMap.set(p.id, p));
+              const missingPartnerIds: string[] = [];
+
+              partnerIds.forEach((pid) => {
+                const found = cachedDir?.find((p: any) => p.id === pid);
+                if (found) {
+                  profileMap.set(pid, found);
+                } else {
+                  missingPartnerIds.push(pid);
+                }
+              });
+
+              if (missingPartnerIds.length > 0 && !isEgressCircuitBreakerActive()) {
+                const { data: partnerProfiles } = await supabase
+                  .from('profiles')
+                  .select('id, full_name, console_handle, email, avatar_url, account_type')
+                  .in('id', missingPartnerIds);
+                partnerProfiles?.forEach((p: any) => profileMap.set(p.id, p));
+              }
 
               const newItems: ConversationItem[] = [];
               partnerIds.forEach((pid) => {
@@ -386,9 +401,9 @@ export const FloatingChatHead: React.FC = () => {
               }
             }
           }
-        } catch (err) {
-          console.warn('Error hydrating conversations in FloatingChatHead:', err);
         }
+      } catch (err) {
+        console.warn('Error hydrating conversations in FloatingChatHead:', err);
       }
     }
 
@@ -419,9 +434,44 @@ export const FloatingChatHead: React.FC = () => {
 
   useEffect(() => {
     loadConversations();
-    const handleSync = () => loadConversations();
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSync = () => {
+      invalidateSupabaseQueryCache('nexus_chats:user:');
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        syncTimer = null;
+        loadConversations();
+      }, 300);
+    };
+    const handleChatRead = (e: Event) => {
+      const chatId = (e as CustomEvent)?.detail?.chatId;
+      if (!chatId) return;
+      const needle = String(chatId).toLowerCase();
+      setConversations((prev) => {
+        let nextTotal = 0;
+        const next = prev.map((c) => {
+          const matches = c.id.toLowerCase() === needle || c.name.toLowerCase() === needle;
+          const nextUnread = matches ? 0 : (c.unread || 0);
+          nextTotal += nextUnread;
+          return matches ? { ...c, unread: 0 } : c;
+        });
+        setTotalUnreadCount(nextTotal);
+        return next;
+      });
+    };
+    const handleAllRead = () => {
+      setConversations((prev) => prev.map((c) => ({ ...c, unread: 0 })));
+      setTotalUnreadCount(0);
+    };
     window.addEventListener('nexus_chats_updated', handleSync);
-    return () => window.removeEventListener('nexus_chats_updated', handleSync);
+    window.addEventListener('nexus_chat_read', handleChatRead);
+    window.addEventListener('nexus_all_read', handleAllRead);
+    return () => {
+      if (syncTimer) clearTimeout(syncTimer);
+      window.removeEventListener('nexus_chats_updated', handleSync);
+      window.removeEventListener('nexus_chat_read', handleChatRead);
+      window.removeEventListener('nexus_all_read', handleAllRead);
+    };
   }, [loadConversations]);
 
   // Keep position clamped on window resize
@@ -633,21 +683,8 @@ export const FloatingChatHead: React.FC = () => {
       } catch (e) {}
     }
 
-    if (supabase && currentUserId) {
-      try {
-        if (partnerUuid) {
-          await supabase.rpc('mark_thread_as_read', {
-            p_chat_id: partnerUuid,
-            p_profile_id: currentUserId,
-          });
-        }
-      } catch (e) {}
-    }
-
+    // markChatAsRead handles RPC + cache invalidation + nexus_chat_read dispatch
     await markChatAsRead(partnerUuid || partnerId, currentUserId || undefined);
-
-    window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId: partnerUuid || partnerId } }));
-    window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
   }, [currentUserId, conversations]);
 
   // Open Chat Handler

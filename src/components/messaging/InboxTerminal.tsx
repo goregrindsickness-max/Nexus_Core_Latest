@@ -2,7 +2,16 @@ import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import { supabase } from '../../lib/supabase';
 import { markChatAsRead, handleMarkAllAsRead } from '../../lib/chat';
 import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
-import { uploadChatAttachmentToStorage } from '../../lib/storageManager';
+import {
+  uploadChatAttachmentToStorage,
+  uploadChatAudioToStorage,
+  uploadChatDocumentToStorage,
+} from '../../lib/storageManager';
+import {
+  fetchCachedUserNexusChats,
+  fetchCachedProfilesDirectory,
+  invalidateSupabaseQueryCache,
+} from '../../lib/supabaseQueryCache';
 import {
   Search,
   Settings,
@@ -38,6 +47,15 @@ import {
   RotateCcw,
   Maximize2,
   Download,
+  Archive,
+  FileText,
+  AlertCircle,
+  RotateCw,
+  Trash2,
+  Flag,
+  Copy,
+  SmilePlus,
+  MoreHorizontal,
 } from 'lucide-react';
 import { InboxPreferences } from './InboxPreferences';
 import { InboxComposerModal, ComposerContact } from './InboxComposerModal';
@@ -46,6 +64,7 @@ import { InlineAudioWaveformCard } from './InlineAudioWaveformCard';
 import { TourOfferCard } from './TourOfferCard';
 import { RichSignalComposerSheet, SignalComposerMode } from './RichSignalComposerSheet';
 import { registerBackHandler } from '../../utils/swipeBackRegistry';
+import { triggerSafeRemoteFileDownload } from '../../utils/financeExport';
 import { usePinchZoom } from '../../hooks/usePinchZoom';
 import {
   THREAD_THEMES,
@@ -61,30 +80,105 @@ import { setActiveDmThreadId, consumePendingDmThread } from '../../lib/pushClien
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
 import {
   InboxConversation,
+  InboxWorkspaceScope,
   GroupMember,
   GroupSystemAction,
   HydratedThreadMessage,
   ReplyReference,
   AudioCardPayload,
   OfferCardPayload,
+  FileAttachmentPayload,
+  ReactionUpdatePayload,
   isValidUuid,
   createClientMsgId,
   createGroupId,
+  buildInboxScopeKey,
   encodeGroupMessagePayload,
   encodeMediaMessagePayload,
   encodeRichMessagePayload,
   parseChatMessagePayload,
   formatDefaultGroupName,
   buildThreadTimeline,
+  extractPersistedReactions,
   aggregateInboxConversations,
   computeOfferStatuses,
+  writePersistedOfferStatus,
   extractSharedLinks,
   prioritizeAndRandomizeSceneNotes,
   readCachedConversations,
   writeCachedConversations,
+  deriveAudioPeaks,
 } from '../../utils/groupMessagingUtils';
 
 export type { InboxConversation };
+
+interface ScopedInboxControls {
+  threadNicknames: Record<string, string>;
+  mutedThreads: Record<string, boolean>;
+  pinnedThreads: Record<string, boolean>;
+  archivedThreads: Record<string, boolean>;
+  deletedThreads: Record<string, number>;
+  blockedContacts: Record<string, boolean>;
+  restrictedContacts: Record<string, boolean>;
+  globalReadReceipts: boolean;
+  globalActiveStatus: boolean;
+  whoCanReachMe: 'everyone' | 'artists_bands' | 'mutuals';
+}
+
+const DEFAULT_SCOPED_CONTROLS: ScopedInboxControls = {
+  threadNicknames: {},
+  mutedThreads: {},
+  pinnedThreads: {},
+  archivedThreads: {},
+  deletedThreads: {},
+  blockedContacts: {},
+  restrictedContacts: {},
+  globalReadReceipts: true,
+  globalActiveStatus: true,
+  whoCanReachMe: 'everyone',
+};
+
+function readScopedInboxControls(scopeKey: string): ScopedInboxControls {
+  if (typeof localStorage === 'undefined') return { ...DEFAULT_SCOPED_CONTROLS };
+  try {
+    const raw = localStorage.getItem(`nexus_inbox_controls_${scopeKey}`);
+    if (!raw) return { ...DEFAULT_SCOPED_CONTROLS };
+    const parsed = JSON.parse(raw);
+    return {
+      threadNicknames: parsed?.threadNicknames || {},
+      mutedThreads: parsed?.mutedThreads || {},
+      pinnedThreads: parsed?.pinnedThreads || {},
+      archivedThreads: parsed?.archivedThreads || {},
+      deletedThreads: parsed?.deletedThreads || {},
+      blockedContacts: parsed?.blockedContacts || {},
+      restrictedContacts: parsed?.restrictedContacts || {},
+      globalReadReceipts:
+        typeof parsed?.globalReadReceipts === 'boolean' ? parsed.globalReadReceipts : true,
+      globalActiveStatus:
+        typeof parsed?.globalActiveStatus === 'boolean' ? parsed.globalActiveStatus : true,
+      whoCanReachMe:
+        parsed?.whoCanReachMe === 'artists_bands' || parsed?.whoCanReachMe === 'mutuals'
+          ? parsed.whoCanReachMe
+          : 'everyone',
+    };
+  } catch {
+    return { ...DEFAULT_SCOPED_CONTROLS };
+  }
+}
+
+function writeScopedInboxControls(scopeKey: string, controls: ScopedInboxControls): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(`nexus_inbox_controls_${scopeKey}`, JSON.stringify(controls));
+  } catch {}
+}
+
+function formatAttachmentBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function formatConversationTimestamp(ts: string): string {
   try {
@@ -164,7 +258,9 @@ const InboxConversationRow: React.FC<{
   isSelected?: boolean;
   isMuted?: boolean;
   isPinned?: boolean;
+  isArchived?: boolean;
   isBlocked?: boolean;
+  showPresence?: boolean;
   unreadCount: number;
   onSelect: () => void;
 }> = ({
@@ -174,11 +270,15 @@ const InboxConversationRow: React.FC<{
   isSelected,
   isMuted,
   isPinned,
+  isArchived,
   isBlocked,
+  showPresence = true,
   unreadCount,
   onSelect,
 }) => {
-  const { formatted, isOnline } = useUserPresence(chat.isGroup ? null : chat);
+  const { formatted, isOnline } = useUserPresence(
+    chat.isGroup || !showPresence ? null : chat
+  );
   const resolvedTheme = theme || getThreadTheme();
   const isUnread = unreadCount > 0 || !chat.isRead;
   const timeFormatted = formatConversationTimestamp(chat.timestamp);
@@ -253,12 +353,14 @@ const InboxConversationRow: React.FC<{
               initials
             )}
           </div>
-          <span
-            className={`w-3 h-3 rounded-full border-2 border-[#0c0e13] absolute bottom-0 right-0 transition-colors ${
-              isBlocked ? 'bg-rose-500' : formatted.dotClass
-            }`}
-            title={formatted.text}
-          />
+          {showPresence && (
+            <span
+              className={`w-3 h-3 rounded-full border-2 border-[#0c0e13] absolute bottom-0 right-0 transition-colors ${
+                isBlocked ? 'bg-rose-500' : formatted.dotClass
+              }`}
+              title={formatted.text}
+            />
+          )}
         </div>
       )}
 
@@ -275,6 +377,7 @@ const InboxConversationRow: React.FC<{
             </span>
             {isPinned && <Pin className={`w-3 h-3 shrink-0 ${resolvedTheme.accentIconClass}`} />}
             {isMuted && <VolumeX className="w-3 h-3 text-zinc-500 shrink-0" />}
+            {isArchived && <Archive className="w-3 h-3 text-violet-400 shrink-0" />}
           </div>
           {timeFormatted && (
             <span
@@ -325,39 +428,66 @@ const InboxConversationRow: React.FC<{
 interface InboxTerminalProps {
   onBack?: () => void;
   userProfile?: any;
+  activeBand?: any;
+  portalRole?: string;
   allProfiles?: any[];
   discoverProfiles?: any[];
   onSelectProfile?: (profile: any) => void;
+  handleReportSubmit?: (targetId: string, reason: string, type: string, details?: string) => void | Promise<void>;
+  triggerNotification?: (msg: string) => void;
+  onActiveThreadChange?: (threadId: string | null) => void;
 }
 
 export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   onBack,
   userProfile: initialUserProfile,
+  activeBand,
+  portalRole,
   allProfiles = [],
   discoverProfiles = [],
   onSelectProfile,
+  handleReportSubmit,
+  triggerNotification,
+  onActiveThreadChange,
 }) => {
+  const [currentUserId, setCurrentUserId] = useState<string | null>(initialUserProfile?.id || null);
+  const [myValidUuids, setMyValidUuids] = useState<string[]>(() =>
+    initialUserProfile?.id && isValidUuid(initialUserProfile.id) ? [initialUserProfile.id] : []
+  );
+  const [userProfile, setUserProfile] = useState<any>(initialUserProfile || null);
+
+  // Strict Band vs. Personal / Industry Pro Workspace Scope
+  const workspaceScope: InboxWorkspaceScope = useMemo(
+    () => buildInboxScopeKey(portalRole, activeBand?.id, currentUserId || initialUserProfile?.id),
+    [portalRole, activeBand?.id, currentUserId, initialUserProfile?.id]
+  );
+  const workspaceScopeRef = useRef<InboxWorkspaceScope>(workspaceScope);
+  workspaceScopeRef.current = workspaceScope;
+  const isBandWorkspace = workspaceScope.workspaceType === 'band' && Boolean(workspaceScope.bandId);
+
   const [conversations, setConversations] = useState<InboxConversation[]>(() => {
-    const bootIds = [
-      initialUserProfile?.id,
-      initialUserProfile?.email,
-    ].filter(Boolean) as string[];
-    return readCachedConversations(bootIds);
+    const bootIds = [initialUserProfile?.id, initialUserProfile?.email].filter(Boolean) as string[];
+    const bootScope = buildInboxScopeKey(portalRole, activeBand?.id, initialUserProfile?.id);
+    return readCachedConversations(bootIds, bootScope.scopeKey);
   });
   const [loading, setLoading] = useState(() => conversations.length === 0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [threadFilter, setThreadFilter] = useState<'all' | 'unread' | 'groups' | 'archived'>('all');
   const [refreshing, setRefreshing] = useState(false);
 
   // Active conversation & messages
   const [selectedContact, setSelectedContact] = useState<InboxConversation | null>(null);
-  const selectedPresence = useUserPresence(selectedContact?.isGroup ? null : selectedContact);
   const [threadMessages, setThreadMessages] = useState<HydratedThreadMessage[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
+  const [threadPageLimit, setThreadPageLimit] = useState(50);
+  const [hasMoreThreadMessages, setHasMoreThreadMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [isSending, setIsSending] = useState(false);
 
-  // Media & Attachments
+  // Media, Audio & Document Attachments
   const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null);
+  const [attachmentDoc, setAttachmentDoc] = useState<FileAttachmentPayload | null>(null);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [showImageInput, setShowImageInput] = useState(false);
   const [customImageUrl, setCustomImageUrl] = useState('');
@@ -368,6 +498,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     timestamp?: string;
   } | null>(null);
   const dmLightboxZoom = usePinchZoom({ minScale: 1, maxScale: 5 });
+
+  // Mobile Touch Message Action Sheet & Report Message Modal
+  const [actionSheetMsg, setActionSheetMsg] = useState<HydratedThreadMessage | null>(null);
+  const [reportingMsg, setReportingMsg] = useState<HydratedThreadMessage | null>(null);
+  const [reportMsgReason, setReportMsgReason] = useState('Harassment or abusive language');
+  const [keyboardOffsetPx, setKeyboardOffsetPx] = useState(0);
 
   useEffect(() => {
     dmLightboxZoom.reset();
@@ -393,49 +529,147 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     };
   }, [activeLightboxImage]);
 
-  // Modals & Preferences
+  // Track mobile virtual keyboard height via visualViewport so composer stays visible
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const updateOffset = () => {
+      const diff = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboardOffsetPx(diff > 80 ? Math.round(diff) : 0);
+    };
+    vv.addEventListener('resize', updateOffset);
+    vv.addEventListener('scroll', updateOffset);
+    return () => {
+      vv.removeEventListener('resize', updateOffset);
+      vv.removeEventListener('scroll', updateOffset);
+    };
+  }, []);
+
+  // Modals & Persisted Per-Scope Preferences / Controls
   const [showSettings, setShowSettings] = useState(false);
   const [showThreadSettings, setShowThreadSettings] = useState(false);
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [threadThemes, setThreadThemes] = useState<Record<string, string>>(() =>
     readStoredThreadThemes()
   );
-  const [threadNicknames, setThreadNicknames] = useState<Record<string, string>>({});
-  const [mutedThreads, setMutedThreads] = useState<Record<string, boolean>>({});
-  const [pinnedThreads, setPinnedThreads] = useState<Record<string, boolean>>({});
-  const [blockedContacts, setBlockedContacts] = useState<Record<string, boolean>>({});
-  const [restrictedContacts, setRestrictedContacts] = useState<Record<string, boolean>>({});
+
+  const initialControls = useMemo(
+    () => readScopedInboxControls(workspaceScope.scopeKey),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const [threadNicknames, setThreadNicknames] = useState<Record<string, string>>(
+    initialControls.threadNicknames
+  );
+  const [mutedThreads, setMutedThreads] = useState<Record<string, boolean>>(
+    initialControls.mutedThreads
+  );
+  const [pinnedThreads, setPinnedThreads] = useState<Record<string, boolean>>(
+    initialControls.pinnedThreads
+  );
+  const [archivedThreads, setArchivedThreads] = useState<Record<string, boolean>>(
+    initialControls.archivedThreads
+  );
+  const [deletedThreads, setDeletedThreads] = useState<Record<string, number>>(
+    initialControls.deletedThreads
+  );
+  const [blockedContacts, setBlockedContacts] = useState<Record<string, boolean>>(
+    initialControls.blockedContacts
+  );
+  const [restrictedContacts, setRestrictedContacts] = useState<Record<string, boolean>>(
+    initialControls.restrictedContacts
+  );
+  const [globalReadReceipts, setGlobalReadReceipts] = useState<boolean>(
+    initialControls.globalReadReceipts
+  );
+  const [globalActiveStatus, setGlobalActiveStatus] = useState<boolean>(
+    initialControls.globalActiveStatus
+  );
+  const [whoCanReachMe, setWhoCanReachMe] = useState<'everyone' | 'artists_bands' | 'mutuals'>(
+    initialControls.whoCanReachMe
+  );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const globalReadReceiptsRef = useRef(globalReadReceipts);
+  globalReadReceiptsRef.current = globalReadReceipts;
+  const globalActiveStatusRef = useRef(globalActiveStatus);
+  globalActiveStatusRef.current = globalActiveStatus;
+
+  const selectedPresence = useUserPresence(
+    selectedContact?.isGroup || !globalActiveStatus ? null : selectedContact
+  );
+
+  // Persist per-scope controls cleanly whenever updated
+  const prevScopeKeyRef = useRef(workspaceScope.scopeKey);
+  useEffect(() => {
+    if (prevScopeKeyRef.current !== workspaceScope.scopeKey) {
+      prevScopeKeyRef.current = workspaceScope.scopeKey;
+      const loaded = readScopedInboxControls(workspaceScope.scopeKey);
+      setThreadNicknames(loaded.threadNicknames);
+      setMutedThreads(loaded.mutedThreads);
+      setPinnedThreads(loaded.pinnedThreads);
+      setArchivedThreads(loaded.archivedThreads);
+      setDeletedThreads(loaded.deletedThreads);
+      setBlockedContacts(loaded.blockedContacts);
+      setRestrictedContacts(loaded.restrictedContacts);
+      setGlobalReadReceipts(loaded.globalReadReceipts);
+      setGlobalActiveStatus(loaded.globalActiveStatus);
+      setWhoCanReachMe(loaded.whoCanReachMe);
+      setSelectedContact(null);
+      setThreadMessages([]);
+      setThreadPageLimit(50);
+      setHasMoreThreadMessages(false);
+      const scopedCached = readCachedConversations(
+        [currentUserIdRef.current || '', initialUserProfileRef.current?.id || ''].filter(Boolean),
+        workspaceScope.scopeKey
+      );
+      setConversations(scopedCached);
+      return;
+    }
+
+    writeScopedInboxControls(workspaceScope.scopeKey, {
+      threadNicknames,
+      mutedThreads,
+      pinnedThreads,
+      archivedThreads,
+      deletedThreads,
+      blockedContacts,
+      restrictedContacts,
+      globalReadReceipts,
+      globalActiveStatus,
+      whoCanReachMe,
+    });
+  }, [
+    workspaceScope.scopeKey,
+    threadNicknames,
+    mutedThreads,
+    pinnedThreads,
+    archivedThreads,
+    deletedThreads,
+    blockedContacts,
+    restrictedContacts,
+    globalReadReceipts,
+    globalActiveStatus,
+    whoCanReachMe,
+  ]);
 
   const activeThreadTheme = useMemo(
     () => getThreadTheme(selectedContact ? threadThemes[selectedContact.contactId] : undefined),
     [selectedContact, threadThemes]
   );
 
-  const handleSetThreadTheme = useCallback(
-    (contactId: string, themeId: string) => {
-      if (!contactId) return;
-      const chosen = getThreadTheme(themeId);
-      setThreadThemes((prev) => {
-        const next = { ...prev, [contactId]: chosen.id };
-        writeStoredThreadThemes(next);
-        return next;
-      });
-      setToastMessage(`Thread theme set to ${chosen.name}`);
-    },
-    []
-  );
+  const handleSetThreadTheme = useCallback((contactId: string, themeId: string) => {
+    if (!contactId) return;
+    const chosen = getThreadTheme(themeId);
+    setThreadThemes((prev) => {
+      const next = { ...prev, [contactId]: chosen.id };
+      writeStoredThreadThemes(next);
+      return next;
+    });
+    setToastMessage(`Thread theme set to ${chosen.name}`);
+  }, []);
 
-  const [currentUserId, setCurrentUserId] = useState<string | null>(initialUserProfile?.id || null);
-  const [myValidUuids, setMyValidUuids] = useState<string[]>(() =>
-    initialUserProfile?.id && isValidUuid(initialUserProfile.id) ? [initialUserProfile.id] : []
-  );
-  const [userProfile, setUserProfile] = useState<any>(initialUserProfile || null);
-  const [globalReadReceipts, setGlobalReadReceipts] = useState(true);
-  const [globalActiveStatus, setGlobalActiveStatus] = useState(true);
-  const [whoCanReachMe, setWhoCanReachMe] = useState<'everyone' | 'artists_bands' | 'mutuals'>('everyone');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Message Reactions State
+  // Message Reactions State (hydrated from persisted reactionUpdate rows + optimistic updates)
   const [messageReactions, setMessageReactions] = useState<Record<string, string[]>>({});
 
   const [myNote, setMyNote] = useState<string | null>(() => {
@@ -495,6 +729,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   const composerInputRef = useRef<HTMLInputElement>(null);
   const msgRefsMap = useRef<Record<string, HTMLDivElement | null>>({});
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStartRef = useRef<{
     msgId: string;
     startX: number;
@@ -504,23 +739,39 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const myThreadDisplayName =
-    userProfile?.full_name || userProfile?.name || userProfile?.console_handle || 'You';
-  const myThreadAvatar =
-    userProfile?.avatar_url || userProfile?.avatar || initialUserProfile?.avatar_url || undefined;
+  // Active sender identity respects activeBand when posting in band workspace
+  const myThreadDisplayName = isBandWorkspace
+    ? activeBand?.name ||
+      activeBand?.band_name ||
+      userProfile?.full_name ||
+      userProfile?.name ||
+      'Band'
+    : userProfile?.full_name || userProfile?.name || userProfile?.console_handle || 'You';
+
+  const myThreadAvatar = isBandWorkspace
+    ? activeBand?.logo_url ||
+      activeBand?.avatar_url ||
+      activeBand?.logo ||
+      userProfile?.avatar_url ||
+      userProfile?.avatar ||
+      undefined
+    : userProfile?.avatar_url || userProfile?.avatar || initialUserProfile?.avatar_url || undefined;
+
   const threadPresenceKey = useMemo(
     () =>
-      computeThreadPresenceKey(
-        currentUserId,
-        selectedContact?.contactId,
-        selectedContact?.isGroup
-      ),
-    [currentUserId, selectedContact?.contactId, selectedContact?.isGroup]
+      globalActiveStatus
+        ? computeThreadPresenceKey(
+            currentUserId,
+            selectedContact?.contactId,
+            selectedContact?.isGroup
+          )
+        : null,
+    [globalActiveStatus, currentUserId, selectedContact?.contactId, selectedContact?.isGroup]
   );
 
   const { typingUsers, memberReadMap, notifyTyping, notifyReadMessage } = useThreadPresence({
     threadKey: threadPresenceKey,
-    myUserId: currentUserId,
+    myUserId: globalActiveStatus ? currentUserId : null,
     myName: myThreadDisplayName,
     myAvatar: myThreadAvatar,
   });
@@ -539,14 +790,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   }, [threadMessages]);
 
   useEffect(() => {
-    if (latestNonTempMsgId && selectedContact?.contactId) {
+    if (globalReadReceipts && latestNonTempMsgId && selectedContact?.contactId) {
       notifyReadMessageRef.current(latestNonTempMsgId);
     }
-  }, [latestNonTempMsgId, selectedContact?.contactId]);
+  }, [globalReadReceipts, latestNonTempMsgId, selectedContact?.contactId]);
 
   const offerStatusMap = useMemo(
-    () => computeOfferStatuses(threadMessages),
-    [threadMessages]
+    () => computeOfferStatuses(threadMessages, workspaceScope.scopeKey),
+    [threadMessages, workspaceScope.scopeKey]
   );
 
   const sharedThreadLinks = useMemo(
@@ -567,6 +818,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           m.offerCard?.title,
           m.offerCard?.venue,
           m.offerCard?.city,
+          m.attachment?.name,
         ]
           .filter(Boolean)
           .join(' ')
@@ -600,23 +852,15 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     }
   }, [matchedThreadMsgIds, activeMatchIdx]);
 
-  const handleToggleMessageReaction = (msgId: string, emoji: string) => {
-    setMessageReactions((prev) => {
-      const existing = prev[msgId] || [];
-      const updated = existing.includes(emoji)
-        ? existing.filter((e) => e !== emoji)
-        : [...existing, emoji];
-      return { ...prev, [msgId]: updated };
-    });
-  };
-
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [threadMessages.length]);
+    if (!loadingOlderMessages) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [threadMessages.length, loadingOlderMessages]);
 
   useEffect(() => {
     if (toastMessage) {
-      const timer = setTimeout(() => setToastMessage(null), 2600);
+      const timer = setTimeout(() => setToastMessage(null), 2800);
       return () => clearTimeout(timer);
     }
   }, [toastMessage]);
@@ -624,6 +868,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     };
   }, []);
 
@@ -881,7 +1126,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   const resolveCurrentUser = useCallback(async () => {
     let primaryUid: string | undefined;
     let email: string | undefined;
-    let profileData: any = initialUserProfile || null;
+    let profileData: any = initialUserProfileRef.current || null;
     const uuidSet = new Set<string>();
     const identifierSet = new Set<string>();
 
@@ -894,7 +1139,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     };
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (session?.user?.id) {
         primaryUid = session.user.id;
         collectId(session.user.id);
@@ -904,7 +1151,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         identifierSet.add(email);
       }
       if (!primaryUid) {
-        const { data: { user } } = await supabase.auth.getUser();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
         if (user?.id) {
           primaryUid = user.id;
           collectId(user.id);
@@ -918,47 +1167,30 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       console.warn('[InboxTerminal] Auth session resolution notice:', e);
     }
 
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const authTokenRaw = localStorage.getItem('nexus_core_auth_token');
-        if (authTokenRaw) {
-          const parsed = JSON.parse(authTokenRaw);
-          if (parsed?.user?.id) {
-            if (!primaryUid) primaryUid = parsed.user.id;
-            collectId(parsed.user.id);
-          }
-          if (!email && parsed?.user?.email) {
-            email = parsed.user.email.toLowerCase().trim();
-            identifierSet.add(email);
-          }
-        }
-      } catch {}
-
-      const sbKey = Object.keys(localStorage).find((k) => k.includes('sb-') && k.includes('-auth-token'));
-      if (sbKey) {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(sbKey) || '{}');
-          if (parsed?.user?.id) {
-            if (!primaryUid) primaryUid = parsed.user.id;
-            collectId(parsed.user.id);
-          }
-          if (!email && parsed?.user?.email) {
-            email = parsed.user.email.toLowerCase().trim();
-            identifierSet.add(email);
-          }
-        } catch {}
+    const initProf = initialUserProfileRef.current;
+    if (initProf?.id) {
+      if (!primaryUid || String(initProf.id).toLowerCase() === String(primaryUid).toLowerCase()) {
+        if (!primaryUid) primaryUid = initProf.id;
+        collectId(initProf.id);
       }
+    }
+    if (initProf?.email) {
+      const initEmail = String(initProf.email).toLowerCase().trim();
+      if (!email || email === initEmail) {
+        if (!email) email = initEmail;
+        identifierSet.add(initEmail);
+      }
+    }
 
+    // Fallback to cached profile ONLY when no live auth session or prop profile was resolved
+    if (!primaryUid && typeof localStorage !== 'undefined') {
       try {
-        const activeProfId = localStorage.getItem('nexus_active_profile_id');
-        if (activeProfId) collectId(activeProfId);
-
-        const stored = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
+        const stored = localStorage.getItem('nexus_core_user_profile');
         if (stored) {
           const parsedProfile = JSON.parse(stored);
           if (!profileData) profileData = parsedProfile;
-          if (parsedProfile?.id) {
-            if (!primaryUid) primaryUid = parsedProfile.id;
+          if (parsedProfile?.id && isValidUuid(parsedProfile.id)) {
+            primaryUid = parsedProfile.id;
             collectId(parsedProfile.id);
           }
           if (!email && parsedProfile?.email) {
@@ -969,19 +1201,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       } catch {}
     }
 
-    const initProf = initialUserProfileRef.current;
-    if (initProf?.id) {
-      if (!primaryUid) primaryUid = initProf.id;
-      collectId(initProf.id);
-    }
-    if (initProf?.email) {
-      if (!email) email = String(initProf.email).toLowerCase().trim();
-      identifierSet.add(String(initProf.email).toLowerCase().trim());
-    }
-
     if (primaryUid && (!profileData || !profileData.full_name)) {
       try {
-        const { data } = await supabase.from('profiles').select('*').eq('id', primaryUid).maybeSingle();
+        const { data } = await supabase
+          .from('profiles')
+          .select('id, email, full_name, console_handle, avatar_url, account_type, update_ticker')
+          .eq('id', primaryUid)
+          .maybeSingle();
         if (data) profileData = { ...(profileData || {}), ...data };
       } catch {}
     }
@@ -1023,171 +1249,178 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     };
   }, []);
 
-  // Fetch conversations across ALL valid user UUIDs (both 1-on-1 DMs and Group Threads)
-  const fetchInboxConversations = useCallback(async () => {
-    setRefreshing(true);
-    const { uid, email, allUuids, allIdentifiers } = await resolveCurrentUser();
+  // Fetch conversations via cached Supabase reads scoped to active Band vs. Personal workspace
+  const fetchInboxConversations = useCallback(
+    async (opts?: { forceFresh?: boolean }) => {
+      setRefreshing(true);
+      const activeScope = workspaceScopeRef.current;
+      const { uid, email, allUuids, allIdentifiers } = await resolveCurrentUser();
 
-    if (allUuids.length === 0) {
-      console.warn('[InboxTerminal] Deferred sync: Waiting for active session UUID.');
-      const cached = readCachedConversations([uid || '', email || ''].filter(Boolean));
-      if (cached.length > 0) {
-        setConversations((prev) => (prev.length > 0 ? prev : cached));
-      }
-      setLoading(false);
-      setRefreshing(false);
-      return;
-    }
-
-    // Hydrate cache immediately if state is still empty
-    const cached = readCachedConversations([...allUuids, ...(email ? [email] : [])]);
-    if (cached.length > 0) {
-      setConversations((prev) => (prev.length === 0 ? cached : prev));
-    }
-
-    const filterConditions: string[] = [];
-    allUuids.forEach((id) => {
-      filterConditions.push(`sender_id.eq.${id}`);
-      filterConditions.push(`receiver_id.eq.${id}`);
-      filterConditions.push(`recipient_id.eq.${id}`);
-    });
-
-    try {
-      const { data: messages, error } = await supabase
-        .from('nexus_chats')
-        .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
-        .or(filterConditions.join(','))
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      if (error) {
-        console.error('[InboxTerminal] Error fetching nexus_chats:', error.message);
-        setLoading(false);
-        setRefreshing(false);
-        return;
-      }
-
-      if (!messages || messages.length === 0) {
-        setConversations([]);
-        writeCachedConversations([...allUuids, ...(email ? [email] : [])], []);
-        setLoading(false);
-        setRefreshing(false);
-        return;
-      }
-
-      // Collect all partner IDs and group member IDs so profile details hydrate cleanly
-      const profileIdsToFetch = new Set<string>();
-      const myLowerSet = new Set(allIdentifiers.map((id) => id.toLowerCase()));
-
-      messages.forEach((msg: any) => {
-        const parsed = parseChatMessagePayload(msg);
-        if (parsed.group) {
-          (parsed.group.members || []).forEach((m) => {
-            if (m?.id) profileIdsToFetch.add(String(m.id));
-          });
-        } else {
-          const isMe = myLowerSet.has(String(msg.sender_id || '').toLowerCase());
-          const partner = isMe ? msg.receiver_id || msg.recipient_id : msg.sender_id;
-          if (partner && !myLowerSet.has(String(partner).toLowerCase())) {
-            profileIdsToFetch.add(String(partner));
-          }
+      if (allUuids.length === 0) {
+        const cached = readCachedConversations(
+          [uid || '', email || ''].filter(Boolean),
+          activeScope.scopeKey
+        );
+        if (cached.length > 0) {
+          setConversations((prev) => (prev.length > 0 ? prev : cached));
         }
-      });
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
 
-      const profileMap = new Map<string, any>();
-      const idsArray = Array.from(profileIdsToFetch);
-      if (idsArray.length > 0) {
-        const profileFilters: string[] = [];
-        idsArray.forEach((id) => {
-          if (isValidUuid(id)) profileFilters.push(`id.eq.${id}`);
-          else if (id.includes('@')) profileFilters.push(`email.eq.${id.toLowerCase().trim()}`);
-          else profileFilters.push(`console_handle.eq.${id}`);
+      // Hydrate scoped cache immediately if state is still empty
+      const cached = readCachedConversations(
+        [...allUuids, ...(email ? [email] : [])],
+        activeScope.scopeKey
+      );
+      if (cached.length > 0) {
+        setConversations((prev) => (prev.length === 0 ? cached : prev));
+      }
+
+      try {
+        if (opts?.forceFresh) {
+          invalidateSupabaseQueryCache('nexus_chats:user:');
+        }
+        const messages = await fetchCachedUserNexusChats(supabase, allUuids, { limit: 80 });
+
+        if (!messages || messages.length === 0) {
+          setConversations([]);
+          writeCachedConversations(
+            [...allUuids, ...(email ? [email] : [])],
+            [],
+            activeScope.scopeKey
+          );
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+
+        // Hydrate partner profiles from cached directory first, then targeted lookup only for missing UUIDs
+        const profileMap = new Map<string, any>();
+        const registerProfile = (p: any) => {
+          if (!p) return;
+          if (p.id) {
+            profileMap.set(p.id, p);
+            profileMap.set(String(p.id).toLowerCase(), p);
+          }
+          if (p.email) profileMap.set(String(p.email).toLowerCase().trim(), p);
+          if (p.console_handle) profileMap.set(String(p.console_handle).toLowerCase().trim(), p);
+        };
+
+        const directoryProfiles = await fetchCachedProfilesDirectory(supabase, { limit: 150 });
+        (directoryProfiles || []).forEach(registerProfile);
+        (allProfilesRef.current || []).forEach(registerProfile);
+        (discoverProfilesRef.current || []).forEach(registerProfile);
+
+        const missingIds = new Set<string>();
+        const myLowerSet = new Set(allIdentifiers.map((id) => id.toLowerCase()));
+
+        messages.forEach((msg: any) => {
+          const parsed = parseChatMessagePayload(msg);
+          if (parsed.group) {
+            (parsed.group.members || []).forEach((m) => {
+              if (m?.id && !profileMap.has(String(m.id).toLowerCase())) {
+                missingIds.add(String(m.id));
+              }
+            });
+          } else {
+            const isMe = myLowerSet.has(String(msg.sender_id || '').toLowerCase());
+            const partner = isMe ? msg.receiver_id || msg.recipient_id : msg.sender_id;
+            if (
+              partner &&
+              !myLowerSet.has(String(partner).toLowerCase()) &&
+              !profileMap.has(String(partner).toLowerCase())
+            ) {
+              missingIds.add(String(partner));
+            }
+          }
         });
 
-        if (profileFilters.length > 0) {
-          const { data: profiles } = await supabase
+        const missingUuidArr = Array.from(missingIds).filter((id) => isValidUuid(id));
+        if (missingUuidArr.length > 0) {
+          const { data: extraProfiles } = await supabase
             .from('profiles')
             .select('id, email, full_name, console_handle, avatar_url, account_type')
-            .or(profileFilters.join(','));
-
-          profiles?.forEach((p) => {
-            if (p.id) {
-              profileMap.set(p.id, p);
-              profileMap.set(p.id.toLowerCase(), p);
-            }
-            if (p.email) profileMap.set(p.email.toLowerCase().trim(), p);
-            if (p.console_handle) profileMap.set(p.console_handle.toLowerCase().trim(), p);
-          });
+            .in('id', missingUuidArr.slice(0, 40));
+          (extraProfiles || []).forEach(registerProfile);
         }
-      }
 
-      const aggregated = aggregateInboxConversations(messages, allIdentifiers, profileMap).map((conv) => {
-        if (conv.isGroup && conv.members) {
-          const enrichedMembers = conv.members.map((m) => {
-            const p = profileMap.get(m.id) || profileMap.get(m.id.toLowerCase());
-            if (!p) return m;
+        const aggregated = aggregateInboxConversations(
+          messages,
+          allIdentifiers,
+          profileMap,
+          activeScope
+        ).map((conv) => {
+          if (conv.isGroup && conv.members) {
+            const enrichedMembers = conv.members.map((m) => {
+              const p = profileMap.get(m.id) || profileMap.get(m.id.toLowerCase());
+              if (!p) return m;
+              return {
+                ...m,
+                name: m.name || p.full_name || p.console_handle || 'Member',
+                avatarUrl: m.avatarUrl || p.avatar_url || undefined,
+                role: m.role || (p.account_type || 'USER').toUpperCase(),
+                email: m.email || p.email,
+              };
+            });
             return {
-              ...m,
-              name: m.name || p.full_name || p.console_handle || 'Member',
-              avatarUrl: m.avatarUrl || p.avatar_url || undefined,
-              role: m.role || (p.account_type || 'USER').toUpperCase(),
-              email: m.email || p.email,
+              ...conv,
+              members: enrichedMembers,
+              profileName:
+                conv.groupName || formatDefaultGroupName(enrichedMembers, allIdentifiers),
             };
-          });
-          return {
-            ...conv,
-            members: enrichedMembers,
-            profileName:
-              conv.groupName || formatDefaultGroupName(enrichedMembers, allIdentifiers),
-          };
-        }
-        return conv;
-      });
+          }
+          return conv;
+        });
 
-      setConversations((prev) => {
-        // Preserve newly initiated unsent drafts/conversations created during this session
-        const activeDrafts = prev.filter(
-          (p) =>
-            !aggregated.some(
-              (a) => String(a.contactId).toLowerCase() === String(p.contactId).toLowerCase()
-            ) &&
-            selectedContactRef.current?.contactId === p.contactId
-        );
-        const merged = [...activeDrafts, ...aggregated];
-        writeCachedConversations([...allUuids, ...(email ? [email] : [])], merged);
-        return merged;
-      });
-
-      // If a thread was opened via push notification deep-link before conversations hydrated, enrich selectedContact now
-      if (selectedContactRef.current?.contactId) {
-        const activeCid = String(selectedContactRef.current.contactId).toLowerCase();
-        const hydratedMatch = aggregated.find(
-          (a) => String(a.contactId).toLowerCase() === activeCid
-        );
-        if (hydratedMatch) {
-          setSelectedContact((prev) =>
-            prev && String(prev.contactId).toLowerCase() === activeCid
-              ? {
-                  ...prev,
-                  ...hydratedMatch,
-                  isRead: true,
-                  unreadCount: 0,
-                }
-              : prev
+        setConversations((prev) => {
+          const activeDrafts = prev.filter(
+            (p) =>
+              !aggregated.some(
+                (a) => String(a.contactId).toLowerCase() === String(p.contactId).toLowerCase()
+              ) && selectedContactRef.current?.contactId === p.contactId
           );
-        }
-      }
-    } catch (err) {
-      console.error('[InboxTerminal] Exception querying inbox conversations:', err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [resolveCurrentUser]);
+          const merged = [...activeDrafts, ...aggregated];
+          writeCachedConversations(
+            [...allUuids, ...(email ? [email] : [])],
+            merged,
+            activeScope.scopeKey
+          );
+          return merged;
+        });
 
-  // Fetch thread messages for either a 1-on-1 DM or a Group Thread
+        if (selectedContactRef.current?.contactId) {
+          const activeCid = String(selectedContactRef.current.contactId).toLowerCase();
+          const hydratedMatch = aggregated.find(
+            (a) => String(a.contactId).toLowerCase() === activeCid
+          );
+          if (hydratedMatch) {
+            setSelectedContact((prev) =>
+              prev && String(prev.contactId).toLowerCase() === activeCid
+                ? {
+                    ...prev,
+                    ...hydratedMatch,
+                    isRead: true,
+                    unreadCount: 0,
+                  }
+                : prev
+            );
+          }
+        }
+      } catch (err) {
+        console.error('[InboxTerminal] Exception querying inbox conversations:', err);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [resolveCurrentUser]
+  );
+
+  // Fetch thread messages for either a 1-on-1 DM or a Group Thread (with pagination & reaction hydration)
   const fetchThreadMessages = useCallback(
-    async (target: InboxConversation | string) => {
+    async (target: InboxConversation | string, opts?: { limit?: number; isLoadOlder?: boolean }) => {
       const targetConv: InboxConversation | null =
         typeof target === 'string'
           ? conversationsRef.current.find((c) => c.contactId === target) || {
@@ -1202,11 +1435,19 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           : target;
 
       if (!targetConv?.contactId) return;
-      setThreadLoading(true);
+      const effectiveLimit = Math.min(250, Math.max(50, opts?.limit ?? 50));
+      const activeScope = workspaceScopeRef.current;
+
+      if (opts?.isLoadOlder) {
+        setLoadingOlderMessages(true);
+      } else {
+        setThreadLoading(true);
+      }
 
       const { uid, allUuids, allIdentifiers } = await resolveCurrentUser();
       if (allUuids.length === 0 && !uid) {
         setThreadLoading(false);
+        setLoadingOlderMessages(false);
         return;
       }
 
@@ -1227,45 +1468,61 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
             .or(orConditions.join(','))
             .order('created_at', { ascending: false })
-            .limit(50);
+            .limit(effectiveLimit);
 
+          setHasMoreThreadMessages(Boolean(data && data.length >= effectiveLimit));
           rawRows = (data || []).slice().reverse();
           const timeline = buildThreadTimeline(rawRows, {
             groupId: targetConv.groupId,
             myIds: allIdentifiers,
+            scope: activeScope,
           });
-          setThreadMessages(timeline);
+          setThreadMessages((prev) => {
+            const failedLocal = prev.filter((m) => m.deliveryStatus === 'failed');
+            return failedLocal.length > 0 ? [...timeline, ...failedLocal] : timeline;
+          });
 
-          // Mark any unread incoming group rows for this group as read
-          const myLower = new Set(allIdentifiers.map((id) => id.toLowerCase()));
-          const unreadRowIds = timeline
-            .filter(
-              (m) =>
-                !myLower.has(m.sender_id.toLowerCase()) &&
-                m.raw?.id &&
-                (m.raw.is_read === false || m.raw.is_read === null)
-            )
-            .map((m) => m.raw.id);
+          const persistedReactions = extractPersistedReactions(rawRows, {
+            groupId: targetConv.groupId,
+            myIds: allIdentifiers,
+            scope: activeScope,
+          });
+          if (Object.keys(persistedReactions).length > 0) {
+            setMessageReactions((prev) => ({ ...prev, ...persistedReactions }));
+          }
 
-          // Also collect any raw unread rows for this group
-          rawRows.forEach((r: any) => {
-            const parsed = parseChatMessagePayload(r);
-            if (
-              parsed.group?.groupId === targetConv.groupId &&
-              !myLower.has(String(r.sender_id || '').toLowerCase()) &&
-              (r.is_read === false || r.is_read === null) &&
-              r.id &&
-              !unreadRowIds.includes(r.id)
-            ) {
-              unreadRowIds.push(r.id);
+          // Mark unread incoming group rows as read ONLY when read receipts are enabled
+          if (globalReadReceiptsRef.current) {
+            const myLower = new Set(allIdentifiers.map((id) => id.toLowerCase()));
+            const unreadRowIds = timeline
+              .filter(
+                (m) =>
+                  !myLower.has(m.sender_id.toLowerCase()) &&
+                  m.raw?.id &&
+                  (m.raw.is_read === false || m.raw.is_read === null)
+              )
+              .map((m) => m.raw.id);
+
+            rawRows.forEach((r: any) => {
+              const parsed = parseChatMessagePayload(r);
+              if (
+                parsed.group?.groupId === targetConv.groupId &&
+                !myLower.has(String(r.sender_id || '').toLowerCase()) &&
+                (r.is_read === false || r.is_read === null) &&
+                r.id &&
+                !unreadRowIds.includes(r.id)
+              ) {
+                unreadRowIds.push(r.id);
+              }
+            });
+
+            if (unreadRowIds.length > 0) {
+              await supabase
+                .from('nexus_chats')
+                .update({ is_read: true })
+                .in('id', unreadRowIds);
+              invalidateSupabaseQueryCache('nexus_chats:user:');
             }
-          });
-
-          if (unreadRowIds.length > 0) {
-            await supabase
-              .from('nexus_chats')
-              .update({ is_read: true })
-              .in('id', unreadRowIds);
           }
         } else {
           const cid = targetConv.contactId;
@@ -1287,9 +1544,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
             .or(queryPairs.join(','))
             .order('created_at', { ascending: false })
-            .limit(50);
+            .limit(effectiveLimit);
 
           if (!error && data) {
+            setHasMoreThreadMessages(data.length >= effectiveLimit);
             rawRows = data.slice().reverse();
           } else {
             const orFallback = activeUuids
@@ -1305,18 +1563,31 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
               .or(orFallback)
               .order('created_at', { ascending: false })
-              .limit(50);
+              .limit(effectiveLimit);
+            setHasMoreThreadMessages(Boolean(fallbackData && fallbackData.length >= effectiveLimit));
             rawRows = (fallbackData || []).slice().reverse();
           }
 
           const timeline = buildThreadTimeline(rawRows, {
             contactId: cid,
             myIds: allIdentifiers,
+            scope: activeScope,
           });
-          setThreadMessages(timeline);
+          setThreadMessages((prev) => {
+            const failedLocal = prev.filter((m) => m.deliveryStatus === 'failed');
+            return failedLocal.length > 0 ? [...timeline, ...failedLocal] : timeline;
+          });
+
+          const persistedReactions = extractPersistedReactions(rawRows, {
+            contactId: cid,
+            myIds: allIdentifiers,
+            scope: activeScope,
+          });
+          if (Object.keys(persistedReactions).length > 0) {
+            setMessageReactions((prev) => ({ ...prev, ...persistedReactions }));
+          }
         }
 
-        // Update local unread state immediately
         setConversations((prev) =>
           prev.map((c) =>
             c.contactId === targetConv.contactId
@@ -1328,25 +1599,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         console.error('[InboxTerminal] Exception querying thread messages:', e);
       } finally {
         setThreadLoading(false);
+        setLoadingOlderMessages(false);
       }
     },
     [resolveCurrentUser]
   );
 
-  // Fetch real profiles for top active strip
+  // Fetch real profiles for top active strip via cached profiles directory
   const fetchRealProfilesForStories = useCallback(async () => {
     try {
-      const { data: dbProfiles, error } = await supabase
-        .from('profiles')
-        .select(
-          'id, email, full_name, console_handle, avatar_url, bio, top_song_title, update_ticker, account_type, genre_tags, created_at'
-        )
-        .order('created_at', { ascending: false })
-        .limit(100);
-
-      if (error) {
-        console.warn('[InboxTerminal] Querying profiles notice:', error.message);
-      }
+      const dbProfiles = await fetchCachedProfilesDirectory(supabase, { limit: 100 });
 
       const combinedList: any[] = [];
       const seenIds = new Set<string>();
@@ -1474,18 +1736,25 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     fetchRealProfilesForStories();
   }, [allProfiles?.length, discoverProfiles?.length, initialUserProfile?.id, fetchRealProfilesForStories]);
 
-  // Primary Inbox Sync + Auth Subscription + Supabase Realtime Listener
+  // Primary Inbox Sync + Auth Subscription + Supabase Realtime Listener (INSERT + UPDATE)
   useEffect(() => {
     fetchInboxConversations();
 
     const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user?.id) {
-        fetchInboxConversations();
+        fetchInboxConversations({ forceFresh: true });
       }
     });
 
-    const handleSync = () => {
-      fetchInboxConversations();
+    let externalSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      // Ignore self-dispatched events to avoid redundant round-trip fetches
+      if (detail?.source === 'inbox_terminal') return;
+      if (externalSyncTimer) clearTimeout(externalSyncTimer);
+      externalSyncTimer = setTimeout(() => {
+        fetchInboxConversations({ forceFresh: true });
+      }, 600);
     };
     const handleReadSync = (e: any) => {
       const readChatId = e.detail?.chatId;
@@ -1507,13 +1776,28 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     window.addEventListener('nexus_chat_read', handleReadSync);
     window.addEventListener('nexus_all_read', handleAllReadSync);
 
-    const realtimeUserId = currentUserIdRef.current || initialUserProfile?.id || '';
+    const realtimeUserId = currentUserId || initialUserProfile?.id || '';
     const unsubscribeChats = subscribeToUserNexusChats(
       realtimeUserId,
       (payload) => {
-        if (payload.eventType && payload.eventType !== 'INSERT') return;
         const incomingMessage = payload.new as any;
         if (!incomingMessage) return;
+
+        // Live read-receipt tick update on UPDATE without full reload
+        if (payload.eventType === 'UPDATE') {
+          if (incomingMessage.id && typeof incomingMessage.is_read === 'boolean') {
+            setThreadMessages((prev) =>
+              prev.map((m) =>
+                m.id === incomingMessage.id || m.raw?.id === incomingMessage.id
+                  ? { ...m, is_read: incomingMessage.is_read }
+                  : m
+              )
+            );
+          }
+          return;
+        }
+
+        if (payload.eventType && payload.eventType !== 'INSERT') return;
 
         const activeUuidLower = new Set(
           [currentUserIdRef.current, ...myValidUuidsRef.current]
@@ -1534,7 +1818,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           return;
         }
 
-        fetchInboxConversations();
+        invalidateSupabaseQueryCache('nexus_chats:user:');
+        fetchInboxConversations({ forceFresh: true });
 
         const currentOpen = selectedContactRef.current;
         if (!currentOpen) return;
@@ -1552,27 +1837,34 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               incomingMessage.receiver_id === activePartnerId ||
               incomingMessage.recipient_id === activePartnerId)
           ) {
-            if (incomingMessage.sender_id === activePartnerId) {
-              markChatAsRead(
-                incomingMessage.sender_id,
-                currentUserIdRef.current || undefined
-              );
+            if (incomingMessage.sender_id === activePartnerId && globalReadReceiptsRef.current) {
+              markChatAsRead(incomingMessage.sender_id, currentUserIdRef.current || undefined, {
+                scopeKey: workspaceScopeRef.current.scopeKey,
+                userEmail: userProfileRef.current?.email,
+              });
             }
             fetchThreadMessages(currentOpen);
           }
         }
       },
-      'INSERT'
+      '*'
     );
 
     return () => {
+      if (externalSyncTimer) clearTimeout(externalSyncTimer);
       authSub?.subscription?.unsubscribe();
       window.removeEventListener('nexus_chats_updated', handleSync);
       window.removeEventListener('nexus_chat_read', handleReadSync);
       window.removeEventListener('nexus_all_read', handleAllReadSync);
       unsubscribeChats();
     };
-  }, [initialUserProfile?.id, fetchInboxConversations, fetchThreadMessages]);
+  }, [
+    currentUserId,
+    initialUserProfile?.id,
+    workspaceScope.scopeKey,
+    fetchInboxConversations,
+    fetchThreadMessages,
+  ]);
 
   const handleSelectThread = useCallback(
     async (chat: InboxConversation) => {
@@ -1580,9 +1872,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       setThreadMessages((prev) =>
         prev.map((m) =>
-          chat.isGroup || m.sender_id === chat.contactId
-            ? { ...m, is_read: true }
-            : m
+          chat.isGroup || m.sender_id === chat.contactId ? { ...m, is_read: true } : m
         )
       );
       setConversations((prev) =>
@@ -1597,8 +1887,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         new CustomEvent('nexus_chat_read', { detail: { chatId: chat.contactId } })
       );
 
-      if (!chat.isGroup) {
-        await markChatAsRead(chat.contactId, currentUserId || undefined);
+      if (!chat.isGroup && globalReadReceiptsRef.current) {
+        await markChatAsRead(chat.contactId, currentUserId || undefined, {
+          scopeKey: workspaceScopeRef.current.scopeKey,
+          userEmail: userProfileRef.current?.email,
+        });
       }
     },
     [currentUserId]
@@ -1611,18 +1904,28 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       setShowThreadSearch(false);
       setThreadSearchQuery('');
       setActiveMatchIdx(0);
+      setThreadPageLimit(50);
+      setHasMoreThreadMessages(false);
       handleSelectThread(chat);
-      fetchThreadMessages(chat);
+      fetchThreadMessages(chat, { limit: 50 });
     },
     [handleSelectThread, fetchThreadMessages]
   );
 
   useEffect(() => {
-    setActiveDmThreadId(selectedContact?.contactId || null);
+    const activeId = selectedContact?.contactId || null;
+    setActiveDmThreadId(activeId);
+    onActiveThreadChange?.(activeId);
+    window.dispatchEvent(
+      new CustomEvent('nexus_social_subtab_changed', {
+        detail: { tab: 'messages', activeThreadId: activeId },
+      })
+    );
     return () => {
       setActiveDmThreadId(null);
+      onActiveThreadChange?.(null);
     };
-  }, [selectedContact?.contactId]);
+  }, [selectedContact?.contactId, onActiveThreadChange]);
 
   const openThreadByDetail = useCallback(
     (detail: any) => {
@@ -1697,7 +2000,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   }, [openThreadByDetail]);
 
   /**
-   * Dispatch a group message (text, attachment, rich cards, replies, or system action) across all recipients
+   * Dispatch a group message (text, attachment, rich cards, replies, reactions, or system action) across all recipients
    */
   const dispatchGroupEnvelope = useCallback(
     async (
@@ -1705,32 +2008,43 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       opts: {
         text: string;
         mediaUrl?: string;
+        attachment?: FileAttachmentPayload;
         systemAction?: GroupSystemAction;
         replyTo?: ReplyReference;
         audioCard?: AudioCardPayload;
         offerCard?: OfferCardPayload;
+        reactionUpdate?: ReactionUpdatePayload;
+        existingTempId?: string;
       }
     ) => {
       const { uid, profileData } = await resolveCurrentUser();
       const myUid = uid || currentUserId;
       if (!myUid || !targetGroup.groupId) return;
 
+      const activeScope = workspaceScopeRef.current;
       const senderDisplayName =
-        profileData?.full_name ||
-        profileData?.name ||
-        profileData?.console_handle ||
-        userProfile?.full_name ||
-        userProfile?.name ||
-        'You';
+        isBandWorkspace && (activeBand?.name || activeBand?.band_name)
+          ? activeBand.name || activeBand.band_name
+          : profileData?.full_name ||
+            profileData?.name ||
+            profileData?.console_handle ||
+            userProfile?.full_name ||
+            userProfile?.name ||
+            'You';
       const senderAvatar =
-        profileData?.avatar_url || profileData?.avatar || userProfile?.avatar_url || userProfile?.avatar;
+        isBandWorkspace && (activeBand?.logo_url || activeBand?.avatar_url || activeBand?.logo)
+          ? activeBand.logo_url || activeBand.avatar_url || activeBand.logo
+          : profileData?.avatar_url ||
+            profileData?.avatar ||
+            userProfile?.avatar_url ||
+            userProfile?.avatar;
 
       const membersMap = new Map<string, GroupMember>();
       membersMap.set(myUid.toLowerCase(), {
         id: myUid,
         name: senderDisplayName,
         avatarUrl: senderAvatar,
-        role: (profileData?.account_type || 'USER').toUpperCase(),
+        role: isBandWorkspace ? 'BAND' : (profileData?.account_type || 'USER').toUpperCase(),
       });
       (targetGroup.members || []).forEach((m) => {
         if (m?.id) membersMap.set(m.id.toLowerCase(), m);
@@ -1747,11 +2061,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         }
       }
 
-      const msgId = createClientMsgId();
+      const msgId = opts.existingTempId || createClientMsgId();
       const nowIso = new Date().toISOString();
       const groupTitle =
-        targetGroup.groupName ||
-        formatDefaultGroupName(fullMembers, [myUid]);
+        targetGroup.groupName || formatDefaultGroupName(fullMembers, [myUid]);
 
       const encodedPayload = encodeGroupMessagePayload({
         v: 1,
@@ -1761,80 +2074,109 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         msgId,
         senderName: senderDisplayName,
         senderAvatar,
+        bandId: activeScope.bandId,
+        workspaceType: activeScope.workspaceType,
         text: opts.text,
         mediaUrl: safeMediaUrl,
+        attachment: opts.attachment,
         systemAction: opts.systemAction,
         replyTo: opts.replyTo,
         audioCard: opts.audioCard,
         offerCard: opts.offerCard,
+        reactionUpdate: opts.reactionUpdate,
       });
 
-      const optimisticEntry: HydratedThreadMessage = {
-        id: msgId,
-        sender_id: myUid,
-        created_at: nowIso,
-        is_read: true,
-        textContent: opts.text,
-        mediaUrl: opts.mediaUrl,
-        replyTo: opts.replyTo,
-        audioCard: opts.audioCard,
-        offerCard: opts.offerCard,
-        isSystemEvent: Boolean(opts.systemAction),
-        group: {
-          v: 1,
-          groupId: targetGroup.groupId,
-          groupName: groupTitle,
-          members: fullMembers,
-          msgId,
-          senderName: senderDisplayName,
-          senderAvatar,
-          text: opts.text,
-          mediaUrl: opts.mediaUrl,
-          systemAction: opts.systemAction,
+      const isSilentReaction = Boolean(opts.reactionUpdate);
+
+      if (!isSilentReaction) {
+        const optimisticEntry: HydratedThreadMessage = {
+          id: msgId,
+          sender_id: myUid,
+          created_at: nowIso,
+          is_read: true,
+          textContent: opts.text,
+          mediaUrl: safeMediaUrl,
+          attachment: opts.attachment,
           replyTo: opts.replyTo,
           audioCard: opts.audioCard,
           offerCard: opts.offerCard,
-        },
-        raw: { id: msgId, sender_id: myUid, created_at: nowIso, message: encodedPayload },
-      };
+          bandId: activeScope.bandId,
+          workspaceType: activeScope.workspaceType,
+          senderName: senderDisplayName,
+          senderAvatar,
+          deliveryStatus: 'sending',
+          retryPayload: {
+            text: opts.text,
+            mediaUrl: safeMediaUrl,
+            attachment: opts.attachment,
+            replyTo: opts.replyTo,
+            audioCard: opts.audioCard,
+            offerCard: opts.offerCard,
+          },
+          isSystemEvent: Boolean(opts.systemAction),
+          group: {
+            v: 1,
+            groupId: targetGroup.groupId,
+            groupName: groupTitle,
+            members: fullMembers,
+            msgId,
+            senderName: senderDisplayName,
+            senderAvatar,
+            bandId: activeScope.bandId,
+            workspaceType: activeScope.workspaceType,
+            text: opts.text,
+            mediaUrl: safeMediaUrl,
+            attachment: opts.attachment,
+            systemAction: opts.systemAction,
+            replyTo: opts.replyTo,
+            audioCard: opts.audioCard,
+            offerCard: opts.offerCard,
+          },
+          raw: { id: msgId, sender_id: myUid, created_at: nowIso, message: encodedPayload },
+        };
 
-      setThreadMessages((prev) => {
-        if (selectedContactRef.current?.groupId !== targetGroup.groupId) return prev;
-        return [...prev, optimisticEntry];
-      });
+        setThreadMessages((prev) => {
+          if (selectedContactRef.current?.groupId !== targetGroup.groupId) return prev;
+          if (opts.existingTempId) {
+            return prev.map((m) => (m.id === opts.existingTempId ? optimisticEntry : m));
+          }
+          return [...prev, optimisticEntry];
+        });
 
-      const fallbackSummary =
-        opts.audioCard
+        const fallbackSummary = opts.audioCard
           ? opts.audioCard.kind === 'voice'
             ? '🎤 Voice note'
             : `🎵 Demo: ${opts.audioCard.title}`
           : opts.offerCard
           ? `📋 ${opts.offerCard.title}`
-          : opts.mediaUrl
+          : opts.attachment
+          ? `📎 ${opts.attachment.name}`
+          : safeMediaUrl
           ? 'Sent an attachment'
           : 'Message';
-      const lastPreview = opts.systemAction
-        ? opts.text
-        : `You: ${opts.text || fallbackSummary}`;
+        const lastPreview = opts.systemAction
+          ? opts.text
+          : `You: ${opts.text || fallbackSummary}`;
 
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.contactId === targetGroup.contactId
-            ? {
-                ...c,
-                groupName: groupTitle,
-                profileName: groupTitle,
-                members: fullMembers,
-                roleBadge: `GROUP · ${Math.max(2, fullMembers.length)}`,
-                lastMessage: lastPreview,
-                timestamp: nowIso,
-                isRead: true,
-                unread: 0,
-                unreadCount: 0,
-              }
-            : c
-        )
-      );
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.contactId === targetGroup.contactId
+              ? {
+                  ...c,
+                  groupName: groupTitle,
+                  profileName: groupTitle,
+                  members: fullMembers,
+                  roleBadge: `GROUP · ${Math.max(2, fullMembers.length)}`,
+                  lastMessage: lastPreview,
+                  timestamp: nowIso,
+                  isRead: true,
+                  unread: 0,
+                  unreadCount: 0,
+                }
+              : c
+          )
+        );
+      }
 
       const recipientIds = fullMembers
         .map((m) => m.id)
@@ -1843,6 +2185,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       if (recipientIds.length === 0) return;
 
       let serverDispatched = false;
+      let dispatchErrorMsg = '';
       try {
         const accessToken = await getSupabaseAccessToken();
         if (accessToken) {
@@ -1854,15 +2197,26 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               groupName: groupTitle,
               recipientIds,
               encodedPayload,
-              previewText: opts.text || 'Sent an attachment',
+              previewText: opts.text || (opts.attachment ? `📎 ${opts.attachment.name}` : 'Sent an attachment'),
               senderId: myUid,
               senderName: senderDisplayName,
+              senderAvatar,
+              bandId: activeScope.bandId,
+              workspaceType: activeScope.workspaceType,
             }),
           });
-          if (apiRes.ok) serverDispatched = true;
+          if (apiRes.ok) {
+            serverDispatched = true;
+          } else {
+            const errJson = await apiRes.json().catch(() => null);
+            dispatchErrorMsg = errJson?.error || `Server error (${apiRes.status})`;
+          }
         }
-      } catch {}
+      } catch (err: any) {
+        dispatchErrorMsg = err?.message || 'Network error sending group message';
+      }
 
+      let delivered = serverDispatched;
       if (!serverDispatched) {
         const rows = recipientIds.map((rid) => ({
           sender_id: myUid,
@@ -1876,36 +2230,63 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         const { error } = await supabase.from('nexus_chats').insert(rows);
         if (error) {
           console.error('[InboxTerminal] Group fan-out insert error:', error.message);
+          dispatchErrorMsg = error.message || dispatchErrorMsg || 'Failed to deliver group message.';
+        } else {
+          delivered = true;
+          if (!isSilentReaction) {
+            recipientIds.forEach((rid) => {
+              const memberObj = fullMembers.find((m) => m.id === rid);
+              pushManager
+                .sendPushToServer({
+                  userId: rid,
+                  userEmail: memberObj?.email,
+                  excludeUserId: myUid,
+                  excludeUserEmail: userProfile?.email,
+                  title: `💬 ${groupTitle}`,
+                  body: `${senderDisplayName}: ${(opts.text || 'Sent an attachment').slice(0, 110)}`,
+                  category: 'direct_messages',
+                  targetTab: 'messages',
+                  priority: 'P1',
+                  tag: `nexus-group-${targetGroup.groupId}`,
+                  data: {
+                    senderId: myUid,
+                    senderName: senderDisplayName,
+                    groupId: targetGroup.groupId,
+                  },
+                })
+                .catch(() => {});
+            });
+          }
         }
-
-        // Fallback push notifications per recipient
-        recipientIds.forEach((rid) => {
-          const memberObj = fullMembers.find((m) => m.id === rid);
-          pushManager
-            .sendPushToServer({
-              userId: rid,
-              userEmail: memberObj?.email,
-              excludeUserId: myUid,
-              excludeUserEmail: userProfile?.email,
-              title: `💬 ${groupTitle}`,
-              body: `${senderDisplayName}: ${(opts.text || 'Sent an attachment').slice(0, 110)}`,
-              category: 'direct_messages',
-              targetTab: 'messages',
-              priority: 'P1',
-              tag: `nexus-group-${targetGroup.groupId}`,
-              data: {
-                senderId: myUid,
-                senderName: senderDisplayName,
-                groupId: targetGroup.groupId,
-              },
-            })
-            .catch(() => {});
-        });
       }
 
-      window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+      if (!isSilentReaction) {
+        if (!delivered) {
+          setThreadMessages((prev) =>
+            prev.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    deliveryStatus: 'failed',
+                    deliveryError: dispatchErrorMsg || 'Failed to deliver message. Tap retry.',
+                  }
+                : m
+            )
+          );
+          setToastMessage(dispatchErrorMsg || 'Message failed to send. Tap Retry on the message.');
+          return;
+        }
+        setThreadMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, deliveryStatus: 'sent', deliveryError: undefined } : m))
+        );
+      }
+
+      invalidateSupabaseQueryCache('nexus_chats:user:');
+      window.dispatchEvent(
+        new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
+      );
     },
-    [currentUserId, resolveCurrentUser, userProfile]
+    [currentUserId, resolveCurrentUser, userProfile, isBandWorkspace, activeBand]
   );
 
   // Composer Handlers (1-on-1 & Group)
@@ -1936,32 +2317,6 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         isRead: true,
         unreadCount: 0,
         roleBadge: contact.role || 'USER',
-        isGroup: false,
-      };
-      setConversations((prev) => [newConv, ...prev]);
-      handleSelectContact(newConv);
-    }
-    setIsNewMessageModalOpen(false);
-  };
-
-  const handleStartCustomMessage = (customNameInput: string) => {
-    const customName = customNameInput.trim().replace(/^@/, '');
-    if (!customName) return;
-    const existing = conversations.find(
-      (c) => !c.isGroup && c.profileName.toLowerCase() === customName.toLowerCase()
-    );
-    if (existing) {
-      handleSelectContact(existing);
-    } else {
-      const newConv: InboxConversation = {
-        contactId: `user-${customName.toLowerCase()}`,
-        profileName: customName,
-        avatarUrl: '',
-        lastMessage: '',
-        timestamp: new Date().toISOString(),
-        isRead: true,
-        unreadCount: 0,
-        roleBadge: 'USER',
         isGroup: false,
       };
       setConversations((prev) => [newConv, ...prev]);
@@ -2024,16 +2379,20 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     });
   };
 
-  // Unified rich + standard message dispatcher (1-on-1 DM and Group Thread)
+  // Unified rich + standard message dispatcher (1-on-1 DM and Group Thread) with explicit retry state
   const dispatchThreadMessage = async (opts: {
     text: string;
     mediaUrl?: string | null;
+    attachment?: FileAttachmentPayload | null;
     replyTo?: ReplyReference | null;
     audioCard?: AudioCardPayload;
     offerCard?: OfferCardPayload;
+    reactionUpdate?: ReactionUpdatePayload;
+    existingTempId?: string;
   }) => {
     const contact = selectedContactRef.current;
-    if (!contact || isSending) return;
+    const isSilentReaction = Boolean(opts.reactionUpdate);
+    if (!contact || (!isSilentReaction && isSending)) return;
 
     if (!contact.isGroup && blockedContacts[contact.contactId]) {
       setToastMessage('Cannot send message: Contact is blocked.');
@@ -2042,21 +2401,27 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
     const trimmed = (opts.text || '').trim();
     let sentMediaUrl = opts.mediaUrl ? opts.mediaUrl.trim() : undefined;
+    const sentAttachment = opts.attachment || undefined;
     const replyRef = opts.replyTo || undefined;
 
-    if (trimmed.includes('data:image/')) {
-      setToastMessage('Inline base64 images are not allowed in message text. Use the attach button instead.');
+    if (trimmed.includes('data:image/') || trimmed.includes('data:audio/')) {
+      setToastMessage('Inline base64 media is not allowed in message text. Use the attach button instead.');
       return;
     }
 
-    notifyTyping(false);
-    setReplyingToMsg(null);
-    setIsSending(true);
+    if (!isSilentReaction) {
+      notifyTyping(false);
+      setReplyingToMsg(null);
+      setIsSending(true);
+    }
+
+    const activeScope = workspaceScopeRef.current;
+    const tempId = opts.existingTempId || `temp_${Date.now()}`;
 
     try {
       const myUid = currentUserId || (await resolveCurrentUser()).uid;
       if (!myUid) {
-        console.warn('[InboxTerminal] Send aborted: Missing active user ID');
+        setToastMessage('Sign in to send messages.');
         return;
       }
 
@@ -2073,16 +2438,28 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         await dispatchGroupEnvelope(contact, {
           text: trimmed,
           mediaUrl: sentMediaUrl,
+          attachment: sentAttachment,
           replyTo: replyRef,
           audioCard: opts.audioCard,
           offerCard: opts.offerCard,
+          reactionUpdate: opts.reactionUpdate,
+          existingTempId: opts.existingTempId,
         });
         return;
       }
 
       const nowIso = new Date().toISOString();
-      const tempId = `temp_${Date.now()}`;
-      const isRichPayload = Boolean(replyRef || opts.audioCard || opts.offerCard);
+      const senderDisplayName = myThreadDisplayName;
+      const senderAvatar = myThreadAvatar;
+      const isRichPayload = Boolean(
+        replyRef ||
+          opts.audioCard ||
+          opts.offerCard ||
+          sentAttachment ||
+          opts.reactionUpdate ||
+          activeScope.workspaceType === 'band'
+      );
+
       const previewSummary =
         trimmed ||
         (opts.audioCard
@@ -2091,44 +2468,64 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             : `🎵 Demo: ${opts.audioCard.title}`
           : opts.offerCard
           ? `📋 ${opts.offerCard.title}`
+          : sentAttachment
+          ? `📎 ${sentAttachment.name}`
           : sentMediaUrl
           ? 'Sent an attachment'
           : 'Sent a message');
 
-      const optimisticMsg: HydratedThreadMessage = {
-        id: tempId,
-        sender_id: myUid,
-        receiver_id: contact.contactId,
-        recipient_id: contact.contactId,
-        created_at: nowIso,
-        is_read: true,
-        textContent: trimmed,
-        mediaUrl: sentMediaUrl,
-        replyTo: replyRef,
-        audioCard: opts.audioCard,
-        offerCard: opts.offerCard,
-        isSystemEvent: false,
-        raw: { id: tempId, sender_id: myUid, created_at: nowIso },
-      };
+      if (!isSilentReaction) {
+        const optimisticMsg: HydratedThreadMessage = {
+          id: tempId,
+          sender_id: myUid,
+          receiver_id: contact.contactId,
+          recipient_id: contact.contactId,
+          created_at: nowIso,
+          is_read: false,
+          textContent: trimmed,
+          mediaUrl: sentMediaUrl,
+          attachment: sentAttachment,
+          replyTo: replyRef,
+          audioCard: opts.audioCard,
+          offerCard: opts.offerCard,
+          bandId: activeScope.bandId,
+          workspaceType: activeScope.workspaceType,
+          senderName: senderDisplayName,
+          senderAvatar,
+          deliveryStatus: 'sending',
+          retryPayload: {
+            text: trimmed,
+            mediaUrl: sentMediaUrl,
+            attachment: sentAttachment,
+            replyTo: replyRef,
+            audioCard: opts.audioCard,
+            offerCard: opts.offerCard,
+          },
+          isSystemEvent: false,
+          raw: { id: tempId, sender_id: myUid, created_at: nowIso },
+        };
 
-      setThreadMessages((prev) => [...prev, optimisticMsg]);
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.contactId === contact.contactId
-            ? {
-                ...c,
-                lastMessage: previewSummary,
-                timestamp: nowIso,
-                isRead: true,
-                unread: 0,
-                unreadCount: 0,
-              }
-            : c
-        )
-      );
+        setThreadMessages((prev) =>
+          opts.existingTempId
+            ? prev.map((m) => (m.id === opts.existingTempId ? optimisticMsg : m))
+            : [...prev, optimisticMsg]
+        );
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.contactId === contact.contactId
+              ? {
+                  ...c,
+                  lastMessage: previewSummary,
+                  timestamp: nowIso,
+                  isRead: true,
+                  unread: 0,
+                  unreadCount: 0,
+                }
+              : c
+          )
+        );
+      }
 
-      const senderDisplayName =
-        userProfile?.full_name || userProfile?.name || userProfile?.console_handle || 'Nexus Contact';
       const recipientEmail =
         contact.email || (contact.contactId.includes('@') ? contact.contactId : undefined);
 
@@ -2138,13 +2535,20 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             msgId: tempId,
             text: trimmed,
             mediaUrl: sentMediaUrl,
+            attachment: sentAttachment,
             replyTo: replyRef,
             audioCard: opts.audioCard,
             offerCard: opts.offerCard,
+            reactionUpdate: opts.reactionUpdate,
+            bandId: activeScope.bandId,
+            workspaceType: activeScope.workspaceType,
+            senderName: senderDisplayName,
+            senderAvatar,
           })
         : null;
 
       let serverDispatched = false;
+      let dispatchErrorMsg = '';
       if (contact.contactId && contact.contactId !== myUid) {
         try {
           const accessToken = await getSupabaseAccessToken();
@@ -2160,25 +2564,37 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 previewText: previewSummary,
                 senderId: myUid,
                 senderName: senderDisplayName,
+                senderAvatar,
+                bandId: activeScope.bandId,
+                workspaceType: activeScope.workspaceType,
               }),
             });
             if (apiRes.ok) {
               const apiJson = await apiRes.json().catch(() => null);
-              if (apiJson?.message) {
+              if (!isSilentReaction && apiJson?.message) {
                 const hydrated = buildThreadTimeline([apiJson.message], {
                   contactId: contact.contactId,
                   myIds: [myUid, ...myValidUuids],
+                  scope: activeScope,
                 })[0];
                 if (hydrated) {
-                  setThreadMessages((prev) => prev.map((m) => (m.id === tempId ? hydrated : m)));
+                  setThreadMessages((prev) =>
+                    prev.map((m) => (m.id === tempId ? { ...hydrated, deliveryStatus: 'sent' } : m))
+                  );
                 }
               }
               serverDispatched = true;
+            } else {
+              const errJson = await apiRes.json().catch(() => null);
+              dispatchErrorMsg = errJson?.error || `Server error (${apiRes.status})`;
             }
           }
-        } catch {}
+        } catch (err: any) {
+          dispatchErrorMsg = err?.message || 'Network error delivering message';
+        }
       }
 
+      let delivered = serverDispatched;
       if (!serverDispatched) {
         const dbMessageBody =
           encodedRich ||
@@ -2203,83 +2619,172 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
         if (error) {
           console.error('[InboxTerminal] Error writing DM to Supabase:', error.message);
-        } else if (data) {
-          const hydrated = buildThreadTimeline([data], {
-            contactId: contact.contactId,
-            myIds: [myUid, ...myValidUuids],
-          })[0];
-          if (hydrated) {
-            setThreadMessages((prev) => prev.map((m) => (m.id === tempId ? hydrated : m)));
+          dispatchErrorMsg = error.message || dispatchErrorMsg || 'Message failed to deliver.';
+        } else {
+          delivered = true;
+          if (!isSilentReaction && data) {
+            const hydrated = buildThreadTimeline([data], {
+              contactId: contact.contactId,
+              myIds: [myUid, ...myValidUuids],
+              scope: activeScope,
+            })[0];
+            if (hydrated) {
+              setThreadMessages((prev) =>
+                prev.map((m) => (m.id === tempId ? { ...hydrated, deliveryStatus: 'sent' } : m))
+              );
+            }
           }
-        }
 
-        if (contact.contactId && contact.contactId !== myUid) {
-          const previewBody = previewSummary.substring(0, 120);
-          if (isValidUuid(contact.contactId)) {
-            try {
-              const newNotifId =
-                typeof crypto !== 'undefined' && crypto.randomUUID
-                  ? crypto.randomUUID()
-                  : `notif_${Date.now()}`;
-              await supabase.from('nexus_notifications').insert([
-                {
-                  id: newNotifId,
-                  user_id: contact.contactId,
-                  actor_id: isValidUuid(myUid) ? myUid : null,
-                  title: '💬 NEW MESSAGE',
-                  message: `New message from ${senderDisplayName}: "${previewBody.substring(0, 60)}"`,
-                  category: 'CHAT',
-                  type: 'chat_message',
-                  is_read: false,
-                  created_at: new Date().toISOString(),
+          if (!isSilentReaction && contact.contactId && contact.contactId !== myUid) {
+            const previewBody = previewSummary.substring(0, 120);
+            if (isValidUuid(contact.contactId)) {
+              try {
+                const newNotifId =
+                  typeof crypto !== 'undefined' && crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : `notif_${Date.now()}`;
+                await supabase.from('nexus_notifications').insert([
+                  {
+                    id: newNotifId,
+                    user_id: contact.contactId,
+                    actor_id: isValidUuid(myUid) ? myUid : null,
+                    title: '💬 NEW MESSAGE',
+                    message: `New message from ${senderDisplayName}: "${previewBody.substring(0, 60)}"`,
+                    category: 'CHAT',
+                    type: 'chat_message',
+                    is_read: false,
+                    created_at: new Date().toISOString(),
+                  },
+                ]);
+              } catch {}
+            }
+
+            pushManager
+              .sendPushToServer({
+                userId: contact.contactId,
+                userEmail: recipientEmail,
+                excludeUserId: myUid,
+                excludeUserEmail: userProfile?.email,
+                title: `💬 Direct Message from ${senderDisplayName}`,
+                body: previewBody,
+                category: 'direct_messages',
+                targetTab: 'messages',
+                priority: 'P1',
+                tag: `nexus-dm-${myUid}`,
+                data: {
+                  senderId: myUid,
+                  senderName: senderDisplayName,
                 },
-              ]);
-            } catch {}
+              })
+              .catch(() => {});
           }
-
-          pushManager
-            .sendPushToServer({
-              userId: contact.contactId,
-              userEmail: recipientEmail,
-              excludeUserId: myUid,
-              excludeUserEmail: userProfile?.email,
-              title: `💬 Direct Message from ${senderDisplayName}`,
-              body: previewBody,
-              category: 'direct_messages',
-              targetTab: 'messages',
-              priority: 'P1',
-              tag: `nexus-dm-${myUid}`,
-              data: {
-                senderId: myUid,
-                senderName: senderDisplayName,
-              },
-            })
-            .catch(() => {});
         }
       }
 
-      window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-    } catch (err) {
+      if (!isSilentReaction) {
+        if (!delivered) {
+          setThreadMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempId
+                ? {
+                    ...m,
+                    deliveryStatus: 'failed',
+                    deliveryError: dispatchErrorMsg || 'Could not deliver message. Tap retry.',
+                  }
+                : m
+            )
+          );
+          setToastMessage(dispatchErrorMsg || 'Failed to send message. Tap Retry to try again.');
+          return;
+        }
+        setThreadMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, deliveryStatus: 'sent', deliveryError: undefined } : m))
+        );
+      }
+
+      invalidateSupabaseQueryCache('nexus_chats:user:');
+      window.dispatchEvent(
+        new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
+      );
+    } catch (err: any) {
       console.error('[InboxTerminal] Exception sending message:', err);
+      if (!isSilentReaction) {
+        setThreadMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                  ...m,
+                  deliveryStatus: 'failed',
+                  deliveryError: err?.message || 'Unexpected send error.',
+                }
+              : m
+          )
+        );
+        setToastMessage('Failed to send message. Tap Retry to try again.');
+      }
     } finally {
-      setIsSending(false);
+      if (!isSilentReaction) {
+        setIsSending(false);
+      }
+    }
+  };
+
+  const handleRetryMessage = async (msg: HydratedThreadMessage) => {
+    if (!msg?.retryPayload) return;
+    await dispatchThreadMessage({
+      text: msg.retryPayload.text,
+      mediaUrl: msg.retryPayload.mediaUrl,
+      attachment: msg.retryPayload.attachment,
+      replyTo: msg.retryPayload.replyTo,
+      audioCard: msg.retryPayload.audioCard,
+      offerCard: msg.retryPayload.offerCard,
+      existingTempId: msg.id,
+    });
+  };
+
+  const handleRemoveFailedMessage = (msgId: string) => {
+    setThreadMessages((prev) => prev.filter((m) => m.id !== msgId));
+  };
+
+  const handleToggleMessageReaction = (msgId: string, emoji: string) => {
+    const existing = messageReactions[msgId] || [];
+    const wasPresent = existing.includes(emoji);
+    const updated = wasPresent ? existing.filter((e) => e !== emoji) : [...existing, emoji];
+    setMessageReactions((prev) => ({ ...prev, [msgId]: updated }));
+
+    // Persist reaction toggle as a silent reactionUpdate envelope so it survives reloads
+    if (selectedContactRef.current && !String(msgId).startsWith('temp_')) {
+      void dispatchThreadMessage({
+        text: '',
+        reactionUpdate: {
+          targetMsgId: msgId,
+          emoji,
+          action: wasPresent ? 'remove' : 'add',
+          userId: currentUserId || 'me',
+        },
+      });
     }
   };
 
   // Send message inside active 1-on-1 or Group thread
   const handleSendMessage = async () => {
-    if (!selectedContact || (!messageText.trim() && !attachmentUrl) || isSending) return;
+    if (!selectedContact || (!messageText.trim() && !attachmentUrl && !attachmentDoc) || isSending) {
+      return;
+    }
     const textToSend = messageText.trim();
     const mediaToSend = attachmentUrl;
+    const docToSend = attachmentDoc;
     const replyRef = replyingToRef.current;
 
     setMessageText('');
     setAttachmentUrl(null);
+    setAttachmentDoc(null);
     setShowImageInput(false);
 
     await dispatchThreadMessage({
       text: textToSend,
       mediaUrl: mediaToSend,
+      attachment: docToSend,
       replyTo: replyRef,
     });
   };
@@ -2304,6 +2809,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         ? `${msg.audioCard.kind === 'voice' ? 'Voice note' : 'Demo'}: ${msg.audioCard.title}`
         : msg.offerCard
         ? msg.offerCard.title
+        : msg.attachment
+        ? msg.attachment.name
         : msg.mediaUrl
         ? 'Attachment'
         : 'Message');
@@ -2318,6 +2825,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
   const handleAcceptOffer = async (card: OfferCardPayload) => {
     const myFirst = myThreadDisplayName.split(' ')[0] || 'Member';
+    writePersistedOfferStatus(
+      card.id,
+      {
+        status: 'accepted',
+        guarantee: card.guarantee,
+        respondedBy: myThreadDisplayName,
+        updatedAt: new Date().toISOString(),
+      },
+      workspaceScopeRef.current.scopeKey
+    );
     await dispatchThreadMessage({
       text: '',
       offerCard: {
@@ -2340,6 +2857,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     note: string
   ) => {
     const myFirst = myThreadDisplayName.split(' ')[0] || 'Member';
+    writePersistedOfferStatus(
+      card.id,
+      {
+        status: 'countered',
+        guarantee: counterGuarantee,
+        respondedBy: myThreadDisplayName,
+        updatedAt: new Date().toISOString(),
+      },
+      workspaceScopeRef.current.scopeKey
+    );
     await dispatchThreadMessage({
       text: '',
       offerCard: {
@@ -2370,6 +2897,51 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     );
   };
 
+  const handleReportThread = async (reason: string, details: string) => {
+    if (!selectedContact) return;
+    try {
+      if (handleReportSubmit) {
+        await handleReportSubmit(
+          selectedContact.contactId,
+          reason,
+          selectedContact.isGroup ? 'group_thread' : 'user',
+          details
+        );
+      } else {
+        window.dispatchEvent(
+          new CustomEvent('nexus_report_submitted', {
+            detail: {
+              targetId: selectedContact.contactId,
+              reason,
+              type: selectedContact.isGroup ? 'group_thread' : 'user',
+              details,
+            },
+          })
+        );
+      }
+      const msg = `Report submitted for ${selectedContact.profileName}. Our moderation team will review it.`;
+      setToastMessage(msg);
+      triggerNotification?.(msg);
+    } catch {
+      setToastMessage('Report submitted for moderation review.');
+    }
+  };
+
+  const handleReportMessage = async (msg: HydratedThreadMessage, reason: string) => {
+    try {
+      if (handleReportSubmit) {
+        await handleReportSubmit(msg.id, reason, 'message', msg.textContent?.slice(0, 200));
+      }
+      const notice = 'Message reported to moderation.';
+      setToastMessage(notice);
+      triggerNotification?.(notice);
+    } catch {
+      setToastMessage('Message reported to moderation.');
+    } finally {
+      setReportingMsg(null);
+    }
+  };
+
   // Group Management Handlers
   const handleRenameGroup = async (newName: string) => {
     if (!selectedContact?.isGroup) return;
@@ -2379,7 +2951,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       profileName: newName,
     };
     setSelectedContact(updatedGroup);
-    const actorName = (userProfile?.full_name || userProfile?.name || 'Someone').split(' ')[0];
+    const actorName = myThreadDisplayName.split(' ')[0] || 'Someone';
     await dispatchGroupEnvelope(updatedGroup, {
       text: `${actorName} renamed the group to "${newName}"`,
       systemAction: 'renamed',
@@ -2400,7 +2972,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       roleBadge: `GROUP · ${mergedMembers.length}`,
     };
     setSelectedContact(updatedGroup);
-    const actorName = (userProfile?.full_name || userProfile?.name || 'Someone').split(' ')[0];
+    const actorName = myThreadDisplayName.split(' ')[0] || 'Someone';
     const addedNames = addedMembers.map((m) => m.name.split(' ')[0]).join(', ');
     await dispatchGroupEnvelope(updatedGroup, {
       text: `${actorName} added ${addedNames} to the group`,
@@ -2411,7 +2983,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
   const handleLeaveGroup = async () => {
     if (!selectedContact?.isGroup || !currentUserId) return;
-    const actorName = (userProfile?.full_name || userProfile?.name || 'A member').split(' ')[0];
+    const actorName = myThreadDisplayName.split(' ')[0] || 'A member';
     const remainingMembers = (selectedContact.members || []).filter(
       (m) => m.id.toLowerCase() !== currentUserId.toLowerCase()
     );
@@ -2434,12 +3006,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     setSelectedContact,
     showThreadSettings,
     setShowThreadSettings,
+    actionSheetMsg,
+    setActionSheetMsg,
   });
   latestInboxBackRef.current = {
     selectedContact,
     setSelectedContact,
     showThreadSettings,
     setShowThreadSettings,
+    actionSheetMsg,
+    setActionSheetMsg,
   };
 
   useEffect(() => {
@@ -2447,10 +3023,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       priority: 15,
       canGoBack: () => {
         const s = latestInboxBackRef.current;
-        return Boolean(s.showThreadSettings || s.selectedContact);
+        return Boolean(s.actionSheetMsg || s.showThreadSettings || s.selectedContact);
       },
       goBack: () => {
         const s = latestInboxBackRef.current;
+        if (s.actionSheetMsg) {
+          s.setActionSheetMsg(null);
+          return;
+        }
         if (s.showThreadSettings) {
           s.setShowThreadSettings(false);
           return;
@@ -2462,16 +3042,43 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     });
   }, []);
 
+  // Multi-type attachment upload: images, audio demos, and PDF/contract/stage-plot documents
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setIsUploadingAttachment(true);
     try {
-      const publicUrl = await uploadChatAttachmentToStorage(file, currentUserId || 'chat');
-      setAttachmentUrl(publicUrl);
+      const uid = currentUserId || 'chat';
+      if (file.type.startsWith('image/')) {
+        const publicUrl = await uploadChatAttachmentToStorage(file, uid);
+        setAttachmentUrl(publicUrl);
+        setAttachmentDoc(null);
+      } else if (file.type.startsWith('audio/')) {
+        const publicUrl = await uploadChatAudioToStorage(file, uid, file.name);
+        const cleanTitle = file.name.replace(/\.[^/.]+$/, '') || 'Audio Clip';
+        await dispatchThreadMessage({
+          text: '',
+          audioCard: {
+            id: createClientMsgId(),
+            kind: 'demo',
+            title: cleanTitle,
+            artist: myThreadDisplayName,
+            durationSec: 120,
+            audioUrl: publicUrl,
+            peaks: deriveAudioPeaks(cleanTitle + file.size, 32),
+          },
+          replyTo: replyingToRef.current,
+        });
+        setToastMessage(`Sent audio: ${cleanTitle}`);
+      } else {
+        const uploadedDoc = await uploadChatDocumentToStorage(file, uid);
+        setAttachmentDoc(uploadedDoc);
+        setAttachmentUrl(null);
+        setToastMessage(`Attached ${uploadedDoc.name}`);
+      }
     } catch (err: any) {
-      setToastMessage(err?.message || 'Failed to compress and upload image.');
+      setToastMessage(err?.message || 'Failed to upload attachment.');
     } finally {
       setIsUploadingAttachment(false);
     }
@@ -2483,19 +3090,63 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         prev.map((c) => ({ ...c, isRead: true, unread: 0, unreadCount: 0 }))
       );
       window.dispatchEvent(new CustomEvent('nexus_all_read'));
-      window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-      await handleMarkAllAsRead(currentUserId || undefined, setConversations as any);
+      window.dispatchEvent(
+        new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
+      );
+      await handleMarkAllAsRead(currentUserId || undefined, setConversations as any, {
+        scopeKey: workspaceScopeRef.current.scopeKey,
+        userEmail: userProfile?.email,
+      });
       setToastMessage('All conversations marked as read.');
     } catch (err) {
       console.error('[InboxTerminal] Error marking all as read:', err);
     }
   };
 
-  // Filter & sort conversations (pinned threads first, then newest activity)
+  const handleLoadOlderMessages = async () => {
+    if (!selectedContact || loadingOlderMessages) return;
+    const nextLimit = threadPageLimit + 50;
+    setThreadPageLimit(nextLimit);
+    await fetchThreadMessages(selectedContact, { limit: nextLimit, isLoadOlder: true });
+  };
+
+  const archivedCount = useMemo(
+    () => conversations.filter((c) => Boolean(archivedThreads[c.contactId])).length,
+    [conversations, archivedThreads]
+  );
+
+  // Filter & sort conversations (respecting Archived, Soft-Deleted, Unread, Groups, and Pinned order)
   const filteredConversations = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return conversations
       .filter((chat) => {
+        const deletedAt = deletedThreads[chat.contactId];
+        if (deletedAt) {
+          const lastTs = new Date(chat.timestamp || 0).getTime();
+          if (!lastTs || lastTs <= deletedAt) return false;
+        }
+
+        const isArchived = Boolean(archivedThreads[chat.contactId]);
+        if (threadFilter === 'archived') {
+          if (!isArchived) return false;
+        } else {
+          if (isArchived) return false;
+        }
+
+        if (threadFilter === 'unread') {
+          const unread =
+            typeof chat.unreadCount === 'number'
+              ? chat.unreadCount
+              : typeof chat.unread === 'number'
+              ? chat.unread
+              : chat.isRead
+              ? 0
+              : 1;
+          if (unread <= 0) return false;
+        }
+
+        if (threadFilter === 'groups' && !chat.isGroup) return false;
+
         if (!q) return true;
         const nameMatch = (threadNicknames[chat.contactId] || chat.profileName)
           .toLowerCase()
@@ -2512,7 +3163,15 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         if (bPinned !== aPinned) return bPinned - aPinned;
         return new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime();
       });
-  }, [conversations, searchQuery, threadNicknames, pinnedThreads]);
+  }, [
+    conversations,
+    searchQuery,
+    threadFilter,
+    threadNicknames,
+    pinnedThreads,
+    archivedThreads,
+    deletedThreads,
+  ]);
 
   // Helper to resolve sender metadata inside group threads
   const getSenderMetaForMessage = useCallback(
@@ -2540,11 +3199,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   );
 
   return (
-    <div className="w-full flex-1 min-h-0 bg-[#07080b] text-white flex flex-col lg:flex-row rounded-none sm:rounded-xl border-x-0 sm:border border-white/[0.07] overflow-hidden shadow-2xl relative font-sans">
+    <div className="w-full flex-1 min-h-0 bg-[#090a0f] text-white flex flex-col lg:flex-row rounded-none sm:rounded-xl border-x-0 sm:border border-white/[0.07] overflow-hidden shadow-2xl relative font-sans">
       {/* Subtle Toast */}
       {toastMessage && (
-        <div className="absolute top-4 right-4 z-[220] bg-[#141720] border border-white/[0.12] text-zinc-100 text-xs px-3.5 py-2.5 rounded-xl shadow-xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
-          <Sparkles className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+        <div className="fixed sm:absolute top-4 right-4 z-[10090] bg-[#141720] border border-[#00ffcc]/30 text-zinc-100 text-xs px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 max-w-[90vw] sm:max-w-sm">
+          <Sparkles className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -2556,7 +3215,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         }`}
       >
         {/* Header */}
-        <div className="px-4 pt-4 pb-3 border-b border-white/[0.07] bg-[#090b0f] flex flex-col gap-3 shrink-0 inbox-laser-scanline">
+        <div className="px-4 pt-4 pb-3 border-b border-white/[0.07] bg-[#090a0f] flex flex-col gap-3 shrink-0 inbox-laser-scanline">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {onBack && (
@@ -2572,6 +3231,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               )}
               <div className="min-w-0">
                 <h2 className="text-xl font-bold tracking-tight text-white truncate">Messages</h2>
+                <p className="text-[11px] text-zinc-400 truncate mt-0.5 flex items-center gap-1.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isBandWorkspace ? 'bg-violet-400' : 'bg-[#00ffcc]'
+                    }`}
+                  />
+                  <span>
+                    {isBandWorkspace
+                      ? `Band Inbox · ${activeBand?.name || activeBand?.band_name || 'Active Band'}`
+                      : 'Personal & Industry Inbox'}
+                  </span>
+                </p>
               </div>
             </div>
 
@@ -2579,7 +3250,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsNewMessageModalOpen(true)}
-                className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white transition-colors flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer shadow-sm"
+                className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] transition-opacity flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shadow-sm"
                 title="New Message or Group"
               >
                 <SquarePen className="w-4 h-4" />
@@ -2590,7 +3261,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 type="button"
                 onClick={() => {
                   setSceneNoteShuffleSeed(Math.random());
-                  fetchInboxConversations();
+                  fetchInboxConversations({ forceFresh: true });
                   fetchRealProfilesForStories();
                 }}
                 disabled={refreshing}
@@ -2598,7 +3269,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 title="Sync Conversations"
                 aria-label="Sync conversations"
               >
-                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-rose-400' : ''}`} />
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#00ffcc]' : ''}`} />
               </button>
 
               <button
@@ -2621,7 +3292,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               placeholder="Search messages or group members..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-[#141720] border border-white/[0.07] rounded-xl py-2.5 pl-10 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-rose-500/60 transition-colors"
+              className="w-full bg-[#141720] border border-white/[0.07] rounded-xl py-2.5 pl-10 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/50 transition-colors"
             />
             {searchQuery && (
               <button
@@ -2633,6 +3304,37 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
+          </div>
+
+          {/* Scoped Thread Filter Strip */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'unread', label: 'Unread' },
+                { id: 'groups', label: 'Groups' },
+                {
+                  id: 'archived',
+                  label: archivedCount > 0 ? `Archived (${archivedCount})` : 'Archived',
+                },
+              ] as const
+            ).map((tab) => {
+              const active = threadFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setThreadFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
+                    active
+                      ? 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/35'
+                      : 'bg-[#141720] text-zinc-400 hover:text-white border-white/[0.06]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -2684,8 +3386,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   className={`w-14 h-14 rounded-full bg-zinc-900 border-2 flex items-center justify-center overflow-hidden ${
                     myNote
                       ? isMyNoteFresh
-                        ? 'border-rose-500 scene-note-flash-ring'
-                        : 'border-rose-500'
+                        ? 'border-[#00ffcc] scene-note-flash-ring'
+                        : 'border-[#00ffcc]'
                       : 'border-white/[0.12] group-hover:border-zinc-500'
                   }`}
                 >
@@ -2703,7 +3405,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   )}
                 </div>
                 {!myNote && (
-                  <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-rose-600 border-2 border-[#0a0c10] rounded-full flex items-center justify-center text-white">
+                  <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-[#00ffcc] border-2 border-[#0a0c10] rounded-full flex items-center justify-center text-[#090a0f]">
                     <Plus className="w-3 h-3" />
                   </div>
                 )}
@@ -2776,9 +3478,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     <div
                       className={`w-14 h-14 rounded-full bg-zinc-900 flex items-center justify-center overflow-hidden border-2 transition-colors ${
                         showFlashRing
-                          ? 'border-rose-500 scene-note-flash-ring'
+                          ? 'border-[#00ffcc] scene-note-flash-ring'
                           : story.hasRealUpdate
-                          ? 'border-rose-500/80'
+                          ? 'border-violet-400/80'
                           : 'border-white/[0.1] group-hover:border-zinc-500'
                       }`}
                     >
@@ -2806,7 +3508,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         className="absolute -bottom-0.5 -right-0.5 bg-[#0c0e13] border border-white/[0.15] rounded-full p-1 shadow"
                         title={story.song}
                       >
-                        <Music className="w-2.5 h-2.5 text-rose-400" />
+                        <Music className="w-2.5 h-2.5 text-[#00ffcc]" />
                       </div>
                     )}
                   </div>
@@ -2820,11 +3522,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           </div>
         </div>
 
-        {/* Conversations Scroll List */}
-        <div className="flex-1 overflow-y-auto min-h-0 p-2 space-y-1 no-scrollbar">
+        {/* Conversations Scroll List (pb-24 on mobile to clear bottom nav & tucked radio player) */}
+        <div className="flex-1 overflow-y-auto min-h-0 p-2 pb-24 lg:pb-3 space-y-1 no-scrollbar">
           {loading && conversations.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-zinc-500 gap-2.5">
-              <RefreshCw className="w-5 h-5 animate-spin text-rose-500" />
+              <RefreshCw className="w-5 h-5 animate-spin text-[#00ffcc]" />
               <span className="text-xs font-medium text-zinc-400">Syncing conversations…</span>
             </div>
           ) : filteredConversations.length === 0 ? (
@@ -2833,19 +3535,31 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 <MessageSquare className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-zinc-200">No conversations yet</p>
+                <p className="text-sm font-semibold text-zinc-200">
+                  {threadFilter === 'archived'
+                    ? 'No archived threads'
+                    : threadFilter === 'unread'
+                    ? 'All caught up'
+                    : threadFilter === 'groups'
+                    ? 'No group threads yet'
+                    : 'No conversations yet'}
+                </p>
                 <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
-                  Start a 1-on-1 message or pick multiple contacts to create a private group thread.
+                  {threadFilter === 'archived'
+                    ? 'Threads you archive will stay tucked here until you unarchive them.'
+                    : 'Start a 1-on-1 message or pick multiple contacts to create a private group thread.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsNewMessageModalOpen(true)}
-                className="px-4 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2"
-              >
-                <SquarePen className="w-3.5 h-3.5" />
-                <span>Start a Message or Group</span>
-              </button>
+              {threadFilter !== 'archived' && (
+                <button
+                  type="button"
+                  onClick={() => setIsNewMessageModalOpen(true)}
+                  className="px-4 min-h-[44px] rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2"
+                >
+                  <SquarePen className="w-3.5 h-3.5" />
+                  <span>Start a Message or Group</span>
+                </button>
+              )}
             </div>
           ) : (
             filteredConversations.map((chat, cIdx) => {
@@ -2868,7 +3582,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   isSelected={selectedContact?.contactId === chat.contactId}
                   isMuted={mutedThreads[chat.contactId]}
                   isPinned={pinnedThreads[chat.contactId]}
+                  isArchived={archivedThreads[chat.contactId]}
                   isBlocked={blockedContacts[chat.contactId]}
+                  showPresence={globalActiveStatus}
                   unreadCount={unreadCount}
                   onSelect={() => handleSelectContact(chat)}
                 />
@@ -2880,13 +3596,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       {/* PANE 2: ACTIVE THREAD (Full-screen on mobile when selected, right pane on desktop) */}
       <div
-        className={`w-full flex-1 min-h-0 bg-[#07080b] flex-col ${
+        className={`w-full flex-1 min-h-0 bg-[#090a0f] flex-col ${
           selectedContact ? 'flex' : 'hidden lg:flex'
         }`}
       >
         {!selectedContact ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-zinc-400 mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-[#00ffcc] mb-4">
               <Users className="w-6 h-6" />
             </div>
             <h3 className="text-base font-bold text-white tracking-tight">
@@ -2898,7 +3614,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             <button
               type="button"
               onClick={() => setIsNewMessageModalOpen(true)}
-              className="mt-5 px-5 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 shadow-lg"
+              className="mt-5 px-5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2 shadow-lg"
             >
               <SquarePen className="w-4 h-4" />
               <span>New Message or Group</span>
@@ -2940,13 +3656,15 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         selectedContact.profileName.substring(0, 2).toUpperCase()
                       )}
                     </div>
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full border-2 border-[#090b0f] absolute bottom-0 right-0 ${
-                        blockedContacts[selectedContact.contactId]
-                          ? 'bg-rose-500'
-                          : selectedPresence.formatted.dotClass
-                      }`}
-                    />
+                    {globalActiveStatus && (
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full border-2 border-[#090b0f] absolute bottom-0 right-0 ${
+                          blockedContacts[selectedContact.contactId]
+                            ? 'bg-rose-500'
+                            : selectedPresence.formatted.dotClass
+                        }`}
+                      />
+                    )}
                   </div>
                 )}
 
@@ -2970,18 +3688,23 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                       </span>
                     ) : (
                       <>
-                        {selectedContact.roleBadge ? `${selectedContact.roleBadge} · ` : ''}
-                        <span
-                          className={
-                            selectedPresence.formatted.isOnline
-                              ? 'text-emerald-400 font-medium'
-                              : selectedPresence.formatted.isRecentlyActive
-                              ? 'text-amber-400'
-                              : 'text-zinc-400'
-                          }
-                        >
-                          {selectedPresence.formatted.text}
-                        </span>
+                        {selectedContact.roleBadge ? `${selectedContact.roleBadge}` : 'Member'}
+                        {globalActiveStatus && (
+                          <>
+                            {' · '}
+                            <span
+                              className={
+                                selectedPresence.formatted.isOnline
+                                  ? 'text-emerald-400 font-medium'
+                                  : selectedPresence.formatted.isRecentlyActive
+                                  ? 'text-amber-400'
+                                  : 'text-zinc-400'
+                              }
+                            >
+                              {selectedPresence.formatted.text}
+                            </span>
+                          </>
+                        )}
                       </>
                     )}
                   </p>
@@ -3124,7 +3847,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                       onClick={() => setThreadSearchTab('messages')}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                         threadSearchTab === 'messages'
-                          ? 'bg-rose-600 text-white'
+                          ? 'bg-[#00ffcc] text-[#090a0f]'
                           : 'text-zinc-400 hover:text-white'
                       }`}
                     >
@@ -3135,7 +3858,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                       onClick={() => setThreadSearchTab('links')}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center gap-1 ${
                         threadSearchTab === 'links'
-                          ? 'bg-rose-600 text-white'
+                          ? 'bg-[#00ffcc] text-[#090a0f]'
                           : 'text-zinc-400 hover:text-white'
                       }`}
                     >
@@ -3250,9 +3973,27 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
             {/* Thread Messages Container */}
             <div
-              className="flex-1 overflow-y-auto min-h-0 px-3 sm:px-5 py-4 space-y-1.5 no-scrollbar bg-[#07080b] transition-colors duration-300"
+              className="flex-1 overflow-y-auto min-h-0 px-3 sm:px-5 py-4 space-y-1.5 no-scrollbar bg-[#090a0f] transition-colors duration-300"
               style={activeThreadTheme.canvasAtmosphereStyle}
             >
+              {hasMoreThreadMessages && threadMessages.length > 0 && (
+                <div className="flex justify-center pb-2">
+                  <button
+                    type="button"
+                    disabled={loadingOlderMessages}
+                    onClick={handleLoadOlderMessages}
+                    className="px-3.5 py-1.5 rounded-full bg-[#141720] hover:bg-white/[0.08] border border-white/[0.1] text-[11px] font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {loadingOlderMessages ? (
+                      <RefreshCw className="w-3 h-3 animate-spin text-[#00ffcc]" />
+                    ) : (
+                      <ChevronUp className="w-3.5 h-3.5 text-[#00ffcc]" />
+                    )}
+                    <span>{loadingOlderMessages ? 'Loading older…' : 'Load older messages'}</span>
+                  </button>
+                </div>
+              )}
+
               {threadLoading && threadMessages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-zinc-500 gap-2.5">
                   <RefreshCw className={`w-5 h-5 animate-spin ${activeThreadTheme.accentIconClass}`} />
@@ -3312,11 +4053,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     threadSearchQuery.trim() &&
                     matchedThreadMsgIds[activeMatchIdx] === msgKey;
 
-                  // Resolve member avatars who have read up to this specific message
-                  const liveReaders = Object.values(memberReadMap).filter(
-                    (r) => r.lastReadMsgId === msgKey
-                  );
+                  // Resolve member avatars who have read up to this specific message (honoring globalReadReceipts)
+                  const liveReaders = globalReadReceipts
+                    ? Object.values(memberReadMap).filter((r) => r.lastReadMsgId === msgKey)
+                    : [];
                   const showDmFallbackAvatar =
+                    globalReadReceipts &&
                     !selectedContact.isGroup &&
                     isSentByMe &&
                     msg.is_read &&
@@ -3355,6 +4097,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             startY: touch.clientY,
                             isHorizontal: null,
                           };
+                          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+                          longPressTimerRef.current = setTimeout(() => {
+                            setActionSheetMsg(msg);
+                          }, 450);
                         }}
                         onTouchMove={(e) => {
                           const st = swipeStartRef.current;
@@ -3363,6 +4109,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                           if (!touch) return;
                           const dx = touch.clientX - st.startX;
                           const dy = touch.clientY - st.startY;
+                          if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+                          }
                           if (st.isHorizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
                             st.isHorizontal = Math.abs(dx) > Math.abs(dy);
                           }
@@ -3371,9 +4120,15 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                           setSwipeState({ msgId: msgKey, offsetX: clamped });
                         }}
                         onTouchEnd={() => {
+                          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
                           if (swipeState?.msgId === msgKey && Math.abs(swipeState.offsetX) >= 36) {
                             handleStartReply(msg);
                           }
+                          swipeStartRef.current = null;
+                          setSwipeState(null);
+                        }}
+                        onTouchCancel={() => {
+                          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
                           swipeStartRef.current = null;
                           setSwipeState(null);
                         }}
@@ -3406,12 +4161,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                           </div>
                         )}
 
-                        <div className="relative">
-                          {/* Hover Reaction & Reply Picker */}
+                        <div className="relative flex items-center gap-1.5">
+                          {/* Desktop Hover Quick Reaction & Reply Picker */}
                           <div
-                            className={`absolute -top-7 ${
+                            className={`hidden sm:flex absolute -top-7 ${
                               isSentByMe ? 'right-0' : 'left-0'
-                            } opacity-0 group-hover/msg:opacity-100 transition-opacity bg-[#141720] border border-white/[0.1] rounded-full px-2 py-0.5 flex items-center gap-1 shadow-xl z-20`}
+                            } opacity-0 group-hover/msg:opacity-100 transition-opacity bg-[#141720] border border-white/[0.1] rounded-full px-2 py-0.5 items-center gap-1 shadow-xl z-20`}
                           >
                             {['🤘', '🔥', '💀', '⚡', '🖤'].map((emoji) => (
                               <button
@@ -3434,15 +4189,30 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             >
                               <Reply className="w-3.5 h-3.5" />
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => setActionSheetMsg(msg)}
+                              className="p-0.5 text-zinc-400 hover:text-white cursor-pointer"
+                              title="More actions"
+                              aria-label="More message actions"
+                            >
+                              <MoreHorizontal className="w-3.5 h-3.5" />
+                            </button>
                           </div>
 
                           <div
                             className={`px-3.5 py-2.5 text-[13px] leading-relaxed shadow-sm ${
-                              isSentByMe
+                              msg.deliveryStatus === 'failed'
+                                ? 'bg-rose-950/50 border border-rose-500/40 text-zinc-100 rounded-2xl rounded-br-sm'
+                                : isSentByMe
                                 ? activeThreadTheme.sentBubbleClass
                                 : 'bg-[#141720] border border-white/[0.07] text-zinc-100 rounded-2xl rounded-bl-sm'
                             }`}
-                            style={isSentByMe ? activeThreadTheme.sentBubbleStyle : undefined}
+                            style={
+                              isSentByMe && msg.deliveryStatus !== 'failed'
+                                ? activeThreadTheme.sentBubbleStyle
+                                : undefined
+                            }
                           >
                             {/* Quoted Reply Header */}
                             {msg.replyTo && (
@@ -3482,6 +4252,29 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                                   onViewShow={handleViewShowFromCard}
                                 />
                               </div>
+                            )}
+
+                            {/* Document / Contract / Stage Plot Attachment Card */}
+                            {msg.attachment && (
+                              <a
+                                href={msg.attachment.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mb-1.5 flex items-center gap-2.5 p-2.5 rounded-xl bg-black/35 border border-white/[0.12] hover:border-[#00ffcc]/40 transition-colors"
+                              >
+                                <div className="w-9 h-9 rounded-lg bg-[#00ffcc]/15 border border-[#00ffcc]/30 flex items-center justify-center shrink-0">
+                                  <FileText className="w-4 h-4 text-[#00ffcc]" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold text-white truncate">
+                                    {msg.attachment.name}
+                                  </p>
+                                  <p className="text-[10px] text-zinc-400 truncate">
+                                    {formatAttachmentBytes(msg.attachment.sizeBytes) || 'Document'} · Tap to open
+                                  </p>
+                                </div>
+                                <Download className="w-4 h-4 text-zinc-400 shrink-0" />
+                              </a>
                             )}
 
                             {!msg.audioCard && !msg.offerCard && isSetTime ? (
@@ -3524,7 +4317,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             {msg.mediaUrl && (
                               <div
                                 className={`${
-                                  textContent || msg.replyTo || msg.audioCard || msg.offerCard ? 'mt-2' : ''
+                                  textContent || msg.replyTo || msg.audioCard || msg.offerCard || msg.attachment
+                                    ? 'mt-2'
+                                    : ''
                                 } flex ${isSentByMe ? 'justify-end' : 'justify-start'}`}
                               >
                                 <button
@@ -3536,7 +4331,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                                       caption: textContent || undefined,
                                       senderName: isSentByMe
                                         ? 'You'
-                                        : (msg as any).senderName || selectedContact?.profileName || 'Contact',
+                                        : msg.senderName || selectedContact?.profileName || 'Contact',
                                       timestamp: timeStr,
                                     });
                                   }}
@@ -3559,32 +4354,84 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             {reactions.length > 0 && (
                               <div className="flex items-center gap-1 mt-1.5 flex-wrap">
                                 {reactions.map((emoji, eIdx) => (
-                                  <span
+                                  <button
                                     key={eIdx}
-                                    className="text-[11px] bg-black/40 border border-white/[0.1] rounded-full px-2 py-0.5 text-zinc-200"
+                                    type="button"
+                                    onClick={() => handleToggleMessageReaction(msgKey, emoji)}
+                                    className="text-[11px] bg-black/40 hover:bg-black/60 border border-white/[0.1] rounded-full px-2 py-0.5 text-zinc-200 cursor-pointer"
+                                    title="Toggle reaction"
                                   >
                                     {emoji}
-                                  </span>
+                                  </button>
                                 ))}
                               </div>
                             )}
 
                             <div
-                              className={`flex items-center gap-1 mt-1 text-[10px] tabular-nums ${
+                              className={`flex items-center gap-1.5 mt-1 text-[10px] tabular-nums ${
                                 isSentByMe
                                   ? `${activeThreadTheme.sentMetaTextClass} justify-end`
                                   : 'text-zinc-500 justify-start'
                               }`}
                             >
                               <span>{timeStr}</span>
+                              {isSentByMe && msg.deliveryStatus === 'sending' && (
+                                <span className="text-zinc-400">Sending…</span>
+                              )}
+                              {isSentByMe && msg.deliveryStatus === 'failed' && (
+                                <span className="text-rose-400 font-semibold flex items-center gap-1">
+                                  <AlertCircle className="w-3 h-3" />
+                                  Failed
+                                </span>
+                              )}
                               {isSentByMe &&
-                                (msg.is_read ? (
+                                msg.deliveryStatus !== 'sending' &&
+                                msg.deliveryStatus !== 'failed' &&
+                                (globalReadReceipts && msg.is_read ? (
                                   <CheckCheck className={`w-3.5 h-3.5 ${activeThreadTheme.sentCheckClass}`} />
                                 ) : (
                                   <Check className="w-3.5 h-3.5 text-zinc-400" />
                                 ))}
                             </div>
+
+                            {/* Explicit Failure Retry / Remove Controls */}
+                            {isSentByMe && msg.deliveryStatus === 'failed' && (
+                              <div className="mt-2 pt-2 border-t border-rose-500/30 flex items-center justify-between gap-2 text-[11px]">
+                                <span className="text-rose-300 truncate">
+                                  {msg.deliveryError || 'Delivery failed'}
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRetryMessage(msg)}
+                                    className="px-2 py-1 rounded-lg bg-[#00ffcc] text-[#090a0f] font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <RotateCw className="w-3 h-3" />
+                                    Retry
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveFailedMessage(msg.id)}
+                                    className="p-1 rounded-lg bg-white/[0.08] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-300 cursor-pointer"
+                                    title="Remove failed message"
+                                    aria-label="Remove failed message"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
+
+                          {/* Touch-friendly mobile action button (always accessible without hover) */}
+                          <button
+                            type="button"
+                            onClick={() => setActionSheetMsg(msg)}
+                            className="sm:hidden w-8 h-8 rounded-full bg-white/[0.04] active:bg-white/[0.12] text-zinc-400 flex items-center justify-center shrink-0 cursor-pointer"
+                            aria-label="Message actions"
+                          >
+                            <SmilePlus className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 
@@ -3603,7 +4450,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                           {liveReaders.slice(0, 5).map((reader) => (
                             <div
                               key={reader.userId}
-                              className="w-4 h-4 rounded-full bg-zinc-800 border border-[#07080b] overflow-hidden flex items-center justify-center text-[8px] font-bold text-zinc-200"
+                              className="w-4 h-4 rounded-full bg-zinc-800 border border-[#090a0f] overflow-hidden flex items-center justify-center text-[8px] font-bold text-zinc-200"
                             >
                               {reader.avatarUrl ? (
                                 <img
@@ -3618,7 +4465,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             </div>
                           ))}
                           {showDmFallbackAvatar && (
-                            <div className="w-4 h-4 rounded-full bg-zinc-800 border border-[#07080b] overflow-hidden flex items-center justify-center text-[8px] font-bold text-zinc-200">
+                            <div className="w-4 h-4 rounded-full bg-zinc-800 border border-[#090a0f] overflow-hidden flex items-center justify-center text-[8px] font-bold text-zinc-200">
                               {selectedContact.avatarUrl ? (
                                 <img
                                   src={selectedContact.avatarUrl}
@@ -3636,12 +4483,6 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     </div>
                   );
                 })
-              )}
-
-              {isSending && (
-                <div className="flex justify-end pt-1">
-                  <span className="text-[11px] text-zinc-500">Sending…</span>
-                </div>
               )}
 
               <div ref={messagesEndRef} />
@@ -3694,12 +4535,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               </div>
             )}
 
-            {/* Attachment Preview */}
+            {/* Image Attachment Preview */}
             {attachmentUrl && (
               <div className="px-4 py-2 bg-[#0c0e13] border-t border-white/[0.07] flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2.5">
                   <ImageIcon className={`w-4 h-4 ${activeThreadTheme.accentIconClass}`} />
-                  <span className="text-xs text-zinc-300">Attachment ready</span>
+                  <span className="text-xs text-zinc-300">Image ready</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -3724,6 +4565,31 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   onClick={() => setAttachmentUrl(null)}
                   className="p-2 text-zinc-400 hover:text-white cursor-pointer"
                   aria-label="Remove attachment"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {/* Document / PDF / Stage Plot Preview */}
+            {attachmentDoc && (
+              <div className="px-4 py-2 bg-[#0c0e13] border-t border-white/[0.07] flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#00ffcc]/15 border border-[#00ffcc]/30 flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4 text-[#00ffcc]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">{attachmentDoc.name}</p>
+                    <p className="text-[10px] text-zinc-400">
+                      {formatAttachmentBytes(attachmentDoc.sizeBytes) || 'Document ready'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachmentDoc(null)}
+                  className="p-2 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                  aria-label="Remove document attachment"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3781,7 +4647,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
             {/* Quick Scene Action Templates & Interactive Signal Triggers */}
             {!blockedContacts[selectedContact.contactId] && (
-              <div className="px-3 pt-2 pb-1.5 bg-[#090b0f] border-t border-white/[0.07] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              <div className="px-3 pt-2 pb-1.5 bg-[#090a0f] border-t border-white/[0.07] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
                 <span className="text-[11px] font-medium text-zinc-500 shrink-0 mr-1">
                   Quick:
                 </span>
@@ -3834,13 +4700,20 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               </div>
             )}
 
-            {/* Composer Input Bar */}
-            <div className="px-3 py-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/[0.07] bg-[#090b0f] flex items-center gap-2 shrink-0 z-10">
+            {/* Composer Input Bar (supports visualViewport keyboard offset + mobile radio/nav clearance) */}
+            <div
+              className={`px-3 py-2.5 border-t border-white/[0.07] bg-[#090a0f] flex items-center gap-2 shrink-0 z-10 ${
+                keyboardOffsetPx > 0
+                  ? 'pb-2.5'
+                  : 'pb-[max(5.5rem,env(safe-area-inset-bottom))] lg:pb-3'
+              }`}
+              style={keyboardOffsetPx > 0 ? { marginBottom: `${keyboardOffsetPx}px` } : undefined}
+            >
               <input
                 type="file"
                 ref={fileInputRef}
                 onChange={handleFileUpload}
-                accept="image/*"
+                accept="image/*,.pdf,.doc,.docx,.txt,.csv,audio/*"
                 className="sr-only"
               />
 
@@ -3849,11 +4722,15 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 disabled={isUploadingAttachment}
                 onClick={() => fileInputRef.current?.click()}
                 className="w-11 h-11 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
-                title={isUploadingAttachment ? 'Uploading image…' : 'Attach Image File'}
-                aria-label="Attach image file"
+                title={
+                  isUploadingAttachment
+                    ? 'Uploading attachment…'
+                    : 'Attach Image, PDF, Stage Plot, or Audio'
+                }
+                aria-label="Attach image, document, or audio file"
               >
                 {isUploadingAttachment ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+                  <RefreshCw className="w-4 h-4 animate-spin text-[#00ffcc]" />
                 ) : (
                   <Paperclip className="w-4 h-4" />
                 )}
@@ -3894,7 +4771,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setMessageText(nextVal);
-                  notifyTyping(Boolean(nextVal.trim()));
+                  if (globalActiveStatus) notifyTyping(Boolean(nextVal.trim()));
                 }}
                 onBlur={() => notifyTyping(false)}
                 onKeyDown={(e) => {
@@ -3910,12 +4787,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 type="button"
                 onClick={handleSendMessage}
                 disabled={
-                  (!messageText.trim() && !attachmentUrl) ||
+                  (!messageText.trim() && !attachmentUrl && !attachmentDoc) ||
                   isSending ||
                   blockedContacts[selectedContact.contactId]
                 }
                 className={`w-11 h-11 rounded-xl transition-all flex items-center justify-center cursor-pointer shrink-0 ${
-                  (messageText.trim() || attachmentUrl) &&
+                  (messageText.trim() || attachmentUrl || attachmentDoc) &&
                   !isSending &&
                   !blockedContacts[selectedContact.contactId]
                     ? activeThreadTheme.sendButtonClass
@@ -3954,6 +4831,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         }}
         isMuted={Boolean(selectedContact && mutedThreads[selectedContact.contactId])}
         isPinned={Boolean(selectedContact && pinnedThreads[selectedContact.contactId])}
+        isArchived={Boolean(selectedContact && archivedThreads[selectedContact.contactId])}
         isBlocked={Boolean(selectedContact && blockedContacts[selectedContact.contactId])}
         isRestricted={Boolean(selectedContact && restrictedContacts[selectedContact.contactId])}
         onToggleMute={() => {
@@ -3969,6 +4847,21 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           const next = !pinnedThreads[cid];
           setPinnedThreads((prev) => ({ ...prev, [cid]: next }));
           setToastMessage(next ? `Pinned ${selectedContact.profileName}` : `Unpinned ${selectedContact.profileName}`);
+        }}
+        onToggleArchive={() => {
+          if (!selectedContact) return;
+          const cid = selectedContact.contactId;
+          const next = !archivedThreads[cid];
+          setArchivedThreads((prev) => ({ ...prev, [cid]: next }));
+          setToastMessage(
+            next
+              ? `Archived conversation with ${selectedContact.profileName}`
+              : `Moved ${selectedContact.profileName} back to Inbox`
+          );
+          if (next) {
+            setSelectedContact(null);
+            setShowThreadSettings(false);
+          }
         }}
         onToggleRestrict={() => {
           if (!selectedContact) return;
@@ -3990,12 +4883,22 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             next ? `Blocked ${selectedContact.profileName}` : `Unblocked ${selectedContact.profileName}`
           );
         }}
-        onClearHistory={() => {
+        onDeleteThread={() => {
           if (!selectedContact) return;
+          const cid = selectedContact.contactId;
+          const name = selectedContact.profileName;
+          setDeletedThreads((prev) => ({ ...prev, [cid]: Date.now() }));
+          setArchivedThreads((prev) => {
+            const copy = { ...prev };
+            delete copy[cid];
+            return copy;
+          });
+          setSelectedContact(null);
           setThreadMessages([]);
-          setToastMessage(`Cleared local view for ${selectedContact.profileName}`);
           setShowThreadSettings(false);
+          setToastMessage(`Deleted thread with ${name}`);
         }}
+        onReportThread={handleReportThread}
         onViewProfile={(pid) => {
           window.dispatchEvent(new CustomEvent('nexus_open_profile', { detail: { profile_id: pid } }));
           setShowThreadSettings(false);
@@ -4006,19 +4909,19 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         onLeaveGroup={handleLeaveGroup}
       />
 
-      {/* Global Inbox Settings Modal */}
+      {/* Global Inbox Settings Modal (z-[10060] above SceneRadioPlayer) */}
       {showSettings && (
         <div
-          className="fixed inset-0 z-[160] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10060] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
           onClick={() => setShowSettings(false)}
         >
           <div
-            className="w-full max-w-2xl max-h-[85dvh] bg-[#0c0e13] border border-white/[0.08] rounded-2xl p-6 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-2xl max-h-[85dvh] bg-[#090a0f] border border-white/[0.1] rounded-2xl p-6 shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-4 border-b border-white/[0.07] mb-4">
               <div className="flex items-center gap-2.5">
-                <SlidersHorizontal className="w-5 h-5 text-rose-400" />
+                <SlidersHorizontal className="w-5 h-5 text-[#00ffcc]" />
                 <div>
                   <h3 className="text-sm font-bold text-white">Inbox Preferences</h3>
                   <p className="text-xs text-zinc-400">
@@ -4049,16 +4952,58 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 userProfile={userProfile}
                 chats={conversations.map((c) => ({
                   id: c.contactId,
-                  name: c.profileName,
+                  name: threadNicknames[c.contactId] || c.profileName,
                   avatar: c.avatarUrl || '',
                   role: c.roleBadge || 'USER',
                   roleBadge: c.roleBadge || 'USER',
-                  roleColor: 'rose',
-                  online: true,
+                  roleColor: 'emerald',
+                  online: globalActiveStatus,
                   unread: c.isRead ? 0 : 1,
                   messages: [],
+                  settings: {
+                    muted: Boolean(mutedThreads[c.contactId]),
+                    blocked: Boolean(blockedContacts[c.contactId]),
+                    restricted: Boolean(restrictedContacts[c.contactId]),
+                    hidden: Boolean(archivedThreads[c.contactId]),
+                  },
                 }))}
-                setChats={() => {}}
+                setChats={(updater) => {
+                  const currentMapped = conversations.map((c) => ({
+                    id: c.contactId,
+                    name: threadNicknames[c.contactId] || c.profileName,
+                    avatar: c.avatarUrl || '',
+                    role: c.roleBadge || 'USER',
+                    roleBadge: c.roleBadge || 'USER',
+                    roleColor: 'emerald',
+                    online: globalActiveStatus,
+                    unread: c.isRead ? 0 : 1,
+                    messages: [],
+                    settings: {
+                      muted: Boolean(mutedThreads[c.contactId]),
+                      blocked: Boolean(blockedContacts[c.contactId]),
+                      restricted: Boolean(restrictedContacts[c.contactId]),
+                      hidden: Boolean(archivedThreads[c.contactId]),
+                    },
+                  }));
+                  const nextList =
+                    typeof updater === 'function' ? updater(currentMapped as any) : updater;
+                  if (!Array.isArray(nextList)) return;
+                  const nextMuted: Record<string, boolean> = { ...mutedThreads };
+                  const nextBlocked: Record<string, boolean> = { ...blockedContacts };
+                  const nextRestricted: Record<string, boolean> = { ...restrictedContacts };
+                  const nextArchived: Record<string, boolean> = { ...archivedThreads };
+                  nextList.forEach((item: any) => {
+                    if (!item?.id || !item.settings) return;
+                    if (typeof item.settings.muted === 'boolean') nextMuted[item.id] = item.settings.muted;
+                    if (typeof item.settings.blocked === 'boolean') nextBlocked[item.id] = item.settings.blocked;
+                    if (typeof item.settings.restricted === 'boolean') nextRestricted[item.id] = item.settings.restricted;
+                    if (typeof item.settings.hidden === 'boolean') nextArchived[item.id] = item.settings.hidden;
+                  });
+                  setMutedThreads(nextMuted);
+                  setBlockedContacts(nextBlocked);
+                  setRestrictedContacts(nextRestricted);
+                  setArchivedThreads(nextArchived);
+                }}
                 globalReadReceipts={globalReadReceipts}
                 setGlobalReadReceipts={setGlobalReadReceipts}
                 globalActiveStatus={globalActiveStatus}
@@ -4074,7 +5019,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       {/* Scene Note Creation Modal */}
       {isAddingNote && (
-        <div className="fixed inset-0 z-[200] bg-black/90 flex flex-col items-center justify-center p-4">
+        <div className="fixed inset-0 z-[10065] bg-black/90 flex flex-col items-center justify-center p-4">
           <button
             type="button"
             onClick={() => setIsAddingNote(false)}
@@ -4094,7 +5039,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   placeholder="Share a thought..."
                   value={newNoteText}
                   onChange={(e) => setNewNoteText(e.target.value.slice(0, 60))}
-                  className="bg-[#141720] text-white text-sm px-4 py-3 rounded-2xl w-full text-center outline-none border border-white/[0.12] focus:border-rose-500/60 placeholder:text-zinc-500 shadow-xl"
+                  className="bg-[#141720] text-white text-sm px-4 py-3 rounded-2xl w-full text-center outline-none border border-white/[0.12] focus:border-[#00ffcc]/60 placeholder:text-zinc-500 shadow-xl"
                 />
               </div>
 
@@ -4143,7 +5088,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 setNewNoteText('');
               }}
               disabled={!newNoteText.trim()}
-              className="mt-4 px-8 min-h-[44px] bg-white text-black font-semibold rounded-full disabled:opacity-50 disabled:cursor-not-allowed w-full max-w-[200px] cursor-pointer hover:bg-zinc-200 transition-colors"
+              className="mt-4 px-8 min-h-[44px] bg-gradient-to-r from-[#00ffcc] to-violet-500 text-[#090a0f] font-bold rounded-full disabled:opacity-50 disabled:cursor-not-allowed w-full max-w-[200px] cursor-pointer hover:opacity-95 transition-opacity"
             >
               Share
             </button>
@@ -4154,11 +5099,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       {/* Expanded Thought Modal */}
       {expandedThought && (
         <div
-          className="fixed inset-0 z-[250] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10070] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
           onClick={() => setExpandedThought(null)}
         >
           <div
-            className="bg-[#0c0e13] border border-white/[0.1] rounded-2xl p-5 max-w-xs w-full shadow-2xl relative flex flex-col items-center text-center"
+            className="bg-[#090a0f] border border-white/[0.1] rounded-2xl p-5 max-w-xs w-full shadow-2xl relative flex flex-col items-center text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -4170,7 +5115,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               <X className="w-4 h-4" />
             </button>
 
-            <div className="w-16 h-16 rounded-full bg-zinc-800 border-2 border-rose-500/70 overflow-hidden mb-3">
+            <div className="w-16 h-16 rounded-full bg-zinc-800 border-2 border-[#00ffcc]/70 overflow-hidden mb-3">
               {expandedThought.avatar ? (
                 <img
                   src={expandedThought.avatar}
@@ -4189,7 +5134,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             {expandedThought.handle && (
               <span className="text-xs text-zinc-400 mt-0.5">{expandedThought.handle}</span>
             )}
-            <span className="text-[11px] text-rose-400 font-medium mt-1 mb-3">
+            <span className="text-[11px] text-[#00ffcc] font-medium mt-1 mb-3">
               {expandedThought.isMine ? 'Your Note' : `${expandedThought.roleBadge || 'Member'}`}
             </span>
 
@@ -4199,7 +5144,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
             {expandedThought.song && (
               <div className="w-full flex items-center justify-center gap-2 bg-white/[0.04] border border-white/[0.07] p-2 rounded-xl text-xs text-zinc-300 mt-2.5">
-                <Music className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <Music className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
                 <span className="truncate">{expandedThought.song}</span>
               </div>
             )}
@@ -4253,9 +5198,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                       );
                       if (matched) {
                         handleSelectContact(matched);
-                      } else {
+                      } else if (expandedThought.id && isValidUuid(expandedThought.id)) {
                         const newC: InboxConversation = {
-                          contactId: expandedThought.id || expandedThought.name,
+                          contactId: expandedThought.id,
                           profileName: expandedThought.name,
                           avatarUrl: expandedThought.avatar,
                           lastMessage: '',
@@ -4266,10 +5211,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         };
                         setConversations((prev) => [newC, ...prev]);
                         handleSelectContact(newC);
+                      } else {
+                        setToastMessage('Profile ID unavailable for direct messaging.');
                       }
                       setExpandedThought(null);
                     }}
-                    className="w-full min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] font-bold text-xs transition-opacity flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>Message {expandedThought.name.split(' ')[0]}</span>
@@ -4305,13 +5252,170 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         </div>
       )}
 
+      {/* Mobile Touch Message Action Sheet (Reactions, Reply, Copy, Report) */}
+      {actionSheetMsg && (
+        <div
+          className="fixed inset-0 z-[10075] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setActionSheetMsg(null)}
+        >
+          <div
+            className="w-full sm:max-w-sm bg-[#090a0f] border-t sm:border border-white/[0.12] rounded-t-2xl sm:rounded-2xl p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
+                Message Actions
+              </span>
+              <button
+                type="button"
+                onClick={() => setActionSheetMsg(null)}
+                className="w-8 h-8 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close message actions"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Emoji Reaction Bar */}
+            <div className="flex items-center justify-around bg-[#141720] border border-white/[0.08] rounded-xl p-2">
+              {['🤘', '🔥', '💀', '⚡', '🖤', '🙌'].map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    handleToggleMessageReaction(actionSheetMsg.id, emoji);
+                    setActionSheetMsg(null);
+                  }}
+                  className="w-10 h-10 rounded-xl hover:bg-white/[0.08] text-lg flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionSheetMsg;
+                  setActionSheetMsg(null);
+                  handleStartReply(target);
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-xs font-semibold text-white flex items-center gap-2.5 cursor-pointer"
+              >
+                <Reply className="w-4 h-4 text-[#00ffcc]" />
+                <span>Reply to message</span>
+              </button>
+
+              {actionSheetMsg.textContent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      navigator.clipboard?.writeText(actionSheetMsg.textContent);
+                      setToastMessage('Copied message text.');
+                    } catch {}
+                    setActionSheetMsg(null);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-xs font-semibold text-zinc-200 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 text-violet-400" />
+                  <span>Copy text</span>
+                </button>
+              )}
+
+              {!myIdentitySet.has(String(actionSheetMsg.sender_id || '').toLowerCase()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionSheetMsg;
+                    setActionSheetMsg(null);
+                    setReportingMsg(target);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs font-semibold text-amber-300 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Flag className="w-4 h-4" />
+                  <span>Report message</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Single Message Modal */}
+      {reportingMsg && (
+        <div
+          className="fixed inset-0 z-[10085] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setReportingMsg(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-[#090a0f] border border-amber-500/30 rounded-2xl p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-amber-300">
+                <Flag className="w-4 h-4" />
+                <h3 className="text-sm font-bold">Report Message</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportingMsg(null)}
+                className="w-8 h-8 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Select why you are flagging this message for moderation review:
+            </p>
+            <div className="space-y-1.5">
+              {[
+                'Harassment or abusive language',
+                'Spam or unsolicited promotion',
+                'Scam or fraudulent booking offer',
+                'Impersonation or safety concern',
+              ].map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setReportMsgReason(reason)}
+                  className={`w-full text-left px-3 py-2.5 rounded-xl text-xs border transition-colors cursor-pointer ${
+                    reportMsgReason === reason
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200 font-semibold'
+                      : 'bg-[#141720] border-white/[0.07] text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setReportingMsg(null)}
+                className="flex-1 min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReportMessage(reportingMsg, reportMsgReason)}
+                className="flex-1 min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090a0f] text-xs font-bold cursor-pointer"
+              >
+                Submit Report
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Multi-Select New Message / Group Composer Modal */}
       <InboxComposerModal
         isOpen={isNewMessageModalOpen}
         onClose={() => setIsNewMessageModalOpen(false)}
         contacts={availableRecipientProfiles}
         onStartDirectMessage={handleStartNewMessageWithContact}
-        onStartCustomDirectMessage={handleStartCustomMessage}
         onCreateGroupChat={handleCreateGroupChat}
       />
 
@@ -4320,6 +5424,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         mode={signalComposerMode}
         onClose={() => setSignalComposerMode(null)}
         defaultArtistName={myThreadDisplayName}
+        currentUserId={currentUserId}
         onSubmitAudioCard={(card, captionText) => {
           dispatchThreadMessage({
             text: captionText || '',
@@ -4401,18 +5506,23 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 )}
               </div>
 
-              <a
-                href={activeLightboxImage.url}
-                download="nexus-media.jpg"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void triggerSafeRemoteFileDownload({
+                    url: activeLightboxImage.url,
+                    filename: `nexus-media-${Date.now()}.jpg`,
+                    mimeType: 'image/jpeg',
+                    triggerNotification,
+                  });
+                }}
                 className="p-2.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/[0.12] text-zinc-200 hover:text-white transition-colors cursor-pointer"
-                title="Open / Save full resolution"
-                aria-label="Open or save full resolution"
+                title="Save full resolution"
+                aria-label="Save full resolution"
               >
                 <Download className="w-4 h-4" />
-              </a>
+              </button>
 
               <button
                 type="button"

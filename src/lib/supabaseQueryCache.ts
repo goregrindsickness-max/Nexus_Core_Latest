@@ -38,7 +38,7 @@ export const POST_AUTHOR_PROFILE_COLUMNS =
   'id, full_name, console_handle, email, avatar_url, account_type, role_badge, band_id, band_name, creative_id, creative_name, promoter_id, promoter_name, label_id, label_name';
 
 export const NEXUS_POST_LIST_COLUMNS =
-  'id, profile_id, content, media_url, reactions, created_at';
+  'id, profile_id, content, media_url, reactions, data, created_at';
 
 export const NEXUS_POST_INTERACTION_COLUMNS =
   'id, reactions, created_at';
@@ -73,10 +73,10 @@ export const VENUE_CARD_COLUMNS =
   'id, name, city, state_province, country, address, full_address, capacity, payout_rating, load_in_rating, genre_fit, email, buyers, website, phone, booking_email, talent_buyer, sound_specs, load_in_notes, place_type, source, lat, lng, is_standby_open, standby_notes, is_blacklisted, blacklist_reason, promoter_id, intel_entries, created_by, updated_by, updated_at, deleted_at';
 
 export const FORUM_THREAD_COLUMNS =
-  'id, title, content, category, genre, primary_genre, author, author_name, user_id, author_avatar, image_url, youtube_id, votes, created_at';
+  'id, title, content, category, genre, primary_genre, author, author_name, user_id, author_avatar, image_url, youtube_id, votes, band_id, workspace_type, created_at';
 
 export const FORUM_COMMENT_COLUMNS =
-  'id, thread_id, parent_comment_id, author_name, user_id, author_avatar, text, likes, created_at';
+  'id, thread_id, parent_comment_id, author_name, user_id, author_avatar, text, likes, band_id, workspace_type, created_at';
 
 interface CacheEntry<T> {
   value: T;
@@ -432,6 +432,7 @@ export async function fetchCachedBandsDirectory(
   const orderBy = options.orderBy ?? 'created_at';
   const ascending = options.ascending ?? false;
   const cacheKey = `bands:dir:${orderBy}:${ascending ? 'asc' : 'desc'}:${limit}`;
+  let querySucceeded = false;
 
   return cachedSupabaseQuery(
     cacheKey,
@@ -442,8 +443,10 @@ export async function fetchCachedBandsDirectory(
         .order(orderBy, { ascending })
         .limit(limit);
       if (error || !Array.isArray(data)) {
+        querySucceeded = false;
         return [];
       }
+      querySucceeded = true;
       return data.filter((row: any) => {
         if (!row) return false;
         const rId = String(row.id || '').toLowerCase().trim();
@@ -454,7 +457,7 @@ export async function fetchCachedBandsDirectory(
       });
     },
     DEFAULT_QUERY_TTL_MS,
-    (rows) => Array.isArray(rows) && rows.length > 0
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }
 
@@ -466,6 +469,7 @@ export async function fetchCachedProfilesDirectory(
   const limit = Math.min(200, Math.max(1, options.limit ?? 50));
   const ascending = options.ascending ?? false;
   const cacheKey = `profiles:dir:${ascending ? 'asc' : 'desc'}:${limit}`;
+  let querySucceeded = false;
 
   return cachedSupabaseQuery(
     cacheKey,
@@ -476,12 +480,14 @@ export async function fetchCachedProfilesDirectory(
         .order('created_at', { ascending })
         .limit(limit);
       if (error || !Array.isArray(data)) {
+        querySucceeded = false;
         return [];
       }
+      querySucceeded = true;
       return data;
     },
     DEFAULT_QUERY_TTL_MS,
-    (rows) => Array.isArray(rows) && rows.length > 0
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }
 
@@ -492,6 +498,7 @@ export async function fetchCachedCreativesDirectory(
   if (!client) return [];
   const limit = Math.min(100, Math.max(1, options.limit ?? 50));
   const cacheKey = `creatives:dir:${limit}`;
+  let querySucceeded = false;
 
   return cachedSupabaseQuery(
     cacheKey,
@@ -502,12 +509,14 @@ export async function fetchCachedCreativesDirectory(
         .order('created_at', { ascending: false })
         .limit(limit);
       if (error || !Array.isArray(data)) {
+        querySucceeded = false;
         return [];
       }
+      querySucceeded = true;
       return data;
     },
     DEFAULT_QUERY_TTL_MS,
-    (rows) => Array.isArray(rows)
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }
 
@@ -518,6 +527,7 @@ export async function fetchCachedLabelsDirectory(
   if (!client) return [];
   const limit = Math.min(100, Math.max(1, options.limit ?? 50));
   const cacheKey = `labels:dir:${limit}`;
+  let querySucceeded = false;
 
   return cachedSupabaseQuery(
     cacheKey,
@@ -528,12 +538,14 @@ export async function fetchCachedLabelsDirectory(
         .order('created_at', { ascending: false })
         .limit(limit);
       if (error || !Array.isArray(data)) {
+        querySucceeded = false;
         return [];
       }
+      querySucceeded = true;
       return data;
     },
     DEFAULT_QUERY_TTL_MS,
-    (rows) => Array.isArray(rows)
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }
 
@@ -549,6 +561,7 @@ export async function fetchCachedPromotersDirectory(
 
   const limit = Math.min(100, Math.max(1, options.limit ?? 50));
   const cacheKey = `promoters:dir:${limit}`;
+  let querySucceeded = false;
 
   return cachedSupabaseQuery(
     cacheKey,
@@ -559,12 +572,14 @@ export async function fetchCachedPromotersDirectory(
         .order('created_at', { ascending: false })
         .limit(limit);
       if (error || !Array.isArray(data)) {
+        querySucceeded = false;
         return [];
       }
+      querySucceeded = true;
       return data;
     },
     DEFAULT_QUERY_TTL_MS,
-    (rows) => Array.isArray(rows)
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }
 
@@ -708,6 +723,7 @@ export async function fetchCachedUserFollows(
   if (cleanIds.length === 0) return [];
 
   const cacheKey = `follows:out:${cleanIds.join('|')}`;
+  let querySucceeded = false;
   return cachedSupabaseQuery(
     cacheKey,
     async () => {
@@ -716,11 +732,15 @@ export async function fetchCachedUserFollows(
         .select('follower_id, followed_id')
         .in('follower_id', cleanIds)
         .limit(500);
-      if (error || !Array.isArray(data)) return [];
+      if (error || !Array.isArray(data)) {
+        querySucceeded = false;
+        return [];
+      }
+      querySucceeded = true;
       return data;
     },
     DEFAULT_QUERY_TTL_MS,
-    (rows) => Array.isArray(rows)
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }
 
@@ -804,5 +824,55 @@ export async function fetchCachedNexusSetlists(
       return data;
     },
     SESSION_DIRECTORY_TTL_MS
+  );
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function fetchCachedUserNexusChats(
+  client: any,
+  userIds: string[],
+  options: { limit?: number } = {}
+): Promise<any[]> {
+  if (!client || !Array.isArray(userIds) || userIds.length === 0) return [];
+  const cleanUuids = Array.from(
+    new Set(
+      userIds
+        .map((id) => String(id || '').trim().toLowerCase())
+        .filter((id) => UUID_PATTERN.test(id))
+    )
+  ).sort();
+  if (cleanUuids.length === 0) return [];
+
+  const limit = Math.min(100, Math.max(1, options.limit ?? 50));
+  const cacheKey = `nexus_chats:user:${cleanUuids.join('|')}:${limit}`;
+  let querySucceeded = false;
+
+  return cachedSupabaseQuery(
+    cacheKey,
+    async () => {
+      const orConditions: string[] = [];
+      cleanUuids.forEach((uid) => {
+        orConditions.push(`sender_id.eq.${uid}`);
+        orConditions.push(`receiver_id.eq.${uid}`);
+        orConditions.push(`recipient_id.eq.${uid}`);
+      });
+
+      const { data, error } = await client
+        .from('nexus_chats')
+        .select(NEXUS_CHAT_LIST_COLUMNS)
+        .or(orConditions.join(','))
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error || !Array.isArray(data)) {
+        querySucceeded = false;
+        return [];
+      }
+      querySucceeded = true;
+      return data;
+    },
+    15_000,
+    (rows) => querySucceeded && Array.isArray(rows)
   );
 }

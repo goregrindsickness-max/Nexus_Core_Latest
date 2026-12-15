@@ -22,6 +22,8 @@ import {
   formatCurrency,
   formatTimezoneShort,
 } from '../../../utils/localePreferences';
+import { triggerSafeFileDownload } from '../../../utils/financeExport';
+import { registerBackHandler } from '../../../utils/swipeBackRegistry';
 
 interface DaySheetPrintViewProps {
   show: Show;
@@ -55,6 +57,15 @@ export default function DaySheetPrintView({
   const [portalElement, setPortalElement] = useState<HTMLElement | null>(null);
   const [zoomScale, setZoomScale] = useState<number>(0.55);
   const [viewMode, setViewMode] = useState<'mobile' | 'document'>('mobile');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return registerBackHandler('day-sheet-print-view', {
+      priority: 30,
+      canGoBack: () => true,
+      goBack: () => onClose(),
+    });
+  }, [isOpen, onClose]);
 
   // Setup Portal container programmatically on the body
   useEffect(() => {
@@ -127,7 +138,7 @@ export default function DaySheetPrintView({
     }
   };
 
-  const handleDownloadHTML = () => {
+  const handleDownloadHTML = async () => {
     try {
       const dateStr = formattedDate();
 
@@ -605,16 +616,14 @@ export default function DaySheetPrintView({
 </body>
 </html>`;
 
-      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `daysheet_${show.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${show.date}.html`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      triggerNotification("💾 Day-Sheet downloaded! Open the file to easily print or print to PDF.");
+      const filename = `daysheet_${show.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${show.date}.html`;
+      await triggerSafeFileDownload({
+        content: htmlContent,
+        filename,
+        mimeType: 'text/html;charset=utf-8',
+        plainTextFallback: `${activeBandName} Day-Sheet — ${show.name} (${show.date}) @ ${show.venue || 'Venue'}`,
+        triggerNotification,
+      });
     } catch (e) {
       console.error(e);
       triggerNotification("Failed to package & download Day-Sheet.");

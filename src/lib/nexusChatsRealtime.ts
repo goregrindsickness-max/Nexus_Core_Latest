@@ -11,9 +11,24 @@ interface SharedChatChannelEntry {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let activeEntry: SharedChatChannelEntry | null = null;
+const recentEvents = new Map<string, number>();
 
 function dispatchToListeners(payload: any) {
   if (!activeEntry) return;
+  const row = payload?.new || payload?.old || {};
+  const eventKey = `${payload?.eventType || 'EV'}:${row?.id || ''}:${String(row?.is_read ?? '')}:${String(row?.updated_at || row?.created_at || '')}`;
+  const now = Date.now();
+  const lastSeen = recentEvents.get(eventKey);
+  if (lastSeen && now - lastSeen < 300) {
+    return;
+  }
+  recentEvents.set(eventKey, now);
+  if (recentEvents.size > 120) {
+    for (const [k, ts] of recentEvents.entries()) {
+      if (now - ts > 5000) recentEvents.delete(k);
+    }
+  }
+
   for (const listener of Array.from(activeEntry.listeners)) {
     try {
       listener(payload);
@@ -25,7 +40,7 @@ function dispatchToListeners(payload: any) {
 
 /**
  * Single shared Supabase Realtime subscription for `public.nexus_chats`
- * filtered server-side by `receiver_id=eq.${userId}` and `sender_id=eq.${userId}`.
+ * filtered server-side by `receiver_id`, `recipient_id`, and `sender_id` for both INSERT and UPDATE.
  * Consolidates duplicate channels across useSocialFeedSync, useChats, FloatingChatHead,
  * InboxTerminal, and useChatStore into one channel per active user session.
  */
@@ -76,6 +91,46 @@ export function subscribeToUserNexusChats(
         'postgres_changes',
         {
           event: 'INSERT',
+          schema: 'public',
+          table: 'nexus_chats',
+          filter: `recipient_id=eq.${cleanId}`,
+        },
+        (payload: any) => dispatchToListeners(payload)
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'nexus_chats',
+          filter: `sender_id=eq.${cleanId}`,
+        },
+        (payload: any) => dispatchToListeners(payload)
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'nexus_chats',
+          filter: `receiver_id=eq.${cleanId}`,
+        },
+        (payload: any) => dispatchToListeners(payload)
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'nexus_chats',
+          filter: `recipient_id=eq.${cleanId}`,
+        },
+        (payload: any) => dispatchToListeners(payload)
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
           schema: 'public',
           table: 'nexus_chats',
           filter: `sender_id=eq.${cleanId}`,

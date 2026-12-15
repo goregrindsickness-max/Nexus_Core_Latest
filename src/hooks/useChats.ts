@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { getSupabase } from '../supabase';
-import { NEXUS_CHAT_BOOT_COLUMNS } from '../lib/supabaseQueryCache';
+import {
+  fetchCachedUserNexusChats,
+  invalidateSupabaseQueryCache,
+} from '../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 import { getValidUserId, getAllValidUserIds, handleSendMessage } from '../store/useChatStore';
 import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
 import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
@@ -69,8 +73,9 @@ export const useChats = () => {
   const inFlightMessagesFetchRef = useRef<Promise<void> | null>(null);
   const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Fetch all messages for current user to compute totalUnreadCount
-  const fetchAllMessages = useCallback(async () => {
+  // Fetch all messages for current user to compute totalUnreadCount via shared 15s cached loader
+  const fetchAllMessages = useCallback(async (forceInvalidate = false) => {
+    if (isEgressCircuitBreakerActive() && !forceInvalidate) return;
     if (inFlightMessagesFetchRef.current) {
       return inFlightMessagesFetchRef.current;
     }
@@ -85,26 +90,19 @@ export const useChats = () => {
         );
         if (validUuids.length === 0) return;
 
-        const orConditions: string[] = [];
-        validUuids.forEach((uid) => {
-          orConditions.push(`sender_id.eq.${uid}`);
-          orConditions.push(`receiver_id.eq.${uid}`);
-          orConditions.push(`recipient_id.eq.${uid}`);
-        });
+        if (forceInvalidate) {
+          invalidateSupabaseQueryCache('nexus_chats:user:');
+        }
 
-        const { data, error } = await supabase
-          .from('nexus_chats')
-          .select(NEXUS_CHAT_BOOT_COLUMNS)
-          .or(orConditions.join(','))
-          .order('created_at', { ascending: false })
-          .limit(50);
-
-        if (!error && data) {
+        const data = await fetchCachedUserNexusChats(supabase, validUuids, { limit: 50 });
+        if (Array.isArray(data)) {
           const ordered = data.slice().reverse();
           setMessages(ordered);
           const myIdLowerSet = new Set(validUuids.map((id) => id.toLowerCase()));
           const unreadSet = new Set<string>();
           ordered.forEach((msg: ChatMessage) => {
+            const rawMsg = String((msg as any).message || (msg as any).content || '');
+            if (rawMsg.includes('"reactionUpdate"')) return;
             if (
               !myIdLowerSet.has(String(msg.sender_id || '').toLowerCase()) &&
               (msg.is_read === false || msg.is_read === null)
@@ -132,11 +130,17 @@ export const useChats = () => {
       if (syncDebounceTimerRef.current) clearTimeout(syncDebounceTimerRef.current);
       syncDebounceTimerRef.current = setTimeout(() => {
         syncDebounceTimerRef.current = null;
-        fetchAllMessages();
-      }, 250);
+        fetchAllMessages(true);
+      }, 600);
     };
 
-    const handleSync = () => scheduleSyncFetch();
+    const handleSync = (e?: any) => {
+      if (e?.detail?.source === 'mark_all_read') {
+        setUnreadMessageIds(new Set());
+        return;
+      }
+      scheduleSyncFetch();
+    };
     const handleRead = (e: any) => {
       const readChatId = e.detail?.chatId;
       if (readChatId) {
@@ -157,7 +161,6 @@ export const useChats = () => {
           return next;
         });
       }
-      scheduleSyncFetch();
     };
     const handleAllRead = () => {
       setMessages((prev) => prev.map((msg) => ({ ...msg, is_read: true })));
@@ -327,7 +330,7 @@ export const useChats = () => {
       setIsSending(true);
       try {
         const result = await handleSendMessage(recipientId, content);
-        await fetchAllMessages();
+        await fetchAllMessages(true);
         return result;
       } finally {
         setIsSending(false);

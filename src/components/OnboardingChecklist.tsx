@@ -16,6 +16,12 @@ import {
   Award,
   ShieldCheck,
   Cake,
+  ShoppingBag,
+  Users,
+  DollarSign,
+  Wrench,
+  Briefcase,
+  Ticket,
 } from 'lucide-react';
 import { FOLLOW_EVENT_NAME } from '../utils/followSyncService';
 import {
@@ -24,8 +30,29 @@ import {
   loadBirthdayPrefsFromStorage,
   resolveEffectiveBirthdayProfile,
 } from '../utils/birthdayUtils';
+import {
+  resolveBandLogo,
+  resolveBandCover,
+  resolveBandBio,
+  resolveLabelLogo,
+  resolveLabelCover,
+  resolveCreativeLogo,
+  resolveCreativeCover,
+  resolvePromoterLogo,
+  resolvePromoterCover,
+  VIRULENT_EXCISION_DEFAULT_LOGO,
+  VIRULENT_EXCISION_DEFAULT_COVER,
+  PROMOTER_DEFAULT_AVATAR,
+  PROMOTER_DEFAULT_COVER,
+  VORTEX_GRAPHICS_DEFAULT_AVATAR,
+  VORTEX_GRAPHICS_DEFAULT_COVER,
+  DEFAULT_PERSONAL_AVATAR,
+  DEFAULT_PERSONAL_COVER,
+} from '../utils/bandProfileUtils';
 
-export type ChecklistRoleCategory = 'fan' | 'industry';
+export type ChecklistRoleCategory = 'fan' | 'industry' | 'workspace';
+
+export type ChecklistWorkspaceRole = 'band' | 'label' | 'promoter' | 'creative';
 
 export type ChecklistActionType =
   | 'none'
@@ -36,7 +63,13 @@ export type ChecklistActionType =
   | 'create_post'
   | 'rsvp_show'
   | 'claim_entity'
-  | 'publish_release';
+  | 'publish_release'
+  | 'navigate_workspace';
+
+export interface ChecklistNavTarget {
+  tab: string;
+  subNav?: string;
+}
 
 export interface OnboardingChecklistStep {
   stepNumber: number;
@@ -47,6 +80,7 @@ export interface OnboardingChecklistStep {
   roleCategory: 'shared' | ChecklistRoleCategory;
   actionType: ChecklistActionType;
   ctaLabel?: string;
+  navTarget?: ChecklistNavTarget;
 }
 
 export interface OnboardingEvaluationInput {
@@ -63,6 +97,22 @@ export interface OnboardingEvaluationInput {
   hasBookmarkedOrRsvpedShow?: boolean;
   hasCreatedOrClaimedEntity?: boolean;
   hasPublishedFlyerTrackOrMerch?: boolean;
+  lockAllCompleted?: boolean;
+  scenePioneerUnlocked?: boolean;
+}
+
+export interface WorkspaceChecklistEvaluationInput {
+  workspaceRole: ChecklistWorkspaceRole;
+  userProfile?: any;
+  activeBand?: any;
+  bands?: any[];
+  feed?: any[];
+  clips?: any[];
+  shopItems?: any[];
+  liveEvents?: any[];
+  avatar_url?: string | null;
+  cover_url?: string | null;
+  storage?: Pick<Storage, 'getItem'>;
 }
 
 export interface ChecklistProgressSummary {
@@ -116,6 +166,56 @@ export function resolveUserChecklistKey(userProfile?: any): string {
     .trim()
     .toLowerCase();
   return raw || 'guest';
+}
+
+export function resolveWorkspaceChecklistRole(
+  portalRole?: string,
+  userProfile?: any
+): ChecklistWorkspaceRole | null {
+  const rawCandidate = String(
+    portalRole || userProfile?.active_workspace || ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (!rawCandidate) return null;
+  if (rawCandidate === 'band' || rawCandidate === 'artist' || rawCandidate === 'artist/band' || rawCandidate === 'band / artist') {
+    return 'band';
+  }
+  if (rawCandidate === 'label' || rawCandidate === 'record label') {
+    return 'label';
+  }
+  if (rawCandidate === 'promoter' || rawCandidate === 'event promoter') {
+    return 'promoter';
+  }
+  if (rawCandidate === 'creative' || rawCandidate === 'creative pro') {
+    return 'creative';
+  }
+  return null;
+}
+
+export function resolveActiveChecklistStorageKey(
+  portalRole?: string,
+  userProfile?: any,
+  activeBand?: any
+): string {
+  const baseKey = resolveUserChecklistKey(userProfile);
+  const workspaceRole = resolveWorkspaceChecklistRole(portalRole, userProfile);
+  if (!workspaceRole) return baseKey;
+
+  let entityToken = 'default';
+  if (workspaceRole === 'band') {
+    entityToken = String(activeBand?.id || userProfile?.band_id || activeBand?.name || 'default');
+  } else if (workspaceRole === 'label') {
+    entityToken = String(userProfile?.label_id || userProfile?.label_name || 'default');
+  } else if (workspaceRole === 'promoter') {
+    entityToken = String(userProfile?.promoter_id || userProfile?.promoter_agency || 'default');
+  } else if (workspaceRole === 'creative') {
+    entityToken = String(userProfile?.creative_id || userProfile?.creative_name || 'default');
+  }
+
+  const cleanEntity = entityToken.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_') || 'default';
+  return `${baseKey}__ws_${workspaceRole}_${cleanEntity}`;
 }
 
 export function getChecklistStorageKey(userKey: string): string {
@@ -265,11 +365,15 @@ export function resolveOnboardingChecklistSteps(
     },
   ];
 
+  const shouldLockAll = Boolean(input.lockAllCompleted || input.scenePioneerUnlocked);
+  const withLock = (steps: OnboardingChecklistStep[]): OnboardingChecklistStep[] =>
+    shouldLockAll ? steps.map((s) => ({ ...s, completed: true })) : steps;
+
   if (isIndustry) {
     const step6IndustryDone = Boolean(input.hasCreatedOrClaimedEntity);
     const step7IndustryDone = Boolean(input.hasPublishedFlyerTrackOrMerch);
 
-    return [
+    return withLock([
       ...sharedSteps,
       {
         stepNumber: 6,
@@ -295,13 +399,13 @@ export function resolveOnboardingChecklistSteps(
         actionType: 'publish_release',
         ctaLabel: 'Publish Drop',
       },
-    ];
+    ]);
   }
 
   const step6FanDone = Boolean(input.hasFirstPostOrReply);
   const step7FanDone = Boolean(input.hasBookmarkedOrRsvpedShow);
 
-  return [
+  return withLock([
     ...sharedSteps,
     {
       stepNumber: 6,
@@ -327,23 +431,518 @@ export function resolveOnboardingChecklistSteps(
       actionType: 'rsvp_show',
       ctaLabel: 'Browse Shows',
     },
+  ]);
+}
+
+const DEFAULT_PLACEHOLDER_IMAGES = new Set<string>([
+  DEFAULT_PERSONAL_AVATAR,
+  DEFAULT_PERSONAL_COVER,
+  VIRULENT_EXCISION_DEFAULT_LOGO,
+  VIRULENT_EXCISION_DEFAULT_COVER,
+  PROMOTER_DEFAULT_AVATAR,
+  PROMOTER_DEFAULT_COVER,
+  VORTEX_GRAPHICS_DEFAULT_AVATAR,
+  VORTEX_GRAPHICS_DEFAULT_COVER,
+]);
+
+function isCustomUploadedImage(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return false;
+  return !DEFAULT_PLACEHOLDER_IMAGES.has(trimmed);
+}
+
+function readStoredArray(
+  storage: Pick<Storage, 'getItem'> | null,
+  key: string
+): any[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function resolveWorkspaceChecklistSteps(
+  input: WorkspaceChecklistEvaluationInput
+): OnboardingChecklistStep[] {
+  const {
+    workspaceRole,
+    userProfile,
+    activeBand,
+    bands = [],
+    feed = [],
+    clips = [],
+    shopItems = [],
+    liveEvents = [],
+    avatar_url,
+    cover_url,
+  } = input;
+
+  const storage: Pick<Storage, 'getItem'> | null =
+    input.storage ||
+    (typeof window !== 'undefined' && window.localStorage ? window.localStorage : null);
+
+  const uid = String(userProfile?.id || '').trim();
+  const uHandle = String(userProfile?.console_handle || userProfile?.handle || '')
+    .replace(/^@+/, '')
+    .trim()
+    .toLowerCase();
+
+  const hasUserReleasePost = Array.isArray(feed) && feed.some((post: any) => {
+    if (!post) return false;
+    const pUid = String(post.user_id || post.profile_id || post.author_id || post.author?.id || '').trim();
+    const pHandle = String(post.author?.handle || post.handle || post.console_handle || '')
+      .replace(/^@+/, '')
+      .trim()
+      .toLowerCase();
+    const isMine = (uid && pUid && uid === pUid) || (uHandle && uHandle !== 'user' && pHandle === uHandle);
+    if (!isMine) return false;
+    return Boolean(
+      post.eventData ||
+        post.event_data ||
+        post.songData ||
+        post.attached_song ||
+        post.tapeData ||
+        post.merchData ||
+        post.merch_data ||
+        post.image ||
+        post.image_url ||
+        (Array.isArray(post.images) && post.images.length > 0) ||
+        post.youtubeId
+    );
+  });
+
+  if (workspaceRole === 'band') {
+    const bandId = String(activeBand?.id || userProfile?.band_id || '').trim();
+    const bandName = String(activeBand?.name || activeBand?.band_name || userProfile?.band_name || '')
+      .trim()
+      .toLowerCase();
+
+    const resolvedLogo =
+      avatar_url ||
+      activeBand?.logo_url ||
+      activeBand?.avatar_url ||
+      resolveBandLogo(activeBand, userProfile, avatar_url);
+    const resolvedCover =
+      cover_url ||
+      activeBand?.cover_url ||
+      activeBand?.banner_url ||
+      resolveBandCover(activeBand, userProfile, cover_url);
+    const brandingDone = isCustomUploadedImage(resolvedLogo) && isCustomUploadedImage(resolvedCover);
+
+    const bio = String(resolveBandBio(activeBand, userProfile) || '').trim();
+    const hasRealBio = Boolean(bio) && bio !== 'Official Nexus Artist Profile.';
+    const hasGenreOrLineupOrEmail = Boolean(
+      activeBand?.genre ||
+        (Array.isArray(activeBand?.micro_genres) && activeBand.micro_genres.length > 0) ||
+        activeBand?.lineup ||
+        activeBand?.booking_email ||
+        userProfile?.band_email
+    );
+    const identityDone = hasRealBio && hasGenreOrLineupOrEmail;
+
+    const matchesBandShow = (ev: any) => {
+      if (!ev) return false;
+      const evBandId = String(ev.band_id || ev.bandId || '').trim();
+      const evHeadliner = String(ev.headliner || ev.band_name || ev.artist_name || '').trim().toLowerCase();
+      return Boolean(
+        (bandId && evBandId && evBandId === bandId) ||
+          (bandName && evHeadliner && evHeadliner.includes(bandName)) ||
+          (uid && ev.created_by === uid)
+      );
+    };
+
+    const cachedBandShows = [
+      ...readStoredArray(storage, 'nexus_core_shows_offline'),
+      ...readStoredArray(storage, 'nexus_core_shows_extended'),
+      ...(bandId ? readStoredArray(storage, `nexus_core_${bandId}_shows`) : []),
+    ];
+    const showsDone =
+      (Array.isArray(liveEvents) && liveEvents.some(matchesBandShow)) ||
+      cachedBandShows.some(matchesBandShow);
+
+    const matchesBandItem = (item: any) => {
+      if (!item) return false;
+      const itemBandId = String(item.band_id || item.bandId || '').trim();
+      const itemBandName = String(item.band_name || item.artist || item.brand || '').trim().toLowerCase();
+      return Boolean(
+        (bandId && itemBandId && itemBandId === bandId) ||
+          (bandName && itemBandName && itemBandName.includes(bandName)) ||
+          (uid && (item.owner_id === uid || item.seller_id === uid || item.user_id === uid))
+      );
+    };
+
+    const cachedInventory = [
+      ...(bandId ? readStoredArray(storage, `nexus_core_${bandId}_inventory_offline`) : []),
+      ...readStoredArray(storage, 'nexus_master_inventory'),
+    ];
+    const hasStreamLink = Boolean(
+      activeBand?.featured_youtube_url ||
+        activeBand?.streaming_url ||
+        activeBand?.bandcamp ||
+        activeBand?.spotify
+    );
+    const hasBandClip =
+      Array.isArray(clips) &&
+      clips.some((c: any) => (bandId && c?.band_id === bandId) || (uid && c?.user_id === uid));
+    const hasBandFeedDrop =
+      Array.isArray(feed) &&
+      feed.some((p: any) => {
+        if (!p) return false;
+        const pBandId = String(p.band_id || '').trim();
+        const isBandPost = Boolean(bandId && pBandId && pBandId === bandId);
+        return isBandPost && Boolean(p.songData || p.attached_song || p.tapeData || p.merchData || p.merch_data || p.eventData);
+      });
+
+    const merchOrReleaseDone =
+      (Array.isArray(shopItems) && shopItems.some(matchesBandItem)) ||
+      cachedInventory.some(matchesBandItem) ||
+      hasStreamLink ||
+      hasBandClip ||
+      hasBandFeedDrop ||
+      hasUserReleasePost;
+
+    return [
+      {
+        stepNumber: 1,
+        id: 'band_branding',
+        label: 'Upload Band Logo & Cover Banner',
+        sublabel: brandingDone
+          ? 'Band logo and cover banner live'
+          : 'Add official band artwork for your feed & storefront',
+        completed: brandingDone,
+        roleCategory: 'workspace',
+        actionType: 'edit_profile',
+        ctaLabel: 'Upload Art',
+      },
+      {
+        stepNumber: 2,
+        id: 'band_identity',
+        label: 'Complete Band Bio, Genre & Booking Info',
+        sublabel: identityDone
+          ? 'Bio, genre tags, and booking contact configured'
+          : 'Add your sound bio, subgenres, and booking email',
+        completed: identityDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Band Settings',
+        navTarget: { tab: 'home-v2', subNav: 'SETTINGS' },
+      },
+      {
+        stepNumber: 3,
+        id: 'band_show_calendar',
+        label: 'Add an Upcoming Show or Tour Date',
+        sublabel: showsDone
+          ? 'Live date synced to your band tour calendar'
+          : 'Log an upcoming gig, festival slot, or tour run',
+        completed: showsDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Tour Dates',
+        navTarget: { tab: 'home-v2', subNav: 'EVENTS' },
+      },
+      {
+        stepNumber: 4,
+        id: 'band_merch_release',
+        label: 'Publish Merch, Release, or Stream Link',
+        sublabel: merchOrReleaseDone
+          ? 'Merch drop or audio release active'
+          : 'List a vinyl/tee SKU or link your featured release',
+        completed: merchOrReleaseDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Merch & Drops',
+        navTarget: { tab: 'home-v2', subNav: 'MERCH' },
+      },
+    ];
+  }
+
+  if (workspaceRole === 'label') {
+    const labelLogo = resolveLabelLogo(userProfile, avatar_url);
+    const labelCover = resolveLabelCover(userProfile, cover_url);
+    const brandingDone = isCustomUploadedImage(labelLogo) && isCustomUploadedImage(labelCover);
+
+    const labelId = String(userProfile?.label_id || '').trim();
+    const rosterDone = Boolean(
+      (Array.isArray(userProfile?.label_band_roster) && userProfile.label_band_roster.length > 0) ||
+        (labelId && Array.isArray(bands) && bands.some((b: any) => String(b?.label_id || '') === labelId)) ||
+        Number(userProfile?.label_metadata?.roster_count || 0) > 0
+    );
+
+    const labelReleases = readStoredArray(storage, 'label_catalog_releases');
+    const catalogDone =
+      labelReleases.length > 0 ||
+      (Array.isArray(shopItems) &&
+        shopItems.some(
+          (item: any) =>
+            (labelId && item?.label_id === labelId) ||
+            (uid && (item?.owner_id === uid || item?.user_id === uid))
+        )) ||
+      hasUserReleasePost;
+
+    const payoutsDone = Boolean(
+      userProfile?.label_stripe_connected ||
+        userProfile?.label_paypal_connected ||
+        userProfile?.label_metadata?.stripe_account_id ||
+        userProfile?.label_metadata?.paypal_email ||
+        userProfile?.stripe_account_id ||
+        userProfile?.paypal_email
+    );
+
+    return [
+      {
+        stepNumber: 1,
+        id: 'label_branding',
+        label: 'Upload Label Emblem & Banner',
+        sublabel: brandingDone
+          ? 'Official label crest and banner active'
+          : 'Add dedicated imprint artwork for your label HQ',
+        completed: brandingDone,
+        roleCategory: 'workspace',
+        actionType: 'edit_profile',
+        ctaLabel: 'Edit Branding',
+      },
+      {
+        stepNumber: 2,
+        id: 'label_roster',
+        label: 'Add or Sign Your First Roster Artist',
+        sublabel: rosterDone
+          ? 'Active artist roster connected'
+          : 'Link a signed band or artist to your label roster',
+        completed: rosterDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Manage Roster',
+        navTarget: { tab: 'label', subNav: 'ROSTER' },
+      },
+      {
+        stepNumber: 3,
+        id: 'label_catalog',
+        label: 'Publish a Catalog Release or Pressing',
+        sublabel: catalogDone
+          ? 'Catalog release or SKU published'
+          : 'Register your first vinyl, tape, CD, or digital drop',
+        completed: catalogDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Open Catalog',
+        navTarget: { tab: 'label', subNav: 'CATALOG' },
+      },
+      {
+        stepNumber: 4,
+        id: 'label_payouts',
+        label: 'Connect Label Payouts & Storefront',
+        sublabel: payoutsDone
+          ? 'Stripe or PayPal distro payouts active'
+          : 'Connect Stripe or PayPal to settle distro & royalty splits',
+        completed: payoutsDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Setup Payouts',
+        navTarget: { tab: 'label', subNav: 'FINANCE' },
+      },
+    ];
+  }
+
+  if (workspaceRole === 'promoter') {
+    const pm = userProfile?.promoter_metadata || {};
+    const promoterLogo = resolvePromoterLogo(userProfile, avatar_url);
+    const promoterCover = resolvePromoterCover(userProfile, cover_url);
+    const brandingDone = isCustomUploadedImage(promoterLogo) && isCustomUploadedImage(promoterCover);
+
+    const detailsDone = Boolean(
+      (pm?.brand_name || userProfile?.promoter_agency || userProfile?.promoter_name) &&
+        (userProfile?.promoter_booking_email || pm?.booking_email || userProfile?.promoter_bio || pm?.bio)
+    );
+
+    const promoterId = String(userProfile?.promoter_id || '').trim();
+    const cachedPromoterShows = [
+      ...readStoredArray(storage, 'nexus_core_shows_extended'),
+      ...readStoredArray(storage, 'nexus_community_shows'),
+    ];
+    const matchesPromoterShow = (ev: any) =>
+      Boolean(
+        ev &&
+          ((uid && ev.created_by === uid) ||
+            (promoterId && ev.promoter_id === promoterId) ||
+            ev.isCommunityShow)
+      );
+    const eventsDone =
+      (Array.isArray(liveEvents) && liveEvents.some(matchesPromoterShow)) ||
+      cachedPromoterShows.some(matchesPromoterShow);
+
+    const routingDone = Boolean(
+      (Array.isArray(pm?.saved_venues) && pm.saved_venues.length > 0) ||
+        pm?.home_venue ||
+        pm?.routing_notes ||
+        userProfile?.target_region ||
+        userProfile?.promoter_region
+    );
+
+    return [
+      {
+        stepNumber: 1,
+        id: 'promoter_branding',
+        label: 'Upload Agency Logo & Cover Banner',
+        sublabel: brandingDone
+          ? 'Promoter agency branding live'
+          : 'Upload your booking brand mark and header banner',
+        completed: brandingDone,
+        roleCategory: 'workspace',
+        actionType: 'edit_profile',
+        ctaLabel: 'Edit Branding',
+      },
+      {
+        stepNumber: 2,
+        id: 'promoter_agency_details',
+        label: 'Set Agency Bio, Region & Booking Email',
+        sublabel: detailsDone
+          ? 'Agency credentials and booking contact saved'
+          : 'Add your agency name, bio, and advance contact email',
+        completed: detailsDone,
+        roleCategory: 'workspace',
+        actionType: 'edit_profile',
+        ctaLabel: 'Agency Info',
+      },
+      {
+        stepNumber: 3,
+        id: 'promoter_first_event',
+        label: 'Publish Your First Show or Festival',
+        sublabel: eventsDone
+          ? 'Live event listed on the Nexus circuit'
+          : 'Create and publish a live show bill or festival flyer',
+        completed: eventsDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Publish Show',
+        navTarget: { tab: 'promoter', subNav: 'WORKSPACE' },
+      },
+      {
+        stepNumber: 4,
+        id: 'promoter_venues_routing',
+        label: 'Add Saved Venues or Tour Routing',
+        sublabel: routingDone
+          ? 'Venue directory and routing market configured'
+          : 'Save partner venues or set your active touring market',
+        completed: routingDone,
+        roleCategory: 'workspace',
+        actionType: 'navigate_workspace',
+        ctaLabel: 'Tour Routing',
+        navTarget: { tab: 'promoter', subNav: 'ROUTING' },
+      },
+    ];
+  }
+
+  // Creative Studio Workspace
+  const cm = userProfile?.creative_metadata || {};
+  const creativeLogo = resolveCreativeLogo(userProfile, avatar_url);
+  const creativeCover = resolveCreativeCover(userProfile, cover_url);
+  const brandingDone = isCustomUploadedImage(creativeLogo) && isCustomUploadedImage(creativeCover);
+
+  const craftDone = Boolean(
+    (cm?.primary_category || (Array.isArray(cm?.skills) && cm.skills.length > 0)) &&
+      (cm?.day_rate || cm?.pricing_notes || cm?.bio || userProfile?.creative_bio)
+  );
+
+  const cachedPortfolio = readStoredArray(
+    storage,
+    `nexus_core_creative_portfolio_${userProfile?.id || 'default'}`
+  );
+  const portfolioDone =
+    Boolean(cm?.portfolio_link) ||
+    cachedPortfolio.length > 0 ||
+    hasUserReleasePost;
+
+  const bookingsDone = Boolean(
+    cm?.booking_email ||
+      cm?.availability_status ||
+      userProfile?.stripe_account_id ||
+      userProfile?.paypal_email
+  );
+
+  return [
+    {
+      stepNumber: 1,
+      id: 'creative_branding',
+      label: 'Upload Studio Logo & Cover Banner',
+      sublabel: brandingDone
+        ? 'Studio mark and portfolio banner live'
+        : 'Add custom artwork representing your creative studio',
+      completed: brandingDone,
+      roleCategory: 'workspace',
+      actionType: 'edit_profile',
+      ctaLabel: 'Edit Branding',
+    },
+    {
+      stepNumber: 2,
+      id: 'creative_craft_rates',
+      label: 'Set Primary Craft, Skills & Day Rate',
+      sublabel: craftDone
+        ? 'Specialty craft and pricing guidance published'
+        : 'Define your craft (art, video, mixing) and rate card',
+      completed: craftDone,
+      roleCategory: 'workspace',
+      actionType: 'navigate_workspace',
+      ctaLabel: 'Craft & Rates',
+      navTarget: { tab: 'creative', subNav: 'JOBS' },
+    },
+    {
+      stepNumber: 3,
+      id: 'creative_portfolio',
+      label: 'Publish Portfolio Work or Reel',
+      sublabel: portfolioDone
+        ? 'Portfolio samples live for bands & labels'
+        : 'Showcase flyers, album art, mixes, or video reels',
+      completed: portfolioDone,
+      roleCategory: 'workspace',
+      actionType: 'navigate_workspace',
+      ctaLabel: 'Portfolio',
+      navTarget: { tab: 'creative', subNav: 'PORTFOLIO' },
+    },
+    {
+      stepNumber: 4,
+      id: 'creative_bookings',
+      label: 'Configure Booking Availability & Payouts',
+      sublabel: bookingsDone
+        ? 'Client booking status & payouts ready'
+        : 'Set booking contact, open slots, or Stripe/PayPal payouts',
+      completed: bookingsDone,
+      roleCategory: 'workspace',
+      actionType: 'navigate_workspace',
+      ctaLabel: 'Booking Setup',
+      navTarget: { tab: 'creative', subNav: 'BOOKINGS' },
+    },
   ];
 }
 
 export function calculateChecklistSummary(
-  steps: OnboardingChecklistStep[]
+  steps: OnboardingChecklistStep[],
+  options?: {
+    pillPrefix?: string;
+    badgeLabel?: string | null;
+  }
 ): ChecklistProgressSummary {
   const totalCount = steps.length || 7;
   const completedCount = steps.filter((s) => Boolean(s.completed)).length;
   const percentage = Math.round((completedCount / totalCount) * 100);
   const isComplete = completedCount >= totalCount && totalCount > 0;
+  const pillPrefix = options?.pillPrefix || 'Profile Setup';
+  const resolvedBadge =
+    options && 'badgeLabel' in options
+      ? options.badgeLabel ?? null
+      : SCENE_PIONEER_BADGE_LABEL;
   return {
     completedCount,
     totalCount,
     percentage,
-    pillLabel: `Profile Setup • ${completedCount}/${totalCount} (${percentage}%)`,
+    pillLabel: `${pillPrefix} • ${completedCount}/${totalCount} (${percentage}%)`,
     isComplete,
-    unlockedBadge: isComplete ? SCENE_PIONEER_BADGE_LABEL : null,
+    unlockedBadge: isComplete ? resolvedBadge : null,
   };
 }
 
@@ -551,9 +1150,17 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   triggerNotification,
 }) => {
   const userKey = useMemo(() => resolveUserChecklistKey(userProfile), [userProfile]);
+  const workspaceRole = useMemo(
+    () => resolveWorkspaceChecklistRole(portalRole, userProfile),
+    [portalRole, userProfile]
+  );
+  const checklistStorageKey = useMemo(
+    () => resolveActiveChecklistStorageKey(portalRole, userProfile, activeBand),
+    [portalRole, userProfile, activeBand]
+  );
 
   const [persistedState, setPersistedState] = useState<ChecklistPersistedState>(() =>
-    getChecklistPersistedState(userKey)
+    getChecklistPersistedState(checklistStorageKey)
   );
   const [confirmDismissOpen, setConfirmDismissOpen] = useState(false);
   const [liveSignalTick, setLiveSignalTick] = useState(0);
@@ -561,14 +1168,16 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   const [liveCoverOverride, setLiveCoverOverride] = useState<string | null>(null);
   const [manualStepCompletions, setManualStepCompletions] = useState<Record<string, boolean>>({});
 
-  // Sync persisted state when userKey or external Settings toggle changes
+  // Sync persisted state when workspace/user key changes
   useEffect(() => {
-    setPersistedState(getChecklistPersistedState(userKey));
-  }, [userKey]);
+    setPersistedState(getChecklistPersistedState(checklistStorageKey));
+    setLiveAvatarOverride(null);
+    setLiveCoverOverride(null);
+  }, [checklistStorageKey]);
 
   useEffect(() => {
     const refresh = () => {
-      setPersistedState(getChecklistPersistedState(userKey));
+      setPersistedState(getChecklistPersistedState(checklistStorageKey));
       setLiveSignalTick((t) => t + 1);
     };
     const handleAvatar = (e: any) => {
@@ -592,6 +1201,9 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     window.addEventListener('nexus_avatar_updated', handleAvatar);
     window.addEventListener('nexus_cover_updated', handleCover);
     window.addEventListener('nexus_show_rsvped', refresh);
+    window.addEventListener('nexus_band_updated', refresh);
+    window.addEventListener('nexus_shows_updated', refresh);
+    window.addEventListener('nexus_inventory_updated', refresh);
     window.addEventListener('storage', refresh);
 
     return () => {
@@ -601,9 +1213,12 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       window.removeEventListener('nexus_avatar_updated', handleAvatar);
       window.removeEventListener('nexus_cover_updated', handleCover);
       window.removeEventListener('nexus_show_rsvped', refresh);
+      window.removeEventListener('nexus_band_updated', refresh);
+      window.removeEventListener('nexus_shows_updated', refresh);
+      window.removeEventListener('nexus_inventory_updated', refresh);
       window.removeEventListener('storage', refresh);
     };
-  }, [userKey]);
+  }, [checklistStorageKey]);
 
   // Live evaluation of subscribed circles
   const resolvedSubscribedCircles = useMemo(() => {
@@ -724,29 +1339,45 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
 
     if (typeof window !== 'undefined') {
       try {
-        const cachedThreads = localStorage.getItem('nexus_forum_threads_v2');
-        if (cachedThreads) {
+        const cacheKeys = ['nexus_forum_threads_cache', 'nexus_forum_threads_v2'];
+        const activeBandId = String(activeBand?.id || '').trim();
+        for (const key of cacheKeys) {
+          const cachedThreads = localStorage.getItem(key);
+          if (!cachedThreads) continue;
           const threads = JSON.parse(cachedThreads);
-          if (Array.isArray(threads)) {
-            const matchedThread = threads.some((t: any) => {
-              const tHandle = String(t?.authorHandle || t?.author || '')
+          if (!Array.isArray(threads)) continue;
+          const matchedThread = threads.some((t: any) => {
+            if (!t) return false;
+            const tUid = String(t?.userId || t?.user_id || '').trim();
+            if (uid && tUid && uid === tUid) return true;
+            if (activeBandId && t?.band_id && String(t.band_id) === activeBandId) return true;
+            const tHandle = String(t?.authorHandle || t?.author || '')
+              .replace(/^@+/, '')
+              .trim()
+              .toLowerCase();
+            if (uHandle && uHandle !== 'user' && uHandle !== 'member' && tHandle === uHandle) return true;
+            if (uName && uName !== 'user' && uName !== 'member' && uName !== 'nexus member' && tHandle === uName) {
+              return true;
+            }
+            const commentList = Array.isArray(t?.comments)
+              ? t.comments
+              : Array.isArray(t?.commentsList)
+                ? t.commentsList
+                : [];
+            return commentList.some((c: any) => {
+              const cUid = String(c?.userId || c?.user_id || '').trim();
+              if (uid && cUid && uid === cUid) return true;
+              const cHandle = String(c?.authorHandle || c?.author || '')
                 .replace(/^@+/, '')
                 .trim()
                 .toLowerCase();
-              if (uHandle && tHandle === uHandle) return true;
-              if (Array.isArray(t?.commentsList)) {
-                return t.commentsList.some((c: any) => {
-                  const cHandle = String(c?.authorHandle || c?.author || '')
-                    .replace(/^@+/, '')
-                    .trim()
-                    .toLowerCase();
-                  return Boolean(uHandle && cHandle === uHandle);
-                });
-              }
-              return false;
+              return Boolean(
+                (uHandle && uHandle !== 'user' && uHandle !== 'member' && cHandle === uHandle) ||
+                  (uName && uName !== 'user' && uName !== 'member' && uName !== 'nexus member' && cHandle === uName)
+              );
             });
-            if (matchedThread) return true;
-          }
+          });
+          if (matchedThread) return true;
         }
       } catch {
         // ignore
@@ -754,7 +1385,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     }
 
     return false;
-  }, [feed, userProfile, liveSignalTick, manualStepCompletions]);
+  }, [feed, userProfile, activeBand?.id, liveSignalTick, manualStepCompletions]);
 
   // Live evaluation of Bookmarked / RSVP'd show
   const hasBookmarkedOrRsvpedShow = useMemo(() => {
@@ -839,10 +1470,29 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     void liveSignalTick;
     if (manualStepCompletions.industry_publish_flyer_track_merch) return true;
     if (Array.isArray(clips) && clips.length > 0) return true;
-    if (Array.isArray(shopItems) && shopItems.some((item: any) => Boolean(item?.isCustom || item?.owner_id === userProfile?.id))) {
+    const bandId = String(activeBand?.id || userProfile?.band_id || '').trim();
+    if (
+      Array.isArray(shopItems) &&
+      shopItems.some((item: any) =>
+        Boolean(
+          item?.isCustom ||
+            item?.owner_id === userProfile?.id ||
+            (bandId && item?.band_id === bandId)
+        )
+      )
+    ) {
       return true;
     }
-    if (Array.isArray(liveEvents) && liveEvents.some((ev: any) => Boolean(ev?.created_by === userProfile?.id || ev?.isCommunityShow))) {
+    if (
+      Array.isArray(liveEvents) &&
+      liveEvents.some((ev: any) =>
+        Boolean(
+          ev?.created_by === userProfile?.id ||
+            ev?.isCommunityShow ||
+            (bandId && ev?.band_id === bandId)
+        )
+      )
+    ) {
       return true;
     }
     const uid = String(userProfile?.id || '').trim();
@@ -861,8 +1511,10 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
           .replace(/^@+/, '')
           .trim()
           .toLowerCase();
+        const pBandId = String(post.band_id || '').trim();
         const isMine =
           (uid && pUid && uid === pUid) ||
+          (bandId && pBandId && bandId === pBandId) ||
           (uHandle && uHandle !== 'user' && pHandle === uHandle);
         if (!isMine) return false;
         return Boolean(
@@ -883,7 +1535,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     }
 
     return false;
-  }, [clips, shopItems, liveEvents, feed, userProfile, liveSignalTick, manualStepCompletions]);
+  }, [clips, shopItems, liveEvents, feed, userProfile, activeBand, liveSignalTick, manualStepCompletions]);
 
   const effectiveAvatar =
     liveAvatarOverride ||
@@ -909,48 +1561,216 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     };
   }, [userProfile, userKey, liveSignalTick]);
 
-  const steps = useMemo(
-    () =>
-      resolveOnboardingChecklistSteps({
-        role: portalRole,
+  const accountScenePioneerLocked = useMemo(() => {
+    void liveSignalTick;
+    return Boolean(
+      hasScenePioneerBadge(userProfile) ||
+        getChecklistPersistedState(userKey).scenePioneerUnlocked
+    );
+  }, [userProfile, userKey, liveSignalTick]);
+
+  const workspaceMeta = useMemo(() => {
+    switch (workspaceRole) {
+      case 'band':
+        return {
+          title: 'Band Workspace Setup',
+          trackBadge: 'Band Track',
+          pillPrefix: 'Band Setup',
+          completionBadgeLabel: 'Band Ready',
+          subtitle: 'Configure your band artwork, bio, live dates, and merch distro',
+          cardClass:
+            'bg-gradient-to-br from-[#07150a] via-[#090b0a] to-[#061308] border-[#39ff14]/45 shadow-[0_0_24px_rgba(57,255,20,0.16)]',
+          pillClass:
+            'border-[#39ff14]/50 hover:border-[#39ff14]/80 shadow-[0_0_20px_rgba(57,255,20,0.16)]',
+          pillIconBg: 'bg-[#39ff14]/15 border-[#39ff14]/40',
+          iconText: 'text-[#39ff14]',
+          hoverText: 'group-hover:text-[#39ff14]',
+          badgePill: 'bg-[#39ff14]/15 text-[#39ff14] border-[#39ff14]/35',
+          trackClass: 'bg-emerald-500/15 text-[#39ff14] border-[#39ff14]/35',
+          barClass: 'bg-gradient-to-r from-emerald-500 via-[#39ff14] to-lime-400',
+          rowHover: 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-[#39ff14]/55 text-zinc-100',
+          stepCircle: 'bg-zinc-800 text-[#39ff14] group-hover:bg-[#39ff14]/20 border border-zinc-700',
+          rowTitleHover: 'text-white group-hover:text-[#39ff14]',
+          ctaText: 'text-[#39ff14] group-hover:text-emerald-200',
+          minHover: 'hover:text-[#39ff14]',
+        };
+      case 'label':
+        return {
+          title: 'Label HQ Setup',
+          trackBadge: 'Label Track',
+          pillPrefix: 'Label Setup',
+          completionBadgeLabel: 'Label Ready',
+          subtitle: 'Configure your label crest, roster artists, catalog pressings & payouts',
+          cardClass:
+            'bg-gradient-to-br from-[#160d07] via-[#09090b] to-[#140e06] border-orange-500/45 shadow-[0_0_24px_rgba(249,115,22,0.18)]',
+          pillClass:
+            'border-orange-500/45 hover:border-amber-400/75 shadow-[0_0_20px_rgba(249,115,22,0.18)]',
+          pillIconBg: 'bg-orange-500/20 border-amber-400/40',
+          iconText: 'text-amber-300',
+          hoverText: 'group-hover:text-amber-300',
+          badgePill: 'bg-orange-500/15 text-amber-300 border-orange-400/35',
+          trackClass: 'bg-amber-500/15 text-orange-300 border-orange-500/35',
+          barClass: 'bg-gradient-to-r from-orange-600 via-amber-500 to-orange-400',
+          rowHover: 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-orange-500/55 text-zinc-100',
+          stepCircle: 'bg-zinc-800 text-amber-300 group-hover:bg-orange-500/25 border border-zinc-700',
+          rowTitleHover: 'text-white group-hover:text-amber-300',
+          ctaText: 'text-amber-300 group-hover:text-amber-200',
+          minHover: 'hover:text-amber-300',
+        };
+      case 'promoter':
+        return {
+          title: 'Promoter Hub Setup',
+          trackBadge: 'Promoter Track',
+          pillPrefix: 'Promoter Setup',
+          completionBadgeLabel: 'Promoter Ready',
+          subtitle: 'Set up your agency branding, venue directory, routing & live shows',
+          cardClass:
+            'bg-gradient-to-br from-[#171306] via-[#09090b] to-[#130f06] border-yellow-400/45 shadow-[0_0_24px_rgba(250,204,21,0.16)]',
+          pillClass:
+            'border-yellow-400/45 hover:border-yellow-300/75 shadow-[0_0_20px_rgba(250,204,21,0.16)]',
+          pillIconBg: 'bg-yellow-500/20 border-yellow-400/40',
+          iconText: 'text-yellow-300',
+          hoverText: 'group-hover:text-yellow-300',
+          badgePill: 'bg-yellow-500/15 text-yellow-300 border-yellow-400/35',
+          trackClass: 'bg-yellow-500/15 text-yellow-300 border-yellow-400/35',
+          barClass: 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-300',
+          rowHover: 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-yellow-400/55 text-zinc-100',
+          stepCircle: 'bg-zinc-800 text-yellow-300 group-hover:bg-yellow-500/25 border border-zinc-700',
+          rowTitleHover: 'text-white group-hover:text-yellow-300',
+          ctaText: 'text-yellow-300 group-hover:text-yellow-200',
+          minHover: 'hover:text-yellow-300',
+        };
+      case 'creative':
+        return {
+          title: 'Creative Studio Setup',
+          trackBadge: 'Creative Track',
+          pillPrefix: 'Studio Setup',
+          completionBadgeLabel: 'Studio Ready',
+          subtitle: 'Highlight your craft, rate card, portfolio samples & booking desk',
+          cardClass:
+            'bg-gradient-to-br from-[#15091a] via-[#09090d] to-[#120718] border-fuchsia-500/45 shadow-[0_0_24px_rgba(217,70,239,0.18)]',
+          pillClass:
+            'border-fuchsia-500/45 hover:border-purple-400/75 shadow-[0_0_20px_rgba(217,70,239,0.18)]',
+          pillIconBg: 'bg-fuchsia-500/20 border-fuchsia-400/40',
+          iconText: 'text-fuchsia-300',
+          hoverText: 'group-hover:text-fuchsia-300',
+          badgePill: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-400/35',
+          trackClass: 'bg-purple-500/20 text-fuchsia-300 border-fuchsia-400/30',
+          barClass: 'bg-gradient-to-r from-purple-600 via-fuchsia-500 to-pink-400',
+          rowHover: 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-fuchsia-400/55 text-zinc-100',
+          stepCircle: 'bg-zinc-800 text-fuchsia-300 group-hover:bg-fuchsia-500/25 border border-zinc-700',
+          rowTitleHover: 'text-white group-hover:text-fuchsia-300',
+          ctaText: 'text-fuchsia-300 group-hover:text-fuchsia-200',
+          minHover: 'hover:text-fuchsia-300',
+        };
+      default:
+        return null;
+    }
+  }, [workspaceRole]);
+
+  const steps = useMemo(() => {
+    void liveSignalTick;
+    if (workspaceRole) {
+      return resolveWorkspaceChecklistSteps({
+        workspaceRole,
         userProfile,
-        avatar_url: effectiveAvatar,
-        cover_url: effectiveCover,
-        subscribedCircles: resolvedSubscribedCircles,
-        pushEnabled: resolvedPushEnabled,
-        birthday_month: effectiveBirthday.birthday_month,
-        birthday_day: effectiveBirthday.birthday_day,
-        hasFirstPostOrReply,
-        hasBookmarkedOrRsvpedShow,
-        hasCreatedOrClaimedEntity,
-        hasPublishedFlyerTrackOrMerch,
-      }),
-    [
-      portalRole,
+        activeBand,
+        bands,
+        feed,
+        clips,
+        shopItems,
+        liveEvents,
+        avatar_url: liveAvatarOverride || profileAvatarUrl,
+        cover_url: liveCoverOverride || profileCoverUrl,
+      });
+    }
+    return resolveOnboardingChecklistSteps({
+      role: portalRole,
       userProfile,
-      effectiveAvatar,
-      effectiveCover,
-      resolvedSubscribedCircles,
-      resolvedPushEnabled,
-      effectiveBirthday.birthday_month,
-      effectiveBirthday.birthday_day,
+      avatar_url: effectiveAvatar,
+      cover_url: effectiveCover,
+      subscribedCircles: resolvedSubscribedCircles,
+      pushEnabled: resolvedPushEnabled,
+      birthday_month: effectiveBirthday.birthday_month,
+      birthday_day: effectiveBirthday.birthday_day,
       hasFirstPostOrReply,
       hasBookmarkedOrRsvpedShow,
       hasCreatedOrClaimedEntity,
       hasPublishedFlyerTrackOrMerch,
-    ]
-  );
+      lockAllCompleted: accountScenePioneerLocked,
+    });
+  }, [
+    workspaceRole,
+    portalRole,
+    userProfile,
+    activeBand,
+    bands,
+    feed,
+    clips,
+    shopItems,
+    liveEvents,
+    liveAvatarOverride,
+    liveCoverOverride,
+    profileAvatarUrl,
+    profileCoverUrl,
+    effectiveAvatar,
+    effectiveCover,
+    resolvedSubscribedCircles,
+    resolvedPushEnabled,
+    effectiveBirthday.birthday_month,
+    effectiveBirthday.birthday_day,
+    hasFirstPostOrReply,
+    hasBookmarkedOrRsvpedShow,
+    hasCreatedOrClaimedEntity,
+    hasPublishedFlyerTrackOrMerch,
+    accountScenePioneerLocked,
+    liveSignalTick,
+  ]);
 
-  const summary = useMemo(() => calculateChecklistSummary(steps), [steps]);
+  const summary = useMemo(
+    () =>
+      workspaceMeta
+        ? calculateChecklistSummary(steps, {
+            pillPrefix: workspaceMeta.pillPrefix,
+            badgeLabel: workspaceMeta.completionBadgeLabel,
+          })
+        : calculateChecklistSummary(steps),
+    [steps, workspaceMeta]
+  );
 
   const pioneerToastedKeysRef = React.useRef<Set<string>>(new Set());
 
-  // Auto-unlock "Scene Pioneer" badge and auto-collapse when all 7 steps reach 100%
+  // Auto-collapse & reward handling on 100% completion
   useEffect(() => {
     if (!summary.isComplete) return;
 
-    // Always read authoritative storage for the current userKey to avoid stale React state on userKey transitions
-    const authoritativeState = getChecklistPersistedState(userKey);
+    if (workspaceRole && workspaceMeta) {
+      const authoritativeWsState = getChecklistPersistedState(checklistStorageKey);
+      const alreadyCollapsedWs = authoritativeWsState.autoCollapsedOnComplete;
+      const wsToastKey = `nexus_ws_setup_toasted_${checklistStorageKey}`;
+      const alreadyToastedWs =
+        pioneerToastedKeysRef.current.has(checklistStorageKey) ||
+        (typeof window !== 'undefined' && localStorage.getItem(wsToastKey) === 'true');
+
+      if (!alreadyCollapsedWs) {
+        const updated = saveChecklistPersistedState(checklistStorageKey, {
+          autoCollapsedOnComplete: true,
+          minimized: true,
+        });
+        setPersistedState(updated);
+      }
+      if (!alreadyToastedWs && userKey && userKey !== 'guest') {
+        pioneerToastedKeysRef.current.add(checklistStorageKey);
+        try {
+          localStorage.setItem(wsToastKey, 'true');
+        } catch (_) {}
+        triggerNotification?.(`⚡ ${workspaceMeta.title} 100% complete!`);
+      }
+      return;
+    }
+
+    // Personal/account onboarding: unlock "Scene Pioneer" badge and auto-collapse when all 7 steps reach 100%
+    const authoritativeState = getChecklistPersistedState(checklistStorageKey);
     const alreadyHadBadge =
       authoritativeState.scenePioneerUnlocked ||
       hasScenePioneerBadge(userProfile) ||
@@ -959,7 +1779,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
         localStorage.getItem(`nexus_scene_pioneer_toasted_${userKey}`) === 'true');
 
     if (!authoritativeState.scenePioneerUnlocked || !authoritativeState.autoCollapsedOnComplete) {
-      const updated = syncCompletionAndPioneerBadge(userKey, summary);
+      const updated = syncCompletionAndPioneerBadge(checklistStorageKey, summary);
       setPersistedState(updated);
     } else if (!persistedState.scenePioneerUnlocked || !persistedState.autoCollapsedOnComplete) {
       setPersistedState(authoritativeState);
@@ -989,28 +1809,64 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       } catch (_) {}
       triggerNotification?.('🏆 All 7 setup steps complete! Unlocked "Scene Pioneer" profile badge.');
     }
-  }, [summary, persistedState.scenePioneerUnlocked, persistedState.autoCollapsedOnComplete, userKey, userProfile, setUserProfile, triggerNotification]);
+  }, [
+    summary,
+    workspaceRole,
+    workspaceMeta,
+    checklistStorageKey,
+    persistedState.scenePioneerUnlocked,
+    persistedState.autoCollapsedOnComplete,
+    userKey,
+    userProfile,
+    setUserProfile,
+    triggerNotification,
+  ]);
 
   const handleMinimizeToggle = useCallback(
     (minimized: boolean) => {
-      const next = setChecklistMinimized(userKey, minimized);
+      const next = setChecklistMinimized(checklistStorageKey, minimized);
       setPersistedState(next);
     },
-    [userKey]
+    [checklistStorageKey]
   );
 
   const handleConfirmDismiss = useCallback(() => {
-    const next = dismissChecklistConfirmed(userKey);
+    const next = dismissChecklistConfirmed(checklistStorageKey);
     setPersistedState(next);
     setConfirmDismissOpen(false);
     triggerNotification?.('Setup checklist hidden. You can re-enable it anytime in Profile Settings.');
-  }, [userKey, triggerNotification]);
+  }, [checklistStorageKey, triggerNotification]);
 
   const handleStepClick = useCallback(
     async (step: OnboardingChecklistStep) => {
       if (step.completed || step.actionType === 'none') return;
 
       switch (step.actionType) {
+        case 'navigate_workspace': {
+          const target = step.navTarget;
+          if (target && typeof window !== 'undefined') {
+            try {
+              if (target.tab === 'label' && target.subNav) {
+                localStorage.setItem('label_active_tab', target.subNav);
+                window.dispatchEvent(new CustomEvent('nexus_label_nav', { detail: target.subNav }));
+              } else if (target.tab === 'promoter' && target.subNav) {
+                localStorage.setItem('promoter_active_tab', target.subNav);
+                window.dispatchEvent(new CustomEvent('nexus_promoter_nav', { detail: target.subNav }));
+              } else if (target.tab === 'creative' && target.subNav) {
+                localStorage.setItem('creative_active_tab', target.subNav);
+                window.dispatchEvent(new CustomEvent('nexus_creative_nav', { detail: target.subNav }));
+              }
+            } catch {
+              // ignore storage errors
+            }
+            window.dispatchEvent(
+              new CustomEvent('nexus_navigate', {
+                detail: { tab: target.tab, subNav: target.subNav },
+              })
+            );
+          }
+          break;
+        }
         case 'edit_profile': {
           onCustomizeProfileAction?.();
           break;
@@ -1113,57 +1969,61 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   }
 
   const isIndustry = isIndustryChecklistRole(portalRole, userProfile);
-  const isLabel = portalRole === 'label' || userProfile?.active_workspace === 'label';
+  const pillContainerClass =
+    workspaceMeta?.pillClass ||
+    'border-violet-500/45 hover:border-teal-400/70 shadow-[0_0_20px_rgba(139,92,246,0.18)]';
+  const pillIconContainerClass =
+    workspaceMeta?.pillIconBg || 'bg-violet-500/20 border-teal-400/40';
+  const iconAccentClass = workspaceMeta?.iconText || 'text-teal-300';
+  const hoverAccentClass = workspaceMeta?.hoverText || 'group-hover:text-teal-300';
+  const barGradientClass =
+    workspaceMeta?.barClass || 'bg-gradient-to-r from-violet-500 via-fuchsia-500 to-teal-400';
 
   // Minimized Compact Pill State (never overlaps bottom Scene Radio player or floating side tabs)
   if (persistedState.minimized) {
     return (
       <div
-        className={`mb-3 flex items-center justify-between gap-2 rounded-full bg-[#0b0b12]/95 border px-3.5 py-2 transition-all ${
-          isLabel
-            ? 'border-orange-500/45 hover:border-amber-400/75 shadow-[0_0_20px_rgba(249,115,22,0.18)]'
-            : 'border-violet-500/45 hover:border-teal-400/70 shadow-[0_0_20px_rgba(139,92,246,0.18)]'
-        }`}
+        className={`mb-3 flex items-center justify-between gap-2 rounded-full bg-[#0b0b12]/95 border px-3.5 py-2 transition-all ${pillContainerClass}`}
         data-testid="onboarding-checklist-pill"
       >
         <button
           type="button"
           onClick={() => handleMinimizeToggle(false)}
           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
-          aria-label="Expand Profile Setup Checklist"
+          aria-label={workspaceMeta ? `Expand ${workspaceMeta.title}` : 'Expand Profile Setup Checklist'}
         >
-          <span className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 ${
-            isLabel
-              ? 'bg-orange-500/20 border-amber-400/40'
-              : 'bg-violet-500/20 border-teal-400/40'
-          }`}>
+          <span
+            className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 ${pillIconContainerClass}`}
+          >
             {summary.isComplete ? (
-              <Award className="w-3.5 h-3.5 text-amber-400" />
+              <Award className={`w-3.5 h-3.5 ${workspaceMeta ? iconAccentClass : 'text-amber-400'}`} />
             ) : (
-              <Sparkles className={`w-3.5 h-3.5 ${isLabel ? 'text-amber-300' : 'text-teal-300'}`} />
+              <Sparkles className={`w-3.5 h-3.5 ${iconAccentClass}`} />
             )}
           </span>
-          <span className={`text-xs font-extrabold tracking-tight text-white font-mono tabular-nums truncate transition-colors ${
-            isLabel ? 'group-hover:text-amber-300' : 'group-hover:text-teal-300'
-          }`}>
+          <span
+            className={`text-xs font-extrabold tracking-tight text-white font-mono tabular-nums truncate transition-colors ${hoverAccentClass}`}
+          >
             {summary.pillLabel}
           </span>
-          {summary.isComplete && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 shrink-0">
-              🏆 {SCENE_PIONEER_BADGE_LABEL}
+          {summary.isComplete && summary.unlockedBadge && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                workspaceMeta
+                  ? workspaceMeta.badgePill
+                  : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+              }`}
+            >
+              {workspaceMeta ? '⚡' : '🏆'} {summary.unlockedBadge}
             </span>
           )}
           <div className="hidden sm:flex items-center w-20 h-1.5 bg-zinc-800 rounded-full overflow-hidden shrink-0">
             <div
-              className={`h-full transition-all duration-300 ${
-                isLabel
-                  ? 'bg-gradient-to-r from-orange-500 to-amber-400'
-                  : 'bg-gradient-to-r from-violet-500 to-teal-400'
-              }`}
+              className={`h-full transition-all duration-300 ${barGradientClass}`}
               style={{ width: `${summary.percentage}%` }}
             />
           </div>
-          <ChevronDown className={`w-4 h-4 text-zinc-400 shrink-0 ml-auto ${isLabel ? 'group-hover:text-amber-300' : 'group-hover:text-teal-300'}`} />
+          <ChevronDown className={`w-4 h-4 text-zinc-400 shrink-0 ml-auto ${hoverAccentClass}`} />
         </button>
 
         <button
@@ -1187,6 +2047,10 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       case 'account_created':
         return ShieldCheck;
       case 'upload_avatar_cover':
+      case 'band_branding':
+      case 'label_branding':
+      case 'promoter_branding':
+      case 'creative_branding':
         return Camera;
       case 'subscribe_circles':
         return Compass;
@@ -1197,11 +2061,30 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       case 'fan_first_post_or_reply':
         return MessageSquarePlus;
       case 'fan_bookmark_rsvp_show':
+      case 'band_show_calendar':
+      case 'promoter_first_event':
         return Calendar;
       case 'industry_create_claim_entity':
+      case 'band_identity':
+      case 'promoter_agency_details':
         return Building2;
       case 'industry_publish_flyer_track_merch':
+      case 'label_catalog':
         return Disc;
+      case 'band_merch_release':
+        return ShoppingBag;
+      case 'label_roster':
+        return Users;
+      case 'label_payouts':
+        return DollarSign;
+      case 'promoter_venues_routing':
+        return Ticket;
+      case 'creative_craft_rates':
+        return Wrench;
+      case 'creative_portfolio':
+        return Disc;
+      case 'creative_bookings':
+        return Briefcase;
       default:
         return Sparkles;
     }
@@ -1210,43 +2093,54 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   return (
     <div
       className={`mb-3 rounded-2xl border p-3.5 sm:p-4 text-left relative overflow-hidden ${
-        isLabel
-          ? 'bg-gradient-to-br from-[#160d07] via-[#09090b] to-[#140e06] border-orange-500/45 shadow-[0_0_24px_rgba(249,115,22,0.18)]'
-          : 'bg-gradient-to-br from-[#0e0b16] via-[#09090e] to-[#071517] border-violet-500/45 shadow-[0_0_24px_rgba(139,92,246,0.18)]'
+        workspaceMeta?.cardClass ||
+        'bg-gradient-to-br from-[#0e0b16] via-[#09090e] to-[#071517] border-violet-500/45 shadow-[0_0_24px_rgba(139,92,246,0.18)]'
       }`}
       data-testid="onboarding-checklist-card"
     >
       {/* Top Header with Role Badge, Progress Pill, Minimize (—) & Dismiss (×) */}
       <div className="flex items-start justify-between gap-2 mb-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-            isLabel ? 'bg-orange-500/20 border-orange-400/40' : 'bg-violet-500/20 border-violet-400/40'
-          }`}>
-            <Sparkles className={`w-4 h-4 ${isLabel ? 'text-amber-300' : 'text-teal-300'}`} />
+          <div
+            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+              workspaceMeta?.pillIconBg || 'bg-violet-500/20 border-violet-400/40'
+            }`}
+          >
+            <Sparkles className={`w-4 h-4 ${iconAccentClass}`} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
-                Welcome to Nexus Core
+                {workspaceMeta ? workspaceMeta.title : 'Welcome to Nexus Core'}
               </h3>
-              <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums border ${
-                isLabel
-                  ? 'bg-orange-500/15 text-amber-300 border-orange-400/35'
-                  : 'bg-teal-500/15 text-teal-300 border-teal-400/30'
-              }`}>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums border ${
+                  workspaceMeta?.badgePill || 'bg-teal-500/15 text-teal-300 border-teal-400/30'
+                }`}
+              >
                 {summary.completedCount}/{summary.totalCount} ({summary.percentage}%)
               </span>
-              <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider border ${
-                isLabel
-                  ? 'bg-amber-500/15 text-orange-300 border-orange-500/35'
-                  : 'bg-violet-500/20 text-violet-300 border-violet-400/30'
-              }`}>
-                {isIndustry ? 'Industry Track' : 'Fan Track'}
+              <span
+                className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider border ${
+                  workspaceMeta?.trackClass || 'bg-violet-500/20 text-violet-300 border-violet-400/30'
+                }`}
+              >
+                {workspaceMeta
+                  ? workspaceMeta.trackBadge
+                  : isIndustry
+                  ? 'Industry Track'
+                  : 'Fan Track'}
               </span>
             </div>
             <p className="text-[11px] text-zinc-400 font-mono truncate mt-0.5">
-              Complete all 7 profile activation steps to unlock the{' '}
-              <span className="text-amber-300 font-bold">Scene Pioneer</span> badge
+              {workspaceMeta ? (
+                workspaceMeta.subtitle
+              ) : (
+                <>
+                  Complete all 7 profile activation steps to unlock the{' '}
+                  <span className="text-amber-300 font-bold">Scene Pioneer</span> badge
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -1258,7 +2152,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
             aria-label="Minimize setup checklist"
             title="Minimize to compact pill"
             className={`w-7 h-7 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 flex items-center justify-center transition-colors cursor-pointer ${
-              isLabel ? 'hover:text-amber-300' : 'hover:text-teal-300'
+              workspaceMeta?.minHover || 'hover:text-teal-300'
             }`}
           >
             <Minus className="w-3.5 h-3.5" />
@@ -1278,11 +2172,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       {/* Progress Bar */}
       <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden mb-3 border border-zinc-800/80">
         <div
-          className={`h-full transition-all duration-500 ${
-            isLabel
-              ? 'bg-gradient-to-r from-orange-600 via-amber-500 to-orange-400'
-              : 'bg-gradient-to-r from-violet-500 via-fuchsia-500 to-teal-400'
-          }`}
+          className={`h-full transition-all duration-500 ${barGradientClass}`}
           style={{ width: `${summary.percentage}%` }}
         />
       </div>
@@ -1317,7 +2207,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
         </div>
       )}
 
-      {/* 7 Role-Aware Checklist Rows */}
+      {/* Role/Workspace Checklist Rows */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {steps.map((step) => {
           const IconComp = getStepIcon(step);
@@ -1332,8 +2222,8 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
               className={`min-h-[48px] flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-all ${
                 step.completed
                   ? 'bg-emerald-950/20 border-emerald-500/35 text-emerald-300 cursor-default'
-                  : isLabel
-                  ? 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-orange-500/55 text-zinc-100 cursor-pointer group active:scale-[0.99]'
+                  : workspaceMeta
+                  ? `${workspaceMeta.rowHover} cursor-pointer group active:scale-[0.99]`
                   : 'bg-zinc-900/80 hover:bg-zinc-900 border-zinc-800/90 hover:border-teal-400/55 text-zinc-100 cursor-pointer group active:scale-[0.99]'
               }`}
             >
@@ -1342,8 +2232,8 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
                   className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 font-mono text-[10px] font-bold ${
                     step.completed
                       ? 'bg-emerald-500 text-black shadow-[0_0_10px_rgba(16,185,129,0.4)]'
-                      : isLabel
-                      ? 'bg-zinc-800 text-amber-300 group-hover:bg-orange-500/25 border border-zinc-700'
+                      : workspaceMeta
+                      ? workspaceMeta.stepCircle
                       : 'bg-zinc-800 text-teal-300 group-hover:bg-violet-500/30 border border-zinc-700'
                   }`}
                 >
@@ -1358,8 +2248,8 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
                     className={`text-xs font-bold leading-tight truncate ${
                       step.completed
                         ? 'line-through text-emerald-300/85'
-                        : isLabel
-                        ? 'text-white group-hover:text-amber-300'
+                        : workspaceMeta
+                        ? workspaceMeta.rowTitleHover
                         : 'text-white group-hover:text-teal-300'
                     }`}
                   >
@@ -1370,9 +2260,11 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
               </div>
 
               {isInteractive && (
-                <span className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold shrink-0 ${
-                  isLabel ? 'text-amber-300 group-hover:text-amber-200' : 'text-teal-300 group-hover:text-teal-200'
-                }`}>
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold shrink-0 ${
+                    workspaceMeta?.ctaText || 'text-teal-300 group-hover:text-teal-200'
+                  }`}
+                >
                   <span className="hidden xs:inline">{step.ctaLabel}</span>
                   <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                 </span>

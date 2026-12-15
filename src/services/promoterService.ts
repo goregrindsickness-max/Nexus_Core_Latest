@@ -2,8 +2,10 @@ import { getSupabase, ensureValidSupabaseAuthSession } from './clientService';
 import { executeWithSchemaResilience } from './schemaResilienceService';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
 import {
+  DEFAULT_QUERY_TTL_MS,
   PROFILE_CARD_COLUMNS,
   PROMOTER_CARD_COLUMNS,
+  cachedSupabaseQuery,
   hasAuthenticatedSupabaseSession,
   invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
@@ -107,6 +109,7 @@ export async function syncPromoterProfileToSupabase(userProfile: any): Promise<{
   }
 
   invalidateSupabaseQueryCache('promoters:');
+  invalidateSupabaseQueryCache('promoter_autosync:');
   await ensureValidSupabaseAuthSession(supabase).catch(() => {});
   const payload = buildNexusLivePromoterPayload(userProfile);
 
@@ -146,10 +149,14 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
   const supabase = getSupabase();
   if (!supabase) return null;
 
-  try {
-    await ensureValidSupabaseAuthSession(supabase).catch(() => {});
-    const userId = userProfile.id;
-    const userEmail = (userProfile.email || '').trim();
+  let querySucceeded = false;
+  return cachedSupabaseQuery(
+    `promoter_autosync:${userProfile.id}`,
+    async () => {
+      try {
+        await ensureValidSupabaseAuthSession(supabase).catch(() => {});
+        const userId = userProfile.id;
+        const userEmail = (userProfile.email || '').trim();
 
     // 1. Fetch fresh record from Supabase profiles table
     let profData: any = null;
@@ -216,6 +223,7 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
     );
 
     if (!hasPromoterRegistration) {
+      querySucceeded = true;
       return null;
     }
 
@@ -323,9 +331,14 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
                   : ['Brutal Death Metal', 'Slam Death Metal', 'Grindcore', 'Deathcore', 'Death Metal', 'Extreme Metal'])))))
     };
 
+    querySucceeded = true;
     return merged;
   } catch (err) {
     console.error('[promoterService] Error during autoSyncPromoterProfile:', err);
     return null;
   }
+    },
+    DEFAULT_QUERY_TTL_MS,
+    () => querySucceeded
+  );
 }

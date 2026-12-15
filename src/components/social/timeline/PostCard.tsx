@@ -24,6 +24,9 @@ import {
   Loader2,
   Pencil,
   Bookmark,
+  Flag,
+  EyeOff,
+  VolumeX,
 } from 'lucide-react';
 import { uploadBase64ToStorage } from '../../../supabase';
 import { isValidStorageOrImageUrl } from '../../../services/storageService';
@@ -55,7 +58,6 @@ import {
   GroundedVenueBadge,
 } from '../embeds';
 import { GigProximityPill } from './GigProximityPill';
-import { isMiguelNameOrProfile } from '../utils/profileUtils';
 import {
   resolveCreativeLogo,
   resolveBandLogo,
@@ -64,11 +66,12 @@ import {
   isLabelAvatarUrl,
   isPromoterAvatarUrl,
   isCreativeAvatarUrl,
+  isPlaceholderAvatarUrl,
   DEFAULT_PERSONAL_AVATAR,
-  MIGUEL_DEFAULT_AVATAR,
   resolveCommentAvatar,
   resolveCommentAuthorName,
 } from '../../../utils/bandProfileUtils';
+import { resolvePersonalPortalAvatar } from '../navigation/SwipableWorkspaceEntityCard';
 import { getResilientFallback } from '../../../utils/imageFallbacks';
 import { CommentMediaPicker } from './CommentMediaPicker';
 import { BirthdayShoutoutBadge } from '../BirthdayShoutoutBadge';
@@ -84,9 +87,15 @@ interface PostCardProps {
   currentUserId?: string;
   currentUserName?: string;
   userProfile?: any;
+  activeBand?: any;
   portalRole?: string;
   allProfiles?: any[];
+  bands?: any[];
   discoverProfiles?: any[];
+  isHighlighted?: boolean;
+  onReportPost?: (post: FeedPost, reason: string) => void;
+  onHidePost?: (postId: string) => void;
+  onMuteAuthor?: (authorId: string, authorName: string) => void;
   onAddComment?: (postId: string, commentText: string, parentCommentId?: string | null, mediaUrl?: string | null) => void;
   onTriggerNotification?: (msg: string) => void;
   boostData?: { isBoosted: boolean; boostGlowColor: 'blue' | 'purple'; boostType: string; boostedAt: string };
@@ -166,38 +175,20 @@ interface PostCardProps {
   onToggleBookmark?: (postId: string) => void;
 }
 
-const KNOWN_USER_FULL_NAMES: Record<string, string> = {
-  'goregrindslayer': 'Tyler Slamson',
-  'blastfiend999': 'Zachary Blaster',
-  'tapetrader99': 'Marcus Cassette',
-  'slamnation': 'Derek Riff',
-  'scene photographer': 'Dustin Shutter',
-  'deathmetalfan99': 'Alex Mercer',
-  'shutterbug_live': 'Leo Lens',
-  'stagediver_99': 'Chris Diver',
-  'circlepitking': 'Eric Circle',
-  'slamgod': 'Kevin Hammer',
-  'texasgore': 'Travis Gore',
-  'riffmaster': 'Dave Shredder',
-  'doomguy': 'Doom Guy',
-  'blastspeed': 'Brian Blast',
-  'nexus promoters': 'Marcus Vance',
-  'bdmceo': 'Miguel Goregrinder Medina',
-  '@bdmceo': 'Miguel Goregrinder Medina',
-  'goregrinder': 'Miguel Goregrinder Medina',
-  '@goregrinder': 'Miguel Goregrinder Medina',
-  'goregrindsickness': 'Miguel Goregrinder Medina',
-  'miguel medina': 'Miguel Goregrinder Medina',
-};
-
 export const PostCard: React.FC<PostCardProps> = ({
   post: rawPost,
   currentUserId,
   currentUserName,
   userProfile,
+  activeBand,
   portalRole,
   allProfiles = [],
+  bands = [],
   discoverProfiles = [],
+  isHighlighted = false,
+  onReportPost,
+  onHidePost,
+  onMuteAuthor,
   onAddComment,
   onTriggerNotification,
   boostData,
@@ -279,16 +270,31 @@ export const PostCard: React.FC<PostCardProps> = ({
     () => resolveConnectedTourForPost(rawPost as any, undefined, userProfile) as FeedPost,
     [rawPost, userProfile]
   );
+  const userScopeKey = String(currentUserId || userProfile?.id || 'guest').trim() || 'guest';
+  const bookmarksStorageKey = `nexus_bookmarked_feed_posts_v1_${userScopeKey}`;
+  const commentReactionsStorageKey = `nexus_comment_reactions_v2_${userScopeKey}`;
+
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [localBookmarked, setLocalBookmarked] = useState<boolean>(() => {
     try {
-      const raw = localStorage.getItem('nexus_bookmarked_feed_posts_v1');
+      const raw = localStorage.getItem(bookmarksStorageKey);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) && parsed.includes(post.id);
     } catch {
       return false;
     }
   });
+
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem(bookmarksStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setLocalBookmarked(Array.isArray(parsed) && parsed.includes(post.id));
+    } catch {
+      setLocalBookmarked(false);
+    }
+  }, [bookmarksStorageKey, post.id]);
+
   const isPostBookmarked = propIsBookmarked !== undefined ? propIsBookmarked : localBookmarked;
 
   const handleBookmarkClick = (e?: React.MouseEvent) => {
@@ -298,11 +304,11 @@ export const PostCard: React.FC<PostCardProps> = ({
       return;
     }
     try {
-      const raw = localStorage.getItem('nexus_bookmarked_feed_posts_v1');
+      const raw = localStorage.getItem(bookmarksStorageKey);
       const existing: string[] = raw ? JSON.parse(raw) : [];
       const exists = Array.isArray(existing) && existing.includes(post.id);
       const next = exists ? existing.filter((id) => id !== post.id) : [post.id, ...(Array.isArray(existing) ? existing : [])];
-      localStorage.setItem('nexus_bookmarked_feed_posts_v1', JSON.stringify(next));
+      localStorage.setItem(bookmarksStorageKey, JSON.stringify(next));
       setLocalBookmarked(!exists);
       window.dispatchEvent(new CustomEvent('nexus_feed_bookmarks_updated', { detail: next }));
       onTriggerNotification?.(!exists ? '🔖 Post saved to your Saved stream!' : 'Removed from Saved stream.');
@@ -310,22 +316,34 @@ export const PostCard: React.FC<PostCardProps> = ({
   };
   const isLongPressRef = useRef<boolean>(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showReportPicker, setShowReportPicker] = useState(false);
 
   // Comment inline editing & media attachment states
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentText, setEditingCommentText] = useState<string>('');
   const [attachedCommentMedia, setAttachedCommentMedia] = useState<{ url: string; type: 'image' | 'gif' } | null>(null);
 
-  // Comment & Reply reactions state
+  // Comment & Reply reactions state (scoped per user)
   const [commentReactionsState, setCommentReactionsState] = useState<Record<string, { counts: Record<string, number>; user: Record<string, boolean> }>>(() => {
     try {
       if (typeof window !== 'undefined') {
-        const raw = localStorage.getItem('nexus_comment_reactions_v2');
+        const raw = localStorage.getItem(commentReactionsStorageKey);
         if (raw) return JSON.parse(raw);
       }
     } catch (_) {}
     return {};
   });
+
+  React.useEffect(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const raw = localStorage.getItem(commentReactionsStorageKey);
+        setCommentReactionsState(raw ? JSON.parse(raw) : {});
+      }
+    } catch {
+      setCommentReactionsState({});
+    }
+  }, [commentReactionsStorageKey]);
 
   const handleToggleCommentReaction = (commentId: string, type: 'flame' | 'horns' | 'like') => {
     if (!commentId) return;
@@ -340,7 +358,7 @@ export const PostCard: React.FC<PostCardProps> = ({
       const updated = { ...prev, [commentId]: { counts: nextCounts, user: nextUser } };
       try {
         if (typeof window !== 'undefined') {
-          localStorage.setItem('nexus_comment_reactions_v2', JSON.stringify(updated));
+          localStorage.setItem(commentReactionsStorageKey, JSON.stringify(updated));
         }
       } catch (_) {}
       return updated;
@@ -542,62 +560,82 @@ export const PostCard: React.FC<PostCardProps> = ({
   const commentList = post.comments || [];
   const postRoleUpper = (post.authorRole || (post as any).author?.role || '').toUpperCase();
 
-  // Check if current post is explicitly authored by the current logged-in user
-  const targetPostAuthorId = post.authorId || (post as any).author?.id || (post as any).profile_id;
+  // Check if current post is strictly authored by the logged-in user or one of their owned bands
+  const postDataObj = useMemo(() => {
+    if (typeof (post as any).data === 'string') {
+      try { return JSON.parse((post as any).data); } catch { return {}; }
+    }
+    return (post as any).data || {};
+  }, [post]);
+
+  const activeUserId = String(userProfile?.id || currentUserId || '').trim();
+  const ownedBandIds = useMemo(() => {
+    const ids = new Set<string>();
+    const addBand = (b: any) => {
+      if (b?.id) ids.add(String(b.id));
+    };
+    if (activeBand?.id) ids.add(String(activeBand.id));
+    (bands || []).forEach((b: any) => {
+      if (
+        activeUserId &&
+        (String(b?.owner_id || '') === activeUserId ||
+          String(b?.user_id || '') === activeUserId ||
+          String(b?.created_by || '') === activeUserId)
+      ) {
+        addBand(b);
+      }
+    });
+    if (Array.isArray(userProfile?.bands)) {
+      userProfile.bands.forEach(addBand);
+    }
+    return ids;
+  }, [activeBand, bands, userProfile, activeUserId]);
+
+  const targetPostAuthorId =
+    post.authorId ||
+    (post as any).author?.id ||
+    (post as any).author_id ||
+    (post as any).profile_id ||
+    (post as any).user_id ||
+    postDataObj?.author?.id ||
+    postDataObj?.authorId;
+  const targetPostBandId =
+    post.band_id ||
+    (post as any).bandId ||
+    (post as any).author?.band_id ||
+    postDataObj?.band_id ||
+    postDataObj?.bandId ||
+    null;
+
   const postAuthorName = (post.authorName || (post as any).author?.name || '').trim();
   const authorNameLower = postAuthorName.toLowerCase();
 
   // Separate Handle and Real Legal/Full Name
   const nameMatch = postAuthorName ? postAuthorName.match(/^(.*?)\s*\((.*?)\)$/) : null;
-  const handleDisplay = nameMatch ? nameMatch[1].trim() : (postAuthorName || 'User');
+  const handleDisplay = nameMatch ? nameMatch[1].trim() : (postAuthorName || 'Member');
 
-  const isCurrentUserMiguel = isMiguelNameOrProfile(userProfile);
-  const isAuthorNameMatchingUser = Boolean(
-    (userProfile?.name && authorNameLower === userProfile.name.toLowerCase()) ||
-    (userProfile?.full_name && authorNameLower === userProfile.full_name.toLowerCase()) ||
-    (userProfile?.legal_name && authorNameLower === userProfile.legal_name.toLowerCase()) ||
-    (userProfile?.display_name && authorNameLower === userProfile.display_name.toLowerCase()) ||
-    (userProfile?.console_handle && (
-      handleDisplay.toLowerCase() === userProfile.console_handle.toLowerCase() ||
-      handleDisplay.toLowerCase() === userProfile.console_handle.replace(/^@/, '').toLowerCase() ||
-      authorNameLower === userProfile.console_handle.toLowerCase() ||
-      authorNameLower === userProfile.console_handle.replace(/^@/, '').toLowerCase()
-    )) ||
-    (isCurrentUserMiguel && (authorNameLower.includes('goregrinder') || authorNameLower.includes('bdmceo') || authorNameLower === 'miguel medina'))
-  );
-
-  const isPostExplicitlyOther = Boolean(
-    (targetPostAuthorId && currentUserId && currentUserId !== 'author' && currentUserId !== 'user' && targetPostAuthorId !== currentUserId && (!userProfile?.id || targetPostAuthorId !== userProfile.id) && !isAuthorNameMatchingUser) ||
-    ((post as any).isYou === false && !isAuthorNameMatchingUser) ||
-    ((post as any).author?.isYou === false && !isAuthorNameMatchingUser)
+  const isAdminUser = Boolean(
+    userProfile?.is_admin === true ||
+    String(userProfile?.role || '').toLowerCase() === 'admin' ||
+    String(userProfile?.account_type || '').toLowerCase() === 'admin'
   );
 
   const isAuthorIdMatching = Boolean(
-    (currentUserId && currentUserId !== 'author' && currentUserId !== 'user' && (
-      (post.authorId && post.authorId === currentUserId) || 
-      ((post as any).author?.id && (post as any).author?.id === currentUserId)
-    )) ||
-    (userProfile?.id && userProfile.id !== 'author' && userProfile.id !== 'user' && (
-      (post.authorId && post.authorId === userProfile.id) || 
-      ((post as any).author?.id && (post as any).author?.id === userProfile.id)
-    ))
+    activeUserId &&
+    activeUserId !== 'author' &&
+    activeUserId !== 'user' &&
+    activeUserId !== 'guest' &&
+    (
+      (post.authorId && String(post.authorId) === activeUserId) ||
+      ((post as any).author?.id && String((post as any).author.id) === activeUserId) ||
+      ((post as any).author_id && String((post as any).author_id) === activeUserId) ||
+      ((post as any).profile_id && String((post as any).profile_id) === activeUserId) ||
+      ((post as any).user_id && String((post as any).user_id) === activeUserId)
+    )
   );
 
-  const isCurrentUser = !isPostExplicitlyOther && Boolean(
-    isAuthorIdMatching ||
-    isAuthorNameMatchingUser ||
-    (userProfile?.console_handle && 
-     userProfile.console_handle !== '@user' && 
-     userProfile.console_handle !== 'user' && 
-     userProfile.console_handle.trim() !== '' && (
-      handleDisplay.toLowerCase() === userProfile.console_handle.toLowerCase() ||
-      handleDisplay.toLowerCase() === userProfile.console_handle.replace(/^@/, '').toLowerCase()
-    )) ||
-    (userProfile?.email && (
-      Boolean((post as any).authorEmail && (post as any).authorEmail.toLowerCase() === userProfile.email.toLowerCase()) || 
-      Boolean((post as any).author?.email && (post as any).author?.email.toLowerCase() === userProfile.email.toLowerCase())
-    ))
-  );
+  const isOwnedBandPost = Boolean(targetPostBandId && ownedBandIds.has(String(targetPostBandId)));
+  const isCurrentUser = Boolean(isAuthorIdMatching || isOwnedBandPost);
 
   const postWorkspaceType = ((post as any).workspace_type || (post as any).workspaceType || '').toLowerCase();
 
@@ -739,103 +777,111 @@ export const PostCard: React.FC<PostCardProps> = ({
         tagLabel: 'Fan Supporter'
       };
 
-  // Comprehensive Avatar Resolution & Initials Generator
-  const postDataObj = typeof (post as any).data === 'string' 
-    ? (() => { try { return JSON.parse((post as any).data); } catch { return {}; } })() 
-    : ((post as any).data || {});
+  // Comprehensive Live Avatar Resolution from userProfile, allProfiles, and bands
+  const matchedAuthorProfile = useMemo(() => {
+    if (!targetPostAuthorId) return null;
+    const pool = [...(allProfiles || []), ...(discoverProfiles || [])];
+    return pool.find((p: any) => p?.id && String(p.id) === String(targetPostAuthorId)) || null;
+  }, [targetPostAuthorId, allProfiles, discoverProfiles]);
 
-  let localStoredAvatar: string | null = null;
-  if (typeof window !== 'undefined') {
-    localStoredAvatar = localStorage.getItem('nexus_avatar') || localStorage.getItem('nexus_user_avatar') || null;
-    if (!localStoredAvatar) {
-      try {
-        const bOverride = localStorage.getItem('band_profile_override');
-        if (bOverride) {
-          const parsed = JSON.parse(bOverride);
-          localStoredAvatar = parsed.avatar_url || parsed.logo_url || parsed.avatar || null;
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }
+  const matchedAuthorBand = useMemo(() => {
+    if (!targetPostBandId) return null;
+    if (activeBand?.id && String(activeBand.id) === String(targetPostBandId)) return activeBand;
+    return (bands || []).find((b: any) => b?.id && String(b.id) === String(targetPostBandId)) || null;
+  }, [targetPostBandId, activeBand, bands]);
 
+  const portalResolvedSelfAvatar = resolvePersonalPortalAvatar(userProfile, undefined, activeBand, bands);
   const liveSelfAvatarCandidate = [
+    portalResolvedSelfAvatar,
+    userProfile?.personal_avatar_url,
     userProfile?.profile_avatar,
     userProfile?.user_avatar,
-    userProfile?.avatar,
     userProfile?.avatar_url,
+    userProfile?.avatar,
     (userProfile as any)?.profile_image,
-    localStoredAvatar,
+    typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null,
   ].find(
     (cand) =>
       typeof cand === 'string' &&
       cand.trim() &&
+      !isPlaceholderAvatarUrl(cand) &&
       isValidStorageOrImageUrl(cand) &&
       !isLabelAvatarUrl(cand, userProfile) &&
       !isPromoterAvatarUrl(cand, userProfile) &&
       !isCreativeAvatarUrl(cand, userProfile)
   );
-  const validLiveSelfAvatar = liveSelfAvatarCandidate || (isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : null);
-  
-  const rawPostAvatar = 
-    post.authorAvatar || 
-    (post as any).author?.avatar || 
-    (post as any).author?.avatar_url ||
-    (post as any).author?.avatarUrl ||
-    (post as any).author?.logo_url ||
-    (post as any).avatar ||
-    (post as any).avatar_url ||
-    (post as any).profile_avatar ||
-    (post as any).author_avatar ||
-    (post as any).logo_url ||
-    postDataObj.author?.avatar ||
-    postDataObj.authorAvatar ||
-    postDataObj.avatar ||
-    postDataObj.avatar_url ||
-    postDataObj.profile_avatar ||
-    postDataObj.logo_url;
+  const validLiveSelfAvatar = liveSelfAvatarCandidate || null;
+
+  const liveMatchedProfileAvatar = [
+    matchedAuthorProfile?.personal_avatar_url,
+    matchedAuthorProfile?.profile_avatar,
+    matchedAuthorProfile?.avatar_url,
+    matchedAuthorProfile?.avatar,
+    matchedAuthorProfile?.user_avatar,
+  ].find(
+    (cand) =>
+      typeof cand === 'string' &&
+      cand.trim() &&
+      !isPlaceholderAvatarUrl(cand) &&
+      isValidStorageOrImageUrl(cand) &&
+      !isLabelAvatarUrl(cand, matchedAuthorProfile) &&
+      !isPromoterAvatarUrl(cand, matchedAuthorProfile) &&
+      !isCreativeAvatarUrl(cand, matchedAuthorProfile)
+  ) || null;
+
+  const liveMatchedBandAvatar = [
+    matchedAuthorBand?.logo_url,
+    matchedAuthorBand?.avatar_url,
+    matchedAuthorBand?.avatar,
+    matchedAuthorBand?.image_url,
+  ].find(
+    (cand) =>
+      typeof cand === 'string' &&
+      cand.trim() &&
+      !isPlaceholderAvatarUrl(cand) &&
+      isValidStorageOrImageUrl(cand)
+  ) || null;
+
+  const rawPostAvatar = [
+    post.authorAvatar,
+    (post as any).author?.avatar,
+    (post as any).author?.avatar_url,
+    (post as any).author?.avatarUrl,
+    (post as any).author?.logo_url,
+    (post as any).avatar,
+    (post as any).avatar_url,
+    (post as any).profile_avatar,
+    (post as any).author_avatar,
+    (post as any).logo_url,
+    postDataObj.author?.avatar,
+    postDataObj.authorAvatar,
+    postDataObj.avatar,
+    postDataObj.avatar_url,
+    postDataObj.profile_avatar,
+    postDataObj.logo_url,
+  ].find((cand) => typeof cand === 'string' && cand.trim() && !isPlaceholderAvatarUrl(cand));
 
   const validRawPostAvatar = (rawPostAvatar && isValidStorageOrImageUrl(rawPostAvatar)) ? rawPostAvatar : null;
 
-  const isAuthorSelf = Boolean(isCurrentUser || isAuthorNameMatchingUser);
+  const isAuthorSelf = Boolean(isCurrentUser);
   const isRawAvatarKnownFailed = Boolean(validRawPostAvatar && GLOBAL_FAILED_AVATAR_URLS.has(validRawPostAvatar));
 
-  const isPostAuthorMiguel = Boolean(
-    targetPostAuthorId === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-    authorNameLower.includes('bdmceo') ||
-    authorNameLower.includes('goregrinder') ||
-    authorNameLower === 'miguel medina' ||
-    handleDisplay.toLowerCase() === '@bdmceo' ||
-    handleDisplay.toLowerCase() === 'bdmceo'
-  );
+  // Determine live workspace or personal avatar
+  const liveAuthorAvatar = isArtistOrBand
+    ? (liveMatchedBandAvatar || (isOwnedBandPost ? resolveBandLogo(matchedAuthorBand || activeBand || post, userProfile) : null))
+    : isAuthorSelf
+    ? (
+        isCreative
+          ? resolveCreativeLogo(userProfile, validRawPostAvatar)
+          : isPromoter
+          ? resolvePromoterLogo(userProfile, validRawPostAvatar)
+          : isLabel
+          ? (resolveLabelLogo(userProfile, validRawPostAvatar) || validRawPostAvatar)
+          : validLiveSelfAvatar
+      )
+    : liveMatchedProfileAvatar;
 
-  // Determine appropriate live workspace avatar fallback ONLY when the post belongs to the viewer
-  const liveAuthorAvatar = isAuthorSelf ? (
-    isCreative
-      ? resolveCreativeLogo(userProfile, validRawPostAvatar)
-      : isArtistOrBand
-      ? resolveBandLogo(post, userProfile)
-      : isPromoter
-      ? resolvePromoterLogo(userProfile, validRawPostAvatar)
-      : isLabel
-      ? (resolveLabelLogo(userProfile, validRawPostAvatar) || validRawPostAvatar)
-      : validLiveSelfAvatar
-  ) : null;
-
-  const isPersonalAvatarUrl = Boolean(
-    validRawPostAvatar && (
-      validRawPostAvatar === validLiveSelfAvatar ||
-      validRawPostAvatar === userProfile?.avatar_url ||
-      validRawPostAvatar === DEFAULT_PERSONAL_AVATAR ||
-      validRawPostAvatar.includes('photo-1535713875002') ||
-      validRawPostAvatar.includes('photo-1534528741775')
-    )
-  );
-
-  // For dedicated workspace posts (Creative Pro, Venue Promoter, Band / Artist, Record Label), if validRawPostAvatar is missing or is just the author's personal user avatar, force the dedicated workspace logo!
   const isWorkspaceRole = isCreative || isPromoter || isArtistOrBand || isLabel;
-  const useWorkspaceLogo = isWorkspaceRole && isAuthorSelf && (isPersonalAvatarUrl || !validRawPostAvatar);
   const isLeakedWorkspaceAvatarOnPersonalPost =
     !isWorkspaceRole &&
     isAuthorSelf &&
@@ -846,16 +892,15 @@ export const PostCard: React.FC<PostCardProps> = ({
         isCreativeAvatarUrl(validRawPostAvatar, userProfile))
     );
 
-  const fallbackNonSelfAvatar = isPostAuthorMiguel ? MIGUEL_DEFAULT_AVATAR : null;
-
-  // Priority: Use workspace logo for workspace posts; otherwise fall back to clean personal/raw post avatar
-  const displayAvatar = (useWorkspaceLogo && liveAuthorAvatar)
-    ? liveAuthorAvatar
-    : isLeakedWorkspaceAvatarOnPersonalPost
-    ? (validLiveSelfAvatar || fallbackNonSelfAvatar)
-    : ((!isRawAvatarKnownFailed && validRawPostAvatar)
-        ? validRawPostAvatar
-        : (isAuthorSelf ? (liveAuthorAvatar || validLiveSelfAvatar || null) : (isRawAvatarKnownFailed ? fallbackNonSelfAvatar : (validRawPostAvatar || fallbackNonSelfAvatar))));
+  // Priority: Live resolved band/user profile avatar -> clean raw post avatar -> dark-obsidian silhouette fallback
+  const displayAvatar =
+    (liveAuthorAvatar && !GLOBAL_FAILED_AVATAR_URLS.has(liveAuthorAvatar))
+      ? liveAuthorAvatar
+      : isLeakedWorkspaceAvatarOnPersonalPost
+      ? (validLiveSelfAvatar || DEFAULT_PERSONAL_AVATAR)
+      : (!isRawAvatarKnownFailed && validRawPostAvatar)
+      ? validRawPostAvatar
+      : DEFAULT_PERSONAL_AVATAR;
 
   const [avatarImgSrc, setAvatarImgSrc] = useState<string | null>(() => {
     if (displayAvatar && !GLOBAL_FAILED_AVATAR_URLS.has(displayAvatar)) return displayAvatar;
@@ -934,7 +979,7 @@ export const PostCard: React.FC<PostCardProps> = ({
 
   const fullNameDisplay = isCurrentUser
     ? ((isCreative || isArtistOrBand || isLabel || isPromoter) ? rawPostFullName : (currentProfileFullName || rawPostFullName))
-    : (rawPostFullName || KNOWN_USER_FULL_NAMES[handleDisplay.toLowerCase()] || KNOWN_USER_FULL_NAMES[authorNameLower] || (isPostAuthorMiguel ? 'Miguel Goregrinder Medina' : undefined));
+    : (rawPostFullName || matchedAuthorProfile?.full_name || undefined);
 
   const authorBirthdayProfile = React.useMemo(() => {
     if (isCurrentUser && userProfile) {
@@ -1028,15 +1073,19 @@ export const PostCard: React.FC<PostCardProps> = ({
 
   const defaultReactionId = post.tag === 'SONG SHARE' ? 'brutal' : post.tag === 'ALBUM RELEASE' ? 'hype' : 'likes';
 
-  // Check if post belongs to logged-in user
-  const isUserOwnPost = Boolean(
-    isCurrentUser ||
-    (currentUserId && currentUserId !== 'author' && currentUserId !== 'user' && (
-      post.authorId === currentUserId || 
-      (post as any).author?.id === currentUserId
-    )) ||
-    (currentUserName && currentUserName !== 'User' && currentUserName !== 'New User' && post.authorName?.toLowerCase() === currentUserName?.toLowerCase())
-  );
+  // Unpack rich embed payloads defensively so song/album/tape/poll embeds never vanish
+  const resolvedSongData =
+    post.songData || (post as any).song_data || (post as any).attached_song || postDataObj?.songData || postDataObj?.song_data || postDataObj?.attached_song;
+  const resolvedAlbumData =
+    post.albumData || (post as any).album_data || postDataObj?.albumData || postDataObj?.album_data;
+  const resolvedPollData =
+    post.pollData || (post as any).poll_data || postDataObj?.pollData || postDataObj?.poll_data;
+  const resolvedTapeData =
+    post.tapeData || (post as any).tape_data || postDataObj?.tapeData || postDataObj?.tape_data;
+
+  // Strict ID/owned-band ownership check (never match by display name)
+  const isUserOwnPost = Boolean(isCurrentUser);
+  const canPinPost = Boolean(isUserOwnPost || isAdminUser);
 
   const formattedTimestamp = formatPostTimestamp(post, post.created_at || post.timestamp);
 
@@ -1120,8 +1169,11 @@ export const PostCard: React.FC<PostCardProps> = ({
 
   return (
     <div
+      data-post-id={post.id}
       className={`bg-[#0d0e11] border rounded-2xl p-4 sm:p-5 shadow-2xl transition-all relative overflow-hidden space-y-3.5 ${
-        isPostBoosted
+        isHighlighted
+          ? 'border-2 border-emerald-400/90 ring-2 ring-emerald-400/50 shadow-[0_0_30px_rgba(16,185,129,0.3)] bg-gradient-to-b from-emerald-950/20 via-[#0d0e11] to-[#0d0e11]'
+          : isPostBoosted
           ? (auraColor === 'purple'
               ? 'border-2 border-purple-500/90 shadow-[0_0_30px_rgba(168,85,247,0.4)] bg-gradient-to-b from-purple-950/25 via-[#0d0e11] to-[#0d0e11]'
               : 'border-2 border-sky-400/90 shadow-[0_0_30px_rgba(56,189,248,0.4)] bg-gradient-to-b from-sky-950/25 via-[#0d0e11] to-[#0d0e11]'
@@ -1344,10 +1396,10 @@ export const PostCard: React.FC<PostCardProps> = ({
                 }} 
               />
               <div 
-                className="absolute right-0 top-11 z-40 w-48 bg-[#121319] border border-zinc-700/80 rounded-xl shadow-2xl p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-100"
+                className="absolute right-0 top-11 z-40 w-52 bg-[#121319] border border-zinc-700/80 rounded-xl shadow-2xl p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-100"
                 onClick={(e) => e.stopPropagation()}
               >
-                {onTogglePin && (
+                {onTogglePin && canPinPost && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1428,6 +1480,70 @@ export const PostCard: React.FC<PostCardProps> = ({
                     <Rocket className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Boost Post</span>
                   </button>
+                )}
+
+                {!isUserOwnPost && (
+                  <div className="border-t border-zinc-800/80 pt-1 mt-1 space-y-1">
+                    {onHidePost && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onHidePost(post.id);
+                          onClosePostMenu();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-mono text-zinc-300 hover:bg-zinc-800/90 hover:text-white transition-colors text-left cursor-pointer"
+                      >
+                        <EyeOff className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>Hide Post</span>
+                      </button>
+                    )}
+
+                    {onMuteAuthor && (targetPostBandId || targetPostAuthorId) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onMuteAuthor(String(targetPostBandId || targetPostAuthorId), postAuthorName || handleDisplay);
+                          onClosePostMenu();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-mono text-zinc-300 hover:bg-zinc-800/90 hover:text-white transition-colors text-left cursor-pointer"
+                      >
+                        <VolumeX className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Mute Author</span>
+                      </button>
+                    )}
+
+                    {onReportPost && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowReportPicker((prev) => !prev)}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-mono text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors text-left cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5 text-rose-400" />
+                          <span>Report Post</span>
+                        </button>
+                        {showReportPicker && (
+                          <div className="px-2 pb-1.5 pt-1 space-y-1 bg-[#090a0f]/95 rounded-lg border border-rose-500/30">
+                            <p className="text-[9px] font-mono uppercase tracking-wider text-zinc-400 px-1">Select Reason</p>
+                            {['Spam', 'Harassment', 'Hate Speech', 'Scam / Fake Tickets', 'Off-Topic'].map((reason) => (
+                              <button
+                                key={reason}
+                                type="button"
+                                onClick={() => {
+                                  onReportPost(post, reason);
+                                  setShowReportPicker(false);
+                                  onClosePostMenu();
+                                }}
+                                className="w-full text-left px-2 py-1.5 rounded text-[10px] font-mono text-zinc-200 hover:bg-rose-950/60 hover:text-rose-200 transition-colors cursor-pointer"
+                              >
+                                {reason}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
             </>
@@ -1733,9 +1849,9 @@ export const PostCard: React.FC<PostCardProps> = ({
       />
 
       {/* RICH EMBED 1: SONG SHARE CARD */}
-      {post.songData && (
+      {resolvedSongData && (
         <SongEmbedCard
-          post={post}
+          post={{ ...post, songData: resolvedSongData }}
           isPlaying={playingSongId === post.id}
           progress={songProgress || 0}
           isMuted={songVolumeMuted}
@@ -1748,28 +1864,29 @@ export const PostCard: React.FC<PostCardProps> = ({
       )}
 
       {/* RICH EMBED 2: ALBUM RELEASE CARD */}
-      {post.albumData && (
+      {resolvedAlbumData && (
         <AlbumEmbedCard
-          post={post}
+          post={{ ...post, albumData: resolvedAlbumData }}
           onOpenAlbumModal={(album) => onOpenAlbumModalForAlbum(album)}
           onBuyFormat={onBuyFormat}
         />
       )}
 
       {/* RICH EMBED 3: INTERACTIVE UNBIASED POLL CARD */}
-      {post.pollData && (
+      {resolvedPollData && (
         <PollWidget
-          post={post}
+          post={{ ...post, pollData: resolvedPollData }}
           pollVote={pollVote}
+          scopeKey={userScopeKey}
           onVote={(optionId, pollData) => onVotePoll(optionId, pollData)}
         />
       )}
 
       {/* RICH EMBED 4: TAPE / BOOTLEG CARD */}
-      {post.tapeData && (
+      {resolvedTapeData && (
         <TapeEmbedCard
           variant="feed"
-          post={post}
+          post={{ ...post, tapeData: resolvedTapeData }}
           isPlaying={playingTapeId === post.id}
           progress={tapeProgress || 0}
           onTogglePlay={onTogglePlayTape}
@@ -1788,8 +1905,8 @@ export const PostCard: React.FC<PostCardProps> = ({
         <BandcampEmbedCard post={post} variant="feed" compact={false} />
       )}
 
-      {/* Media Attachment Image(s) - Edge-to-Edge Showcase */}
-      {!isEditing && !post.tapeData && !(post as any).tape_data && !post.songData && !post.albumData && !post.merchData && !post.youtubeId && !post.bandcampUrl && !post.bandcamp_url && !post.bandcampData && !post.bandcamp_data && !(post.mediaUrl && post.mediaUrl.includes('bandcamp.com')) && !(post.media_url && post.media_url.includes('bandcamp.com')) && !(post.image_url && post.image_url.includes('bandcamp.com')) && !(post.image && post.image.includes('bandcamp.com')) && (
+      {/* Media Attachment Image(s) / Video */}
+      {!isEditing && !resolvedTapeData && !resolvedSongData && !resolvedAlbumData && !post.merchData && !post.youtubeId && !post.bandcampUrl && !post.bandcamp_url && !post.bandcampData && !post.bandcamp_data && !(post.mediaUrl && post.mediaUrl.includes('bandcamp.com')) && !(post.media_url && post.media_url.includes('bandcamp.com')) && !(post.image_url && post.image_url.includes('bandcamp.com')) && !(post.image && post.image.includes('bandcamp.com')) && (
         <MediaGalleryGrid
           images={post.images}
           imageUrl={post.image_url}
@@ -1895,9 +2012,9 @@ export const PostCard: React.FC<PostCardProps> = ({
           </div>
         )}
 
-        {/* Full Reaction Options Popover */}
+        {/* Full Reaction Options Popover (clamped for narrow mobile viewports) */}
         {isReactionMenuOpen && (
-          <div className="absolute -top-14 left-0 z-50 bg-zinc-950/95 border border-zinc-700/90 rounded-2xl p-1.5 shadow-2xl flex items-center gap-1 animate-in fade-in zoom-in-95 duration-150 backdrop-blur-md">
+          <div className="absolute -top-14 left-0 z-50 max-w-[calc(100vw-2rem)] overflow-x-auto no-scrollbar bg-[#090a0f]/95 border border-zinc-700/90 rounded-2xl p-1.5 shadow-2xl flex items-center gap-1 animate-in fade-in zoom-in-95 duration-150 backdrop-blur-md">
             {REACTION_PALETTE.map((r, rIdx) => (
               <button
                 key={`react-pal-${r.id}-${rIdx}`}
@@ -1977,18 +2094,17 @@ export const PostCard: React.FC<PostCardProps> = ({
       {(() => {
         const renderSingleComment = (comment: any, cIdx: number, showReplies = true) => {
           const replies = commentList.filter(r => r.parent_comment_id === comment.id);
-          const postAuthor = (post as any).author?.name || post.authorName || '';
-          const commentText = String(comment.text || (comment as any).content || '').toLowerCase();
-          const isGlenBentonComment = commentText.includes('glen benton') || commentText.includes("that's life, but now you get be");
+          const commentUserId = String(comment.user_id || (comment as any).userId || '').trim();
+          const commentBandId = String((comment as any).band_id || (comment as any).bandId || '').trim();
           const isCommentOwner = Boolean(
-            isGlenBentonComment ||
-            (currentUserId && (comment.user_id === currentUserId || (comment as any).userId === currentUserId)) ||
-            (comment.username && currentUserName && comment.username.toLowerCase() === currentUserName.toLowerCase()) ||
-            ((comment as any).author && currentUserName && (comment as any).author.toLowerCase() === currentUserName.toLowerCase())
+            (activeUserId && commentUserId && commentUserId === activeUserId) ||
+            (commentBandId && ownedBandIds.has(commentBandId)) ||
+            isAdminUser
           );
+          const canDeleteComment = Boolean(isCommentOwner || isUserOwnPost);
 
-          const topCommentAvatar = resolveCommentAvatar(comment, userProfile, currentUserId, currentUserName);
-          const topCommentAuthor = resolveCommentAuthorName(comment, userProfile, currentUserId, currentUserName);
+          const topCommentAvatar = resolveCommentAvatar(comment, userProfile, currentUserId, currentUserName, allProfiles, bands);
+          const topCommentAuthor = resolveCommentAuthorName(comment, userProfile, currentUserId, currentUserName, allProfiles, bands);
           const commentRx = commentReactionsState[comment.id] || { counts: { flame: 0, horns: 0, like: 0 }, user: { flame: false, horns: false, like: false } };
 
           return (
@@ -2003,7 +2119,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                     alt={topCommentAuthor}
                     referrerPolicy="no-referrer"
                     onError={(e) => {
-                      (e.target as HTMLElement).setAttribute('src', isCommentOwner || topCommentAuthor.toLowerCase().includes('miguel') ? MIGUEL_DEFAULT_AVATAR : DEFAULT_PERSONAL_AVATAR);
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = DEFAULT_PERSONAL_AVATAR;
                     }}
                   />
                 </div>
@@ -2137,7 +2254,7 @@ export const PostCard: React.FC<PostCardProps> = ({
                       </button>
                     )}
 
-                    {isCommentOwner && (
+                    {canDeleteComment && (
                       <button
                         type="button"
                         onClick={() => handleCommentDelete(comment.id)}
@@ -2158,16 +2275,16 @@ export const PostCard: React.FC<PostCardProps> = ({
                   {showReplies && replies.length > 0 && (
                     <div className="ml-3 sm:ml-5 pl-3 border-l-2 border-zinc-800/80 space-y-2.5 mt-2.5 relative">
                       {replies.map((reply, rIdx) => {
-                        const replyText = String(reply.text || (reply as any).content || '').toLowerCase();
-                        const isGlenBentonReply = replyText.includes('glen benton') || replyText.includes("that's life, but now you get be");
+                        const replyUserId = String(reply.user_id || (reply as any).userId || '').trim();
+                        const replyBandId = String((reply as any).band_id || (reply as any).bandId || '').trim();
                         const isReplyOwner = Boolean(
-                          isGlenBentonReply ||
-                          (currentUserId && (reply.user_id === currentUserId || (reply as any).userId === currentUserId)) ||
-                          (reply.username && currentUserName && reply.username.toLowerCase() === currentUserName.toLowerCase()) ||
-                          ((reply as any).author && currentUserName && (reply as any).author.toLowerCase() === currentUserName.toLowerCase())
+                          (activeUserId && replyUserId && replyUserId === activeUserId) ||
+                          (replyBandId && ownedBandIds.has(replyBandId)) ||
+                          isAdminUser
                         );
-                        const replyAvatarUrl = resolveCommentAvatar(reply, userProfile, currentUserId, currentUserName);
-                        const replyAuthorName = resolveCommentAuthorName(reply, userProfile, currentUserId, currentUserName);
+                        const canDeleteReply = Boolean(isReplyOwner || isUserOwnPost);
+                        const replyAvatarUrl = resolveCommentAvatar(reply, userProfile, currentUserId, currentUserName, allProfiles, bands);
+                        const replyAuthorName = resolveCommentAuthorName(reply, userProfile, currentUserId, currentUserName, allProfiles, bands);
                         const replyRx = commentReactionsState[reply.id] || { counts: { flame: 0, horns: 0, like: 0 }, user: { flame: false, horns: false, like: false } };
 
                         return (
@@ -2180,7 +2297,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                                 alt={replyAuthorName}
                                 referrerPolicy="no-referrer"
                                 onError={(e) => {
-                                  (e.target as HTMLElement).setAttribute('src', isReplyOwner || replyAuthorName.toLowerCase().includes('miguel') ? MIGUEL_DEFAULT_AVATAR : DEFAULT_PERSONAL_AVATAR);
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = DEFAULT_PERSONAL_AVATAR;
                                 }}
                               />
                             </div>
@@ -2300,7 +2418,7 @@ export const PostCard: React.FC<PostCardProps> = ({
                                   </button>
                                 )}
 
-                                {isReplyOwner && (
+                                {canDeleteReply && (
                                   <button
                                     type="button"
                                     onClick={() => handleCommentDelete(reply.id)}
@@ -2443,6 +2561,7 @@ export const PostCard: React.FC<PostCardProps> = ({
                 onSelectMedia={(url, type) => setAttachedCommentMedia({ url, type })}
                 onClearMedia={() => setAttachedCommentMedia(null)}
                 onInsertEmoji={(emoji) => onCommentDraftChange((commentDraft || '') + emoji)}
+                onNotify={onTriggerNotification}
               />
             </div>
 

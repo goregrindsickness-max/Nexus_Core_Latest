@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { Search, X as ClearIcon, ArrowUpDown } from 'lucide-react';
 import { TimelineFeed } from './TimelineFeed';
 import {
@@ -40,7 +40,6 @@ const LazyTabFallback = () => (
 );
 import { formatPostTimestamp } from '../../utils/socialFeedUtils';
 import { mergePostWithReactions } from './utils/reactionStore';
-import { isMiguelNameOrProfile } from './utils/profileUtils';
 import {
   resolveCreativeLogo,
   resolvePromoterLogo,
@@ -49,8 +48,10 @@ import {
   isLabelAvatarUrl,
   isPromoterAvatarUrl,
   isCreativeAvatarUrl,
-  MIGUEL_DEFAULT_AVATAR,
+  isPlaceholderAvatarUrl,
+  DEFAULT_PERSONAL_AVATAR,
 } from '../../utils/bandProfileUtils';
+import { resolvePersonalPortalAvatar } from './navigation/SwipableWorkspaceEntityCard';
 import { generateValidUUID } from '../../services/postInteractionsService';
 import { isProfileFollowedGlobally } from '../../utils/followSyncService';
 import { resolveConnectedTourForPost } from '../../utils/showDisplayUtils';
@@ -187,12 +188,57 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     getPostAuthorDisplayName,
   } = props;
 
-  const [selectedForumThreadId, setSelectedForumThreadId] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('nexus_social_subtab_changed', {
+        detail: {
+          subTab: activeTab,
+          ...(activeTab !== 'messages' ? { activeThreadId: null } : {}),
+        },
+      })
+    );
+  }, [activeTab]);
+
+  const [selectedForumThreadId, setSelectedForumThreadId] = useState<string | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const t = String(sp.get('thread') || '').trim();
+      return t || null;
+    } catch {
+      return null;
+    }
+  });
   const [feedSearchQuery, setFeedSearchQuery] = useState<string>('');
   const [feedSortBy, setFeedSortBy] = useState<'latest' | 'hyped' | 'discussed'>('latest');
+  const userScopeKey = String(userProfile?.id || 'guest').trim() || 'guest';
+  const bookmarksStorageKey = `nexus_bookmarked_feed_posts_v1_${userScopeKey}`;
+  const hiddenPostsStorageKey = `nexus_hidden_posts_v1_${userScopeKey}`;
+  const mutedAuthorsStorageKey = `nexus_muted_authors_v1_${userScopeKey}`;
+
   const [bookmarkedPostIds, setBookmarkedPostIds] = useState<string[]>(() => {
     try {
-      const raw = localStorage.getItem('nexus_bookmarked_feed_posts_v1');
+      const raw = localStorage.getItem(bookmarksStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [hiddenPostIds, setHiddenPostIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(hiddenPostsStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [mutedAuthorIds, setMutedAuthorIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(mutedAuthorsStorageKey);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.map(String) : [];
     } catch {
@@ -203,18 +249,40 @@ export const FeedViewRouter: React.FC<any> = (props) => {
   useEffect(() => {
     const syncBookmarks = () => {
       try {
-        const raw = localStorage.getItem('nexus_bookmarked_feed_posts_v1');
+        const raw = localStorage.getItem(bookmarksStorageKey);
         const parsed = raw ? JSON.parse(raw) : [];
         setBookmarkedPostIds(Array.isArray(parsed) ? parsed.map(String) : []);
-      } catch {}
+      } catch {
+        setBookmarkedPostIds([]);
+      }
     };
+    const syncModerationLists = () => {
+      try {
+        const rawHidden = localStorage.getItem(hiddenPostsStorageKey);
+        const parsedHidden = rawHidden ? JSON.parse(rawHidden) : [];
+        setHiddenPostIds(Array.isArray(parsedHidden) ? parsedHidden.map(String) : []);
+      } catch {
+        setHiddenPostIds([]);
+      }
+      try {
+        const rawMuted = localStorage.getItem(mutedAuthorsStorageKey);
+        const parsedMuted = rawMuted ? JSON.parse(rawMuted) : [];
+        setMutedAuthorIds(Array.isArray(parsedMuted) ? parsedMuted.map(String) : []);
+      } catch {
+        setMutedAuthorIds([]);
+      }
+    };
+    syncBookmarks();
+    syncModerationLists();
     window.addEventListener('nexus_feed_bookmarks_updated', syncBookmarks as EventListener);
     window.addEventListener('storage', syncBookmarks);
+    window.addEventListener('storage', syncModerationLists);
     return () => {
       window.removeEventListener('nexus_feed_bookmarks_updated', syncBookmarks as EventListener);
       window.removeEventListener('storage', syncBookmarks);
+      window.removeEventListener('storage', syncModerationLists);
     };
-  }, []);
+  }, [bookmarksStorageKey, hiddenPostsStorageKey, mutedAuthorsStorageKey]);
 
   const handleToggleFeedBookmark = (postId: string) => {
     const idStr = String(postId || '').trim();
@@ -223,7 +291,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       const exists = prev.includes(idStr);
       const next = exists ? prev.filter((id) => id !== idStr) : [idStr, ...prev];
       try {
-        localStorage.setItem('nexus_bookmarked_feed_posts_v1', JSON.stringify(next));
+        localStorage.setItem(bookmarksStorageKey, JSON.stringify(next));
         window.dispatchEvent(new CustomEvent('nexus_feed_bookmarks_updated', { detail: next }));
       } catch {}
       triggerNotification?.(!exists ? '🔖 Post saved to Saved filter!' : 'Removed post from Saved.');
@@ -231,13 +299,51 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     });
   };
 
+  const handleHidePost = (postId: string) => {
+    const idStr = String(postId || '').trim();
+    if (!idStr) return;
+    setHiddenPostIds((prev) => {
+      const next = prev.includes(idStr) ? prev : [idStr, ...prev];
+      try {
+        localStorage.setItem(hiddenPostsStorageKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    triggerNotification?.('Post hidden from your feed.');
+  };
+
+  const handleMuteAuthor = (authorId: string, authorName: string) => {
+    const idStr = String(authorId || '').trim();
+    if (!idStr) return;
+    setMutedAuthorIds((prev) => {
+      const next = prev.includes(idStr) ? prev : [idStr, ...prev];
+      try {
+        localStorage.setItem(mutedAuthorsStorageKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    triggerNotification?.(`Muted posts from ${authorName || 'this author'}.`);
+  };
+
   const handleComposerSubmit = async (e: React.FormEvent) => {
     const offTopicRegex = /(politics|election|vote|candidate|government|president|congress|democrat|republican)/i;
     const pendingFest =
       typeof window !== 'undefined' ? localStorage.getItem('nexus_pending_festival_edition_id') : null;
-    const shouldClose =
-      (Boolean(String(newPostText || '').trim()) || Boolean(pendingFest)) &&
-      !offTopicRegex.test(String(newPostText || ''));
+    const hasComposerPayload = Boolean(
+      String(newPostText || '').trim() ||
+      (Array.isArray(selectedMediaFiles) && selectedMediaFiles.length > 0) ||
+      String(mediaUrl || '').trim() ||
+      String(youtubeUrl || '').trim() ||
+      attachedSong ||
+      String(pollQuestion || '').trim() ||
+      String(tapeTitle || '').trim() ||
+      String(tapeAudioUrl || '').trim() ||
+      String(merchDropName || '').trim() ||
+      String(props.eventTitle || '').trim() ||
+      String(props.classifiedTitle || '').trim() ||
+      pendingFest
+    );
+    const shouldClose = hasComposerPayload && !offTopicRegex.test(String(newPostText || ''));
     await handleCreatePost(e);
     if (ENABLE_COMPACT_COMPOSER_STRIP_AB_TEST && shouldClose) {
       setIsComposerModalOpen(false);
@@ -356,6 +462,706 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     setClassifiedDescription: props.setClassifiedDescription,
   };
 
+  const [recoveredPersonalAvatar, setRecoveredPersonalAvatar] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onAvatarUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      const roleLower = String(detail.authorRole || detail.role || '').toLowerCase();
+      if (['band', 'promoter', 'creative', 'label'].includes(roleLower)) return;
+      if (detail.id && userProfile?.id && String(detail.id) !== String(userProfile.id)) return;
+      const candidate = detail.avatarUrl || detail.avatar_url || detail.avatar;
+      if (candidate && !isPlaceholderAvatarUrl(candidate)) {
+        const verified = resolvePersonalPortalAvatar(userProfile, candidate, activeBand, props.bands);
+        if (verified && !isPlaceholderAvatarUrl(verified)) {
+          setRecoveredPersonalAvatar(verified);
+        }
+      }
+    };
+    window.addEventListener('nexus_avatar_updated', onAvatarUpdated);
+    return () => window.removeEventListener('nexus_avatar_updated', onAvatarUpdated);
+  }, [userProfile, activeBand, props.bands]);
+
+  const liveUserAvatar = useMemo(() => {
+    const isPersonalRole =
+      portalRole !== 'label' &&
+      portalRole !== 'promoter' &&
+      portalRole !== 'creative' &&
+      portalRole !== 'band';
+    const resolvedFromPortal = resolvePersonalPortalAvatar(
+      userProfile,
+      recoveredPersonalAvatar || (isPersonalRole ? profileAvatarUrl : null),
+      activeBand,
+      props.bands
+    );
+    if (resolvedFromPortal && !isPlaceholderAvatarUrl(resolvedFromPortal)) {
+      return resolvedFromPortal;
+    }
+    const personalAvatarCandidates = [
+      recoveredPersonalAvatar,
+      isPersonalRole ? profileAvatarUrl : null,
+      userProfile?.personal_avatar_url,
+      userProfile?.profile_avatar,
+      userProfile?.user_avatar,
+      userProfile?.avatar_url,
+      userProfile?.avatar,
+      typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null,
+    ];
+    return personalAvatarCandidates.find(
+      (cand) =>
+        typeof cand === 'string' &&
+        cand.trim() &&
+        !isPlaceholderAvatarUrl(cand) &&
+        !isLabelAvatarUrl(cand, userProfile) &&
+        !isPromoterAvatarUrl(cand, userProfile) &&
+        !isCreativeAvatarUrl(cand, userProfile)
+    );
+  }, [portalRole, profileAvatarUrl, recoveredPersonalAvatar, userProfile, activeBand, props.bands]);
+
+  const ownedBandIds = useMemo(() => {
+    const ids = new Set<string>();
+    const addBand = (b: any) => {
+      if (b?.id) ids.add(String(b.id));
+    };
+    if (activeBand?.id) ids.add(String(activeBand.id));
+    (props.bands || []).forEach((b: any) => {
+      if (
+        userProfile?.id &&
+        (String(b?.owner_id || '') === String(userProfile.id) ||
+          String(b?.user_id || '') === String(userProfile.id) ||
+          String(b?.created_by || '') === String(userProfile.id))
+      ) {
+        addBand(b);
+      }
+    });
+    if (Array.isArray(userProfile?.bands)) {
+      userProfile.bands.forEach(addBand);
+    }
+    return ids;
+  }, [activeBand, props.bands, userProfile]);
+
+  const profilesById = useMemo(() => {
+    const map = new Map<string, any>();
+    [...(allProfiles || []), ...(discoverProfiles || [])].forEach((p: any) => {
+      if (p?.id) map.set(String(p.id), p);
+    });
+    if (userProfile?.id) {
+      map.set(String(userProfile.id), userProfile);
+    }
+    return map;
+  }, [allProfiles, discoverProfiles, userProfile]);
+
+  const bandsById = useMemo(() => {
+    const map = new Map<string, any>();
+    (props.bands || []).forEach((b: any) => {
+      if (b?.id) map.set(String(b.id), b);
+    });
+    if (activeBand?.id) {
+      map.set(String(activeBand.id), activeBand);
+    }
+    return map;
+  }, [props.bands, activeBand]);
+
+  const isFilterActive = Boolean(
+    (props.activeFeedCategoryFilter && props.activeFeedCategoryFilter !== 'all') ||
+    feedSearchQuery.trim().length > 0
+  );
+
+  const filteredFeed = useMemo(() => {
+    const hiddenSet = new Set(hiddenPostIds.map(String));
+    const mutedSet = new Set(mutedAuthorIds.map(String));
+
+    return (feed || []).filter((post: any) => {
+      if (!post) return false;
+      const postIdStr = String(post.id || '');
+      if (hiddenSet.has(postIdStr)) return false;
+
+      const rawData =
+        typeof post.data === 'string'
+          ? (() => { try { return JSON.parse(post.data); } catch { return {}; } })()
+          : (post.data || {});
+
+      const candidateAuthorIds = [
+        post.author?.id,
+        post.authorId,
+        post.author_id,
+        post.profile_id,
+        post.user_id,
+        post.band_id,
+        rawData.band_id,
+      ]
+        .filter(Boolean)
+        .map(String);
+      if (candidateAuthorIds.some((id) => mutedSet.has(id))) return false;
+
+      // Hide quiet vault uploads / gallery-only items from the public feed
+      if (
+        post.is_gallery_only === true ||
+        post.post_to_feed === false ||
+        post.hidden_from_feed === true ||
+        post.gallery_only === true ||
+        post.is_archived_asset === true ||
+        post.content === 'Archived Profile Photo' ||
+        post.content === 'Archived Cover Photo' ||
+        String(post.content || '').startsWith('Archived ')
+      ) {
+        return false;
+      }
+
+      const resolvedSong = post.songData || post.song_data || post.attached_song || rawData.songData || rawData.song_data || rawData.attached_song;
+      const resolvedTape = post.tapeData || post.tape_data || rawData.tapeData || rawData.tape_data;
+      const resolvedAlbum = post.albumData || post.album_data || rawData.albumData || rawData.album_data;
+      const resolvedEvent = post.eventData || post.event_data || rawData.eventData || rawData.event_data;
+      const resolvedTour = post.tourData || post.tour_data || post.tourDates || post.tour_dates || rawData.tourData || rawData.tour_data;
+      const resolvedTicket = post.ticketData || post.ticket_data || rawData.ticketData || rawData.ticket_data;
+      const resolvedMerch = post.merchData || post.merch_data || post.merchDrop || post.merch_drop || rawData.merchData || rawData.merch_data;
+      const resolvedClassified = post.classifiedData || post.classified_data || rawData.classifiedData || rawData.classified_data;
+
+      if (filterHideTicketPresales) {
+        const isTicket =
+          post.tag?.toLowerCase().includes('ticket') ||
+          post.tag?.toLowerCase().includes('presale') ||
+          post.content?.toLowerCase().includes('ticket presale') ||
+          post.content?.toLowerCase().includes('presale');
+        if (isTicket) return false;
+      }
+
+      const checkIsFollowedOrSelf = () => {
+        const authorName = String(post?.author?.name || post?.profile?.name || post?.author_name || post?.authorName || '').toLowerCase().trim();
+        const authorId = post?.author?.id || post?.author_id || post?.authorId || post?.profile_id || post?.user_id || post?.band_id || rawData.band_id;
+        const authorHandle = String(post?.author?.handle || post?.handle || post?.console_handle || '').toLowerCase().trim().replace(/^@/, '');
+
+        const isSelf = Boolean(
+          (userProfile?.id && (
+            String(post.author?.id || '') === String(userProfile.id) ||
+            String(post.profile_id || '') === String(userProfile.id) ||
+            String(post.user_id || '') === String(userProfile.id) ||
+            String(post.author_id || '') === String(userProfile.id) ||
+            String(post.authorId || '') === String(userProfile.id)
+          )) ||
+          (post.band_id && ownedBandIds.has(String(post.band_id))) ||
+          (rawData.band_id && ownedBandIds.has(String(rawData.band_id)))
+        );
+        if (isSelf) return true;
+
+        const isLocallyFollowed = isProfileFollowedGlobally(
+          {
+            id: authorId,
+            band_id: post?.band_id || rawData.band_id,
+            name: authorName,
+            band_name: (post?.band_id || rawData.band_id) ? authorName : undefined,
+            handle: authorHandle,
+            type: (post?.band_id || rawData.band_id) ? 'band' : undefined,
+            isBandProfile: Boolean(post?.band_id || rawData.band_id),
+          },
+          undefined,
+          userProfile?.id
+        );
+        if (isLocallyFollowed) return true;
+
+        const isDiscoverFollowed = (discoverProfiles || []).some((p: any) => {
+          if (!p?.followed) return false;
+          const pName = String(p?.name || p?.band_name || '').toLowerCase().trim();
+          const pHandle = String(p?.handle || '').toLowerCase().trim().replace(/^@/, '');
+          const pId = p?.id;
+          return (
+            (authorId && pId && String(pId) === String(authorId)) ||
+            (authorName && pName === authorName) ||
+            (authorHandle && pHandle && pHandle === authorHandle)
+          );
+        });
+        if (isDiscoverFollowed) return true;
+
+        const isAllProfilesFollowed = (allProfiles || []).some((p: any) => {
+          if (!p?.followed && !p?.is_followed) return false;
+          const pName = String(p?.name || p?.full_name || p?.band_name || '').toLowerCase().trim();
+          const pId = p?.id;
+          return (
+            (authorId && pId && String(pId) === String(authorId)) ||
+            (authorName && pName === authorName)
+          );
+        });
+        if (isAllProfilesFollowed) return true;
+
+        return Boolean(
+          (authorId && (
+            userProfile?.following?.includes(authorId) ||
+            userProfile?.followed_artists?.includes(authorId) ||
+            userProfile?.saved_bands?.includes(authorId)
+          )) ||
+          (authorName && userProfile?.following?.some((f: any) => typeof f === 'string' && f.toLowerCase() === authorName))
+        );
+      };
+
+      if (filterShowFollowedOnly && !checkIsFollowedOrSelf()) {
+        return false;
+      }
+
+      if (filterShowMerchDropsOnlyFromFollowed) {
+        const isMerch =
+          post.tag?.toLowerCase().includes('merch') ||
+          post.content?.toLowerCase().includes('merch drop') ||
+          post.content?.toLowerCase().includes('merch alert') ||
+          Boolean(resolvedMerch) ||
+          Boolean(resolvedSong);
+        if (isMerch && !checkIsFollowedOrSelf()) {
+          return false;
+        }
+      }
+
+      // 1-Tap Category Filter Chips Logic
+      if (props.activeFeedCategoryFilter && props.activeFeedCategoryFilter !== 'all') {
+        const filter = props.activeFeedCategoryFilter;
+        if (filter === 'tour') {
+          const isTour =
+            Boolean(resolvedEvent || resolvedTour || resolvedTicket) ||
+            ['TOUR DATES', 'GIG', 'EVENT', 'TOUR ANNOUNCEMENT', 'TICKETS', 'PRESALE', 'LIVE EVENT', 'CONCERT'].includes(post.tag?.toUpperCase() || '') ||
+            post.tag?.toLowerCase().includes('tour') ||
+            post.tag?.toLowerCase().includes('ticket') ||
+            post.tag?.toLowerCase().includes('presale') ||
+            post.tag?.toLowerCase().includes('show') ||
+            post.tag?.toLowerCase().includes('gig') ||
+            post.content?.toLowerCase().includes('tour') ||
+            post.content?.toLowerCase().includes('ticket') ||
+            post.content?.toLowerCase().includes('presale') ||
+            post.content?.toLowerCase().includes('live at') ||
+            post.type === 'tour' ||
+            post.type === 'event';
+          if (!isTour) return false;
+        } else if (filter === 'merch') {
+          const isMerch =
+            Boolean(resolvedMerch) ||
+            ['MERCH DROP', 'MERCH', 'MERCH ALERT', 'STORE', 'VINYL DROP', 'APPAREL'].includes(post.tag?.toUpperCase() || '') ||
+            post.tag?.toLowerCase().includes('merch') ||
+            post.tag?.toLowerCase().includes('vinyl') ||
+            post.tag?.toLowerCase().includes('cassette') ||
+            post.tag?.toLowerCase().includes('shirt') ||
+            post.tag?.toLowerCase().includes('hoodie') ||
+            post.content?.toLowerCase().includes('merch drop') ||
+            post.content?.toLowerCase().includes('merch alert') ||
+            post.content?.toLowerCase().includes('merch') ||
+            post.content?.toLowerCase().includes('pre-order') ||
+            post.type === 'merch';
+          if (!isMerch) return false;
+        } else if (filter === 'audio') {
+          const isAudio =
+            Boolean(resolvedSong || resolvedTape || resolvedAlbum || post.audio_url || post.audioUrl) ||
+            ['DEMO', 'SONG SHARE', 'LIVE BOOTLEG', 'ALBUM RELEASE', 'AUDIO', 'TRACK', 'CASSETTE', 'SOUNDCHECK'].includes(post.tag?.toUpperCase() || '') ||
+            post.tag?.toLowerCase().includes('demo') ||
+            post.tag?.toLowerCase().includes('tape') ||
+            post.tag?.toLowerCase().includes('audio') ||
+            post.tag?.toLowerCase().includes('track') ||
+            post.tag?.toLowerCase().includes('bootleg') ||
+            post.tag?.toLowerCase().includes('album') ||
+            post.tag?.toLowerCase().includes('song') ||
+            post.content?.toLowerCase().includes('new single') ||
+            post.content?.toLowerCase().includes('demo') ||
+            post.content?.toLowerCase().includes('track') ||
+            post.content?.toLowerCase().includes('song') ||
+            post.content?.toLowerCase().includes('soundboard') ||
+            post.type === 'music' ||
+            post.type === 'song' ||
+            post.type === 'audio';
+          if (!isAudio) return false;
+        } else if (filter === 'photos') {
+          const isPhoto =
+            (Array.isArray(post.images) && post.images.length > 0) ||
+            (Array.isArray(post.media_urls) && post.media_urls.length > 0) ||
+            Boolean(post.image_url || post.imageUrl || post.mediaUrl || post.media_url || post.photo_pit) ||
+            ['PHOTO PIT', 'GALLERY', 'PIT SNAP', 'CONCERT PHOTOS', 'PHOTO'].includes(post.tag?.toUpperCase() || '') ||
+            post.tag?.toLowerCase().includes('photo') ||
+            post.tag?.toLowerCase().includes('gallery') ||
+            post.type === 'photo';
+          if (!isPhoto) return false;
+        } else if (filter === 'bulletin' || filter === 'gear' || filter === 'classifieds') {
+          const isBulletin =
+            Boolean(resolvedClassified) ||
+            post.category === 'gear' ||
+            post.category === 'classifieds' ||
+            post.type === 'gear' ||
+            post.type === 'classifieds' ||
+            ['GEAR SWAP', 'CLASSIFIED', 'CLASSIFIEDS', 'BULLETIN', 'GEAR'].includes(post.tag?.toUpperCase() || '');
+          if (!isBulletin) return false;
+        } else if (filter === 'followed' || filter === 'following') {
+          if (!checkIsFollowedOrSelf()) return false;
+        } else if (filter === 'saved') {
+          if (!bookmarkedPostIds.includes(postIdStr)) return false;
+        }
+      }
+
+      if (feedSearchQuery.trim()) {
+        const q = feedSearchQuery.trim().toLowerCase();
+        const haystack = [
+          post.content,
+          post.message,
+          post.author?.name,
+          post.authorName,
+          post.tag,
+          post.location,
+          post.venue,
+          post.taggedVenue,
+          resolvedSong?.title,
+          resolvedSong?.band,
+          resolvedTape?.title,
+          resolvedTape?.band,
+          resolvedAlbum?.albumName,
+          resolvedAlbum?.band,
+          resolvedMerch?.name,
+          resolvedEvent?.eventTitle,
+          resolvedEvent?.venue,
+          resolvedTour?.tourName,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    }).map((post: any) => {
+      const isBoostActive = !!post.is_boosted && !!post.boost_expires_at && new Date(post.boost_expires_at).getTime() > Date.now();
+      return { ...post, effective_boost: isBoostActive };
+    }).sort((a: any, b: any) => {
+      if (a.effective_boost && !b.effective_boost) return -1;
+      if (!a.effective_boost && b.effective_boost) return 1;
+      if (feedSortBy === 'hyped') {
+        const getReactionSum = (p: any) => {
+          if (Array.isArray(p.reactions)) {
+            return p.reactions.reduce((acc: number, r: any) => acc + (Number(r?.count) || 0), 0);
+          }
+          if (p.reactions && typeof p.reactions === 'object') {
+            return Object.values(p.reactions).reduce((acc: number, v: any) => acc + (Number(v) || 0), 0);
+          }
+          return Number(p.likes_count || p.likes || 0);
+        };
+        return getReactionSum(b) - getReactionSum(a);
+      }
+      if (feedSortBy === 'discussed') {
+        return (b.comments?.length || 0) - (a.comments?.length || 0);
+      }
+      return 0;
+    });
+  }, [
+    feed,
+    hiddenPostIds,
+    mutedAuthorIds,
+    filterHideTicketPresales,
+    filterShowFollowedOnly,
+    filterShowMerchDropsOnlyFromFollowed,
+    props.activeFeedCategoryFilter,
+    feedSearchQuery,
+    feedSortBy,
+    bookmarkedPostIds,
+    discoverProfiles,
+    allProfiles,
+    userProfile,
+    ownedBandIds,
+  ]);
+
+  const postsToPass = useMemo(() => {
+    if (filteredFeed.length === 0) {
+      if (isFilterActive) return [];
+      return (labelPosts || []).map((p: any) =>
+        resolveConnectedTourForPost(
+          mergePostWithReactions(p, userProfile?.id),
+          props.liveEvents,
+          userProfile
+        )
+      );
+    }
+
+    return filteredFeed.map((p: any) => {
+      const rawData =
+        typeof p.data === 'string'
+          ? (() => { try { return JSON.parse(p.data); } catch { return {}; } })()
+          : (p.data || {});
+
+      const resolvedBandId = p.band_id || p.bandId || rawData.band_id || rawData.bandId || p.author?.band_id || null;
+      const resolvedAuthorId = p.author?.id || p.author_id || p.authorId || p.profile_id || p.user_id || rawData.author?.id || rawData.authorId;
+      const isIdMatch = Boolean(
+        userProfile?.id && (
+          String(p.author?.id || '') === String(userProfile.id) ||
+          String(p.profile_id || '') === String(userProfile.id) ||
+          String(p.user_id || '') === String(userProfile.id) ||
+          String(p.authorId || '') === String(userProfile.id) ||
+          String(p.author_id || '') === String(userProfile.id)
+        )
+      );
+      const isOwnedBandPost = Boolean(resolvedBandId && ownedBandIds.has(String(resolvedBandId)));
+      const isSelf = isIdMatch || isOwnedBandPost;
+
+      const postWorkspace = String(
+        p.workspace_type || p.workspaceType || rawData.workspace_type || rawData.workspaceType || p.author?.workspace_type || p.author?.workspaceType || ''
+      ).toLowerCase();
+      const pAuthorRole = String(p.authorRole || p.author?.role || rawData.authorRole || '').toLowerCase();
+
+      const isBandPost = Boolean(resolvedBandId) || postWorkspace === 'band' || pAuthorRole.includes('artist') || pAuthorRole.includes('band') || Boolean(p.author?.isBand);
+      const isLabelPost = !isBandPost && (postWorkspace === 'label' || pAuthorRole.includes('label') || p.author?.type === 'label');
+      const isCreativePost = !isBandPost && !isLabelPost && (postWorkspace === 'creative' || pAuthorRole.includes('creative') || pAuthorRole.includes('photographer') || pAuthorRole.includes('media'));
+      const isPromoterPost = !isBandPost && !isLabelPost && !isCreativePost && (postWorkspace === 'promoter' || pAuthorRole.includes('promoter') || pAuthorRole.includes('venue'));
+      const isExplicitPersonalPost =
+        !isBandPost &&
+        !isLabelPost &&
+        !isCreativePost &&
+        !isPromoterPost &&
+        (
+          postWorkspace === 'industry_pro' ||
+          postWorkspace === 'pro' ||
+          postWorkspace === 'fan_only' ||
+          postWorkspace === 'fan' ||
+          postWorkspace === 'user' ||
+          pAuthorRole.includes('industry') ||
+          pAuthorRole === 'fan' ||
+          pAuthorRole === 'fan listener' ||
+          pAuthorRole === 'fan supporter' ||
+          pAuthorRole === 'member'
+        );
+
+      const rawAvatar =
+        (typeof p.author?.avatar === 'string' && !isPlaceholderAvatarUrl(p.author.avatar) && p.author.avatar) ||
+        (typeof p.authorAvatar === 'string' && !isPlaceholderAvatarUrl(p.authorAvatar) && p.authorAvatar) ||
+        (typeof rawData.author?.avatar === 'string' && !isPlaceholderAvatarUrl(rawData.author.avatar) && rawData.author.avatar) ||
+        (typeof rawData.authorAvatar === 'string' && !isPlaceholderAvatarUrl(rawData.authorAvatar) && rawData.authorAvatar) ||
+        undefined;
+      const isGenericUiAvatar = Boolean(!rawAvatar || isPlaceholderAvatarUrl(rawAvatar));
+
+      const matchedProfile = resolvedAuthorId ? profilesById.get(String(resolvedAuthorId)) : undefined;
+      const matchedBand = resolvedBandId ? bandsById.get(String(resolvedBandId)) : undefined;
+
+      const liveMatchedProfileAvatar = [
+        matchedProfile?.personal_avatar_url,
+        matchedProfile?.profile_avatar,
+        matchedProfile?.avatar_url,
+        matchedProfile?.avatar,
+        matchedProfile?.user_avatar,
+      ].find(
+        (cand) =>
+          typeof cand === 'string' &&
+          cand.trim() &&
+          !isPlaceholderAvatarUrl(cand) &&
+          !isLabelAvatarUrl(cand, matchedProfile) &&
+          !isPromoterAvatarUrl(cand, matchedProfile) &&
+          !isCreativeAvatarUrl(cand, matchedProfile)
+      );
+      const liveMatchedBandAvatar = [
+        matchedBand?.logo_url,
+        matchedBand?.avatar_url,
+        matchedBand?.avatar,
+        matchedBand?.image_url,
+      ].find((cand) => typeof cand === 'string' && cand.trim() && !isPlaceholderAvatarUrl(cand));
+
+      let resolvedAuthorAvatar: string | undefined;
+      if (isBandPost) {
+        resolvedAuthorAvatar =
+          liveMatchedBandAvatar ||
+          (isOwnedBandPost ? resolveBandLogo(matchedBand || activeBand, userProfile, rawAvatar) : undefined) ||
+          (!isGenericUiAvatar ? rawAvatar : undefined) ||
+          resolveBandLogo(p, null, rawAvatar) ||
+          DEFAULT_PERSONAL_AVATAR;
+      } else if (isCreativePost) {
+        resolvedAuthorAvatar = isSelf
+          ? resolveCreativeLogo(userProfile, rawAvatar)
+          : (matchedProfile?.creative_logo_url || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
+      } else if (isPromoterPost) {
+        resolvedAuthorAvatar = isSelf
+          ? resolvePromoterLogo(userProfile, rawAvatar)
+          : (matchedProfile?.promoter_logo_url || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
+      } else if (isLabelPost) {
+        resolvedAuthorAvatar = isSelf
+          ? (resolveLabelLogo(userProfile, rawAvatar) || rawAvatar || DEFAULT_PERSONAL_AVATAR)
+          : (matchedProfile?.label_logo_url || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
+      } else {
+        const cleanRawPersonal =
+          rawAvatar &&
+          !isGenericUiAvatar &&
+          !isLabelAvatarUrl(rawAvatar, userProfile) &&
+          !isPromoterAvatarUrl(rawAvatar, userProfile) &&
+          !isCreativeAvatarUrl(rawAvatar, userProfile)
+            ? rawAvatar
+            : undefined;
+        resolvedAuthorAvatar =
+          (isIdMatch && liveUserAvatar) ||
+          liveMatchedProfileAvatar ||
+          cleanRawPersonal ||
+          DEFAULT_PERSONAL_AVATAR;
+      }
+
+      const resolvedSongData =
+        p.songData || p.song_data || p.attached_song || rawData.songData || rawData.song_data || rawData.attached_song;
+      const resolvedAlbumData =
+        p.albumData || p.album_data || rawData.albumData || rawData.album_data;
+      const resolvedPollData =
+        p.pollData || p.poll_data || rawData.pollData || rawData.poll_data;
+      const resolvedTapeData =
+        p.tapeData || p.tape_data || rawData.tapeData || rawData.tape_data;
+      const resolvedTourData =
+        p.tourData || p.tour_data || rawData.tourData || rawData.tour_data;
+      const resolvedMerchData =
+        p.merchData || p.merch_data || rawData.merchData || rawData.merch_data;
+      const resolvedTicketData =
+        p.ticketData || p.ticket_data || rawData.ticketData || rawData.ticket_data;
+      const resolvedEventData =
+        p.eventData || p.event_data || rawData.eventData || rawData.event_data;
+      const resolvedClassifiedData =
+        p.classifiedData || p.classified_data || rawData.classifiedData || rawData.classified_data;
+      const resolvedBandcampUrl =
+        p.bandcampUrl || p.bandcamp_url || rawData.bandcampUrl || rawData.bandcamp_url;
+      const resolvedBandcampData =
+        p.bandcampData || p.bandcamp_data || rawData.bandcampData || rawData.bandcamp_data;
+      const resolvedYoutubeId =
+        p.youtubeId || p.youtube_id || rawData.youtubeId || rawData.youtube_id;
+      const resolvedImages =
+        (Array.isArray(p.images) && p.images.length > 0 ? p.images : undefined) ||
+        (Array.isArray(rawData.images) && rawData.images.length > 0 ? rawData.images : undefined) ||
+        (p.image ? [p.image] : p.image_url ? [p.image_url] : rawData.image_url ? [rawData.image_url] : undefined);
+      const resolvedImageUrl =
+        p.image || p.image_url || rawData.image_url || rawData.image || (resolvedImages && resolvedImages[0]);
+
+      const parsedPost = {
+        id: p.id,
+        type: p.type || (resolvedSongData ? 'song' : 'post'),
+        timestamp: p.timestamp || p.created_at || (p.timeAgo && p.timeAgo !== 'Just now' ? p.timeAgo : undefined) || new Date().toISOString(),
+        created_at: p.created_at || p.timestamp || new Date().toISOString(),
+        timeAgo: p.timeAgo,
+        band_id: resolvedBandId,
+        authorId: resolvedAuthorId || (isSelf ? (userProfile?.id || 'current_user') : (p.id ? `author_${p.id}` : 'author_unknown')),
+        authorName:
+          (isBandPost && matchedBand?.name) ||
+          getPostAuthorDisplayName(p.author || { name: p.authorName || rawData.authorName, legalName: p.legalName || p.realName }),
+        legalName: p.legalName || p.realName || p.author?.legalName || p.author?.realName || matchedProfile?.full_name,
+        authorAvatar: resolvedAuthorAvatar,
+        workspace_type: postWorkspace || (isBandPost ? 'band' : isExplicitPersonalPost ? 'industry_pro' : undefined),
+        workspaceType: postWorkspace || (isBandPost ? 'band' : isExplicitPersonalPost ? 'industry_pro' : undefined),
+        author: p.author
+          ? { ...p.author, id: p.author.id || resolvedAuthorId, band_id: resolvedBandId, avatar: resolvedAuthorAvatar || p.author?.avatar }
+          : { id: resolvedAuthorId, band_id: resolvedBandId, name: p.authorName || rawData.authorName || 'Member', avatar: resolvedAuthorAvatar },
+        authorRole: p.authorRole || p.author?.role || rawData.authorRole || (
+          p.author?.account_type === 'industry pro' || p.author?.account_type === 'industry_pro'
+            ? 'Industry Pro'
+            : (isBandPost || resolvedAlbumData || p.tag === 'ALBUM RELEASE' ? 'ARTIST' : 'FAN')
+        ),
+        location: p.location || p.venue || p.scraped_location || p.tagged_venue || rawData.location || p.author?.location || p.author_location,
+        taggedVenue: p.taggedVenue || p.tagged_venue || p.venue || resolvedEventData?.venue || resolvedEventData?.locationName || p.festivalData?.venueName || p.festival_data?.venueName || rawData.taggedVenue || '',
+        tagged_venue: p.tagged_venue || p.taggedVenue || p.venue || '',
+        venue: p.venue || rawData.venue,
+        groundedVenue: p.groundedVenue || p.grounded_venue || rawData.groundedVenue,
+        grounded_venue: p.grounded_venue || p.groundedVenue || rawData.groundedVenue,
+        message: p.content || p.message || rawData.content || rawData.message || '',
+        image_url: resolvedImageUrl,
+        images: resolvedImages,
+        mediaUrl: p.mediaUrl || p.media_url || rawData.mediaUrl || rawData.media_url,
+        media_url: p.media_url || p.mediaUrl || rawData.media_url || rawData.mediaUrl,
+        youtubeId: resolvedYoutubeId,
+        bandcampUrl: resolvedBandcampUrl,
+        bandcampData: resolvedBandcampData,
+        tag: p.tag || rawData.tag || (resolvedSongData ? 'SONG SHARE' : resolvedAlbumData ? 'ALBUM RELEASE' : resolvedPollData ? 'SLAM DISCUSSION' : resolvedTapeData ? 'LIVE BOOTLEG' : undefined),
+        songData: resolvedSongData,
+        albumData: resolvedAlbumData,
+        pollData: resolvedPollData,
+        tapeData: resolvedTapeData,
+        tourData: resolvedTourData,
+        merchData: resolvedMerchData,
+        ticketData: resolvedTicketData,
+        eventData: resolvedEventData,
+        classifiedData: resolvedClassifiedData,
+        classified_data: resolvedClassifiedData,
+        festivalData: p.festivalData || p.festival_data || rawData.festivalData || rawData.festival_data,
+        category: p.category || rawData.category || resolvedClassifiedData?.listingType,
+        isVipExclusive: p.isVipExclusive || p.is_vip_exclusive || rawData.isVipExclusive,
+        requiredTier: p.requiredTier || p.required_tier || rawData.requiredTier,
+        vipDiscountPct: p.vipDiscountPct || p.vip_discount_pct || rawData.vipDiscountPct,
+        likes_count: p.likes || p.likes_count || (Array.isArray(p.reactions) ? p.reactions.reduce((acc: number, r: any) => acc + (r.count || 0), 0) : 0),
+        user_liked: p.liked || p.user_liked || false,
+        reactions: {
+          likes: Array.isArray(p.reactions) ? p.reactions.find((r: any) => ['likes', 'heart', 'thumbs'].includes(r.type))?.count || 0 : p.reactions?.likes || p.reactions?.heart || p.reactions?.thumbs || 0,
+          horns: Array.isArray(p.reactions) ? p.reactions.find((r: any) => r.type === 'horns')?.count || 0 : p.reactions?.horns || 0,
+          hype: Array.isArray(p.reactions) ? p.reactions.find((r: any) => ['hype', 'flame', 'rocket'].includes(r.type))?.count || 0 : p.reactions?.hype || p.reactions?.flame || p.reactions?.rocket || 0,
+          brutal: Array.isArray(p.reactions) ? p.reactions.find((r: any) => ['brutal', 'heavy', 'skull', 'grim'].includes(r.type))?.count || 0 : p.reactions?.brutal || p.reactions?.heavy || p.reactions?.skull || p.reactions?.grim || 0,
+          respect: Array.isArray(p.reactions) ? p.reactions.find((r: any) => r.type === 'respect')?.count || 0 : p.reactions?.respect || 0,
+          crushed: Array.isArray(p.reactions) ? p.reactions.find((r: any) => r.type === 'crushed')?.count || 0 : p.reactions?.crushed || 0,
+        },
+        user_reactions: Array.isArray(p.reactions) ? p.reactions.reduce((acc: Record<string, boolean>, r: any) => {
+          if (r.active) acc[r.type] = true;
+          return acc;
+        }, {}) : (p.user_reactions || {}),
+        comments: (p.comments || rawData.comments || []).map((c: any) => {
+          const cUserId = c.user_id || c.userId || undefined;
+          const cBandId = c.band_id || c.bandId || undefined;
+          const cBand = cBandId ? bandsById.get(String(cBandId)) : undefined;
+          const cProfile = cUserId ? profilesById.get(String(cUserId)) : undefined;
+          const isCommentSelf = Boolean(userProfile?.id && cUserId && String(cUserId) === String(userProfile.id));
+          const resolvedCommentName =
+            (cBand?.name) ||
+            (typeof c.author === 'object' ? c.author?.name : undefined) ||
+            c.username ||
+            c.author ||
+            c.author_name ||
+            c.name ||
+            cProfile?.full_name ||
+            cProfile?.name ||
+            'Member';
+          const resolvedCommentAvatar =
+            [
+              cBand?.logo_url,
+              cBand?.avatar_url,
+              cBand?.avatar,
+              isCommentSelf && !cBandId ? liveUserAvatar : null,
+              cProfile?.personal_avatar_url,
+              cProfile?.profile_avatar,
+              cProfile?.avatar_url,
+              cProfile?.avatar,
+              c.avatar,
+              c.user_avatar,
+              c.author_avatar,
+              c.avatar_url,
+              c.userAvatar,
+            ].find((cand) => typeof cand === 'string' && cand.trim() && !isPlaceholderAvatarUrl(cand)) ||
+            DEFAULT_PERSONAL_AVATAR;
+
+          return {
+            ...c,
+            id: c.id,
+            user_id: cUserId,
+            userId: cUserId,
+            band_id: cBandId || null,
+            workspace_type: c.workspace_type || (cBandId ? 'band' : null),
+            author: resolvedCommentName,
+            author_name: resolvedCommentName,
+            username: resolvedCommentName,
+            avatar: resolvedCommentAvatar,
+            user_avatar: resolvedCommentAvatar,
+            userAvatar: resolvedCommentAvatar,
+            text: c.content || c.text || '',
+            time: c.created_at ? formatPostTimestamp(c.created_at) : (c.time && c.time !== 'Just now' ? c.time : (c.timeAgo && c.timeAgo !== 'Just now' ? c.timeAgo : 'Recently')),
+            created_at: c.created_at,
+            parent_comment_id: c.parent_comment_id || c.parentCommentId || null,
+          };
+        }),
+        is_pinned: Boolean(p.is_pinned || rawData.is_pinned),
+      };
+
+      return resolveConnectedTourForPost(
+        mergePostWithReactions(parsedPost, userProfile?.id),
+        props.liveEvents,
+        userProfile
+      );
+    });
+  }, [
+    filteredFeed,
+    isFilterActive,
+    labelPosts,
+    userProfile,
+    ownedBandIds,
+    profilesById,
+    bandsById,
+    activeBand,
+    liveUserAvatar,
+    getPostAuthorDisplayName,
+    props.liveEvents,
+  ]);
+
   return (
     <>
           {activeTab === 'feed' && (
@@ -392,441 +1198,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       />
 
       {/* Dynamic Filtered Feed */}
-      {(() => {
-        const filteredFeed = feed.filter(post => {
-          // Hide quiet vault uploads / gallery-only items from the public feed
-          if (
-            post.is_gallery_only === true ||
-            post.post_to_feed === false ||
-            post.hidden_from_feed === true ||
-            post.gallery_only === true ||
-            post.is_archived_asset === true ||
-            post.content === 'Archived Profile Photo' ||
-            post.content === 'Archived Cover Photo' ||
-            String(post.content || '').startsWith('Archived ')
-          ) {
-            return false;
-          }
-
-          if (filterHideTicketPresales) {
-            const isTicket = 
-              post.tag?.toLowerCase().includes('ticket') || 
-              post.tag?.toLowerCase().includes('presale') ||
-              post.content?.toLowerCase().includes('ticket presale') ||
-              post.content?.toLowerCase().includes('presale');
-            if (isTicket) return false;
-          }
-
-          if (filterShowFollowedOnly) {
-            const authorName = (post?.author?.name || (post as any)?.profile?.name || (post as any)?.author_name || 'Anonymous User').toLowerCase();
-            const isAuthorFollowed = (discoverProfiles || []).some(p => (p?.name || "User").toLowerCase() === authorName && p.followed);
-            const isSelf = (post?.author?.name || '') === profileFullLegalName || (userProfile && (post?.author?.name || '') === userProfile?.name);
-            if (!isAuthorFollowed && !isSelf) return false;
-          }
-
-          if (filterShowMerchDropsOnlyFromFollowed) {
-            const isMerch = 
-              post.tag?.toLowerCase().includes('merch') || 
-              post.content?.toLowerCase().includes('merch drop') ||
-              post.content?.toLowerCase().includes('merch alert') ||
-              post.songData;
-            
-            if (isMerch) {
-              const authorName = (post?.author?.name || (post as any)?.profile?.name || (post as any)?.author_name || 'Anonymous User').toLowerCase();
-              const inDiscoverList = (discoverProfiles || []).some(p => (p?.name || "User").toLowerCase() === authorName);
-              if (inDiscoverList) {
-                const isFollowed = (discoverProfiles || []).some(p => (p?.name || "User").toLowerCase() === authorName && p.followed);
-                if (!isFollowed) return false;
-              }
-            }
-          }
-
-          // 1-Tap Category Filter Chips Logic
-          if (props.activeFeedCategoryFilter && props.activeFeedCategoryFilter !== 'all') {
-            const filter = props.activeFeedCategoryFilter;
-            if (filter === 'tour') {
-              const isTour = 
-                Boolean(post.event_data || post.tour_dates || post.eventData || post.tourDates || post.tourData || post.ticketData) ||
-                ['TOUR DATES', 'GIG', 'EVENT', 'TOUR ANNOUNCEMENT', 'TICKETS', 'PRESALE', 'LIVE EVENT', 'CONCERT'].includes(post.tag?.toUpperCase() || '') ||
-                post.tag?.toLowerCase().includes('tour') ||
-                post.tag?.toLowerCase().includes('ticket') ||
-                post.tag?.toLowerCase().includes('presale') ||
-                post.tag?.toLowerCase().includes('show') ||
-                post.tag?.toLowerCase().includes('gig') ||
-                post.content?.toLowerCase().includes('tour') ||
-                post.content?.toLowerCase().includes('ticket') ||
-                post.content?.toLowerCase().includes('presale') ||
-                post.content?.toLowerCase().includes('live at') ||
-                post.type === 'tour' ||
-                post.type === 'event';
-              if (!isTour) return false;
-            } else if (filter === 'merch') {
-              const isMerch = 
-                Boolean(post.merch_data || post.merchDrop || post.merchData || post.merch_drop) ||
-                ['MERCH DROP', 'MERCH', 'MERCH ALERT', 'STORE', 'VINYL DROP', 'APPAREL'].includes(post.tag?.toUpperCase() || '') ||
-                post.tag?.toLowerCase().includes('merch') ||
-                post.tag?.toLowerCase().includes('vinyl') ||
-                post.tag?.toLowerCase().includes('cassette') ||
-                post.tag?.toLowerCase().includes('shirt') ||
-                post.tag?.toLowerCase().includes('hoodie') ||
-                post.content?.toLowerCase().includes('merch drop') ||
-                post.content?.toLowerCase().includes('merch alert') ||
-                post.content?.toLowerCase().includes('merch') ||
-                post.content?.toLowerCase().includes('pre-order') ||
-                post.type === 'merch';
-              if (!isMerch) return false;
-            } else if (filter === 'audio') {
-              const isAudio = 
-                Boolean(post.attached_song || post.songData || post.tapeData || post.tape_data || post.audio_url || post.audioUrl) ||
-                ['DEMO', 'SONG SHARE', 'LIVE BOOTLEG', 'ALBUM RELEASE', 'AUDIO', 'TRACK', 'CASSETTE', 'SOUNDCHECK'].includes(post.tag?.toUpperCase() || '') ||
-                post.tag?.toLowerCase().includes('demo') ||
-                post.tag?.toLowerCase().includes('tape') ||
-                post.tag?.toLowerCase().includes('audio') ||
-                post.tag?.toLowerCase().includes('track') ||
-                post.tag?.toLowerCase().includes('bootleg') ||
-                post.tag?.toLowerCase().includes('album') ||
-                post.tag?.toLowerCase().includes('song') ||
-                post.content?.toLowerCase().includes('new single') ||
-                post.content?.toLowerCase().includes('demo') ||
-                post.content?.toLowerCase().includes('track') ||
-                post.content?.toLowerCase().includes('song') ||
-                post.content?.toLowerCase().includes('soundboard') ||
-                post.type === 'music' ||
-                post.type === 'audio';
-              if (!isAudio) return false;
-            } else if (filter === 'photos') {
-              const isPhoto = 
-                (Array.isArray(post.images) && post.images.length > 0) ||
-                (Array.isArray(post.media_urls) && post.media_urls.length > 0) ||
-                Boolean(post.image_url || post.imageUrl || post.mediaUrl || post.media_url || post.photo_pit) ||
-                ['PHOTO PIT', 'GALLERY', 'PIT SNAP', 'CONCERT PHOTOS', 'PHOTO'].includes(post.tag?.toUpperCase() || '') ||
-                post.tag?.toLowerCase().includes('photo') ||
-                post.tag?.toLowerCase().includes('gallery') ||
-                post.type === 'photo';
-              if (!isPhoto) return false;
-            } else if (filter === 'bulletin' || filter === 'gear' || filter === 'classifieds') {
-              const isBulletin =
-                Boolean(post.classifiedData || post.classified_data) ||
-                post.category === 'gear' ||
-                post.category === 'classifieds' ||
-                post.type === 'gear' ||
-                post.type === 'classifieds' ||
-                ['GEAR SWAP', 'CLASSIFIED', 'CLASSIFIEDS', 'BULLETIN', 'GEAR'].includes(post.tag?.toUpperCase() || '');
-              if (!isBulletin) return false;
-            } else if (filter === 'followed' || filter === 'following') {
-              const authorName = (post?.author?.name || (post as any)?.profile?.name || (post as any)?.author_name || (post as any)?.authorName || '').toLowerCase().trim();
-              const authorId = post?.author?.id || post?.author_id || post?.profile_id || post?.user_id || post?.band_id;
-              const authorHandle = (post?.author?.handle || post?.handle || post?.console_handle || '').toLowerCase().trim().replace(/^@/, '');
-
-              const isLocallyFollowed = isProfileFollowedGlobally(
-                {
-                  id: authorId,
-                  band_id: post?.band_id,
-                  name: authorName,
-                  band_name: post?.band_id ? authorName : undefined,
-                  handle: authorHandle,
-                  type: post?.band_id ? 'band' : undefined,
-                  isBandProfile: Boolean(post?.band_id),
-                },
-                undefined,
-                userProfile?.id
-              );
-
-              const isDiscoverFollowed = (discoverProfiles || []).some(p => {
-                if (!p?.followed) return false;
-                const pName = (p?.name || p?.band_name || '').toLowerCase().trim();
-                const pHandle = (p?.handle || '').toLowerCase().trim().replace(/^@/, '');
-                const pId = p?.id;
-                return (
-                  (authorName && pName === authorName) ||
-                  (authorId && pId === authorId) ||
-                  (authorHandle && pHandle && pHandle === authorHandle)
-                );
-              });
-
-              const isAllProfilesFollowed = (props.allProfiles || []).some((p: any) => {
-                if (!p?.followed && !p?.is_followed) return false;
-                const pName = (p?.name || p?.full_name || p?.band_name || '').toLowerCase().trim();
-                const pId = p?.id;
-                return (
-                  (authorName && pName === authorName) ||
-                  (authorId && pId === authorId)
-                );
-              });
-
-              const isFollowedInUserProfile = Boolean(
-                userProfile?.following?.includes(authorId) ||
-                userProfile?.followed_artists?.includes(authorId) ||
-                userProfile?.saved_bands?.includes(authorId) ||
-                (authorName && userProfile?.following?.some((f: any) => typeof f === 'string' && f.toLowerCase() === authorName))
-              );
-
-              const isSelf = Boolean(
-                (authorName && authorName === (profileFullLegalName || '').toLowerCase()) ||
-                (userProfile?.name && authorName === userProfile.name.toLowerCase()) ||
-                (userProfile?.console_handle && (
-                  (authorHandle && authorHandle === userProfile.console_handle.toLowerCase().replace(/^@/, '')) ||
-                  (authorName && authorName.includes(userProfile.console_handle.toLowerCase().replace(/^@/, '')))
-                )) ||
-                (userProfile?.id && (
-                  post.author?.id === userProfile.id || 
-                  post.profile_id === userProfile.id || 
-                  post.user_id === userProfile.id ||
-                  post.author_id === userProfile.id
-                ))
-              );
-
-              if (!isLocallyFollowed && !isDiscoverFollowed && !isAllProfilesFollowed && !isFollowedInUserProfile && !isSelf) {
-                return false;
-              }
-            } else if (filter === 'saved') {
-              if (!bookmarkedPostIds.includes(String(post.id))) {
-                return false;
-              }
-            }
-          }
-
-          if (feedSearchQuery.trim()) {
-            const q = feedSearchQuery.trim().toLowerCase();
-            const haystack = [
-              post.content,
-              post.message,
-              post.author?.name,
-              post.authorName,
-              post.tag,
-              post.location,
-              post.venue,
-              post.taggedVenue,
-              post.songData?.title,
-              post.songData?.band,
-              post.albumData?.albumName,
-              post.albumData?.band,
-              post.merchData?.name,
-              post.eventData?.eventTitle,
-              post.eventData?.venue,
-              post.tourData?.tourName,
-            ]
-              .filter(Boolean)
-              .join(' ')
-              .toLowerCase();
-            if (!haystack.includes(q)) return false;
-          }
-
-          return true;
-        }).map(post => {
-          const isBoostActive = !!post.is_boosted && !!post.boost_expires_at && new Date(post.boost_expires_at).getTime() > Date.now();
-          return { ...post, effective_boost: isBoostActive };
-        }).sort((a, b) => {
-          if (a.effective_boost && !b.effective_boost) return -1;
-          if (!a.effective_boost && b.effective_boost) return 1;
-          if (feedSortBy === 'hyped') {
-            const getReactionSum = (p: any) => {
-              if (Array.isArray(p.reactions)) {
-                return p.reactions.reduce((acc: number, r: any) => acc + (Number(r?.count) || 0), 0);
-              }
-              if (p.reactions && typeof p.reactions === 'object') {
-                return Object.values(p.reactions).reduce((acc: number, v: any) => acc + (Number(v) || 0), 0);
-              }
-              return Number(p.likes_count || p.likes || 0);
-            };
-            return getReactionSum(b) - getReactionSum(a);
-          }
-          if (feedSortBy === 'discussed') {
-            return (b.comments?.length || 0) - (a.comments?.length || 0);
-          }
-          return 0;
-        });
-
-        const personalAvatarCandidates = [
-          portalRole !== 'label' && portalRole !== 'promoter' && portalRole !== 'creative' && portalRole !== 'band' ? profileAvatarUrl : null,
-          userProfile?.profile_avatar,
-          userProfile?.user_avatar,
-          userProfile?.avatar_url,
-          userProfile?.avatar,
-          typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_avatar') || localStorage.getItem('nexus_avatar')) : null,
-        ];
-        const liveUserAvatar =
-          personalAvatarCandidates.find(
-            (cand) =>
-              typeof cand === 'string' &&
-              cand.trim() &&
-              !isLabelAvatarUrl(cand, userProfile) &&
-              !isPromoterAvatarUrl(cand, userProfile) &&
-              !isCreativeAvatarUrl(cand, userProfile)
-          ) || (isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : undefined);
-
-        const isFilterActive = Boolean(
-          (props.activeFeedCategoryFilter && props.activeFeedCategoryFilter !== 'all') ||
-          feedSearchQuery.trim().length > 0
-        );
-
-        const postsToPass = filteredFeed.length > 0 ? filteredFeed.map((p: any) => {
-          const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
-          const pAuthorName = String(p.author?.name || p.authorName || '').toLowerCase().trim();
-          const pAuthorHandle = String(p.author?.handle || p.authorHandle || p.author?.console_handle || '').toLowerCase().trim();
-          const cleanUserHandle = String(userProfile?.console_handle || userProfile?.handle || '').toLowerCase().replace(/^@/, '').trim();
-          const cleanUserName = String(userProfile?.name || userProfile?.full_name || '').toLowerCase().trim();
-          
-          const isHandleMatch = cleanUserHandle && cleanUserHandle !== 'user' && (
-            pAuthorHandle === `@${cleanUserHandle}` ||
-            pAuthorHandle === cleanUserHandle ||
-            pAuthorName === `@${cleanUserHandle}` ||
-            pAuthorName === cleanUserHandle
-          );
-          const isNameMatch = cleanUserName && cleanUserName !== 'user' && cleanUserName !== 'nexus member' && cleanUserName !== 'anonymous' && (
-            pAuthorName === cleanUserName
-          );
-          const isIdMatch = userProfile?.id && (p.author?.id === userProfile.id || p.profile_id === userProfile.id || p.user_id === userProfile.id || p.authorId === userProfile.id);
-
-          const isSelf = Boolean(
-            isIdMatch ||
-            isHandleMatch ||
-            isNameMatch ||
-            (isOwnerMiguel && (pAuthorName.includes('goregrinder') || pAuthorName.includes('bdmceo') || pAuthorHandle.includes('bdmceo')))
-          );
-
-          const postWorkspace = (p.workspace_type || p.workspaceType || p.author?.workspace_type || p.author?.workspaceType || '').toLowerCase();
-          const pAuthorRole = String(p.authorRole || p.author?.role || '').toLowerCase();
-
-          const isBandPost = postWorkspace === 'band' || pAuthorRole.includes('artist') || pAuthorRole.includes('band') || Boolean(p.author?.isBand);
-          const isLabelPost = !isBandPost && (postWorkspace === 'label' || pAuthorRole.includes('label') || p.author?.type === 'label');
-          const isCreativePost = !isBandPost && !isLabelPost && (postWorkspace === 'creative' || pAuthorRole.includes('creative') || pAuthorRole.includes('photographer') || pAuthorRole.includes('media'));
-          const isPromoterPost = !isBandPost && !isLabelPost && !isCreativePost && (postWorkspace === 'promoter' || pAuthorRole.includes('promoter') || pAuthorRole.includes('venue'));
-          const isExplicitPersonalPost =
-            !isBandPost &&
-            !isLabelPost &&
-            !isCreativePost &&
-            !isPromoterPost &&
-            (
-              postWorkspace === 'industry_pro' ||
-              postWorkspace === 'pro' ||
-              postWorkspace === 'fan_only' ||
-              postWorkspace === 'fan' ||
-              postWorkspace === 'user' ||
-              pAuthorRole.includes('industry') ||
-              pAuthorRole === 'fan' ||
-              pAuthorRole === 'fan listener' ||
-              pAuthorRole === 'fan supporter' ||
-              pAuthorRole === 'member' ||
-              pAuthorHandle.includes('bdmceo')
-            );
-
-          const rawAvatar = typeof p.author?.avatar === 'string' ? p.author.avatar : (typeof p.authorAvatar === 'string' ? p.authorAvatar : undefined);
-          const isGenericUiAvatar = rawAvatar && (rawAvatar.includes('ui-avatars.com') || rawAvatar === 'U' || rawAvatar === 'Anon');
-
-          let resolvedAuthorAvatar: string | undefined;
-
-          if (isCreativePost || (!isExplicitPersonalPost && isSelf && portalRole === 'creative' && !isBandPost && !isPromoterPost && !isLabelPost)) {
-            resolvedAuthorAvatar = isSelf ? resolveCreativeLogo(userProfile, rawAvatar) : (rawAvatar || resolveCreativeLogo(null, rawAvatar));
-          } else if (isPromoterPost || (!isExplicitPersonalPost && isSelf && portalRole === 'promoter' && !isBandPost && !isCreativePost && !isLabelPost)) {
-            resolvedAuthorAvatar = isSelf ? resolvePromoterLogo(userProfile, rawAvatar) : (rawAvatar || resolvePromoterLogo(null, rawAvatar));
-          } else if (isLabelPost) {
-            resolvedAuthorAvatar = isSelf ? (resolveLabelLogo(userProfile, rawAvatar) || rawAvatar) : rawAvatar;
-          } else if (isBandPost || (!isExplicitPersonalPost && isSelf && portalRole === 'band')) {
-            resolvedAuthorAvatar = isSelf ? resolveBandLogo(activeBand, userProfile, rawAvatar) : (rawAvatar || resolveBandLogo(p, null, rawAvatar));
-          } else {
-            const cleanRawPersonal =
-              rawAvatar &&
-              !isGenericUiAvatar &&
-              !isLabelAvatarUrl(rawAvatar, userProfile) &&
-              !isPromoterAvatarUrl(rawAvatar, userProfile) &&
-              !isCreativeAvatarUrl(rawAvatar, userProfile)
-                ? rawAvatar
-                : undefined;
-            resolvedAuthorAvatar = (isSelf && liveUserAvatar)
-              ? liveUserAvatar
-              : cleanRawPersonal;
-          }
-
-          const parsedPost = {
-            id: p.id,
-            type: p.type || 'post',
-            timestamp: p.timestamp || p.created_at || (p.timeAgo && p.timeAgo !== 'Just now' ? p.timeAgo : undefined) || new Date().toISOString(),
-            created_at: p.created_at || p.timestamp || new Date().toISOString(),
-            timeAgo: p.timeAgo,
-            authorId: p.author?.id || p.author_id || (isSelf ? (userProfile?.id || 'current_user') : (p.id ? `mock_author_${p.id}` : `author_${Math.random()}`)),
-            authorName: getPostAuthorDisplayName(p.author || { name: p.authorName, legalName: p.legalName || p.realName }),
-            legalName: p.legalName || p.realName || p.author?.legalName || p.author?.realName,
-            authorAvatar: resolvedAuthorAvatar,
-            workspace_type: postWorkspace || (isExplicitPersonalPost ? 'industry_pro' : undefined),
-            workspaceType: postWorkspace || (isExplicitPersonalPost ? 'industry_pro' : undefined),
-            author: p.author ? { ...p.author, avatar: resolvedAuthorAvatar || p.author?.avatar } : undefined,
-            authorRole: p.authorRole || p.author?.role || (
-              p.author?.account_type === 'industry pro' || p.author?.account_type === 'industry_pro'
-                ? 'Industry Pro'
-                : (p.albumData || p.tag === 'ALBUM RELEASE' ? 'ARTIST' : 'FAN')
-            ),
-            location: p.location || p.venue || p.scraped_location || p.tagged_venue || p.author?.location || p.author_location,
-            taggedVenue: p.taggedVenue || p.tagged_venue || p.venue || p.eventData?.venue || p.eventData?.locationName || p.event_data?.venue || p.event_data?.locationName || p.festivalData?.venueName || p.festival_data?.venueName || '',
-            tagged_venue: p.tagged_venue || p.taggedVenue || p.venue || '',
-            venue: p.venue,
-            groundedVenue: p.groundedVenue || p.grounded_venue,
-            grounded_venue: p.grounded_venue || p.groundedVenue,
-            message: p.content || p.message || '',
-            image_url: p.image || p.image_url || (p.images && p.images[0]),
-            images: p.images || (p.image ? [p.image] : p.image_url ? [p.image_url] : undefined),
-            youtubeId: p.youtubeId,
-            tag: p.tag || (p.songData ? 'SONG SHARE' : p.albumData ? 'ALBUM RELEASE' : p.pollData ? 'SLAM DISCUSSION' : p.tapeData ? 'LIVE BOOTLEG' : undefined),
-            songData: p.songData,
-            albumData: p.albumData,
-            pollData: p.pollData,
-            tapeData: p.tapeData,
-            tourData: p.tourData,
-            merchData: p.merchData,
-            ticketData: p.ticketData,
-            eventData: p.eventData || p.event_data,
-            classifiedData: p.classifiedData || p.classified_data,
-            classified_data: p.classifiedData || p.classified_data,
-            category: p.category || (p.classifiedData?.listingType) || (p.classified_data?.listingType),
-            isVipExclusive: p.isVipExclusive || p.is_vip_exclusive,
-            requiredTier: p.requiredTier || p.required_tier,
-            vipDiscountPct: p.vipDiscountPct || p.vip_discount_pct,
-            likes_count: p.likes || p.likes_count || (Array.isArray(p.reactions) ? p.reactions.reduce((acc: number, r: any) => acc + (r.count || 0), 0) : 0),
-            user_liked: p.liked || p.user_liked || false,
-            reactions: {
-              likes: Array.isArray(p.reactions) ? p.reactions.find((r: any) => ['likes', 'heart', 'thumbs'].includes(r.type))?.count || 0 : p.reactions?.likes || p.reactions?.heart || p.reactions?.thumbs || 0,
-              horns: Array.isArray(p.reactions) ? p.reactions.find((r: any) => r.type === 'horns')?.count || 0 : p.reactions?.horns || 0,
-              hype: Array.isArray(p.reactions) ? p.reactions.find((r: any) => ['hype', 'flame', 'rocket'].includes(r.type))?.count || 0 : p.reactions?.hype || p.reactions?.flame || p.reactions?.rocket || 0,
-              brutal: Array.isArray(p.reactions) ? p.reactions.find((r: any) => ['brutal', 'heavy', 'skull', 'grim'].includes(r.type))?.count || 0 : p.reactions?.brutal || p.reactions?.heavy || p.reactions?.skull || p.reactions?.grim || 0,
-              respect: Array.isArray(p.reactions) ? p.reactions.find((r: any) => r.type === 'respect')?.count || 0 : p.reactions?.respect || 0,
-              crushed: Array.isArray(p.reactions) ? p.reactions.find((r: any) => r.type === 'crushed')?.count || 0 : p.reactions?.crushed || 0,
-            },
-            user_reactions: Array.isArray(p.reactions) ? p.reactions.reduce((acc: Record<string, boolean>, r: any) => {
-              if (r.active) acc[r.type] = true;
-              return acc;
-            }, {}) : (p.user_reactions || {}),
-            comments: (p.comments || []).map((c: any) => ({
-              ...c,
-              id: c.id,
-              user_id: c.user_id || c.userId || (c.text && String(c.text).toLowerCase().includes('glen benton') ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : undefined),
-              userId: c.user_id || c.userId || (c.text && String(c.text).toLowerCase().includes('glen benton') ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : undefined),
-              author: typeof c.author === 'object' ? c.author?.name : (c.author || c.username || c.author_name || c.name || (c.text && String(c.text).toLowerCase().includes('glen benton') ? 'Miguel Goregrinder Medina' : 'User')),
-              author_name: typeof c.author === 'object' ? c.author?.name : (c.author_name || c.author || c.username || c.name || (c.text && String(c.text).toLowerCase().includes('glen benton') ? 'Miguel Goregrinder Medina' : 'User')),
-              username: typeof c.author === 'object' ? c.author?.name : (c.username || c.author || c.author_name || c.name || (c.text && String(c.text).toLowerCase().includes('glen benton') ? 'Miguel Goregrinder Medina' : 'User')),
-              avatar: c.avatar || c.user_avatar || c.author_avatar || c.avatar_url || c.userAvatar || (c.text && String(c.text).toLowerCase().includes('glen benton') ? 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80' : undefined),
-              user_avatar: c.user_avatar || c.avatar || c.author_avatar || c.avatar_url || c.userAvatar || (c.text && String(c.text).toLowerCase().includes('glen benton') ? 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80' : undefined),
-              text: c.content || c.text || '',
-              time: c.created_at ? formatPostTimestamp(c.created_at) : (c.time && c.time !== 'Just now' ? c.time : (c.timeAgo && c.timeAgo !== 'Just now' ? c.timeAgo : 'Recently')),
-              created_at: c.created_at,
-              parent_comment_id: c.parent_comment_id || c.parentCommentId || null,
-            })),
-            is_pinned: p.is_pinned,
-          };
-          return resolveConnectedTourForPost(
-            mergePostWithReactions(parsedPost, userProfile?.id),
-            props.liveEvents,
-            userProfile
-          );
-        }) : (isFilterActive ? [] : labelPosts.map((p: any) =>
-          resolveConnectedTourForPost(
-            mergePostWithReactions(p, userProfile?.id),
-            props.liveEvents,
-            userProfile
-          )
-        ));
-
-        return (
-          <div className="max-w-2xl mx-auto pt-2 pb-28 sm:pb-24 px-4">
+          <div className="max-w-2xl mx-auto pt-2 pb-40 sm:pb-32 px-4">
             <WelcomeStarterCard
               userProfile={userProfile}
               setUserProfile={setUserProfile}
@@ -1058,22 +1430,69 @@ export const FeedViewRouter: React.FC<any> = (props) => {
               currentUserId={userProfile?.id}
               currentUserName={userProfile?.name}
               userProfile={userProfile}
+              activeBand={activeBand}
               portalRole={portalRole}
               allProfiles={allProfiles}
+              bands={props.bands}
               bookmarkedPostIds={bookmarkedPostIds}
               onToggleBookmark={handleToggleFeedBookmark}
+              loadMoreFeedPosts={props.loadMoreFeedPosts}
+              hasMoreFeed={props.hasMoreFeed}
+              isLoadingMoreFeed={props.isLoadingMoreFeed}
+              highlightedPostId={props.highlightedPostId}
+              onHidePost={handleHidePost}
+              onMuteAuthor={handleMuteAuthor}
+              onReportPost={(post, reason) => {
+                props.handleReportSubmit?.({
+                  targetType: 'feed_post',
+                  targetId: String(post?.id || ''),
+                  targetAuthor: String(post?.authorName || 'Member'),
+                  reason,
+                  snippet: String(post?.message || '').slice(0, 140),
+                });
+                triggerNotification?.('🚩 Post reported to scene moderators.');
+              }}
+              onReportThread={(thread, reason) => {
+                props.handleReportSubmit?.({
+                  targetType: 'forum_thread',
+                  targetId: String(thread?.id || ''),
+                  targetAuthor: String(thread?.author || 'User'),
+                  reason,
+                  snippet: String(thread?.title || thread?.content || '').slice(0, 140),
+                });
+                triggerNotification?.('🚩 Thread reported to scene moderators.');
+              }}
               onShareToTimeline={(sharedPost) => {
+                const isBandContext = portalRole === 'band' && Boolean(activeBand?.id);
+                const actorName = isBandContext ? (activeBand?.name || 'Band') : (userProfile?.name || 'Member');
+                const actorAvatar = isBandContext
+                  ? (activeBand?.logo_url || activeBand?.avatar_url || activeBand?.avatar || DEFAULT_PERSONAL_AVATAR)
+                  : (liveUserAvatar || userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR);
+                const mintedId = generateValidUUID();
+                const repostText = `Reposted from @${sharedPost.authorName}: "${sharedPost.message || ''}"`;
                 const newPost: any = {
-                  id: `share_${Date.now()}`,
-                  type: 'post',
+                  id: mintedId,
+                  type: sharedPost.songData ? 'song' : 'post',
                   authorId: userProfile?.id || 'user',
-                  authorName: userProfile?.name || 'You',
-                  authorAvatar: liveUserAvatar || userProfile?.avatar || '',
+                  author_id: userProfile?.id || 'user',
+                  band_id: isBandContext ? activeBand.id : null,
+                  workspace_type: isBandContext ? 'band' : (portalRole || 'industry_pro'),
+                  authorName: actorName,
+                  authorAvatar: actorAvatar,
+                  author: {
+                    id: userProfile?.id || 'user',
+                    band_id: isBandContext ? activeBand.id : null,
+                    name: actorName,
+                    avatar: actorAvatar,
+                    role: isBandContext ? 'Band / Artist' : (userProfile?.role || 'Member'),
+                    isBand: isBandContext,
+                    workspace_type: isBandContext ? 'band' : (portalRole || 'industry_pro'),
+                  },
                   legal_name: userProfile?.name,
                   timestamp: new Date().toISOString(),
                   created_at: new Date().toISOString(),
-                  content: `Reposted from @${sharedPost.authorName}: "${sharedPost.message}"`,
-                  message: `Reposted from @${sharedPost.authorName}: "${sharedPost.message}"`,
+                  content: repostText,
+                  message: repostText,
                   tag: sharedPost.tag || 'REPOST',
                   images: sharedPost.images,
                   image_url: sharedPost.image_url,
@@ -1087,57 +1506,109 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                   tourData: sharedPost.tourData,
                   ticketData: sharedPost.ticketData,
                   bandcampUrl: sharedPost.bandcampUrl,
+                  bandcampData: sharedPost.bandcampData,
                   tapeData: sharedPost.tapeData,
                   pollData: sharedPost.pollData,
                   likes_count: 0,
                   comments: [],
                 };
-                setLabelPosts(prev => [newPost, ...prev]);
-                setFeed(prev => [newPost, ...prev]);
+                if (portalRole === 'label') {
+                  setLabelPosts((prev: any[]) => [newPost, ...prev]);
+                }
+                setFeed((prev: any[]) => [newPost, ...prev.filter((item) => item.id !== mintedId)]);
                 syncPostToSupabase?.(newPost);
               }}
               onToggleLike={(postId) => {
                 handleReaction(postId, 'likes');
-                setLabelPosts(prev => prev.map(p => p.id === postId ? { ...p, user_liked: !p.user_liked, likes_count: p.user_liked ? Math.max(0, p.likes_count - 1) : p.likes_count + 1 } : p));
+                if (portalRole === 'label') {
+                  setLabelPosts((prev: any[]) => prev.map(p => p.id === postId ? { ...p, user_liked: !p.user_liked, likes_count: p.user_liked ? Math.max(0, p.likes_count - 1) : p.likes_count + 1 } : p));
+                }
               }}
               onEmojiReact={(postId, type) => {
                 handleReaction(postId, type);
-                setLabelPosts(prev => prev.map(p => {
-                  if (p.id !== postId) return p;
-                  const newReacts = { ...p.user_reactions };
-                  Object.keys(newReacts).forEach(k => newReacts[k] = false);
-                  newReacts[type] = !p.user_reactions?.[type];
-                  return { ...p, user_reactions: newReacts };
-                }));
+                if (portalRole === 'label') {
+                  setLabelPosts((prev: any[]) => prev.map(p => {
+                    if (p.id !== postId) return p;
+                    const newReacts = { ...p.user_reactions };
+                    Object.keys(newReacts).forEach(k => newReacts[k] = false);
+                    newReacts[type] = !p.user_reactions?.[type];
+                    return { ...p, user_reactions: newReacts };
+                  }));
+                }
               }}
               onAddComment={(postId, text, parentCommentId, mediaUrl) => {
                 handleAddComment(postId, text, parentCommentId, mediaUrl);
-                const activeName = userProfile?.full_name || userProfile?.name || 'Miguel Goregrinder Medina';
-                const activeAvatar = userProfile?.avatar_url || userProfile?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80';
-                setLabelPosts(prev => prev.map(p => p.id === postId ? {
-                  ...p,
-                  comments: [
-                    ...(p.comments || []),
-                    {
-                      id: generateValidUUID(),
-                      post_id: postId,
-                      user_id: userProfile?.id || '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
-                      parent_comment_id: parentCommentId || null,
-                      username: activeName,
-                      author: activeName,
-                      avatar: activeAvatar,
-                      user_avatar: activeAvatar,
-                      text,
-                      mediaUrl: mediaUrl || null,
-                      media_url: mediaUrl || null,
-                      time: 'Just now'
-                    }
-                  ]
-                } : p));
+                if (portalRole === 'label') {
+                  const activeName = userProfile?.full_name || userProfile?.name || 'Member';
+                  const activeAvatar = liveUserAvatar || userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR;
+                  setLabelPosts((prev: any[]) => prev.map(p => p.id === postId ? {
+                    ...p,
+                    comments: [
+                      ...(p.comments || []),
+                      {
+                        id: generateValidUUID(),
+                        post_id: postId,
+                        user_id: userProfile?.id,
+                        parent_comment_id: parentCommentId || null,
+                        username: activeName,
+                        author: activeName,
+                        avatar: activeAvatar,
+                        user_avatar: activeAvatar,
+                        text,
+                        mediaUrl: mediaUrl || null,
+                        media_url: mediaUrl || null,
+                        time: 'Just now'
+                      }
+                    ]
+                  } : p));
+                }
               }}
-              onTogglePin={(postId) => {
-                setFeed(prev => prev.map(p => p.id === postId ? { ...p, is_pinned: !(p as any).is_pinned } : p));
-                setLabelPosts(prev => prev.map(p => p.id === postId ? { ...p, is_pinned: !p.is_pinned } : p));
+              onTogglePin={async (postId) => {
+                const targetPost = (feed || []).find((p: any) => p.id === postId) || (labelPosts || []).find((p: any) => p.id === postId);
+                if (!targetPost) return;
+                const targetAuthorId = targetPost.author?.id || targetPost.author_id || targetPost.authorId || targetPost.profile_id || targetPost.user_id;
+                const targetBandId = targetPost.band_id || targetPost.bandId || targetPost.data?.band_id;
+                const isAdmin = Boolean(
+                  userProfile?.is_admin === true ||
+                  String(userProfile?.role || '').toLowerCase() === 'admin' ||
+                  String(userProfile?.account_type || '').toLowerCase() === 'admin'
+                );
+                const canPin = Boolean(
+                  isAdmin ||
+                  (userProfile?.id && targetAuthorId && String(targetAuthorId) === String(userProfile.id)) ||
+                  (targetBandId && ownedBandIds.has(String(targetBandId)))
+                );
+                if (!canPin) {
+                  triggerNotification?.('Only the post owner can pin or unpin this transmission.');
+                  return;
+                }
+                const nextPinned = !Boolean(targetPost.is_pinned || targetPost.data?.is_pinned);
+                setFeed((prev: any[]) => prev.map(p => p.id === postId ? { ...p, is_pinned: nextPinned } : p));
+                if (portalRole === 'label') {
+                  setLabelPosts((prev: any[]) => prev.map(p => p.id === postId ? { ...p, is_pinned: nextPinned } : p));
+                }
+                try {
+                  const supabase = getSupabase?.();
+                  if (supabase) {
+                    const { error } = await supabase
+                      .from('nexus_posts')
+                      .update({ is_pinned: nextPinned })
+                      .eq('id', postId);
+                    if (error) {
+                      const existingData =
+                        typeof targetPost.data === 'string'
+                          ? (() => { try { return JSON.parse(targetPost.data); } catch { return {}; } })()
+                          : (targetPost.data || {});
+                      await supabase
+                        .from('nexus_posts')
+                        .update({ data: { ...existingData, is_pinned: nextPinned } })
+                        .eq('id', postId);
+                    }
+                  }
+                } catch (err) {
+                  console.warn('[FeedViewRouter] Failed to persist pin state:', err);
+                }
+                triggerNotification?.(nextPinned ? '📌 Post pinned to top of feed.' : 'Post unpinned.');
               }}
               onEditPost={(postId, newText, newImages) => {
                 setEditingPostId(postId);
@@ -1236,8 +1707,6 @@ export const FeedViewRouter: React.FC<any> = (props) => {
               }}
             />
           </div>
-        );
-      })()}
       </>
       )}
 
@@ -1296,8 +1765,11 @@ export const FeedViewRouter: React.FC<any> = (props) => {
         <Suspense fallback={<LazyTabFallback />}>
           <ForumView
             userProfile={userProfile}
+            activeBand={activeBand}
+            portalRole={portalRole}
             profileHandle={props.profileHandle}
             triggerNotification={triggerNotification}
+            handleReportSubmit={props.handleReportSubmit}
             profileAvatarUrl={profileAvatarUrl}
             discoverProfiles={discoverProfiles}
             allProfiles={allProfiles}
@@ -1312,11 +1784,31 @@ export const FeedViewRouter: React.FC<any> = (props) => {
         <div className="w-full flex-1 min-h-0 animate-in fade-in duration-300 flex flex-col overflow-hidden">
           <Suspense fallback={<LazyTabFallback />}>
             <InboxTerminal
-              onBack={() => setActiveTab('feed')}
+              onBack={() => {
+                props.setSelectedChatId?.(null);
+                window.dispatchEvent(
+                  new CustomEvent('nexus_social_subtab_changed', {
+                    detail: { subTab: 'feed', activeThreadId: null },
+                  })
+                );
+                setActiveTab('feed');
+              }}
               userProfile={userProfile}
+              activeBand={activeBand}
+              portalRole={portalRole}
               allProfiles={allProfiles}
               discoverProfiles={discoverProfiles}
               onSelectProfile={setSelectedUserProfile}
+              handleReportSubmit={props.handleReportSubmit}
+              triggerNotification={triggerNotification}
+              onActiveThreadChange={(threadId: string | null) => {
+                props.setSelectedChatId?.(threadId);
+                window.dispatchEvent(
+                  new CustomEvent('nexus_social_subtab_changed', {
+                    detail: { subTab: 'messages', activeThreadId: threadId },
+                  })
+                );
+              }}
             />
           </Suspense>
         </div>
@@ -1328,6 +1820,9 @@ export const FeedViewRouter: React.FC<any> = (props) => {
           <PhotoPitView
             userProfile={userProfile}
             setUserProfile={setUserProfile}
+            activeBand={activeBand}
+            bands={props.bands}
+            liveEvents={props.liveEvents}
             feed={feed}
             setFeed={setFeed}
             triggerNotification={triggerNotification}
@@ -1338,6 +1833,8 @@ export const FeedViewRouter: React.FC<any> = (props) => {
             uploadBase64ToStorage={uploadBase64ToStorage}
             compressImageInSocialFeed={compressImageInSocialFeed}
             triggerPictureViewer={triggerPictureViewer}
+            handleReaction={handleReaction}
+            handleReportSubmit={props.handleReportSubmit}
             setActiveTab={setActiveTab}
           />
         </Suspense>
@@ -1348,6 +1845,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
         <Suspense fallback={<LazyTabFallback />}>
           <ClipsView
             userProfile={userProfile}
+            activeBand={activeBand}
             clips={clips}
             setClips={setClips}
             triggerNotification={triggerNotification}

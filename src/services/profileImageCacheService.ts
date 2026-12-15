@@ -428,9 +428,14 @@ export async function handleImageErrorWithCache(
   const target = e.currentTarget;
   target.onerror = null; // Prevent infinite reload loops
 
+  const stripQuery = (val?: string | null) => String(val || '').trim().split('?')[0];
+  const failedBase = stripQuery(keyOrUrl || target.src);
+
   if (keyOrUrl) {
     const cached = await getCachedProfileImage(keyOrUrl);
-    if (cached && target.src !== cached) {
+    const isBinaryOrDataUri = Boolean(cached && (cached.startsWith('data:') || cached.startsWith('blob:')));
+    const isDistinctUrl = Boolean(cached && stripQuery(cached) !== failedBase && stripQuery(cached) !== stripQuery(target.src));
+    if (cached && target.src !== cached && (isBinaryOrDataUri || isDistinctUrl)) {
       target.src = cached;
       target.style.display = 'block';
       return;
