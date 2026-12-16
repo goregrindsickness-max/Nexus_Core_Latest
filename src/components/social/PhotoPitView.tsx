@@ -329,6 +329,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   const [gallerySearchQuery, setGallerySearchQuery] = useState('');
   const [galleryLimit, setGalleryLimit] = useState(24);
   const [dbUserPosts, setDbUserPosts] = useState<any[]>([]);
+  const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(() => new Set());
   const [gridFitMode, setGridFitMode] = useState<'cover' | 'contain'>(() => {
     try {
       return localStorage.getItem('nexus_photopit_fit_mode') === 'contain' ? 'contain' : 'cover';
@@ -343,12 +344,39 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     } catch {}
   }, [gridFitMode]);
 
+  const syncedProfileFoldersKey = useMemo(
+    () =>
+      JSON.stringify([
+        userProfile?.photo_folders || [],
+        userProfile?.creative_metadata?.photo_folders || [],
+        activeBand?.photo_folders || [],
+      ]),
+    [userProfile?.photo_folders, userProfile?.creative_metadata?.photo_folders, activeBand?.photo_folders]
+  );
+
   // Re-scope folders & folder selection cleanly when switching between Personal / Industry Pro / Bands
   useEffect(() => {
     setFoldersList(loadSavedFolders(userProfile, portalRole, activeBand));
     setSelectedFolder('All Photos');
     setSelectedGalleryItem(null);
+    setBrokenImageUrls(new Set());
   }, [scopeKey]);
+
+  // Merge newly hydrated cloud photo_folders without resetting current folder selection
+  useEffect(() => {
+    const hydrated = loadSavedFolders(userProfile, portalRole, activeBand);
+    setFoldersList((prev) => {
+      const merged = [...prev];
+      let changed = false;
+      hydrated.forEach((f) => {
+        if (!merged.some((existing) => existing.toLowerCase() === f.toLowerCase())) {
+          merged.push(f);
+          changed = true;
+        }
+      });
+      return changed ? merged : prev;
+    });
+  }, [syncedProfileFoldersKey, scopeKey]);
 
   // Helper to persist folder modifications scoped to current workspace/band and surface any sync error
   const saveFolders = async (updatedList: string[]) => {
@@ -394,14 +422,22 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           const { data, error } = await cachedSupabaseQuery(
             cacheKey,
             async () => {
-              const profileIds =
-                isBandWorkspace && activeBandId && activeBandId !== currentUserId
-                  ? [currentUserId, activeBandId]
-                  : [currentUserId];
+              const creativeEntityId = isCreativeWorkspace
+                ? String(userProfile?.creative_id || userProfile?.registered_creative_id || '').trim()
+                : '';
+              const profileIds = Array.from(
+                new Set(
+                  [
+                    currentUserId,
+                    isBandWorkspace && activeBandId ? activeBandId : '',
+                    creativeEntityId,
+                  ].filter(Boolean)
+                )
+              );
 
               let query = supabase
                 .from('nexus_posts')
-                .select('id, profile_id, content, media_url, reactions, data, created_at');
+                .select('id, profile_id, workspace_type, content, media_url, reactions, data, created_at');
 
               query = profileIds.length > 1
                 ? query.in('profile_id', profileIds)
@@ -410,7 +446,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
               return await query
                 .not('media_url', 'is', null)
                 .order('created_at', { ascending: false })
-                .limit(40);
+                .limit(200);
             },
             45_000
           );
@@ -707,7 +743,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
     const cleanUrlForDedupe = (u: string) => {
       if (!u || typeof u !== 'string') return '';
-      return u.split('?')[0].trim().toLowerCase();
+      return normalizeImageUrl(u);
     };
 
     allUserPosts.forEach((post: any) => {
@@ -722,6 +758,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           if (!img || typeof img !== 'string' || !img.trim()) return;
           if (isHardcodedPlaceholder(img, post.content, post.id)) return;
           const normalized = cleanUrlForDedupe(img);
+          if (normalized && brokenImageUrls.has(normalized)) return;
           const comboKey = `${post.id}_img_${idx}`;
 
           if (seenCombos.has(comboKey) || (normalized && seenUrls.has(normalized)) || seenUrls.has(img)) {
@@ -873,7 +910,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     }
 
     return acc;
-  }, [allUserPosts, userProfile, currentUserId, activeBand, scopeKey, isBandWorkspace, isCreativeWorkspace, isPromoterWorkspace, activeBandId, activeBandName, workspaceType]);
+  }, [allUserPosts, userProfile, currentUserId, activeBand, scopeKey, isBandWorkspace, isCreativeWorkspace, isPromoterWorkspace, activeBandId, activeBandName, workspaceType, brokenImageUrls]);
 
   // Calculate photo counts per folder
   const folderCounts = foldersList.reduce((acc: Record<string, number>, folder) => {
@@ -1885,14 +1922,22 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
       if (supabase && userProfileId && userProfileId !== 'guest') {
         invalidateSupabaseQueryCache(`photopit:posts:${scopeKey}:${userProfileId}`);
-        const profileIds =
-          isBandWorkspace && activeBandId && activeBandId !== userProfileId
-            ? [userProfileId, activeBandId]
-            : [userProfileId];
+        const creativeEntityId = isCreativeWorkspace
+          ? String(userProfile?.creative_id || userProfile?.registered_creative_id || '').trim()
+          : '';
+        const profileIds = Array.from(
+          new Set(
+            [
+              userProfileId,
+              isBandWorkspace && activeBandId ? activeBandId : '',
+              creativeEntityId,
+            ].filter(Boolean)
+          )
+        );
 
         let query = supabase
           .from('nexus_posts')
-          .select('id, profile_id, content, media_url, reactions, data, created_at');
+          .select('id, profile_id, workspace_type, content, media_url, reactions, data, created_at');
 
         query = profileIds.length > 1
           ? query.in('profile_id', profileIds)
@@ -1901,7 +1946,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         const { data: dbData, error: dbErr } = await query
           .not('media_url', 'is', null)
           .order('created_at', { ascending: false })
-          .limit(40);
+          .limit(200);
 
         if (dbErr) {
           triggerNotification?.(`⚠️ Cloud re-sync error: ${dbErr.message}`);
@@ -2427,7 +2472,17 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     e.currentTarget.onerror = null;
-                    e.currentTarget.src = PHOTO_PIT_FALLBACK_SVG;
+                    const normBroken = normalizeImageUrl(item.url);
+                    if (normBroken && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+                      setBrokenImageUrls((prev) => {
+                        if (prev.has(normBroken)) return prev;
+                        const next = new Set(prev);
+                        next.add(normBroken);
+                        return next;
+                      });
+                    } else {
+                      e.currentTarget.src = PHOTO_PIT_FALLBACK_SVG;
+                    }
                   }}
                   className={`w-full h-full transition-transform duration-500 ${
                     gridFitMode === 'contain'

@@ -3844,7 +3844,7 @@ export default function PromoterPortalView({
                     </div>
                   </div>
 
-                  {/* ACTIVE BAND SWITCHER (PRO/PRO+) */}
+                  {/* ACTIVE BAND SWITCHER (PRO/ULTRA) */}
                   {(() => {
                     const normTier = (userProfile.sub_tier || 'free_for_life').toLowerCase();
                     let bandLimit = 1;
@@ -3854,7 +3854,7 @@ export default function PromoterPortalView({
                       tierName = 'Touring Pro Plan';
                     } else if (normTier === 'touring_pro_plus') {
                       bandLimit = 5;
-                      tierName = 'Touring Pro+ Plan';
+                      tierName = 'Touring Pro Ultra Plan';
                     } else if (normTier === 'enterprise_circuit') {
                       bandLimit = 999;
                       tierName = 'Enterprise Circuit Plan';

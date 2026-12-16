@@ -196,9 +196,20 @@ export async function getStripeAsync(): Promise<Stripe | null> {
 }
 
 let resendClient: Resend | null = null;
+
+export function getResendApiKey(): string {
+  return String(process.env.RESEND_API_KEY || '').trim();
+}
+
+function maskResendApiKey(key: string): string {
+  if (!key) return 'Not configured';
+  if (key.length <= 10) return '••••';
+  return `${key.slice(0, 6)}••••${key.slice(-4)}`;
+}
+
 export function getResend(): Resend | null {
   if (!resendClient) {
-    const key = process.env.RESEND_API_KEY;
+    const key = getResendApiKey();
     if (!key) {
       console.warn('RESEND_API_KEY is not set. Email notifications will be simulated.');
       return null;
@@ -206,6 +217,161 @@ export function getResend(): Resend | null {
     resendClient = new Resend(key);
   }
   return resendClient;
+}
+
+export interface ResendConnectivityResult {
+  connected: boolean;
+  resend_enabled: boolean;
+  apiKeyPresent: boolean;
+  apiKeyMasked: string;
+  apiKeyLength: number;
+  permissionScope: 'full_access' | 'sending_only' | 'unconfigured' | 'invalid';
+  domains: any[];
+  message: string;
+  error?: string;
+}
+
+export async function checkResendConnectivity(): Promise<ResendConnectivityResult> {
+  const key = getResendApiKey() || (await getVaultSecret('resend_api_key')).trim();
+  if (!key) {
+    return {
+      connected: false,
+      resend_enabled: false,
+      apiKeyPresent: false,
+      apiKeyMasked: 'Not configured',
+      apiKeyLength: 0,
+      permissionScope: 'unconfigured',
+      domains: [],
+      message: 'RESEND_API_KEY is not configured; email notifications run in simulated mode.',
+    };
+  }
+
+  const masked = maskResendApiKey(key);
+  try {
+    const response = await fetch('https://api.resend.com/domains', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const rawText = await response.text();
+    let parsed: any = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = { message: rawText };
+    }
+
+    if (response.ok) {
+      return {
+        connected: true,
+        resend_enabled: true,
+        apiKeyPresent: true,
+        apiKeyMasked: masked,
+        apiKeyLength: key.length,
+        permissionScope: 'full_access',
+        domains: Array.isArray(parsed?.data) ? parsed.data : [],
+        message: 'Resend API key is valid and connected (full access).',
+      };
+    }
+
+    const errName = String(parsed?.name || '').toLowerCase();
+    const errMessage = String(parsed?.message || '');
+    // Sending-only keys are valid for email dispatch but intentionally cannot list domains.
+    if (
+      response.status === 401 &&
+      (errName === 'restricted_api_key' || /only send emails|restricted/i.test(errMessage))
+    ) {
+      return {
+        connected: true,
+        resend_enabled: true,
+        apiKeyPresent: true,
+        apiKeyMasked: masked,
+        apiKeyLength: key.length,
+        permissionScope: 'sending_only',
+        domains: [],
+        message: 'Resend sending-only API key is active and ready to dispatch emails.',
+      };
+    }
+
+    console.warn('[Resend Connectivity Notice]:', response.status, errMessage || errName);
+    return {
+      connected: false,
+      resend_enabled: false,
+      apiKeyPresent: true,
+      apiKeyMasked: masked,
+      apiKeyLength: key.length,
+      permissionScope: 'invalid',
+      domains: [],
+      error: errMessage || `Resend returned HTTP ${response.status}.`,
+      message: errMessage || 'Resend API key could not be verified.',
+    };
+  } catch (err: any) {
+    console.warn('[Resend Connectivity Notice]: Network check failed:', err?.message || err);
+    return {
+      connected: false,
+      resend_enabled: false,
+      apiKeyPresent: true,
+      apiKeyMasked: masked,
+      apiKeyLength: key.length,
+      permissionScope: 'invalid',
+      domains: [],
+      error: err?.message || 'Unable to reach Resend API.',
+      message: err?.message || 'Unable to reach Resend API.',
+    };
+  }
+}
+
+export async function sendResendEmail(payload: {
+  from: string;
+  to: string | string[];
+  subject: string;
+  html: string;
+}): Promise<{ data: any; error: any; simulated?: boolean }> {
+  const key = getResendApiKey() || (await getVaultSecret('resend_api_key')).trim();
+  if (!key) {
+    return { data: null, error: null, simulated: true };
+  }
+
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const rawText = await response.text();
+    let parsed: any = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = { message: rawText || `Resend HTTP ${response.status}` };
+    }
+
+    if (!response.ok) {
+      const normalizedError =
+        parsed && typeof parsed === 'object'
+          ? { statusCode: response.status, ...parsed }
+          : { statusCode: response.status, message: String(parsed || 'Resend email dispatch failed') };
+      console.warn('[Resend Dispatch Warning]:', response.status, normalizedError.message || normalizedError.name);
+      return { data: null, error: normalizedError };
+    }
+
+    return { data: parsed, error: null };
+  } catch (err: any) {
+    console.warn('[Resend Dispatch Warning]: Request failed:', err?.message || err);
+    return {
+      data: null,
+      error: { statusCode: 500, name: 'network_error', message: err?.message || 'Failed to contact Resend API.' },
+    };
+  }
 }
 
 // In-memory Email Dispatch Log Store for Developer Dashboard Diagnostics

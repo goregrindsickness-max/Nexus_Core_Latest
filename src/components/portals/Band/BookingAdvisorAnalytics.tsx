@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   TrendingUp, Users, CloudRain, Megaphone, ShieldCheck, 
@@ -13,12 +13,20 @@ import {
   getCurrencySymbol,
   isZeroDecimalCurrency,
 } from '../../../utils/localePreferences';
-import { convertCurrencyAmount } from '../../../utils/financeHelpers';
+import {
+  convertCurrencyAmount,
+  filterRecordsForBand,
+  safeDivide,
+  safeFiniteNumber,
+} from '../../../utils/financeHelpers';
 
 interface BookingAdvisorAnalyticsProps {
   shows: Show[];
   setShows?: React.Dispatch<React.SetStateAction<Show[]>>;
   sales: Sale[];
+  activeBandId?: string;
+  isWriteLocked?: boolean;
+  guardBandWriteAction?: (actionLabel: string) => boolean;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
   bandName: string;
@@ -28,6 +36,9 @@ export default function BookingAdvisorAnalytics({
   shows = [],
   setShows,
   sales = [],
+  activeBandId,
+  isWriteLocked = false,
+  guardBandWriteAction,
   triggerNotification,
   addLog,
   bandName
@@ -77,20 +88,42 @@ export default function BookingAdvisorAnalytics({
     } catch (_) {}
   };
 
+  // Reset inline editing cleanly when switching active bands
+  useEffect(() => {
+    setEditingShowId(null);
+  }, [activeBandId]);
+
+  const scopedShows = useMemo(
+    () => filterRecordsForBand<Show>(shows, activeBandId, false),
+    [shows, activeBandId]
+  );
+  const scopedSales = useMemo(
+    () => filterRecordsForBand<Sale>(sales, activeBandId, false),
+    [sales, activeBandId]
+  );
+
   // Group shows and enrich them with sales metrics plus audit states
   const enrichedShows = useMemo(() => {
-    return shows.map(show => {
-      // Find sales happening on the day of this show
-      const salesOnDate = sales.filter(s => {
-        const sDate = s.created_at.split('T')[0];
-        return sDate === show.date;
+    return scopedShows.map(show => {
+      // Find non-refunded sales matched by show_id or show date
+      const salesOnDate = scopedSales.filter(s => {
+        if (s.refunded) return false;
+        if (s.show_id && s.show_id === show.id) return true;
+        const sDate = (s.created_at || '').split('T')[0];
+        return Boolean(show.date && sDate === show.date);
       });
 
       const merchRevenue = salesOnDate.reduce(
-        (sum, s) => sum + convertCurrencyAmount(s.amount * (s.quantity || 1), s.currency || activeCurrency, activeCurrency),
+        (sum, s) =>
+          sum +
+          convertCurrencyAmount(
+            safeFiniteNumber(s.amount, 0) * Math.max(1, safeFiniteNumber(s.quantity, 1)),
+            s.currency || activeCurrency,
+            activeCurrency
+          ),
         0
       );
-      const itemsSold = salesOnDate.reduce((sum, s) => sum + (s.quantity || 1), 0);
+      const itemsSold = salesOnDate.reduce((sum, s) => sum + Math.max(1, safeFiniteNumber(s.quantity, 1)), 0);
 
       // Extract expected capacity based on existing values
       let capacity = 300;
@@ -99,21 +132,22 @@ export default function BookingAdvisorAnalytics({
       else if (show.expected_attendance === '300-700') capacity = 500;
       else if (show.expected_attendance === '700+') capacity = 1000;
 
-      // Ensure fallback or mock initial audited variables if not set
-      const computedActualAttendance = show.actual_attendance !== undefined 
-        ? show.actual_attendance
+      // Ensure fallback or audited variables safely
+      const computedActualAttendance = show.actual_attendance !== undefined && show.actual_attendance !== null
+        ? Math.max(0, safeFiniteNumber(show.actual_attendance, 0))
         : Math.round(capacity * (show.status === 'Closed' ? 0.82 : 0.9));
 
-      const computedTicketPrice = show.ticket_price || 20;
+      const computedTicketPrice = Math.max(0, safeFiniteNumber(show.ticket_price, 20));
       const computedWeather = show.weather_condition || 'Sunny';
       const computedPromo = show.promo_effort || 'medium';
       const computedMedium = show.marketing_medium || 'socials';
       const computedTicketTier = show.ticket_tier_sold || 'normal';
 
-      // Turnout ratio
-      const turnoutRatio = capacity > 0 ? (computedActualAttendance / capacity) * 100 : 90;
-      // Merch yield per head
-      const yieldPerHead = computedActualAttendance > 0 ? merchRevenue / computedActualAttendance : 0;
+      // Turnout ratio & merch yield per head guarded against division-by-zero
+      const turnoutRatio = capacity > 0 ? safeDivide(computedActualAttendance, capacity, 0) * 100 : 0;
+      const yieldPerHead = computedActualAttendance > 0 ? safeDivide(merchRevenue, computedActualAttendance, 0) : 0;
+      const ticketRevenue = safeFiniteNumber(computedActualAttendance * computedTicketPrice, 0);
+      const combinedRevenue = safeFiniteNumber(ticketRevenue + merchRevenue, 0);
 
       return {
         ...show,
@@ -124,15 +158,15 @@ export default function BookingAdvisorAnalytics({
         promoEffort: computedPromo,
         marketingMedium: computedMedium,
         ticketTier: computedTicketTier,
-        merchRevenue: parseFloat(merchRevenue.toFixed(2)),
+        merchRevenue: parseFloat(safeFiniteNumber(merchRevenue, 0).toFixed(2)),
         itemsSold,
-        turnoutRatio: parseFloat(turnoutRatio.toFixed(2)),
-        yieldPerHead: parseFloat(yieldPerHead.toFixed(2)),
-        ticketRevenue: parseFloat((computedActualAttendance * computedTicketPrice).toFixed(2)),
-        combinedRevenue: parseFloat(((computedActualAttendance * computedTicketPrice) + merchRevenue).toFixed(2))
+        turnoutRatio: parseFloat(safeFiniteNumber(turnoutRatio, 0).toFixed(2)),
+        yieldPerHead: parseFloat(safeFiniteNumber(yieldPerHead, 0).toFixed(2)),
+        ticketRevenue: parseFloat(ticketRevenue.toFixed(2)),
+        combinedRevenue: parseFloat(combinedRevenue.toFixed(2))
       };
     });
-  }, [shows, sales, activeCurrency]);
+  }, [scopedShows, scopedSales, activeCurrency]);
 
   // Optimal Success Factor aggregations
   const optimalStats = useMemo(() => {
@@ -153,27 +187,27 @@ export default function BookingAdvisorAnalytics({
     let countEnriched = 0;
 
     enrichedShows.forEach(s => {
-      totalYieldSum += s.yieldPerHead;
-      totalTurnoutSum += s.turnoutRatio;
+      totalYieldSum += safeFiniteNumber(s.yieldPerHead, 0);
+      totalTurnoutSum += safeFiniteNumber(s.turnoutRatio, 0);
       countEnriched++;
 
       // Weather groups
       const w = s.weather;
       if (!weatherGroups[w]) weatherGroups[w] = { sum: 0, count: 0 };
-      weatherGroups[w].sum += s.turnoutRatio;
+      weatherGroups[w].sum += safeFiniteNumber(s.turnoutRatio, 0);
       weatherGroups[w].count++;
 
       // Promo groups
       const p = s.promoEffort;
       if (!promoGroups[p]) promoGroups[p] = { sum: 0, count: 0 };
-      promoGroups[p].sum += s.combinedRevenue;
+      promoGroups[p].sum += safeFiniteNumber(s.combinedRevenue, 0);
       promoGroups[p].count++;
     });
 
     let bestWeather = 'Sunny';
     let maxWeatherAvg = 0;
     Object.entries(weatherGroups).forEach(([w, data]) => {
-      const avg = data.sum / data.count;
+      const avg = safeDivide(data.sum, data.count, 0);
       if (avg > maxWeatherAvg) {
         maxWeatherAvg = avg;
         bestWeather = w;
@@ -183,7 +217,7 @@ export default function BookingAdvisorAnalytics({
     let bestPromo = 'medium';
     let maxPromoAvg = 0;
     Object.entries(promoGroups).forEach(([p, data]) => {
-      const avg = data.sum / data.count;
+      const avg = safeDivide(data.sum, data.count, 0);
       if (avg > maxPromoAvg) {
         maxPromoAvg = avg;
         bestPromo = p;
@@ -193,13 +227,20 @@ export default function BookingAdvisorAnalytics({
     return {
       bestWeather,
       bestPromo,
-      avgYield: parseFloat((totalYieldSum / countEnriched).toFixed(2)),
-      avgTurnout: parseFloat((totalTurnoutSum / countEnriched).toFixed(1))
+      avgYield: parseFloat(safeDivide(totalYieldSum, countEnriched, 0).toFixed(2)),
+      avgTurnout: parseFloat(safeDivide(totalTurnoutSum, countEnriched, 0).toFixed(1))
     };
   }, [enrichedShows]);
 
   // Start in-line editing for a specific show
   const startEditingShow = (show: any) => {
+    if (guardBandWriteAction && !guardBandWriteAction('Editing show attendance audit logs')) {
+      return;
+    }
+    if (isWriteLocked) {
+      triggerNotification('Free-tier view mode: upgrade your plan to edit show audit parameters.');
+      return;
+    }
     triggerTickChime(700);
     setEditingShowId(show.id);
     setEditActualAttendance(show.actualAttendance);
@@ -212,14 +253,24 @@ export default function BookingAdvisorAnalytics({
 
   // Save the audited variables of a show back into parent state
   const saveAuditedShowData = (showId: string) => {
+    if (guardBandWriteAction && !guardBandWriteAction('Saving show attendance audit logs')) {
+      return;
+    }
+    if (isWriteLocked) {
+      triggerNotification('Free-tier view mode: upgrade your plan to save show audit parameters.');
+      return;
+    }
     if (!setShows) return;
-    
+
+    const cleanAttendance = Math.max(0, safeFiniteNumber(editActualAttendance, 0));
+    const cleanTicketPrice = Math.max(0, safeFiniteNumber(editTicketPrice, 0));
+
     setShows(prev => prev.map(s => {
       if (s.id === showId) {
         return {
           ...s,
-          actual_attendance: editActualAttendance,
-          ticket_price: editTicketPrice,
+          actual_attendance: cleanAttendance,
+          ticket_price: cleanTicketPrice,
           weather_condition: editWeather,
           promo_effort: editPromo,
           marketing_medium: editMedium,
@@ -232,7 +283,7 @@ export default function BookingAdvisorAnalytics({
     setEditingShowId(null);
     triggerTickChime(960);
     triggerNotification('Audit Logs updated with verified parameters.');
-    addLog(`Audited parameters of show '${shows.find(s => s.id === showId)?.name}': Attn ${editActualAttendance}, Tix ${formatCurrency(editTicketPrice, activeCurrency)}, Weather ${editWeather}`);
+    addLog(`Audited parameters of show '${scopedShows.find(s => s.id === showId)?.name}': Attn ${cleanAttendance}, Tix ${formatCurrency(cleanTicketPrice, activeCurrency)}, Weather ${editWeather}`);
   };
 
   // Run dynamic simulation model
@@ -617,13 +668,13 @@ export default function BookingAdvisorAnalytics({
                     <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden flex">
                       <div 
                         className="bg-emerald-500 h-full transition-all duration-300" 
-                        style={{ width: `${(simulationResult.ticketRev / (simulationResult.totalRev || 1)) * 100 || 50}%` }}
-                        title={`Ticket Revenue portion: ${Math.round((simulationResult.ticketRev / (simulationResult.totalRev || 1)) * 100) || 50}%`}
+                        style={{ width: `${simulationResult.totalRev > 0 ? Math.min(100, safeDivide(simulationResult.ticketRev, simulationResult.totalRev, 0) * 100) : 50}%` }}
+                        title={`Ticket Revenue portion: ${simulationResult.totalRev > 0 ? Math.round(safeDivide(simulationResult.ticketRev, simulationResult.totalRev, 0) * 100) : 50}%`}
                       />
                       <div 
                         className="bg-purple-500 h-full transition-all duration-300" 
-                        style={{ width: `${(simulationResult.merchRev / (simulationResult.totalRev || 1)) * 100 || 50}%` }}
-                        title={`Merch Portion: ${Math.round((simulationResult.merchRev / (simulationResult.totalRev || 1)) * 100) || 50}%`}
+                        style={{ width: `${simulationResult.totalRev > 0 ? Math.min(100, safeDivide(simulationResult.merchRev, simulationResult.totalRev, 0) * 100) : 50}%` }}
+                        title={`Merch Portion: ${simulationResult.totalRev > 0 ? Math.round(safeDivide(simulationResult.merchRev, simulationResult.totalRev, 0) * 100) : 50}%`}
                       />
                     </div>
                     <div className="flex justify-between items-center text-[7.5px] font-mono font-bold text-zinc-550 uppercase">

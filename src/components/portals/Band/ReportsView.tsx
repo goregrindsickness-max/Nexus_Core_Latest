@@ -25,11 +25,17 @@ import {
   computeConvertedTotal,
   getLiveTodayDate,
   filterRecordsByTimeframe,
+  filterExpensesForBand,
+  filterRecordsForBand,
   deriveTeamSplitMembers,
   getTeamSplitsStorageKey,
   computeLocationYieldFromShows,
   computePromoterSplitsVarianceFromSettlements,
   computeStockVelocityRunway,
+  safeFiniteNumber,
+  safeDivide,
+  safePercentage,
+  clampSplitRate,
 } from '../../../utils/financeHelpers';
 import {
   readCachedBandExpenses,
@@ -77,6 +83,8 @@ interface ReportsViewProps {
   bandName: string;
   isEmbeddedInline?: boolean;
   bandViewMode?: 'simple' | 'full';
+  isWriteLocked?: boolean;
+  guardBandWriteAction?: (actionLabel: string) => boolean;
 }
 
 export default function ReportsView({
@@ -98,12 +106,45 @@ export default function ReportsView({
   addLog,
   bandName,
   isEmbeddedInline = false,
-  bandViewMode = 'full'
+  bandViewMode = 'full',
+  isWriteLocked = false,
+  guardBandWriteAction,
 }: ReportsViewProps) {
   const { preferences: localePrefs } = useLocalePreferences();
   const activeCurrency = localePrefs.currency;
   const currencySymbol = getCurrencySymbol(activeCurrency);
   const resolvedBandKey = activeBandId || bandName;
+
+  // Defensive active-band isolation so cross-band records never leak into KPIs or accordions
+  const scopedSales = useMemo(
+    () => filterRecordsForBand(sales, activeBandId),
+    [sales, activeBandId]
+  );
+  const activeSales = useMemo(
+    () => scopedSales.filter((s: any) => s && s.status !== 'refunded' && !s.refunded),
+    [scopedSales]
+  );
+  const scopedShows = useMemo(
+    () => filterRecordsForBand(shows, activeBandId),
+    [shows, activeBandId]
+  );
+  const scopedInventory = useMemo(
+    () => filterRecordsForBand(inventory, activeBandId),
+    [inventory, activeBandId]
+  );
+  const scopedSettlements = useMemo(
+    () => filterRecordsForBand(settlements, activeBandId),
+    [settlements, activeBandId]
+  );
+
+  const checkWriteAllowed = (actionLabel: string): boolean => {
+    if (guardBandWriteAction) return guardBandWriteAction(actionLabel);
+    if (isWriteLocked) {
+      triggerNotification(`Upgrade your Band Workspace plan to ${actionLabel}. Viewing and exporting financial records remains unlocked.`);
+      return false;
+    }
+    return true;
+  };
 
   // Timeline Selection Filter State
   const [timeframe, setTimeframe] = useState<'7days' | '30days' | 'full'>('full');
@@ -164,12 +205,12 @@ export default function ReportsView({
 
   // Band-scoped local road expenses fallback (clean empty array when none exist)
   const [localExpenses, setLocalExpenses] = useState<Expense[]>(() =>
-    readCachedBandExpenses(resolvedBandKey).map((e) => ({
+    filterExpensesForBand(readCachedBandExpenses(resolvedBandKey), activeBandId).map((e) => ({
       id: e.id,
       band_id: e.band_id,
       category: e.category || 'Gas/Travel',
       description: e.description || e.category || 'Expense',
-      amount: Number(e.amount) || 0,
+      amount: safeFiniteNumber(e.amount, 0),
       date: e.date || new Date().toISOString().split('T')[0],
       currency: e.currency || activeCurrency,
     }))
@@ -178,34 +219,35 @@ export default function ReportsView({
   useEffect(() => {
     if (expensesProp !== undefined) return;
     setLocalExpenses(
-      readCachedBandExpenses(resolvedBandKey).map((e) => ({
+      filterExpensesForBand(readCachedBandExpenses(resolvedBandKey), activeBandId).map((e) => ({
         id: e.id,
         band_id: e.band_id,
         category: e.category || 'Gas/Travel',
         description: e.description || e.category || 'Expense',
-        amount: Number(e.amount) || 0,
+        amount: safeFiniteNumber(e.amount, 0),
         date: e.date || new Date().toISOString().split('T')[0],
         currency: e.currency || activeCurrency,
       }))
     );
-  }, [resolvedBandKey, expensesProp, activeCurrency]);
+  }, [resolvedBandKey, activeBandId, expensesProp, activeCurrency]);
 
   const hasCentralExpenses = expensesProp !== undefined && setExpensesProp !== undefined;
 
   const expenses: Expense[] = useMemo(() => {
     if (hasCentralExpenses) {
-      return (expensesProp || []).map(e => ({
+      const scopedExpenses = filterExpensesForBand((expensesProp || []) as BandExpense[], activeBandId);
+      return scopedExpenses.map(e => ({
         id: e.id,
         band_id: e.band_id,
         category: e.category || 'Gas/Travel',
         description: e.description || e.category || 'Expense',
-        amount: e.amount || 0,
+        amount: safeFiniteNumber(e.amount, 0),
         date: e.date || new Date().toISOString().split('T')[0],
         currency: e.currency || activeCurrency,
       }));
     }
     return localExpenses;
-  }, [hasCentralExpenses, expensesProp, localExpenses, activeCurrency]);
+  }, [hasCentralExpenses, expensesProp, localExpenses, activeBandId, activeCurrency]);
 
   const setExpenses = (updater: any) => {
     if (hasCentralExpenses && setExpensesProp) {
@@ -236,9 +278,10 @@ export default function ReportsView({
 
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!checkWriteAllowed('log road expenses')) return;
     const parsedAmount = parseFloat(newExpenseAmount);
     const label = newExpenseDesc.trim();
-    if (!label || isNaN(parsedAmount) || parsedAmount <= 0) {
+    if (!label || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       triggerNotification('Please enter a valid expense description and positive amount.');
       return;
     }
@@ -267,6 +310,7 @@ export default function ReportsView({
   };
 
   const handleDeleteExpense = (id: string, name: string) => {
+    if (!checkWriteAllowed('delete road expenses')) return;
     if (confirmDeleteExpenseId !== id) {
       setConfirmDeleteExpenseId(id);
       return;
@@ -342,14 +386,41 @@ export default function ReportsView({
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editRateVal, setEditRateVal] = useState<string>('');
 
+  // Clear transient band-specific drafts/filters whenever switching bands
+  useEffect(() => {
+    setConfirmDeleteExpenseId(null);
+    setEditingTeamId(null);
+    setEditRateVal('');
+    setShowAddExpense(false);
+    setNewExpenseDesc('');
+    setNewExpenseAmount('');
+    setSelectedFilterCategory('All');
+    setExpenseSearchQuery('');
+    setViewMode('analytics');
+  }, [resolvedBandKey]);
+
+  const totalTeamSplitRate = useMemo(
+    () =>
+      Number(
+        teamMembers
+          .reduce((sum, m) => sum + clampSplitRate(m.commissionRate), 0)
+          .toFixed(2)
+      ),
+    [teamMembers]
+  );
+
   const handleUpdateCommission = (id: string) => {
-    const rate = parseFloat(editRateVal);
-    if (isNaN(rate) || rate < 0 || rate > 100) {
+    if (!checkWriteAllowed('save team commission splits')) return;
+    const rawRate = parseFloat(editRateVal);
+    if (!Number.isFinite(rawRate) || rawRate < 0 || rawRate > 100) {
       triggerNotification('Rate must be a percentage between 0 and 100');
       return;
     }
+    const rate = clampSplitRate(rawRate);
+    let projectedTotal = 0;
     setTeamMembers(prev => {
       const updated = prev.map(m => m.id === id ? { ...m, commissionRate: rate } : m);
+      projectedTotal = updated.reduce((sum, m) => sum + clampSplitRate(m.commissionRate), 0);
       try {
         localStorage.setItem(
           getTeamSplitsStorageKey(resolvedBandKey),
@@ -361,7 +432,11 @@ export default function ReportsView({
       return updated;
     });
     setEditingTeamId(null);
-    triggerNotification('Commission rate updated');
+    if (projectedTotal > 100) {
+      triggerNotification(`Split updated (${rate}%). Note: total splits equal ${projectedTotal.toFixed(1)}% (> 100%).`);
+    } else {
+      triggerNotification('Commission rate updated');
+    }
     addLog(`Updated team split for member. New rate setting: ${rate}%`);
   };
 
@@ -370,25 +445,25 @@ export default function ReportsView({
 
   // Filter lists based on timeframe
   const filteredSales = useMemo(
-    () => filterRecordsByTimeframe(sales, (s) => s.created_at, timeframe, TODAY),
-    [sales, timeframe, TODAY]
+    () => filterRecordsByTimeframe(activeSales, (s) => s.created_at, timeframe, TODAY),
+    [activeSales, timeframe, TODAY]
   );
 
   const filteredShows = useMemo(
-    () => filterRecordsByTimeframe(shows, (s) => s.date || s.show_date || s.created_at, timeframe, TODAY),
-    [shows, timeframe, TODAY]
+    () => filterRecordsByTimeframe(scopedShows, (s) => s.date || s.show_date || s.created_at, timeframe, TODAY),
+    [scopedShows, timeframe, TODAY]
   );
 
   // Compute stats for current period (FX-normalized to activeCurrency while preserving native buckets)
   const totalItemsSold = useMemo(() => {
-    return filteredSales.reduce((sum, s) => sum + (s.quantity || 1), 0);
+    return filteredSales.reduce((sum, s) => sum + safeFiniteNumber(s.quantity, 1), 0);
   }, [filteredSales]);
 
   const revenueSummary = useMemo(
     () =>
       computeConvertedTotal(
         filteredSales.map((s) => ({
-          amount: s.amount * (s.quantity || 1),
+          amount: safeFiniteNumber(s.amount, 0) * safeFiniteNumber(s.quantity, 1),
           currency: s.currency || activeCurrency,
         })),
         activeCurrency
@@ -396,65 +471,69 @@ export default function ReportsView({
     [filteredSales, activeCurrency]
   );
 
-  const totalRevenue = revenueSummary.convertedTotal;
+  const totalRevenue = safeFiniteNumber(revenueSummary.convertedTotal, 0);
   const revenueByCurrency = revenueSummary.buckets;
   const primaryReportCurrency =
     revenueByCurrency.length === 1 ? revenueByCurrency[0].currency : activeCurrency;
 
   const averageTransactionValue = useMemo(() => {
-    const count = filteredSales.length;
-    return count > 0 ? totalRevenue / count : 0;
-  }, [filteredSales, totalRevenue]);
+    return safeDivide(totalRevenue, filteredSales.length, 0);
+  }, [filteredSales.length, totalRevenue]);
 
   // Compare to previous period stats
   const previousPeriodSales = useMemo(() => {
     if (timeframe === 'full') {
       const thirtyDaysAgo = new Date(TODAY.getTime() - 30 * 24 * 60 * 60 * 1000);
-      return sales.filter(s => new Date(s.created_at) < thirtyDaysAgo);
+      return activeSales.filter(s => {
+        const ts = Date.parse(s.created_at || '');
+        return Number.isFinite(ts) && ts < thirtyDaysAgo.getTime();
+      });
     }
     const daysLimit = timeframe === '7days' ? 7 : 30;
-    const startOfPrevPeriod = new Date(TODAY.getTime() - 2 * daysLimit * 24 * 60 * 60 * 1000);
-    const endOfPrevPeriod = new Date(TODAY.getTime() - daysLimit * 24 * 60 * 60 * 1000);
-    return sales.filter(s => {
-      const saleDate = new Date(s.created_at);
-      return saleDate >= startOfPrevPeriod && saleDate < endOfPrevPeriod;
+    const startOfPrevPeriod = TODAY.getTime() - 2 * daysLimit * 24 * 60 * 60 * 1000;
+    const endOfPrevPeriod = TODAY.getTime() - daysLimit * 24 * 60 * 60 * 1000;
+    return activeSales.filter(s => {
+      const ts = Date.parse(s.created_at || '');
+      return Number.isFinite(ts) && ts >= startOfPrevPeriod && ts < endOfPrevPeriod;
     });
-  }, [sales, timeframe, TODAY]);
+  }, [activeSales, timeframe, TODAY]);
 
   const prevRevenue = useMemo(
     () =>
-      computeConvertedTotal(
-        previousPeriodSales.map((s) => ({
-          amount: s.amount * (s.quantity || 1),
-          currency: s.currency || activeCurrency,
-        })),
-        activeCurrency
-      ).convertedTotal,
+      safeFiniteNumber(
+        computeConvertedTotal(
+          previousPeriodSales.map((s) => ({
+            amount: safeFiniteNumber(s.amount, 0) * safeFiniteNumber(s.quantity, 1),
+            currency: s.currency || activeCurrency,
+          })),
+          activeCurrency
+        ).convertedTotal,
+        0
+      ),
     [previousPeriodSales, activeCurrency]
   );
 
   const prevItemsSold = useMemo(() => {
-    return previousPeriodSales.reduce((sum, s) => sum + (s.quantity || 1), 0);
+    return previousPeriodSales.reduce((sum, s) => sum + safeFiniteNumber(s.quantity, 1), 0);
   }, [previousPeriodSales]);
 
   const prevAvgValue = useMemo(() => {
-    const count = previousPeriodSales.length;
-    return count > 0 ? prevRevenue / count : 0;
-  }, [previousPeriodSales, prevRevenue]);
+    return safeDivide(prevRevenue, previousPeriodSales.length, 0);
+  }, [previousPeriodSales.length, prevRevenue]);
 
   const revenueGrowthPercent = useMemo<number | null>(() => {
     if (prevRevenue <= 0 || totalRevenue <= 0) return null;
-    return ((totalRevenue - prevRevenue) / prevRevenue) * 100;
+    return safeDivide((totalRevenue - prevRevenue) * 100, prevRevenue, 0);
   }, [totalRevenue, prevRevenue]);
 
   const itemsGrowthPercent = useMemo<number | null>(() => {
     if (prevItemsSold <= 0 || totalItemsSold <= 0) return null;
-    return ((totalItemsSold - prevItemsSold) / prevItemsSold) * 100;
+    return safeDivide((totalItemsSold - prevItemsSold) * 100, prevItemsSold, 0);
   }, [totalItemsSold, prevItemsSold]);
 
   const avgGrowthPercent = useMemo<number | null>(() => {
     if (prevAvgValue <= 0 || averageTransactionValue <= 0) return null;
-    return ((averageTransactionValue - prevAvgValue) / prevAvgValue) * 100;
+    return safeDivide((averageTransactionValue - prevAvgValue) * 100, prevAvgValue, 0);
   }, [averageTransactionValue, prevAvgValue]);
 
   // Road expenses totals (converted + grouped by currency)
@@ -462,7 +541,7 @@ export default function ReportsView({
     () =>
       computeConvertedTotal(
         expenses.map((e) => ({
-          amount: Number(e.amount) || 0,
+          amount: safeFiniteNumber(e.amount, 0),
           currency: e.currency || activeCurrency,
         })),
         activeCurrency
@@ -470,38 +549,38 @@ export default function ReportsView({
     [expenses, activeCurrency]
   );
 
-  const totalExpensesAmount = expenseSummary.convertedTotal;
+  const totalExpensesAmount = safeFiniteNumber(expenseSummary.convertedTotal, 0);
   const expensesByCurrency = expenseSummary.buckets;
 
   const netProfitByCurrency = useMemo(() => {
     const map = new Map<string, { currency: string; total: number; count: number }>();
     revenueByCurrency.forEach(b => {
-      map.set(b.currency, { currency: b.currency, total: b.total, count: b.count });
+      map.set(b.currency, { currency: b.currency, total: safeFiniteNumber(b.total, 0), count: b.count });
     });
     expensesByCurrency.forEach(b => {
       const existing = map.get(b.currency);
       if (existing) {
-        existing.total -= b.total;
+        existing.total -= safeFiniteNumber(b.total, 0);
         existing.count += b.count;
       } else {
-        map.set(b.currency, { currency: b.currency, total: -b.total, count: b.count });
+        map.set(b.currency, { currency: b.currency, total: -safeFiniteNumber(b.total, 0), count: b.count });
       }
     });
     return Array.from(map.values()).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
   }, [revenueByCurrency, expensesByCurrency]);
 
   const netProfitAmount = useMemo(() => {
-    return totalRevenue - totalExpensesAmount;
+    return safeFiniteNumber(totalRevenue - totalExpensesAmount, 0);
   }, [totalRevenue, totalExpensesAmount]);
 
   const netProfitGrowthPercent = useMemo<number | null>(() => {
     if (prevRevenue <= 0) return null;
-    return ((netProfitAmount - prevRevenue) / Math.abs(prevRevenue)) * 100;
+    return safeDivide((netProfitAmount - prevRevenue) * 100, Math.abs(prevRevenue), 0);
   }, [netProfitAmount, prevRevenue]);
 
   const profitMarginPercent = useMemo<number | null>(() => {
     if (totalRevenue <= 0) return null;
-    return (netProfitAmount / totalRevenue) * 100;
+    return safePercentage(netProfitAmount, totalRevenue);
   }, [totalRevenue, netProfitAmount]);
 
   // Payment method breakouts
@@ -515,9 +594,9 @@ export default function ReportsView({
     const other = filteredSales.filter(s => s.payment_method === 'QR' || s.payment_method === 'PAYPAL').length;
 
     return {
-      cardPct: Math.round((card / count) * 100),
-      cashPct: Math.round((cash / count) * 100),
-      otherPct: Math.round((other / count) * 100),
+      cardPct: Math.round(safePercentage(card, count) ?? 0),
+      cashPct: Math.round(safePercentage(cash, count) ?? 0),
+      otherPct: Math.round(safePercentage(other, count) ?? 0),
       count: count
     };
   }, [filteredSales]);
@@ -535,11 +614,11 @@ export default function ReportsView({
 
     filteredSales.forEach(sale => {
       // Find matching asset product category
-      const matchedItem = inventory.find(inv => inv.name === sale.item_name);
+      const matchedItem = scopedInventory.find(inv => inv.name === sale.item_name);
       let cat = 'Accessories'; // fallback type
 
       if (matchedItem) {
-        const type = matchedItem.item_type.toLowerCase();
+        const type = String(matchedItem.item_type || '').toLowerCase();
         if (type.includes('shirt') || type.includes('hoodie') || type.includes('hat') || type.includes('apparel') || type.includes('size')) {
           cat = 'Apparel';
         } else if (type.includes('cd') || type.includes('vinyl') || type.includes('music') || type.includes('cassette')) {
@@ -549,7 +628,7 @@ export default function ReportsView({
         }
       } else {
         // Fallback checks on string
-        const nameLower = sale.item_name.toLowerCase();
+        const nameLower = String(sale.item_name || '').toLowerCase();
         if (nameLower.includes('hat') || nameLower.includes('shirt') || nameLower.includes('apparel') || nameLower.includes('tee')) {
           cat = 'Apparel';
         } else if (nameLower.includes('cd') || nameLower.includes('vinyl')) {
@@ -562,57 +641,64 @@ export default function ReportsView({
       if (!categories[cat]) {
         categories[cat] = { amount: 0, quantity: 0 };
       }
+      const qty = safeFiniteNumber(sale.quantity, 1);
       const itemPrice = convertCurrencyAmount(
-        sale.amount * (sale.quantity || 1),
+        safeFiniteNumber(sale.amount, 0) * qty,
         sale.currency || activeCurrency,
         activeCurrency
       );
       categories[cat].amount += itemPrice;
-      categories[cat].quantity += (sale.quantity || 1);
+      categories[cat].quantity += qty;
       classifiedAmount += itemPrice;
     });
 
     const result = Object.entries(categories)
       .map(([name, stat]) => ({
         name,
-        amount: parseFloat(stat.amount.toFixed(2)),
-        percent: classifiedAmount > 0 ? Math.round((stat.amount / classifiedAmount) * 100) : 0,
+        amount: parseFloat(safeFiniteNumber(stat.amount, 0).toFixed(2)),
+        percent: Math.round(safePercentage(stat.amount, classifiedAmount) ?? 0),
         color: name === 'Apparel' ? '#a855f7' : name === 'Music/CDs' ? '#00d195' : name === 'Stickers' ? '#fb923c' : '#38bdf8'
       }))
       .filter(item => item.amount > 0)
       .sort((a, b) => b.amount - a.amount);
 
     return result;
-  }, [filteredSales, inventory, activeCurrency]);
+  }, [filteredSales, scopedInventory, activeCurrency]);
 
   // Group Sales by Show Stop Date mapping using timestamps
   const showStats = useMemo(() => {
     return filteredShows.map(show => {
       const showCurrency = show.settlement_currency || show.currency || activeCurrency;
-      const salesOnDate = sales.filter(s => {
+      const salesOnDate = activeSales.filter(s => {
         if (s.show_id && s.show_id === show.id) return true;
         const sDate = (s.created_at || '').split('T')[0];
-        return sDate === show.date;
+        return Boolean(show.date) && sDate === show.date;
       });
 
       const merchRevenue = salesOnDate.reduce(
         (sum, s) =>
-          sum + convertCurrencyAmount(s.amount * (s.quantity || 1), s.currency || activeCurrency, showCurrency),
+          sum +
+          convertCurrencyAmount(
+            safeFiniteNumber(s.amount, 0) * safeFiniteNumber(s.quantity, 1),
+            s.currency || activeCurrency,
+            showCurrency
+          ),
         0
       );
-      const itemsSold = salesOnDate.reduce((sum, s) => sum + (s.quantity || 1), 0);
+      const itemsSold = salesOnDate.reduce((sum, s) => sum + safeFiniteNumber(s.quantity, 1), 0);
 
-      const computedTotal = Math.max(merchRevenue, show.guarantee_amount || show.revenue || 0);
+      const guaranteeOrRev = safeFiniteNumber(show.guarantee_amount ?? show.revenue, 0);
+      const computedTotal = Math.max(safeFiniteNumber(merchRevenue, 0), guaranteeOrRev);
 
       return {
         ...show,
         showCurrency,
-        merchRevenue: parseFloat(merchRevenue.toFixed(2)),
+        merchRevenue: parseFloat(safeFiniteNumber(merchRevenue, 0).toFixed(2)),
         itemsSold,
-        computedTotal: parseFloat(computedTotal.toFixed(2))
+        computedTotal: parseFloat(safeFiniteNumber(computedTotal, 0).toFixed(2))
       };
     });
-  }, [filteredShows, sales, activeCurrency]);
+  }, [filteredShows, activeSales, activeCurrency]);
 
   // Top performers ranked
   const topPerformers = useMemo(() => {
@@ -625,16 +711,18 @@ export default function ReportsView({
     const productsSales: Record<string, { qty: number; revenue: number; item_type: string }> = {};
 
     filteredSales.forEach(sale => {
-      if (!productsSales[sale.item_name]) {
-        productsSales[sale.item_name] = {
+      const itemName = sale.item_name || 'Merch Item';
+      if (!productsSales[itemName]) {
+        productsSales[itemName] = {
           qty: 0,
           revenue: 0,
-          item_type: sale.item_type,
+          item_type: sale.item_type || 'Merch',
         };
       }
-      productsSales[sale.item_name].qty += (sale.quantity || 1);
-      productsSales[sale.item_name].revenue += convertCurrencyAmount(
-        sale.amount * (sale.quantity || 1),
+      const qty = safeFiniteNumber(sale.quantity, 1);
+      productsSales[itemName].qty += qty;
+      productsSales[itemName].revenue += convertCurrencyAmount(
+        safeFiniteNumber(sale.amount, 0) * qty,
         sale.currency || activeCurrency,
         activeCurrency
       );
@@ -645,12 +733,12 @@ export default function ReportsView({
     return Object.entries(productsSales)
       .map(([name, stats]) => ({
         name,
-        type: stats.item_type,
+        type: stats.item_type || 'Merch',
         sold: stats.qty,
-        revenue: parseFloat(stats.revenue.toFixed(2)),
+        revenue: parseFloat(safeFiniteNumber(stats.revenue, 0).toFixed(2)),
         currency: activeCurrency,
-        percent: Math.round((stats.qty / (totalSoldQty || 1)) * 100),
-        color: stats.item_type.toLowerCase().includes('cd') ? '#00d195' : '#a855f7'
+        percent: Math.round(safePercentage(stats.qty, totalSoldQty) ?? 0),
+        color: String(stats.item_type || '').toLowerCase().includes('cd') ? '#00d195' : '#a855f7'
       }))
       .sort((a, b) => b.sold - a.sold);
   }, [filteredSales, activeCurrency]);
@@ -662,56 +750,66 @@ export default function ReportsView({
   );
 
   const promoterSplitAudit = useMemo(
-    () => computePromoterSplitsVarianceFromSettlements(filteredShows, settlements, activeCurrency),
-    [filteredShows, settlements, activeCurrency]
+    () => computePromoterSplitsVarianceFromSettlements(filteredShows, scopedSettlements, activeCurrency),
+    [filteredShows, scopedSettlements, activeCurrency]
   );
 
   const stockVelocityItems = useMemo(
-    () => computeStockVelocityRunway(inventory, filteredSales, timeframe),
-    [inventory, filteredSales, timeframe]
+    () => computeStockVelocityRunway(scopedInventory, filteredSales, timeframe),
+    [scopedInventory, filteredSales, timeframe]
   );
 
   // Stock inventory depletion rate alert helper
   const stockDepletionRates = useMemo(() => {
-    return inventory.map(item => {
+    return scopedInventory.map(item => {
       const soldCount = filteredSales
         .filter(s => s.item_name === item?.name)
-        .reduce((sum, s) => sum + (s.quantity || 1), 0);
+        .reduce((sum, s) => sum + safeFiniteNumber(s.quantity, 1), 0);
 
       const days = timeframe === '7days' ? 7 : timeframe === '30days' ? 30 : 60;
-      const dailyVelocity = soldCount / days;
+      const dailyVelocity = safeDivide(soldCount, days, 0);
+      const tableStock = safeFiniteNumber(item.table_stock, 0);
+      const vanStock = safeFiniteNumber(item.van_stock, 0);
 
       let warningBadge = 'Healthy';
-      if (item.table_stock <= 10) warningBadge = 'Critical';
-      else if (item.table_stock <= 25) warningBadge = 'Warning';
+      if (tableStock <= 10) warningBadge = 'Critical';
+      else if (tableStock <= 25) warningBadge = 'Warning';
 
       return {
         ...item,
+        table_stock: tableStock,
+        van_stock: vanStock,
         soldCount,
         dailyVelocity: parseFloat(dailyVelocity.toFixed(2)),
         warningBadge
       };
     })
     .sort((a, b) => b.soldCount - a.soldCount);
-  }, [inventory, filteredSales, timeframe]);
+  }, [scopedInventory, filteredSales, timeframe]);
 
-  // Dynamic SVG sparkline coordinates builder
+  // Dynamic SVG sparkline coordinates builder (NaN-safe for invalid timestamps)
   const sparklineD = useMemo(() => {
-    if (filteredSales.length < 3) {
+    const datedSales = filteredSales
+      .map(s => ({ sale: s, ts: Date.parse(s.created_at || '') }))
+      .filter(entry => Number.isFinite(entry.ts));
+
+    if (datedSales.length < 3) {
       return "M 10 32 L 35 25 L 60 41 L 85 15 L 110 22 L 135 11 L 160 18";
     }
 
     const steps = 7;
     const points: number[] = new Array(steps).fill(0);
-    const minTime = Math.min(...filteredSales.map(s => Date.parse(s.created_at)));
-    const maxTime = Math.max(...filteredSales.map(s => Date.parse(s.created_at)));
-    const interval = (maxTime - minTime) / (steps - 1) || 1;
+    const minTime = Math.min(...datedSales.map(d => d.ts));
+    const maxTime = Math.max(...datedSales.map(d => d.ts));
+    const span = maxTime - minTime;
+    const interval = span > 0 ? span / (steps - 1) : 1;
 
-    filteredSales.forEach(s => {
-      const idx = Math.min(steps - 1, Math.floor((Date.parse(s.created_at) - minTime) / interval));
+    datedSales.forEach(({ sale, ts }) => {
+      const rawIdx = span > 0 ? Math.floor((ts - minTime) / interval) : steps - 1;
+      const idx = Math.max(0, Math.min(steps - 1, rawIdx));
       points[idx] += convertCurrencyAmount(
-        s.amount * (s.quantity || 1),
-        s.currency || activeCurrency,
+        safeFiniteNumber(sale.amount, 0) * safeFiniteNumber(sale.quantity, 1),
+        sale.currency || activeCurrency,
         activeCurrency
       );
     });
@@ -721,8 +819,8 @@ export default function ReportsView({
     const width = 160;
 
     const coords = points.map((p, i) => {
-      const x = (i / (steps - 1)) * width;
-      const y = height - (p / maxVal) * (height - 8) - 4;
+      const x = safeDivide(i * width, steps - 1, 0);
+      const y = height - safeDivide(p, maxVal, 0) * (height - 8) - 4;
       return `${x.toFixed(0)} ${y.toFixed(0)}`;
     });
 
@@ -731,20 +829,22 @@ export default function ReportsView({
 
   // Sales Trend Data (FX-normalized to activeCurrency)
   const salesTrendData = useMemo(() => {
-    const salesSrc = timeframe === 'full' ? sales : filteredSales;
+    const salesSrc = timeframe === 'full' ? activeSales : filteredSales;
     const rawEntries: { dateStr: string; dateObj: Date; _label: string; revenue: number }[] = [];
 
     salesSrc.forEach(s => {
-      const ptDate = new Date(s.created_at);
+      const ts = Date.parse(s.created_at || '');
+      if (!Number.isFinite(ts)) return;
+      const ptDate = new Date(ts);
       const shortDate = ptDate.toLocaleDateString(undefined, { month: 'short', day: '2-digit' });
 
       let entry = rawEntries.find(e => e._label === shortDate);
       if (!entry) {
-        entry = { dateStr: s.created_at.split('T')[0], dateObj: ptDate, _label: shortDate, revenue: 0 };
+        entry = { dateStr: (s.created_at || '').split('T')[0], dateObj: ptDate, _label: shortDate, revenue: 0 };
         rawEntries.push(entry);
       }
       entry.revenue += convertCurrencyAmount(
-        s.amount * (s.quantity || 1),
+        safeFiniteNumber(s.amount, 0) * safeFiniteNumber(s.quantity, 1),
         s.currency || activeCurrency,
         activeCurrency
       );
@@ -758,9 +858,9 @@ export default function ReportsView({
 
     return rawEntries.map(e => ({
       date: e._label,
-      revenue: parseFloat(e.revenue.toFixed(2))
+      revenue: parseFloat(safeFiniteNumber(e.revenue, 0).toFixed(2))
     }));
-  }, [timeframe, sales, filteredSales, activeCurrency]);
+  }, [timeframe, activeSales, filteredSales, activeCurrency]);
 
   const exportSalesTrend = () => {
     const headers = ['Date', 'Revenue', 'Currency'];
@@ -825,13 +925,13 @@ export default function ReportsView({
   const exportExpensesOnly = () => {
     const headers = ['Expense Category', 'Description', 'Amount', 'Currency', 'Percentage contribution'];
     const rows = expenses.map(e => {
-      const converted = convertCurrencyAmount(e.amount, e.currency || activeCurrency, activeCurrency);
+      const converted = convertCurrencyAmount(safeFiniteNumber(e.amount, 0), e.currency || activeCurrency, activeCurrency);
       return [
         e.category,
         e.description,
-        e.amount,
+        safeFiniteNumber(e.amount, 0),
         e.currency || activeCurrency,
-        totalExpensesAmount > 0 ? `${((converted / totalExpensesAmount) * 100).toFixed(1)}%` : '0.0%',
+        `${(safePercentage(converted, totalExpensesAmount) ?? 0).toFixed(1)}%`,
       ];
     });
     triggerCsvDownload('custom_expenses_records.csv', headers, rows);
@@ -839,18 +939,20 @@ export default function ReportsView({
 
   const exportShowsBreakdown = () => {
     const headers = ['Show Stop Name', 'Show Type', 'Date Scheduled', 'Active Merch', 'Guarantee/Estimated Revenue', 'Total Value Stop', 'Currency'];
-    const rows = showStats.map(s => [s.name, s.show_type || 'tour stop', s.date, s.merchRevenue, s.guarantee_amount || s.revenue || 0, s.computedTotal, s.showCurrency]);
+    const rows = showStats.map(s => [s.name, s.show_type || 'tour stop', s.date, s.merchRevenue, safeFiniteNumber(s.guarantee_amount ?? s.revenue, 0), s.computedTotal, s.showCurrency]);
     triggerCsvDownload('sales_by_show_ledger.csv', headers, rows);
   };
 
   if (viewMode === 'export') {
     return (
       <ExportReportsSetup
-        sales={sales}
-        shows={shows}
-        inventory={inventory}
+        sales={scopedSales}
+        shows={scopedShows}
+        inventory={scopedInventory}
         expenses={expenses}
         activeBandId={resolvedBandKey}
+        isWriteLocked={isWriteLocked}
+        guardBandWriteAction={guardBandWriteAction}
         onBack={() => setViewMode('analytics')}
         triggerNotification={triggerNotification}
         addLog={addLog}
@@ -860,7 +962,7 @@ export default function ReportsView({
   }
 
   return (
-    <div className={isEmbeddedInline ? "bg-[#090a0f] py-0 pb-0 flex flex-col font-sans select-none text-white relative w-full" : "min-h-screen bg-[#090a0f] overflow-y-auto pb-28 flex flex-col font-sans select-none text-white relative"}>
+    <div className={isEmbeddedInline ? "bg-[#090a0f] py-0 pb-8 flex flex-col font-sans select-none text-white relative w-full" : "min-h-screen bg-[#090a0f] overflow-y-auto pb-28 flex flex-col font-sans select-none text-white relative"}>
       
       {/* HEADER BAR */}
       {!isEmbeddedInline && (
@@ -946,14 +1048,35 @@ export default function ReportsView({
           </button>
         </div>
         
-        {/* Primary Export Button (Full Command) */}
-        {bandViewMode === 'full' && (
-          <button 
-            onClick={() => setViewMode('export')}
-            className="flex-1 py-1.5 bg-[#00ffcc] uppercase tracking-widest text-[10px] font-mono font-black text-black rounded-xl hover:bg-[#0fe5b8] active:scale-98 transition-all flex items-center justify-center gap-1.5 shadow-xl shadow-[#00ffcc]/5"
+        {/* Primary Export Actions (always unlocked, including post-trial read-only mode) */}
+        {bandViewMode === 'full' ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setViewMode('export')}
+              className="flex-1 py-1.5 bg-[#00ffcc] uppercase tracking-widest text-[10px] font-mono font-black text-black rounded-xl hover:bg-[#0fe5b8] active:scale-98 transition-all flex items-center justify-center gap-1.5 shadow-xl shadow-[#00ffcc]/5 cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-black stroke-[2.5]" />
+              Configure & Export
+            </button>
+            <button
+              type="button"
+              onClick={exportFullReportsCSV}
+              className="px-3 py-1.5 bg-[#111319] border border-[#00ffcc]/30 hover:border-[#00ffcc]/70 text-[#00ffcc] uppercase tracking-wider text-[10px] font-mono font-black rounded-xl transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              title="Quick export full tour report CSV"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={exportFullReportsCSV}
+            className="flex-1 py-1.5 bg-[#00ffcc] uppercase tracking-widest text-[10px] font-mono font-black text-black rounded-xl hover:bg-[#0fe5b8] active:scale-98 transition-all flex items-center justify-center gap-1.5 shadow-xl shadow-[#00ffcc]/5 cursor-pointer"
           >
-            <Sliders className="w-3.5 h-3.5 text-black stroke-[2.5]" />
-            Configure & Export
+            <Download className="w-3.5 h-3.5 text-black stroke-[2.5]" />
+            Export Ledger CSV
           </button>
         )}
       </div>
@@ -1181,6 +1304,16 @@ export default function ReportsView({
                 title="Top-Selling Merch"
                 isExpanded={!collapsed.topSellers}
                 onToggle={() => toggleCollapsedSection('topSellers')}
+                headerActions={
+                  <button
+                    type="button"
+                    onClick={exportTopSellers}
+                    className="p-1.5 hover:bg-zinc-800 rounded-lg text-[#00ffcc] hover:text-[#00ffd0] transition-colors cursor-pointer"
+                    title="Download Top Sellers CSV"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                }
               >
                 <div className="p-4 space-y-3.5">
                       {topSellersList.length > 0 ? (
@@ -1344,7 +1477,7 @@ export default function ReportsView({
                     <div className="bg-zinc-900/40 border border-zinc-850 rounded-xl p-3">
                       <span className="text-[9px] font-mono text-zinc-500 block uppercase font-bold tracking-wider leading-none">Avg Record Cost</span>
                       <span className="text-base sm:text-lg font-bold font-display text-zinc-300 block mt-1.5">
-                        {formatCurrency(expenses.length > 0 ? totalExpensesAmount / expenses.length : 0, expensesByCurrency[0]?.currency || activeCurrency)}
+                        {formatCurrency(safeDivide(totalExpensesAmount, expenses.length, 0), expensesByCurrency[0]?.currency || activeCurrency)}
                       </span>
                     </div>
 
@@ -1371,9 +1504,9 @@ export default function ReportsView({
                           return cats.map((cat, idx) => {
                             const catAmt = expenses
                               .filter(e => e.category === cat)
-                              .reduce((sum, e) => sum + convertCurrencyAmount(e.amount, e.currency || activeCurrency, activeCurrency), 0);
+                              .reduce((sum, e) => sum + convertCurrencyAmount(safeFiniteNumber(e.amount, 0), e.currency || activeCurrency, activeCurrency), 0);
                             if (catAmt <= 0) return null;
-                            const percent = (catAmt / (totalExpensesAmount || 1)) * 100;
+                            const percent = Math.min(100, Math.max(0, safePercentage(catAmt, totalExpensesAmount) ?? 0));
                             return (
                               <div 
                                 key={`${cat}-${idx}`} 
@@ -1496,7 +1629,11 @@ export default function ReportsView({
                       </span>
                       
                       <button 
-                        onClick={() => setShowAddExpense(!showAddExpense)}
+                        type="button"
+                        onClick={() => {
+                          if (!showAddExpense && !checkWriteAllowed('log road expenses')) return;
+                          setShowAddExpense(!showAddExpense);
+                        }}
                         className="text-[9.5px] font-mono font-bold text-red-400 bg-red-400/10 px-3 py-1.5 rounded-lg hover:bg-red-400/20 flex items-center gap-1 active:scale-95 transition-all cursor-pointer border border-red-500/10"
                       >
                         <Plus className="w-3  h-3" />
@@ -1661,7 +1798,7 @@ export default function ReportsView({
                               <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
                                 <div 
                                   className="h-full bg-red-400 rounded-full transition-all duration-300"
-                                  style={{ width: `${Math.min(100, (convertedExpAmt / (totalExpensesAmount || 1)) * 100)}%` }}
+                                  style={{ width: `${Math.min(100, Math.max(0, safePercentage(convertedExpAmt, totalExpensesAmount) ?? 0))}%` }}
                                 />
                               </div>
                             </div>
@@ -1678,6 +1815,16 @@ export default function ReportsView({
             title="Sales by Show"
             isExpanded={!collapsed.showsList}
             onToggle={() => toggleCollapsedSection('showsList')}
+            headerActions={
+              <button
+                type="button"
+                onClick={exportShowsBreakdown}
+                className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                title="Download Sales by Show CSV"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+            }
           >
             <div className="p-4 space-y-2">
                   {showStats.length === 0 ? (
@@ -1685,7 +1832,12 @@ export default function ReportsView({
                       No active shows registered during filtered period.
                     </div>
                   ) : (
-                    showStats.map((show, idx) => (
+                    showStats.map((show, idx) => {
+                      const parsedShowTs = Date.parse(show.date || '');
+                      const formattedShowDate = Number.isFinite(parsedShowTs)
+                        ? new Date(parsedShowTs).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+                        : 'Date TBA';
+                      return (
                       <div 
                         key={show.id || idx}
                         className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-900/80 flex items-center justify-between"
@@ -1695,7 +1847,7 @@ export default function ReportsView({
                             {show.name}
                           </span>
                           <span className="text-[9px] font-mono text-zinc-500 block truncate">
-                            {new Date(show.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} • {show.city || 'Location TBA'}
+                            {formattedShowDate} • {show.city || 'Location TBA'}
                           </span>
                         </div>
 
@@ -1708,7 +1860,8 @@ export default function ReportsView({
                           </span>
                         </div>
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
           </V2ExpandableCard>
@@ -1836,12 +1989,24 @@ export default function ReportsView({
               >
                 <div className="p-4 space-y-4">
                       <div className="space-y-3 pt-1">
-                        <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
-                          Commission &amp; Split Payouts ({activeCurrency})
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest block">
+                            Commission &amp; Split Payouts ({activeCurrency})
+                          </span>
+                          <span
+                            className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
+                              totalTeamSplitRate > 100
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                            }`}
+                          >
+                            Total: {totalTeamSplitRate}%
+                          </span>
+                        </div>
 
                         {teamMembers.map((member, idx) => {
-                          const computedCommission = (totalRevenue * member.commissionRate) / 100;
+                          const safeRate = clampSplitRate(member.commissionRate);
+                          const computedCommission = safeDivide(safeFiniteNumber(totalRevenue, 0) * safeRate, 100, 0);
                           const isEditing = editingTeamId === member.id;
 
                           const directSales = filteredSales.filter(
@@ -1851,7 +2016,7 @@ export default function ReportsView({
                             (acc, s) =>
                               acc +
                               convertCurrencyAmount(
-                                s.amount * (s.quantity || 1),
+                                safeFiniteNumber(s.amount, 0) * safeFiniteNumber(s.quantity, 1),
                                 s.currency || activeCurrency,
                                 activeCurrency
                               ),
@@ -1879,12 +2044,16 @@ export default function ReportsView({
                                     <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
                                       <input 
                                         type="number"
+                                        min="0"
+                                        max="100"
+                                        step="0.5"
                                         value={editRateVal}
                                         onChange={e => setEditRateVal(e.target.value)}
-                                        className="w-12 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 text-right font-mono text-[10px] font-bold text-white outline-none focus:ring-1 focus:ring-amber-500"
+                                        className="w-14 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 text-right font-mono text-[10px] font-bold text-white outline-none focus:ring-1 focus:ring-amber-500"
                                         placeholder="%"
                                       />
                                       <button
+                                        type="button"
                                         onClick={() => handleUpdateCommission(member.id)}
                                         className="px-1.5 py-0.5 bg-amber-500 text-black text-[9px] font-mono font-bold rounded cursor-pointer"
                                       >
@@ -1894,11 +2063,15 @@ export default function ReportsView({
                                   ) : (
                                     <div className="flex items-center gap-2">
                                       <span 
-                                        onClick={() => { setEditingTeamId(member.id); setEditRateVal(member.commissionRate.toString()); }}
+                                        onClick={() => {
+                                          if (!checkWriteAllowed('edit team commission splits')) return;
+                                          setEditingTeamId(member.id);
+                                          setEditRateVal(safeRate.toString());
+                                        }}
                                         className="text-[9px] font-mono text-amber-500 font-bold bg-amber-500/10 px-1.5 py-0.5 rounded cursor-pointer hover:bg-amber-500/20"
-                                        title="Click to Edit Commission Rate"
+                                        title={isWriteLocked ? 'Upgrade to edit commission splits' : 'Click to Edit Commission Rate'}
                                       >
-                                        {member.commissionRate}% cut
+                                        {safeRate}% cut
                                       </span>
                                       <span className="font-mono font-bold text-[#00ffcc] block">
                                         {formatCurrency(computedCommission, activeCurrency)}
@@ -1915,7 +2088,7 @@ export default function ReportsView({
                               <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
                                 <div 
                                   className="h-full bg-amber-500 rounded-full"
-                                  style={{ width: `${Math.min(100, member.commissionRate)}%` }}
+                                  style={{ width: `${safeRate}%` }}
                                 />
                               </div>
                             </div>
@@ -1945,9 +2118,12 @@ export default function ReportsView({
               >
                 <div className="p-4 bg-zinc-950/20 border-t border-zinc-900/50">
                       <BookingAdvisorAnalytics 
-                        shows={shows}
+                        shows={scopedShows}
                         setShows={setShows}
-                        sales={sales}
+                        sales={scopedSales}
+                        activeBandId={resolvedBandKey}
+                        isWriteLocked={isWriteLocked}
+                        guardBandWriteAction={guardBandWriteAction}
                         triggerNotification={triggerNotification}
                         addLog={addLog}
                         bandName={bandName}

@@ -44,7 +44,11 @@ import {
   Ticket,
   ExternalLink,
   Loader2,
-  Search
+  Search,
+  ChevronDown,
+  ChevronUp,
+  ArrowRight,
+  FileAudio
 } from 'lucide-react';
 import { authFetch } from '../../utils/apiConfig';
 import {
@@ -592,12 +596,16 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
   const roleBadgeTitle = activePersona.roleBadge;
 
   const [activePanel, setActivePanel] = useState<string | null>(null);
+  const [isMoreAttachmentsOpen, setIsMoreAttachmentsOpen] = useState(false);
+  const [isPhotoPitExpanded, setIsPhotoPitExpanded] = useState(false);
+  const [isPhotoDragOver, setIsPhotoDragOver] = useState(false);
   const [tagBandInput, setTagBandInput] = useState('');
   const [showScheduler, setShowScheduler] = useState(false);
   const [localScheduledTime, setLocalScheduledTime] = useState('');
   const [postScope, setPostScope] = useState<'public' | 'followers' | 'private'>('public');
   const [showAdvancedEventDetails, setShowAdvancedEventDetails] = useState(false);
   const panelsAnchorRef = useRef<HTMLDivElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement>(null);
 
   // Classifieds & Gear Swap Notice internal states & fallback
   const [internalClassifiedType, setInternalClassifiedType] = useState<'gear' | 'classifieds'>('gear');
@@ -631,7 +639,7 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
   }, [userProfile, portalRole]);
 
   const [availableAlbums, setAvailableAlbums] = useState<string[]>(existingPhotoPitAlbums);
-  const [selectedAlbum, setSelectedAlbum] = useState<string>(existingPhotoPitAlbums[0] || 'Profile Pics');
+  const [selectedAlbum, setSelectedAlbum] = useState<string>('');
   const [isCreatingNewAlbum, setIsCreatingNewAlbum] = useState<boolean>(false);
   const [newAlbumInput, setNewAlbumInput] = useState<string>('');
 
@@ -639,7 +647,7 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
     const list = getExistingPhotoPitAlbums(userProfile, portalRole);
     if (list.length > 0) {
       setAvailableAlbums(list);
-      setSelectedAlbum((prev) => (list.includes(prev) ? prev : list[0]));
+      setSelectedAlbum((prev) => (!prev ? '' : list.includes(prev) ? prev : ''));
     }
   }, [userProfile, portalRole]);
 
@@ -1439,6 +1447,58 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
     }, 10);
   };
 
+  const isAudioMediaEntry = (entry: { url: string; type: 'image' | 'video'; file?: File }) => {
+    const mime = (entry.file?.type || '').toLowerCase();
+    const target = `${entry.file?.name || ''} ${entry.url || ''}`.toLowerCase();
+    return mime.startsWith('audio/') || /\.(mp3|wav|flac|m4a|ogg|aac)(\?|$)/i.test(target);
+  };
+
+  const attachedImageFiles = selectedMediaFiles
+    .map((entry, originalIndex) => ({ entry, originalIndex }))
+    .filter(({ entry }) => entry.type === 'image' && !isAudioMediaEntry(entry));
+
+  const attachedAudioFiles = selectedMediaFiles
+    .map((entry, originalIndex) => ({ entry, originalIndex }))
+    .filter(({ entry }) => isAudioMediaEntry(entry));
+
+  const hasBandcampLink = isBandcampUrl(newPostImageUrl);
+  const hasDirectPhotoUrl = Boolean(newPostImageUrl && !hasBandcampLink);
+  const hasAttachedPhoto = attachedImageFiles.length > 0 || hasDirectPhotoUrl;
+  const hasMusicAttachment = Boolean(attachedSong || hasBandcampLink || tapeAudioUrl || attachedAudioFiles.length > 0);
+  const moreActiveCount =
+    (pollQuestion ? 1 : 0) +
+    (merchDropName ? 1 : 0) +
+    (tapeTitle ? 1 : 0) +
+    (localClassifiedTitle ? 1 : 0) +
+    (activeScheduledTime ? 1 : 0);
+
+  const handleDroppedPhotoFiles = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const nonImages = files.filter((f) => !f.type.startsWith('image/'));
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) {
+      if (triggerNotification) triggerNotification('⚠️ Please drop PNG, JPG, or WEBP image files here.');
+      return;
+    }
+    if (nonImages.length > 0 && triggerNotification) {
+      triggerNotification('ℹ️ Ignored non-image files. Use the Music tab for audio.');
+    }
+    const oversized = imageFiles.find((f) => f.size > 10 * 1024 * 1024);
+    if (oversized) {
+      if (triggerNotification) triggerNotification('⚠️ Image exceeds 10MB payload limit.');
+      return;
+    }
+    if (setSelectedMediaFiles) {
+      const nextEntries = imageFiles.map((file) => ({
+        url: URL.createObjectURL(file),
+        type: 'image' as const,
+        file,
+      }));
+      setSelectedMediaFiles([...selectedMediaFiles, ...nextEntries]);
+    }
+  };
+
   const hasAttachments =
     Boolean(newPostImageUrl) ||
     selectedMediaFiles.length > 0 ||
@@ -1571,37 +1631,66 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
     <div 
       className={
         isFullScreenModal
-          ? 'w-full flex-1 min-h-0 flex flex-col bg-zinc-950 text-left relative'
+          ? 'w-full flex-1 min-h-0 flex flex-col bg-[#090a0f] text-left relative'
           : `w-full ${theme.cardBg} border rounded-2xl p-3.5 sm:p-5 transition-all mb-2 text-left relative overflow-hidden group ${theme.cardBorderGlow}`
       }
       style={!isFullScreenModal && theme.key === 'fan_only' ? { backgroundColor: '#00133b' } : undefined}
     >
-      {/* Hidden file input for Tape Audio */}
+      {/* Hidden file input for Tape / Music Audio */}
       {handleTapeAudioUpload && (
         <input
           type="file"
           ref={tapeFileInputRef}
           onChange={handleTapeAudioUpload}
-          accept="audio/*,.mp3,.wav,.m4a"
+          accept="audio/*,.mp3,.wav,.flac,.m4a"
           className="sr-only"
         />
       )}
 
-      {/* Dynamic role background ambient glow (inline card only) */}
-      {!isFullScreenModal && (
-        <div 
-          className="absolute top-0 right-0 w-64 h-64 rounded-full blur-3xl pointer-events-none transition-all duration-500 opacity-25" 
+      {/* Fallback hidden audio input when handleTapeAudioUpload is not provided */}
+      {!handleTapeAudioUpload && handleMediaUpload && (
+        <input
+          type="file"
+          ref={audioFileInputRef}
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            const oversized = files.find((f) => f.size > 10 * 1024 * 1024);
+            if (oversized) {
+              if (triggerNotification) triggerNotification('⚠️ Audio file exceeds 10MB payload limit.');
+              return;
+            }
+            handleMediaUpload(e);
+            if (e.target) e.target.value = '';
+          }}
+          accept="audio/*,.mp3,.wav,.flac,.m4a"
+          className="sr-only"
+        />
+      )}
+
+      {/* Subtle Studio Ambient Atmosphere (adapts subtly to active persona) */}
+      {isFullScreenModal ? (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <div
+            className="absolute -top-24 left-1/2 -translate-x-1/2 w-[520px] h-[220px] rounded-full blur-[90px] opacity-20 transition-colors duration-500"
+            style={{ backgroundColor: theme.glowHex }}
+          />
+          <div className="absolute top-32 -right-24 w-72 h-72 rounded-full bg-violet-600/10 blur-[90px]" />
+          <div className="absolute top-48 -left-24 w-72 h-72 rounded-full bg-emerald-500/10 blur-[90px]" />
+        </div>
+      ) : (
+        <div
+          className="absolute top-0 right-0 w-64 h-64 rounded-full blur-3xl pointer-events-none transition-all duration-500 opacity-25"
           style={{ backgroundColor: theme.glowHex }}
         />
       )}
 
       <form
         onSubmit={handleFormSubmit}
-        className={isFullScreenModal ? 'flex-1 min-h-0 flex flex-col' : 'space-y-3'}
+        className={isFullScreenModal ? 'flex-1 min-h-0 flex flex-col relative z-10' : 'space-y-3 relative z-10'}
       >
         {isFullScreenModal && (
           <div
-            className="shrink-0 w-full bg-zinc-950 border-b border-zinc-800/80 px-4 pb-3"
+            className="shrink-0 w-full bg-[#090a0f]/90 backdrop-blur-xl px-4 pb-3 relative"
             style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
           >
             <div className="max-w-2xl mx-auto grid grid-cols-3 items-center gap-2">
@@ -1610,25 +1699,27 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
                   type="button"
                   onClick={() => onCloseModal && onCloseModal()}
                   aria-label="Cancel and close post composer"
-                  className="inline-flex items-center gap-1 px-2 py-1.5 -ml-2 rounded-lg text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-400 hover:text-white hover:bg-zinc-800/80 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-2 min-h-[40px] rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-400 hover:text-white hover:bg-white/5 transition-all cursor-pointer active:scale-95"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>CANCEL</span>
                 </button>
               </div>
 
-              <span className="text-xs font-mono font-bold uppercase tracking-widest text-white text-center truncate">
-                CREATE POST
-              </span>
+              <div className="flex flex-col items-center justify-center min-w-0">
+                <span className="text-xs font-mono font-black uppercase tracking-[0.2em] text-white text-center truncate">
+                  CREATE POST
+                </span>
+              </div>
 
               <div className="flex items-center justify-end">
                 <button
                   type="submit"
                   disabled={isSubmitDisabled}
-                  className={`inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full font-mono font-black text-[11px] uppercase tracking-wider transition-all ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl font-mono font-black text-[11px] uppercase tracking-wider transition-all duration-200 ${
                     isSubmitDisabled
-                      ? 'bg-zinc-900/90 border border-zinc-800 text-zinc-500 cursor-not-allowed opacity-70 shadow-none'
-                      : 'bg-gradient-to-r from-purple-600 via-fuchsia-600 to-teal-500 hover:from-purple-500 hover:via-fuchsia-500 hover:to-teal-400 text-white border border-teal-300/60 shadow-[0_0_18px_rgba(168,85,247,0.55),0_0_12px_rgba(20,184,166,0.45)] cursor-pointer active:scale-95'
+                      ? 'bg-[#12141e] border border-white/10 text-zinc-500 cursor-not-allowed opacity-70 shadow-none'
+                      : 'bg-gradient-to-r from-emerald-500 via-teal-500 to-violet-600 hover:from-emerald-400 hover:via-teal-400 hover:to-violet-500 text-white border border-emerald-300/50 shadow-[0_0_22px_rgba(16,185,129,0.38),0_0_16px_rgba(139,92,246,0.35),inset_0_1px_0_rgba(255,255,255,0.25)] cursor-pointer active:scale-95'
                   }`}
                 >
                   <Send className="w-3 h-3 shrink-0" />
@@ -1636,182 +1727,197 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
                 </button>
               </div>
             </div>
+            {/* Subtle neon-obsidian hairline divider */}
+            <div className="absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-white/5 via-emerald-400/35 to-violet-500/35" />
           </div>
         )}
 
         <div className={isFullScreenModal ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain' : ''}>
-          <div className={isFullScreenModal ? 'max-w-2xl mx-auto w-full px-4 py-3.5 space-y-3' : 'space-y-3'}>
-            {/* Header & Identity Section */}
-            <div className={`flex flex-col gap-3 pb-3 border-b border-zinc-800/80 ${isFullScreenModal ? '' : 'mb-3'} relative z-10`}>
-        {/* Top Section: Larger Avatar + POSTING AS Label & Full Width Dropdown */}
-        <div className="flex items-center gap-3">
-          <div 
-            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border p-0.5 bg-black/60 shrink-0 overflow-hidden transition-all relative flex items-center justify-center"
-            style={{ borderColor: `${theme.glowHex}80`, boxShadow: `0 0 12px ${theme.glowHex}40` }}
-          >
-            {avatarUrl && (
-              <img 
-                src={avatarUrl} 
-                alt={displayName} 
-                className="w-full h-full object-cover rounded-full" 
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  handleImageErrorWithCache(e, avatarUrl, undefined).catch(() => {});
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.style.display = 'none';
-                  if (e.currentTarget.nextElementSibling) {
-                    (e.currentTarget.nextElementSibling as HTMLElement).style.display = 'flex';
-                  }
-                }}
-              />
-            )}
-            <div className={`w-full h-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-sm ${avatarUrl ? 'hidden' : ''}`} style={{ color: theme.glowHex }}>
-              {(displayName || 'U').charAt(0).toUpperCase()}
-            </div>
-          </div>
+          <div className={isFullScreenModal ? 'max-w-2xl mx-auto w-full px-4 pt-4 pb-8 space-y-3.5' : 'space-y-3'}>
+            {/* Header & Identity Stage Card */}
+            <div className={`flex flex-col gap-3 p-3 sm:p-3.5 rounded-2xl bg-gradient-to-b from-[#121520]/95 to-[#0b0d15]/95 border border-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)] ${isFullScreenModal ? '' : 'mb-1'} relative z-10`}>
+              {/* Top Section: Glowing Avatar + POSTING AS Label & Full Width Dropdown */}
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 p-0.5 bg-[#090a0f] shrink-0 overflow-hidden transition-all relative flex items-center justify-center"
+                  style={{ borderColor: `${theme.glowHex}95`, boxShadow: `0 0 18px ${theme.glowHex}45` }}
+                >
+                  {avatarUrl && (
+                    <img
+                      src={avatarUrl}
+                      alt={displayName}
+                      className="w-full h-full object-cover rounded-full"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        handleImageErrorWithCache(e, avatarUrl, undefined).catch(() => {});
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.style.display = 'none';
+                        if (e.currentTarget.nextElementSibling) {
+                          (e.currentTarget.nextElementSibling as HTMLElement).style.display = 'flex';
+                        }
+                      }}
+                    />
+                  )}
+                  <div className={`w-full h-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-sm ${avatarUrl ? 'hidden' : ''}`} style={{ color: theme.glowHex }}>
+                    {(displayName || 'U').charAt(0).toUpperCase()}
+                  </div>
+                </div>
 
-          <div className="flex flex-col gap-1 min-w-0 flex-1">
-            <span className="text-[10px] sm:text-xs font-mono text-zinc-400 font-bold uppercase tracking-wider">
-              Posting as:
-            </span>
-            <select
-              value={activePersona.id}
-              onChange={(e) => {
-                if (e.target.value === '__create_new_entity__') {
-                  setShowCreateEntityModal(true);
-                  return;
-                }
-                setPostIdentity(e.target.value);
-              }}
-              className={`w-full bg-[#07050d] text-xs sm:text-sm font-mono font-bold border rounded-xl px-3 py-2 focus:outline-none transition-all cursor-pointer truncate ${theme.badgeText} ${theme.accentBorder}`}
-              title="Select which workspace, band, or public brand entity you are publishing as"
-            >
-              {availablePersonas.map((p) => (
-                <option key={p.id} value={p.id} className="bg-[#0b0d14] text-white">
-                  {p.name} ({p.roleBadge})
-                </option>
-              ))}
-              <option value="__create_new_entity__" className="bg-[#181206] text-amber-300 font-bold">
-                + Register New Organization / Festival Page
-              </option>
-            </select>
-
-            {activePersona.entityId && activePersona.entityCategory === 'festival' && (() => {
-              const entObj = getEntityByIdOrSlug(activePersona.entityId);
-              const entEditions = entObj ? getEditionsForEntity(entObj.id) : [];
-              const primaryEd = entEditions[0];
-              return (
-                <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (entObj) setLineupModalEntity(entObj);
+                <div className="flex flex-col gap-1 min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono text-zinc-400 font-bold uppercase tracking-widest">
+                      Posting as
+                    </span>
+                    <span className="text-[9.5px] font-mono text-zinc-500 truncate">
+                      {roleBadgeTitle}
+                    </span>
+                  </div>
+                  <select
+                    value={activePersona.id}
+                    onChange={(e) => {
+                      if (e.target.value === '__create_new_entity__') {
+                        setShowCreateEntityModal(true);
+                        return;
+                      }
+                      setPostIdentity(e.target.value);
                     }}
-                    className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-[10px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer"
-                    title="Open Festival Edition & Lineup Roster Editor"
+                    className={`w-full bg-[#090a0f] text-xs sm:text-sm font-mono font-bold border rounded-xl px-3 py-2 focus:outline-none transition-all cursor-pointer truncate ${theme.badgeText} ${theme.accentBorder} hover:border-white/30`}
+                    title="Select which workspace, band, or public brand entity you are publishing as"
                   >
-                    <Sparkles className="w-3 h-3 text-amber-400" />
-                    <span>Manage Lineup</span>
-                  </button>
-                  {primaryEd && (
+                    {availablePersonas.map((p) => (
+                      <option key={p.id} value={p.id} className="bg-[#0b0d14] text-white">
+                        {p.name} ({p.roleBadge})
+                      </option>
+                    ))}
+                    <option value="__create_new_entity__" className="bg-[#181206] text-amber-300 font-bold">
+                      + Register New Organization / Festival Page
+                    </option>
+                  </select>
+
+                  {activePersona.entityId && activePersona.entityCategory === 'festival' && (() => {
+                    const entObj = getEntityByIdOrSlug(activePersona.entityId);
+                    const entEditions = entObj ? getEditionsForEntity(entObj.id) : [];
+                    const primaryEd = entEditions[0];
+                    return (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (entObj) setLineupModalEntity(entObj);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-[10px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer"
+                          title="Open Festival Edition & Lineup Roster Editor"
+                        >
+                          <Sparkles className="w-3 h-3 text-amber-400" />
+                          <span>Manage Lineup</span>
+                        </button>
+                        {primaryEd && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAttachedFestivalEditionId(
+                                attachedFestivalEditionId === primaryEd.id ? '' : primaryEd.id
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer transition-all ${
+                              attachedFestivalEditionId === primaryEd.id
+                                ? 'bg-emerald-950/90 border-emerald-500 text-emerald-300'
+                                : 'bg-zinc-900/90 border-zinc-700 text-zinc-300 hover:text-white'
+                            }`}
+                            title="Attach interactive Festival Lineup Billing Card to this post"
+                          >
+                            <Ticket className="w-3 h-3 text-amber-400" />
+                            <span>
+                              {attachedFestivalEditionId === primaryEd.id
+                                ? '✓ Lineup Card Attached'
+                                : '+ Attach Lineup Card'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* Balanced Full-Width Location & Scope Controls */}
+              <div className="grid grid-cols-2 gap-2 w-full">
+                {/* Automatic Location Display */}
+                {isScrapingLocation ? (
+                  <span className="w-full min-h-[38px] text-[10px] font-mono text-zinc-300 animate-pulse flex items-center justify-center gap-1.5 bg-[#090a0f] px-3 py-1.5 rounded-xl border border-white/10">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-400 shrink-0" />
+                    <span className="truncate">Detecting...</span>
+                  </span>
+                ) : scrapedLocation ? (
+                  <div className="w-full min-h-[38px] inline-flex items-center justify-between gap-1.5 text-[11px] font-mono text-emerald-300 bg-emerald-500/10 px-3 py-1.5 rounded-xl border border-emerald-500/35">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="truncate font-bold">{scrapedLocation}</span>
+                    </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setAttachedFestivalEditionId(
-                          attachedFestivalEditionId === primaryEd.id ? '' : primaryEd.id
-                        )
-                      }
-                      className={`px-2 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer transition-all ${
-                        attachedFestivalEditionId === primaryEd.id
-                          ? 'bg-emerald-950/90 border-emerald-500 text-emerald-300'
-                          : 'bg-zinc-900/90 border-zinc-700 text-zinc-300 hover:text-white'
-                      }`}
-                      title="Attach interactive Festival Lineup Billing Card to this post"
+                      title="Clear location"
+                      onClick={() => {
+                        setScrapedLocation(null);
+                        setIncludeAutoLocation(false);
+                        if (setTaggedVenue && taggedVenue === scrapedLocation) {
+                          setTaggedVenue('');
+                        }
+                      }}
+                      className="text-zinc-400 hover:text-rose-400 cursor-pointer p-0.5 shrink-0"
                     >
-                      <Ticket className="w-3 h-3 text-amber-400" />
-                      <span>
-                        {attachedFestivalEditionId === primaryEd.id
-                          ? '✓ Lineup Card Attached'
-                          : '+ Attach Lineup Card'}
-                      </span>
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
-        </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={fetchAutoLocation}
+                    className="w-full min-h-[38px] text-[11px] font-mono font-bold text-zinc-300 hover:text-white flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#090a0f] hover:bg-white/[0.04] border border-white/10 hover:border-emerald-500/40 transition-all cursor-pointer active:scale-[0.98]"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span className="truncate">Detect Location</span>
+                  </button>
+                )}
 
-        {/* Centered Buttons Underneath: Location Display & Scope Selector */}
-        <div className="flex items-center justify-center gap-2 w-full flex-wrap pt-1">
-          {/* Automatic Location Display */}
-          {isScrapingLocation ? (
-            <span className="text-[9.5px] font-mono text-zinc-400 animate-pulse flex items-center gap-1 bg-black/40 px-3 py-1.5 rounded-xl border border-zinc-800">
-              <RefreshCw className="w-3 h-3 animate-spin text-rose-400" /> Detecting location...
-            </span>
-          ) : scrapedLocation ? (
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-400 bg-emerald-950/70 px-3 py-1.5 rounded-xl border border-emerald-800/80 shadow-sm">
-              <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
-              <span className="truncate font-bold">{scrapedLocation}</span>
-              <button
-                type="button"
-                title="Clear location"
-                onClick={() => {
-                  setScrapedLocation(null);
-                  setIncludeAutoLocation(false);
-                  if (setTaggedVenue && taggedVenue === scrapedLocation) {
-                    setTaggedVenue('');
-                  }
-                }}
-                className="text-zinc-400 hover:text-rose-400 ml-0.5 cursor-pointer p-0.5"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                {/* Scope Selector Button */}
+                <button
+                  type="button"
+                  onClick={() => togglePanel('scope')}
+                  className={`w-full min-h-[38px] text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border transition-all cursor-pointer active:scale-[0.98] ${
+                    postScope !== 'public' || activePanel === 'scope'
+                      ? 'bg-violet-500/15 text-violet-200 border-violet-400/60 shadow-[0_0_14px_rgba(139,92,246,0.22)]'
+                      : 'bg-[#090a0f] hover:bg-white/[0.04] text-zinc-300 hover:text-white border-white/10 hover:border-violet-500/40'
+                  }`}
+                  title="Select transmission privacy scope"
+                >
+                  <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span className="truncate">Scope: {postScope.toUpperCase()}</span>
+                </button>
+              </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={fetchAutoLocation}
-              className={`text-[11px] font-mono hover:text-white flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-colors cursor-pointer ${theme.badgeBg} ${theme.badgeText} ${theme.accentBorder}`}
-            >
-              <MapPin className="w-3 h-3 text-rose-400" />
-              <span>Detect Location</span>
-            </button>
-          )}
 
-          {/* Scope Selector Button */}
-          <button
-            type="button"
-            onClick={() => togglePanel('scope')}
-            className={`text-[11px] font-mono font-bold hover:text-white flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-all cursor-pointer ${
-              postScope !== 'public' || activePanel === 'scope'
-                ? `${theme.activeBtnStyle} text-cyan-300 border-cyan-500/60 shadow-[0_0_10px_rgba(6,182,212,0.3)]`
-                : `${theme.badgeBg} ${theme.badgeText} ${theme.accentBorder}`
-            }`}
-            title="Select transmission privacy scope"
-          >
-            <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span>SCOPE: {postScope.toUpperCase()}</span>
-          </button>
-        </div>
-      </div>
-
-        {/* Main Textarea Input with Monospace Transmission Character Counter */}
-        <div className="relative w-full">
+        {/* Main Studio Writing Stage */}
+        <div className="relative w-full rounded-2xl bg-[#0d1018] border border-white/10 focus-within:border-emerald-400/55 focus-within:shadow-[0_0_0_1px_rgba(16,185,129,0.18),0_12px_32px_rgba(0,0,0,0.45)] transition-all shadow-[inset_0_2px_10px_rgba(0,0,0,0.45)]">
           <textarea
             ref={textareaRef}
             value={newPostText}
             onChange={handleTextareaChange}
             onKeyDown={handleTextareaKeyDown}
-            placeholder="Share an update, setlist, or news... Type @ to tag profiles, bands, or venues!"
+            placeholder="Share an update, setlist, riff, or show flyer... Type @ to tag bands, profiles, or venues."
             maxLength={1500}
-            className={`w-full bg-[#0d0914] border rounded-xl p-3.5 pb-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none font-mono resize-none min-h-[115px] transition-all ${theme.inputBorder} ${theme.inputFocus}`}
+            className="w-full bg-transparent px-4 pt-3.5 pb-2 text-[13px] leading-relaxed text-white placeholder:text-zinc-500 focus:outline-none font-mono resize-none min-h-[126px]"
             rows={5}
           />
-          <div className="absolute bottom-2.5 right-3 text-[9px] font-mono text-zinc-500 select-none pointer-events-none">
-            {newPostText.length} / 1500
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-t border-white/[0.06] bg-black/20 rounded-b-2xl">
+            <span className="text-[10px] font-mono text-zinc-500 truncate">
+              Scene &amp; music updates welcome • Off-topic or abusive posts are moderated
+            </span>
+            <span className="text-[10px] font-mono tabular-nums text-zinc-500 shrink-0 select-none">
+              {newPostText.length} / 1500
+            </span>
           </div>
-          
+
           {/* Mention & Tag Popover */}
           {mentionQuery !== null && mentionCursorPos && (
             <div 
@@ -1934,409 +2040,451 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
           )}
         </div>
 
-        {/* Concise Music-Ecosystem Guidelines Callout (Directly below textarea, above 2-column attachment grid) */}
-        <div className="flex items-center gap-1.5 text-[9.5px] font-mono text-amber-300/85 bg-amber-950/25 border border-amber-500/25 rounded-lg px-2.5 py-1.5 leading-snug">
-          <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
-          <span>
-            Music & scene updates welcome. Off-topic, political, or abusive posts are moderated.
-          </span>
-        </div>
+        {/* Full-Width 5-Pad Tactile Studio Attachment Dock */}
+        <div className="space-y-2">
+          <div className="grid grid-cols-5 gap-1.5 sm:gap-2 w-full">
+            {/* Pad 1: Photo */}
+            <button
+              type="button"
+              onClick={() => triggerQuickPanel('media')}
+              className={`relative w-full min-h-[58px] sm:min-h-[62px] px-1 py-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer active:scale-[0.96] group ${
+                activePanel === 'media' || hasAttachedPhoto
+                  ? 'bg-gradient-to-b from-emerald-500/20 to-emerald-950/35 border-emerald-400/75 text-emerald-200 shadow-[0_0_18px_rgba(16,185,129,0.25),inset_0_1px_0_rgba(16,185,129,0.35)]'
+                  : 'bg-gradient-to-b from-[#141724] to-[#0c0e16] border-white/10 text-zinc-300 hover:border-emerald-400/50 hover:from-[#161c28] hover:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              }`}
+            >
+              {attachedImageFiles.length > 0 && (
+                <span className="absolute top-1 right-1.5 text-[9px] font-mono font-black tabular-nums text-emerald-300">
+                  {attachedImageFiles.length}
+                </span>
+              )}
+              <span className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                activePanel === 'media' || hasAttachedPhoto
+                  ? 'bg-emerald-500/25 text-emerald-300'
+                  : 'bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500/20'
+              }`}>
+                <ImageIcon className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="text-[10px] sm:text-[10.5px] font-mono font-bold tracking-tight whitespace-nowrap truncate max-w-full">
+                Photo
+              </span>
+            </button>
 
-        {/* Flyer & Tour Announcement Smart Companion Prompt (Completely Optional) */}
-        {(Boolean(newPostImageUrl) || selectedMediaFiles.length > 0) && (
-          <div className="p-2.5 sm:p-3 rounded-xl bg-gradient-to-r from-amber-950/40 via-zinc-950/80 to-amber-950/30 border border-amber-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 animate-in fade-in">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0 mt-0.5 sm:mt-0">
-                <Ticket className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 text-left">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[10px] font-mono font-black uppercase tracking-wider text-amber-400">
-                    🎪 Sharing a Show, Fest or Tour Flyer?
-                  </span>
-                  <span className="text-[8.5px] font-mono px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-500/30 font-bold">
-                    OPTIONAL
-                  </span>
-                </div>
-                <p className="text-[10px] text-zinc-300 font-mono leading-tight mt-0.5">
-                  {eventTitle
-                    ? `Attached Event: "${eventTitle}" (${eventDate || 'Date set'} @ ${eventLocationName || taggedVenue || 'Venue set'})`
-                    : 'Attach ticket links & date details to generate an interactive event page on the scene calendar with duplicate prevention.'}
-                </p>
-              </div>
-            </div>
+            {/* Pad 2: Video */}
+            <button
+              type="button"
+              onClick={() => triggerQuickPanel('video')}
+              className={`relative w-full min-h-[58px] sm:min-h-[62px] px-1 py-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer active:scale-[0.96] group ${
+                activePanel === 'video' || youtubeUrl
+                  ? 'bg-gradient-to-b from-rose-500/20 to-rose-950/35 border-rose-400/75 text-rose-200 shadow-[0_0_18px_rgba(244,63,94,0.25),inset_0_1px_0_rgba(244,63,94,0.35)]'
+                  : 'bg-gradient-to-b from-[#141724] to-[#0c0e16] border-white/10 text-zinc-300 hover:border-rose-400/50 hover:from-[#1a1624] hover:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              }`}
+            >
+              <span className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                activePanel === 'video' || youtubeUrl
+                  ? 'bg-rose-500/25 text-rose-300'
+                  : 'bg-rose-500/10 text-rose-400 group-hover:bg-rose-500/20'
+              }`}>
+                <Video className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="text-[10px] sm:text-[10.5px] font-mono font-bold tracking-tight whitespace-nowrap truncate max-w-full">
+                Video
+              </span>
+            </button>
 
-            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+            {/* Pad 3: Music */}
+            <button
+              type="button"
+              onClick={() => triggerQuickPanel('song')}
+              className={`relative w-full min-h-[58px] sm:min-h-[62px] px-1 py-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer active:scale-[0.96] group ${
+                activePanel === 'song' || hasMusicAttachment
+                  ? 'bg-gradient-to-b from-violet-500/25 to-violet-950/40 border-violet-400/80 text-violet-200 shadow-[0_0_18px_rgba(139,92,246,0.28),inset_0_1px_0_rgba(139,92,246,0.35)]'
+                  : 'bg-gradient-to-b from-[#141724] to-[#0c0e16] border-white/10 text-zinc-300 hover:border-violet-400/50 hover:from-[#181628] hover:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              }`}
+            >
+              <span className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                activePanel === 'song' || hasMusicAttachment
+                  ? 'bg-violet-500/25 text-violet-300'
+                  : 'bg-violet-500/10 text-violet-400 group-hover:bg-violet-500/20'
+              }`}>
+                <Music className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="text-[10px] sm:text-[10.5px] font-mono font-bold tracking-tight whitespace-nowrap truncate max-w-full">
+                Music
+              </span>
+            </button>
+
+            {/* Pad 4: Event / Tickets */}
+            <button
+              type="button"
+              onClick={() => triggerQuickPanel('event')}
+              className={`relative w-full min-h-[58px] sm:min-h-[62px] px-1 py-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer active:scale-[0.96] group ${
+                eventTitle || eventData || activePanel === 'event'
+                  ? 'bg-gradient-to-b from-amber-500/20 to-amber-950/35 border-amber-400/75 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.25),inset_0_1px_0_rgba(245,158,11,0.35)]'
+                  : 'bg-gradient-to-b from-[#141724] to-[#0c0e16] border-white/10 text-zinc-300 hover:border-amber-400/50 hover:from-[#1b1922] hover:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              }`}
+            >
+              <span className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                eventTitle || eventData || activePanel === 'event'
+                  ? 'bg-amber-500/25 text-amber-300'
+                  : 'bg-amber-500/10 text-amber-400 group-hover:bg-amber-500/20'
+              }`}>
+                <Ticket className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="text-[10px] sm:text-[10.5px] font-mono font-bold tracking-tight whitespace-nowrap truncate max-w-full">
+                {eventTitle ? 'Linked' : 'Events'}
+              </span>
+            </button>
+
+            {/* Pad 5: + More */}
+            <button
+              type="button"
+              onClick={() => setIsMoreAttachmentsOpen((prev) => !prev)}
+              aria-expanded={isMoreAttachmentsOpen}
+              className={`relative w-full min-h-[58px] sm:min-h-[62px] px-1 py-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer active:scale-[0.96] group ${
+                isMoreAttachmentsOpen ||
+                moreActiveCount > 0 ||
+                activePanel === 'poll' ||
+                activePanel === 'merch' ||
+                activePanel === 'tape' ||
+                activePanel === 'classified' ||
+                showScheduler
+                  ? 'bg-gradient-to-b from-white/15 to-violet-950/30 border-violet-400/60 text-white shadow-[0_0_16px_rgba(139,92,246,0.2),inset_0_1px_0_rgba(255,255,255,0.18)]'
+                  : 'bg-gradient-to-b from-[#141724] to-[#0c0e16] border-white/10 text-zinc-400 hover:border-white/25 hover:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              }`}
+            >
+              {moreActiveCount > 0 && (
+                <span className="absolute top-1 right-1.5 text-[9px] font-mono font-black tabular-nums text-violet-300">
+                  {moreActiveCount}
+                </span>
+              )}
+              <span className={`w-7 h-7 rounded-lg flex items-center justify-center transition-transform duration-200 ${
+                isMoreAttachmentsOpen
+                  ? 'bg-white/15 text-white rotate-45'
+                  : 'bg-white/[0.06] text-zinc-300 group-hover:bg-white/10 group-hover:text-white'
+              }`}>
+                <Plus className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="text-[10px] sm:text-[10.5px] font-mono font-bold tracking-tight whitespace-nowrap truncate max-w-full">
+                {isMoreAttachmentsOpen ? 'Less' : 'More'}
+              </span>
+            </button>
+          </div>
+
+          {/* Full-Width Overflow Studio Grid (+ More) */}
+          {isMoreAttachmentsOpen && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-gradient-to-b from-[#10131e] to-[#0b0d14] border border-white/10 shadow-[0_10px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] animate-in fade-in duration-150">
               <button
                 type="button"
-                onClick={() => togglePanel('event')}
-                className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
-                  eventTitle
-                    ? 'bg-amber-500 text-black border-amber-400 hover:bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                    : 'bg-amber-950/80 hover:bg-amber-900 border-amber-500/60 text-amber-300 hover:text-white'
+                onClick={() => triggerQuickPanel('poll')}
+                className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-[11px] font-mono font-bold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] ${
+                  activePanel === 'poll' || pollQuestion
+                    ? 'bg-cyan-500/15 border-cyan-400/70 text-cyan-200 shadow-[0_0_14px_rgba(6,182,212,0.2)]'
+                    : 'bg-[#090a0f] border-white/10 text-zinc-300 hover:border-cyan-400/50 hover:text-white'
                 }`}
               >
-                {eventTitle ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>EDIT EVENT PAGE</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>+ ADD EVENT / TICKETS</span>
-                  </>
-                )}
+                <BarChart2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span className="truncate">Poll</span>
               </button>
 
-              {eventTitle && (
+              {!isFanRole && (
                 <button
                   type="button"
-                  onClick={handleClearEventDetails}
-                  className="p-1.5 text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer"
-                  title="Remove event details"
+                  onClick={() => {
+                    if (setShowMerchDropModal) setShowMerchDropModal(true);
+                    else triggerQuickPanel('merch');
+                  }}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-[11px] font-mono font-bold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] ${
+                    merchDropName || activePanel === 'merch'
+                      ? 'bg-fuchsia-500/15 border-fuchsia-400/70 text-fuchsia-200 shadow-[0_0_14px_rgba(217,70,239,0.2)]'
+                      : 'bg-[#090a0f] border-white/10 text-zinc-300 hover:border-fuchsia-400/50 hover:text-white'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <ShoppingBag className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+                  <span className="truncate">Merch Drop</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => triggerQuickPanel('tape')}
+                className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-[11px] font-mono font-bold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] ${
+                  activePanel === 'tape' || tapeTitle || tapeAudioUrl
+                    ? 'bg-violet-500/15 border-violet-400/70 text-violet-200 shadow-[0_0_14px_rgba(139,92,246,0.2)]'
+                    : 'bg-[#090a0f] border-white/10 text-zinc-300 hover:border-violet-400/50 hover:text-white'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                <span className="truncate">Tape / Demo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => triggerQuickPanel('classified')}
+                className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-[11px] font-mono font-bold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] ${
+                  activePanel === 'classified' || localClassifiedTitle
+                    ? 'bg-amber-500/15 border-amber-400/70 text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
+                    : 'bg-[#090a0f] border-white/10 text-zinc-300 hover:border-amber-400/50 hover:text-white'
+                }`}
+              >
+                <Pin className="w-3.5 h-3.5 text-amber-400 rotate-45 shrink-0" />
+                <span className="truncate">Classified / Gear</span>
+              </button>
+
+              {isFullScreenModal && (
+                <button
+                  type="button"
+                  onClick={() => setShowScheduler((prev) => !prev)}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-[11px] font-mono font-bold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] ${
+                    !isFanRole ? 'col-span-2 sm:col-span-2' : 'col-span-1'
+                  } ${
+                    showScheduler || activeScheduledTime
+                      ? 'bg-emerald-500/15 border-emerald-400/70 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.2)]'
+                      : 'bg-[#090a0f] border-white/10 text-zinc-300 hover:border-emerald-400/50 hover:text-white'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate">{activeScheduledTime ? 'Scheduled Dispatch' : 'Schedule Post'}</span>
                 </button>
               )}
             </div>
-          </div>
-        )}
-
-        {/* Attachment Action Buttons Layout (4 Rows of 2) */}
-        <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-          {/* Row 1: +PHOTO/ MEDIA, +EVENT / TICKETS */}
-          <button
-            type="button"
-            onClick={() => togglePanel('media')}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              activePanel === 'media' || newPostImageUrl || selectedMediaFiles.length > 0
-                ? theme.activeBtnStyle
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <ImageIcon className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
-            <span className="truncate">+PHOTO / MEDIA</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => togglePanel('event')}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              eventTitle || eventData || activePanel === 'event'
-                ? 'bg-amber-950/70 border-amber-500 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.35)] font-bold'
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <Ticket className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-            <span className="truncate text-amber-300">
-              {eventTitle ? '✓ EVENT ATTACHED' : '+EVENT / TICKETS'}
-            </span>
-          </button>
-
-          {/* Row 2: +VIDEO, +MUSIC */}
-          <button
-            type="button"
-            onClick={() => togglePanel('video')}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              activePanel === 'video' || youtubeUrl
-                ? theme.activeBtnStyle
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <Video className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
-            <span className="truncate">+VIDEO</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (setShowSongModal) setShowSongModal(true);
-              else togglePanel('song');
-            }}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              attachedSong || activePanel === 'song'
-                ? theme.activeBtnStyle
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <Music className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
-            <span className="truncate">+MUSIC</span>
-          </button>
-
-          {/* Row 3: +POLL, +MERCH DROP */}
-          <button
-            type="button"
-            onClick={() => togglePanel('poll')}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              activePanel === 'poll' || pollQuestion
-                ? theme.activeBtnStyle
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <BarChart2 className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
-            <span className="truncate">+POLL</span>
-          </button>
-
-          {!isFanRole && (
-            <button
-              type="button"
-              onClick={() => {
-                if (setShowMerchDropModal) setShowMerchDropModal(true);
-                else togglePanel('merch');
-              }}
-              className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-                merchDropName || activePanel === 'merch'
-                  ? theme.activeBtnStyle
-                  : theme.inactiveBtnStyle
-              }`}
-            >
-              <ShoppingBag className="w-3.5 h-3.5 shrink-0" style={{ color: theme.glowHex }} />
-              <span className="truncate">+MERCH DROP</span>
-            </button>
           )}
-
-          {/* Row 4: +TAPE / DEMO, +CLASSIFIED / GEAR */}
-          <button
-            type="button"
-            onClick={() => togglePanel('tape')}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              activePanel === 'tape' || tapeTitle || tapeAudioUrl
-                ? theme.activeBtnStyle
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" style={{ color: theme.glowHex }} />
-            <span className="truncate">+TAPE / DEMO</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => togglePanel('classified')}
-            className={`w-full px-2 py-2.5 rounded-xl border text-[10px] font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer truncate ${
-              activePanel === 'classified' || localClassifiedTitle
-                ? 'bg-amber-950/70 border-amber-500 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-                : theme.inactiveBtnStyle
-            }`}
-          >
-            <Pin className="w-3.5 h-3.5 shrink-0 text-amber-400 rotate-45" />
-            <span className="truncate">+CLASSIFIED / GEAR</span>
-          </button>
         </div>
 
         {/* Dynamic Panels */}
         <div ref={panelsAnchorRef} className="h-0 w-full" aria-hidden="true" />
 
-        {/* Media Input Panel (Native Images, Audio Stems & Bandcamp Link Resolver) */}
+        {/* Dedicated Photo Upload Drawer (Image-Only Controls) */}
         {activePanel === 'media' && (
-          <div className={`${theme.panelBg} p-3.5 rounded-xl border ${theme.panelBorder} space-y-3 animate-in fade-in duration-150`}>
-            <div className={`flex items-center justify-between text-[10px] font-mono ${theme.badgeText} font-bold uppercase`}>
-              <div className="flex items-center gap-1.5">
-                <ImageIcon className={`w-3.5 h-3.5 ${theme.accentText}`} />
-                <span>UPLOAD PHOTOS, AUDIO STEMS, OR BANDCAMP LINK</span>
+          <div className="bg-gradient-to-b from-[#111521] to-[#0b0d14] p-4 rounded-2xl border border-emerald-500/30 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(16,185,129,0.2)] space-y-3 animate-in fade-in duration-150">
+            <div className="flex items-center justify-between text-[10.5px] font-mono text-emerald-300 font-bold uppercase tracking-wider">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+                  <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                </span>
+                <span>ADD PHOTOS &amp; FLYERS</span>
               </div>
-              <button type="button" onClick={() => setActivePanel(null)} className="text-zinc-500 hover:text-zinc-300"><X className="w-3.5 h-3.5" /></button>
+              <button
+                type="button"
+                onClick={() => setActivePanel(null)}
+                className="text-zinc-500 hover:text-zinc-200 p-1 rounded-lg hover:bg-white/5 cursor-pointer transition-colors"
+                aria-label="Close photo uploader"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            {/* 1. Native file upload for images and audio files (.mp3, .wav) with centered text (Drop Zone First) */}
-            <div 
+            {/* 1. Tactile Image-Only Dropzone (Click or Drag-and-Drop) */}
+            <div
               onClick={() => fileInputRef.current?.click()}
-              className={`flex flex-col items-center justify-center text-center w-full min-h-[85px] border-2 ${theme.inputBorder} border-dashed rounded-xl cursor-pointer ${theme.innerPanelBg} hover:opacity-90 transition-colors p-3`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isPhotoDragOver) setIsPhotoDragOver(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsPhotoDragOver(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsPhotoDragOver(false);
+                handleDroppedPhotoFiles(e.dataTransfer?.files || null);
+              }}
+              className={`flex flex-col items-center justify-center text-center w-full min-h-[96px] border-2 border-dashed rounded-xl cursor-pointer transition-all duration-200 p-4 group ${
+                isPhotoDragOver
+                  ? 'border-emerald-400 bg-emerald-500/15 shadow-[0_0_24px_rgba(16,185,129,0.2)]'
+                  : 'border-white/15 bg-[#090a0f]/90 hover:border-emerald-400/60 hover:bg-emerald-950/20'
+              }`}
             >
-              <div className="flex flex-col items-center justify-center text-center">
-                <Upload className={`w-5 h-5 mb-1.5 ${theme.accentText}`} />
-                <p className="text-[10px] font-mono text-zinc-300 font-bold text-center">CLICK OR DRAG NATIVE IMAGES & AUDIO (.MP3, .WAV)</p>
-                <p className="text-[9px] font-mono text-zinc-500 text-center mt-0.5">Supports PNG, JPG, WEBP, MP3, WAV up to 10MB</p>
-              </div>
-              <input 
+              <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
+                <Upload className="w-4 h-4 text-emerald-400" />
+              </span>
+              <p className="text-xs font-mono text-zinc-100 font-bold">
+                Click or drag photos here
+              </p>
+              <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                PNG, JPG, WEBP up to 10MB
+              </p>
+              <input
                 ref={fileInputRef}
-                type="file" 
-                className="hidden" 
-                accept="image/*,audio/*,.mp3,.wav,.flac,.m4a" 
-                multiple 
+                type="file"
+                className="hidden"
+                accept="image/*"
+                multiple
                 onChange={(e) => {
                   const files = Array.from(e.target.files || []);
-                  const oversized = files.find(f => f.size > 10 * 1024 * 1024);
+                  const oversized = files.find((f) => f.size > 10 * 1024 * 1024);
                   if (oversized) {
-                    if (triggerNotification) triggerNotification("⚠️ File exceeds 10MB payload limit.");
+                    if (triggerNotification) triggerNotification('⚠️ Image exceeds 10MB payload limit.');
                     return;
                   }
                   if (handleMediaUpload) handleMediaUpload(e);
-                  // Reset input value so selecting the same file again triggers change event
                   if (e.target) e.target.value = '';
-                }} 
+                }}
               />
             </div>
 
-            {/* 2. Album Organizer Picker (Existing Photo Pit Albums Only) */}
-            <div className={`${theme.innerPanelBg} p-2.5 rounded-xl border ${theme.inputBorder} space-y-2`}>
-              <div className="flex items-center justify-between text-[9px] font-mono text-zinc-400 font-bold uppercase">
-                <span className={`flex items-center gap-1 ${theme.badgeText}`}>
-                  <Folder className={`w-3 h-3 ${theme.accentText}`} /> PHOTO PIT ALBUM
-                </span>
-                {!isCreatingNewAlbum && (
-                  <button
-                    type="button"
-                    onClick={() => setIsCreatingNewAlbum(true)}
-                    className={`${theme.accentText} hover:opacity-80 flex items-center gap-1 font-bold cursor-pointer`}
+            {/* 2. Immediate Large Horizontal Preview Strip */}
+            {hasAttachedPhoto && (
+              <div className="flex items-center gap-2.5 overflow-x-auto pb-1">
+                {attachedImageFiles.map(({ entry, originalIndex }) => (
+                  <div
+                    key={`photo-preview-${entry.file?.name || entry.url}-${originalIndex}`}
+                    className="relative w-32 h-32 sm:w-36 sm:h-36 shrink-0 rounded-xl overflow-hidden border border-emerald-500/40 bg-[#090a0f] shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
                   >
-                    <Plus className="w-3 h-3" /> CREATE NEW ALBUM
-                  </button>
-                )}
-              </div>
-
-              {isCreatingNewAlbum ? (
-                <div className="flex items-center gap-2 animate-in fade-in">
-                  <input
-                    type="text"
-                    placeholder="Enter new Photo Pit album title..."
-                    value={newAlbumInput}
-                    onChange={(e) => setNewAlbumInput(e.target.value)}
-                    className={`flex-1 ${theme.panelBg} text-xs text-white placeholder:text-zinc-600 border ${theme.inputBorder} rounded-lg p-1.5 font-mono ${theme.inputFocus}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (newAlbumInput.trim()) {
-                        const name = newAlbumInput.trim();
-                        let nextList = availableAlbums;
-                        if (!availableAlbums.some(a => a.toLowerCase() === name.toLowerCase())) {
-                          nextList = [...availableAlbums, name];
-                          setAvailableAlbums(nextList);
-                          await persistPhotoPitFolders(nextList, userProfile, portalRole, setUserProfile);
-                        }
-                        setSelectedAlbum(name);
-                        setNewAlbumInput('');
-                        setIsCreatingNewAlbum(false);
-                      }
-                    }}
-                    className="bg-rose-900/60 hover:bg-rose-800 text-rose-200 text-[10px] font-mono font-bold px-3 py-1.5 rounded-lg border border-rose-700 cursor-pointer"
-                  >
-                    SAVE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsCreatingNewAlbum(false)}
-                    className="text-zinc-500 hover:text-zinc-300 text-[10px] font-mono p-1"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <select
-                  value={selectedAlbum}
-                  onChange={(e) => setSelectedAlbum(e.target.value)}
-                  className={`w-full ${theme.panelBg} text-xs ${theme.badgeText} border ${theme.inputBorder} rounded-lg p-2 font-mono ${theme.inputFocus} cursor-pointer`}
-                >
-                  {availableAlbums.map((album, idx) => (
-                    <option key={`album-${album}-${idx}`} value={album} className="bg-black text-white">
-                      📁 Photo Pit: {album}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* 2.8 Search Songs on Bandcamp Helper */}
-            <BandcampSearchHelper
-              onSelectTrack={handleSelectBandcampTrack}
-              theme={theme}
-            />
-
-            {/* 3. Direct Image or Bandcamp URL input */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-[9px] font-mono text-zinc-400 uppercase font-bold block">Or Paste Direct Image / Bandcamp Track Link</label>
-                {isBandcampUrl(newPostImageUrl) && (
-                  <span className="text-[8px] font-mono font-bold text-cyan-400 bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-500/30 animate-pulse">
-                    ⚡ Smart Bandcamp Slug Resolver Active
-                  </span>
-                )}
-              </div>
-              <input
-                type="text"
-                placeholder="https://artistname.bandcamp.com/track/symbiotic-voracity..."
-                value={newPostImageUrl}
-                onChange={(e) => setNewPostImageUrl(normalizeBandcampUrl(e.target.value))}
-                className={`w-full ${theme.innerPanelBg} text-xs text-white placeholder:text-zinc-600 border ${theme.inputBorder} rounded-lg p-2 font-mono ${theme.inputFocus}`}
-              />
-            </div>
-
-            {/* 4. Live Bandcamp Embed Player Resolver in Composer */}
-            {isBandcampUrl(newPostImageUrl) && (
-              <div className="space-y-2 animate-in fade-in">
-                {isResolvingBandcamp && !bandcampResolved ? (
-                  <div className="p-3 rounded-xl bg-purple-950/40 border border-purple-800/60 flex items-center justify-between animate-pulse">
-                    <div className="flex items-center gap-2.5">
-                      <Loader2 className="w-4 h-4 text-purple-400 animate-spin" />
-                      <span className="text-[10px] font-mono font-bold text-purple-300 uppercase tracking-wide">
-                        RESOLVING BANDCAMP EMBED STREAM...
-                      </span>
-                    </div>
-                    <span className="text-[9px] font-mono text-zinc-500">Connecting to Bandcamp</span>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[10px] font-mono font-bold px-1">
-                      <span className="text-cyan-300 flex items-center gap-1.5">
-                        <Disc className="w-3.5 h-3.5 text-cyan-400 animate-spin" style={{ animationDuration: '4s' }} />
-                        BANDCAMP EMBED PLAYER PREVIEW
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewPostImageUrl('');
-                          setBandcampResolved(null);
-                        }}
-                        className="text-zinc-500 hover:text-cyan-400 text-[9px] font-mono font-bold uppercase transition-colors"
-                      >
-                        CLEAR LINK
-                      </button>
-                    </div>
-
-                    <BandcampEmbedCard
-                      embedUrl={bandcampResolved?.embedUrl || (newPostImageUrl.includes('EmbeddedPlayer') ? newPostImageUrl : null)}
-                      title={bandcampResolved?.title}
-                      artist={bandcampResolved?.artist}
-                      artworkUrl={bandcampResolved?.artwork}
-                      pageUrl={bandcampResolved?.pageUrl || newPostImageUrl}
-                      itemType={bandcampResolved?.itemType}
-                      variant="feed"
-                      compact={false}
+                    <img
+                      src={entry.url}
+                      alt={entry.file?.name || 'Uploaded photo preview'}
+                      className="w-full h-full object-cover"
                     />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Media Files Thumbnails */}
-            {selectedMediaFiles && selectedMediaFiles.length > 0 && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {selectedMediaFiles.map((file, idx) => (
-                  <div key={`media-file-${file.file?.name || file.url}-${idx}`} className="relative w-16 h-16 rounded-xl overflow-hidden border border-purple-900/40 bg-zinc-950">
-                    {file.type === 'image' ? (
-                      <img src={file.url} alt="upload preview" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-1 bg-purple-950/80">
-                        <Music className="w-4 h-4 text-purple-300" />
-                        <span className="text-[8px] font-mono text-purple-200 mt-1 truncate max-w-full">AUDIO</span>
-                      </div>
-                    )}
-                    <button 
+                    <button
                       type="button"
                       onClick={() => {
                         if (setSelectedMediaFiles) {
-                          setSelectedMediaFiles(selectedMediaFiles.filter((_, i) => i !== idx));
+                          setSelectedMediaFiles(selectedMediaFiles.filter((_, i) => i !== originalIndex));
                         }
                       }}
-                      className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-0.5 hover:bg-rose-900"
+                      aria-label="Remove photo"
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#090a0f]/85 hover:bg-rose-600 text-white border border-white/25 flex items-center justify-center transition-colors cursor-pointer"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
+
+                {hasDirectPhotoUrl && (
+                  <div className="relative w-32 h-32 sm:w-36 sm:h-36 shrink-0 rounded-xl overflow-hidden border border-emerald-500/40 bg-[#090a0f] shadow-[0_8px_20px_rgba(0,0,0,0.45)]">
+                    <img
+                      src={newPostImageUrl}
+                      alt="Attached image URL preview"
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewPostImageUrl('')}
+                      aria-label="Remove linked photo"
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#090a0f]/85 hover:bg-rose-600 text-white border border-white/25 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             )}
+
+            {/* 3. Smart One-Line Flyer Prompt (Only When a Photo Is Attached) */}
+            {hasAttachedPhoto && (
+              <button
+                type="button"
+                onClick={() => setActivePanel('event')}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500/10 via-violet-500/10 to-emerald-500/10 hover:from-amber-500/15 hover:to-emerald-500/15 border border-amber-400/35 text-left transition-all cursor-pointer group"
+              >
+                <span className="flex items-center gap-2 text-[11px] font-mono text-amber-200 min-w-0 truncate">
+                  <Ticket className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">
+                    {eventTitle
+                      ? `Linked Event: ${eventTitle} • Edit`
+                      : 'Posting a show flyer? Link Event / Tickets'}
+                  </span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-emerald-400 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+              </button>
+            )}
+
+            {/* 4. Collapsed Optional Photo Pit Album Row (Defaults to None / Feed Only) */}
+            <div className="rounded-xl bg-[#090a0f] border border-white/10 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsPhotoPitExpanded((prev) => !prev)}
+                className="w-full flex items-center justify-between px-3 py-2.5 text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0 truncate">
+                  <Folder className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+                  <span className="truncate">
+                    Save to Photo Pit:{' '}
+                    <span className={selectedAlbum ? 'text-emerald-300 font-bold' : 'text-zinc-300'}>
+                      {selectedAlbum || 'None (Feed Only)'}
+                    </span>
+                  </span>
+                </span>
+                {isPhotoPitExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                )}
+              </button>
+
+              {isPhotoPitExpanded && (
+                <div className="px-3 pb-3 pt-2 border-t border-white/5 space-y-2 animate-in fade-in duration-150">
+                  {isCreatingNewAlbum ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="New Photo Pit album name..."
+                        value={newAlbumInput}
+                        onChange={(e) => setNewAlbumInput(e.target.value)}
+                        className="flex-1 bg-[#10121b] text-xs text-white placeholder:text-zinc-600 border border-white/15 rounded-lg px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (newAlbumInput.trim()) {
+                            const name = newAlbumInput.trim();
+                            let nextList = availableAlbums;
+                            if (!availableAlbums.some((a) => a.toLowerCase() === name.toLowerCase())) {
+                              nextList = [...availableAlbums, name];
+                              setAvailableAlbums(nextList);
+                              await persistPhotoPitFolders(nextList, userProfile, portalRole, setUserProfile);
+                            }
+                            setSelectedAlbum(name);
+                            setNewAlbumInput('');
+                            setIsCreatingNewAlbum(false);
+                          }
+                        }}
+                        className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold px-3 py-1.5 rounded-lg border border-emerald-500/40 cursor-pointer"
+                      >
+                        SAVE
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsCreatingNewAlbum(false)}
+                        className="text-zinc-500 hover:text-zinc-300 p-1 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={selectedAlbum}
+                        onChange={(e) => setSelectedAlbum(e.target.value)}
+                        className="flex-1 bg-[#10121b] text-xs text-zinc-200 border border-white/15 rounded-lg px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-400 cursor-pointer"
+                      >
+                        <option value="" className="bg-[#090a0f] text-zinc-300">
+                          None (Feed Only)
+                        </option>
+                        {availableAlbums.map((album, idx) => (
+                          <option key={`album-${album}-${idx}`} value={album} className="bg-[#090a0f] text-white">
+                            {album}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setIsCreatingNewAlbum(true)}
+                        className="px-2.5 py-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-violet-300 text-[10px] font-mono font-bold whitespace-nowrap flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>New Album</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -2700,13 +2848,15 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
 
 
 
-        {/* Attach Song / Track Panel */}
+        {/* Dedicated Music, Bandcamp & Audio Drawer */}
         {activePanel === 'song' && (
-          <div className={`${theme.panelBg} p-3.5 rounded-xl border ${theme.panelBorder} space-y-3 animate-in fade-in duration-150`}>
-            <div className={`flex items-center justify-between text-[10px] font-mono ${theme.badgeText} font-bold uppercase`}>
-              <div className="flex items-center gap-1.5">
-                <Music className={`w-3.5 h-3.5 ${theme.accentText}`} />
-                <span>ATTACH SONG / SCENE TRACK</span>
+          <div className="bg-gradient-to-b from-[#131424] to-[#0b0d14] p-4 rounded-2xl border border-violet-500/35 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(139,92,246,0.22)] space-y-3 animate-in fade-in duration-150">
+            <div className="flex items-center justify-between text-[10.5px] font-mono text-violet-300 font-bold uppercase tracking-wider">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-500/35 flex items-center justify-center">
+                  <Music className="w-3.5 h-3.5 text-violet-400" />
+                </span>
+                <span>MUSIC, BANDCAMP &amp; AUDIO</span>
               </div>
               <div className="flex items-center gap-2">
                 {setShowSongModal && (
@@ -2716,52 +2866,193 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
                       setShowSongModal(true);
                       setActivePanel(null);
                     }}
-                    className={`text-[9px] font-mono font-bold ${theme.accentText} hover:opacity-80 ${theme.badgeBg} px-2 py-0.5 rounded border ${theme.accentBorder}`}
+                    className="text-[9.5px] font-mono font-bold text-emerald-300 hover:text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 rounded-lg border border-emerald-500/40 transition-colors cursor-pointer"
                   >
-                    CATALOG POPUP
+                    SCENE CATALOG
                   </button>
                 )}
-                <button type="button" onClick={() => setActivePanel(null)} className="text-zinc-500 hover:text-zinc-300"><X className="w-3.5 h-3.5" /></button>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
+                  className="text-zinc-500 hover:text-zinc-200 p-0.5 cursor-pointer"
+                  aria-label="Close music drawer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
-            {attachedSong ? (
-              <div className={`flex items-center justify-between p-2.5 rounded-lg ${theme.badgeBg} border ${theme.accentBorder}`}>
+            {/* Attached Scene Catalog Track */}
+            {attachedSong && (
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35">
                 <div className="min-w-0">
-                  <p className={`text-xs font-bold ${theme.badgeText} truncate`}>{attachedSong.title}</p>
-                  <p className={`text-[10px] ${theme.accentText} font-mono truncate`}>{attachedSong.band || 'Scene Track'} • {attachedSong.album || 'Single'}</p>
+                  <p className="text-xs font-bold text-emerald-200 truncate">{attachedSong.title}</p>
+                  <p className="text-[10px] text-emerald-400/90 font-mono truncate">
+                    {attachedSong.band || 'Scene Track'} • {attachedSong.album || 'Single'}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAttachedSong && setAttachedSong(null)}
-                  className="text-[10px] font-mono font-bold text-red-400 hover:text-red-300 px-2.5 py-1 rounded bg-red-950/60 border border-red-900 ml-2 cursor-pointer"
+                  className="text-[10px] font-mono font-bold text-rose-300 hover:text-rose-200 px-2.5 py-1 rounded-lg bg-rose-950/60 border border-rose-500/40 ml-2 cursor-pointer"
                 >
                   REMOVE
                 </button>
               </div>
-            ) : (
-              <div className="space-y-2">
-                <input
-                  type="text"
-                  placeholder="Enter track title or artist name..."
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const val = (e.currentTarget as HTMLInputElement).value.trim();
-                      if (val && setAttachedSong) {
-                        setAttachedSong({
-                          id: `custom-${Date.now()}`,
-                          title: val,
-                          band: 'Featured Artist',
-                          album: 'Scene Audio',
-                          duration: '3:30'
-                        });
+            )}
+
+            {/* 1. Search Songs on Bandcamp Helper */}
+            <BandcampSearchHelper
+              onSelectTrack={handleSelectBandcampTrack}
+              theme={theme}
+            />
+
+            {/* 2. Direct Bandcamp Track URL Paste */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-[9.5px] font-mono text-zinc-400 uppercase font-bold block">
+                  Paste Bandcamp Track or Album Link
+                </label>
+                {hasBandcampLink && (
+                  <span className="text-[8.5px] font-mono font-bold text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded border border-emerald-500/35">
+                    Bandcamp Embed Ready
+                  </span>
+                )}
+              </div>
+              <input
+                type="text"
+                placeholder="https://artistname.bandcamp.com/track/..."
+                value={hasBandcampLink ? newPostImageUrl : ''}
+                onChange={(e) => setNewPostImageUrl(normalizeBandcampUrl(e.target.value))}
+                className="w-full bg-[#090a0f] text-xs text-white placeholder:text-zinc-600 border border-white/15 rounded-lg p-2 font-mono focus:outline-none focus:border-violet-400"
+              />
+            </div>
+
+            {/* Live Bandcamp Embed Preview */}
+            {hasBandcampLink && (
+              <div className="space-y-2 animate-in fade-in">
+                {isResolvingBandcamp && !bandcampResolved ? (
+                  <div className="p-3 rounded-xl bg-violet-950/35 border border-violet-500/40 flex items-center justify-between animate-pulse">
+                    <div className="flex items-center gap-2.5">
+                      <Loader2 className="w-4 h-4 text-violet-400 animate-spin" />
+                      <span className="text-[10px] font-mono font-bold text-violet-300 uppercase tracking-wide">
+                        RESOLVING BANDCAMP EMBED STREAM...
+                      </span>
+                    </div>
+                    <span className="text-[9px] font-mono text-zinc-500">Connecting</span>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-mono font-bold px-1">
+                      <span className="text-emerald-300 flex items-center gap-1.5">
+                        <Disc className="w-3.5 h-3.5 text-emerald-400 animate-spin" style={{ animationDuration: '4s' }} />
+                        BANDCAMP EMBED PREVIEW
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewPostImageUrl('');
+                          setBandcampResolved(null);
+                        }}
+                        className="text-zinc-500 hover:text-rose-400 text-[9px] font-mono font-bold uppercase transition-colors cursor-pointer"
+                      >
+                        CLEAR LINK
+                      </button>
+                    </div>
+
+                    <BandcampEmbedCard
+                      embedUrl={bandcampResolved?.embedUrl || (newPostImageUrl.includes('EmbeddedPlayer') ? newPostImageUrl : null)}
+                      title={bandcampResolved?.title}
+                      artist={bandcampResolved?.artist}
+                      artworkUrl={bandcampResolved?.artwork}
+                      pageUrl={bandcampResolved?.pageUrl || newPostImageUrl}
+                      itemType={bandcampResolved?.itemType}
+                      variant="feed"
+                      compact={false}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 3. Upload Audio File (.MP3 / .WAV) */}
+            {(handleTapeAudioUpload || handleMediaUpload) && (
+              <div className="p-3 rounded-xl bg-[#090a0f] border border-white/10 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileAudio className="w-4 h-4 text-violet-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[10.5px] font-mono font-bold text-zinc-200 uppercase">
+                        Upload Audio (.MP3 / .WAV)
+                      </p>
+                      <p className="text-[9.5px] font-mono text-zinc-500 truncate">
+                        Attach a demo, riff clip, or master track up to 10MB
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isUploadingTapeAudio}
+                    onClick={() => {
+                      if (handleTapeAudioUpload && tapeFileInputRef?.current) {
+                        tapeFileInputRef.current.click();
+                      } else {
+                        audioFileInputRef.current?.click();
                       }
-                    }
-                  }}
-                  className={`w-full ${theme.innerPanelBg} text-xs text-white placeholder:text-zinc-600 border ${theme.inputBorder} rounded-lg p-2 font-mono ${theme.inputFocus}`}
-                />
-                <p className="text-[10px] text-zinc-500 font-mono">Press Enter to attach custom song name, or use CATALOG POPUP to search scene catalog.</p>
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/45 text-violet-200 text-[10px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-violet-300" />
+                    <span>{isUploadingTapeAudio ? 'UPLOADING...' : 'CHOOSE AUDIO'}</span>
+                  </button>
+                </div>
+
+                {/* Uploaded Tape Audio Preview Row */}
+                {(tapeAudioFileName || tapeAudioUrl) && (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35">
+                    <span className="text-[10px] font-mono text-emerald-300 font-bold flex items-center gap-1.5 truncate">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">{tapeAudioFileName || 'Attached Audio Track'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTapeAudioUrl && setTapeAudioUrl('')}
+                      className="text-zinc-400 hover:text-rose-400 p-0.5 cursor-pointer"
+                      aria-label="Remove audio file"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Fallback Attached Audio Files from selectedMediaFiles */}
+                {attachedAudioFiles.length > 0 && (
+                  <div className="space-y-1.5">
+                    {attachedAudioFiles.map(({ entry, originalIndex }) => (
+                      <div
+                        key={`audio-file-${entry.file?.name || entry.url}-${originalIndex}`}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-violet-500/10 border border-violet-500/35"
+                      >
+                        <span className="text-[10px] font-mono text-violet-200 font-bold flex items-center gap-1.5 truncate">
+                          <Music className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                          <span className="truncate">{entry.file?.name || 'Uploaded Audio'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (setSelectedMediaFiles) {
+                              setSelectedMediaFiles(selectedMediaFiles.filter((_, i) => i !== originalIndex));
+                            }
+                          }}
+                          className="text-zinc-400 hover:text-rose-400 p-0.5 cursor-pointer"
+                          aria-label="Remove uploaded audio"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3475,11 +3766,81 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
           <div className={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${theme.inputBorder}`}>
             <span className={`text-[9px] font-mono uppercase ${theme.accentText} font-bold mr-1`}>Attached:</span>
 
+            {attachedImageFiles.length > 0 && activePanel !== 'media' && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-mono text-emerald-200">
+                <ImageIcon className="w-3 h-3 text-emerald-400 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setActivePanel('media')}
+                  className="hover:underline cursor-pointer"
+                >
+                  {attachedImageFiles.length === 1 ? '1 Photo' : `${attachedImageFiles.length} Photos`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (setSelectedMediaFiles) {
+                      setSelectedMediaFiles(selectedMediaFiles.filter((entry) => !(entry.type === 'image' && !isAudioMediaEntry(entry))));
+                    }
+                  }}
+                  className="hover:text-rose-400 ml-0.5 cursor-pointer"
+                  aria-label="Remove attached photos"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+
+            {attachedAudioFiles.length > 0 && activePanel !== 'song' && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-violet-500/15 border border-violet-500/40 text-[10px] font-mono text-violet-200">
+                <FileAudio className="w-3 h-3 text-violet-400 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setActivePanel('song')}
+                  className="hover:underline cursor-pointer"
+                >
+                  {attachedAudioFiles.length === 1
+                    ? attachedAudioFiles[0].entry.file?.name || '1 Audio File'
+                    : `${attachedAudioFiles.length} Audio Files`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (setSelectedMediaFiles) {
+                      setSelectedMediaFiles(selectedMediaFiles.filter((entry) => !isAudioMediaEntry(entry)));
+                    }
+                  }}
+                  className="hover:text-rose-400 ml-0.5 cursor-pointer"
+                  aria-label="Remove attached audio files"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+
             {newPostImageUrl && (
               <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <ImageIcon className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Media Image</span>
-                <button type="button" onClick={() => setNewPostImageUrl('')} className="hover:text-rose-400 ml-0.5"><X className="w-3 h-3" /></button>
+                {hasBandcampLink ? (
+                  <>
+                    <Disc className={`w-3 h-3 ${theme.attachedTagIcon}`} />
+                    <span>{bandcampResolved?.title ? `Bandcamp: ${bandcampResolved.title}` : 'Bandcamp Track'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon className={`w-3 h-3 ${theme.attachedTagIcon}`} />
+                    <span>Photo Link</span>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewPostImageUrl('');
+                    setBandcampResolved(null);
+                  }}
+                  className="hover:text-rose-400 ml-0.5 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
               </span>
             )}
 
@@ -3623,10 +3984,13 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
               </span>
             )}
 
-            {(Boolean(newPostImageUrl) || selectedMediaFiles.length > 0) && selectedAlbum && (
+            {hasAttachedPhoto && selectedAlbum && (
               <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
                 <Folder className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Album: {selectedAlbum}</span>
+                <span>Photo Pit: {selectedAlbum}</span>
+                <button type="button" onClick={() => setSelectedAlbum('')} className="hover:text-rose-400 ml-0.5 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
               </span>
             )}
           </div>
@@ -3689,110 +4053,15 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
           </div>
         )}
 
-          </div>
-        </div>
-
-        {/* Sticky Bottom Action Bar (Full-Screen Modal Mode) */}
-        {isFullScreenModal && (
-          <div
-            className="sticky bottom-0 shrink-0 w-full bg-zinc-950/95 backdrop-blur-md border-t border-zinc-800/80 z-20 px-4 pt-2.5"
-            style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
-          >
-            <div className="max-w-2xl mx-auto w-full flex flex-col gap-2.5">
-              {(showScheduler || activeScheduledTime) && (
-                <div className="max-h-[40dvh] overflow-y-auto">
-                  {schedulerDrawerContent}
-                </div>
-              )}
-
-              <div className="flex items-center gap-2 w-full">
-                {/* Quick Media Icons */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => triggerQuickPanel('media')}
-                    title="Add Photo or Media"
-                    aria-label="Add photo or media"
-                    className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
-                      activePanel === 'media' || newPostImageUrl || selectedMediaFiles.length > 0
-                        ? theme.activeBtnStyle
-                        : theme.inactiveBtnStyle
-                    }`}
-                  >
-                    <ImageIcon className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => triggerQuickPanel('video')}
-                    title="Add YouTube Video"
-                    aria-label="Add YouTube video"
-                    className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
-                      activePanel === 'video' || youtubeUrl
-                        ? theme.activeBtnStyle
-                        : theme.inactiveBtnStyle
-                    }`}
-                  >
-                    <Video className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (setShowSongModal) setShowSongModal(true);
-                      else triggerQuickPanel('song');
-                    }}
-                    title="Attach Music"
-                    aria-label="Attach music"
-                    className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
-                      attachedSong || activePanel === 'song'
-                        ? theme.activeBtnStyle
-                        : theme.inactiveBtnStyle
-                    }`}
-                  >
-                    <Music className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => triggerQuickPanel('event')}
-                    title="Attach Event / Tickets"
-                    aria-label="Attach event or tickets"
-                    className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
-                      eventTitle || eventData || activePanel === 'event'
-                        ? 'bg-amber-950/70 border-amber-500 text-amber-300'
-                        : theme.inactiveBtnStyle
-                    }`}
-                  >
-                    <Ticket className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowScheduler(!showScheduler)}
-                    title={activeScheduledTime ? `Scheduled for ${new Date(activeScheduledTime).toLocaleString()}` : "Schedule post dispatch time"}
-                    aria-label="Schedule post"
-                    className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
-                      showScheduler || activeScheduledTime
-                        ? 'bg-amber-950/80 border-amber-500 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-                        : `${theme.inactiveBtnStyle} hover:text-amber-400 hover:border-amber-500/50`
-                    }`}
-                  >
-                    <Clock className={`w-4 h-4 ${activeScheduledTime ? 'text-amber-400 animate-pulse' : ''}`} />
-                  </button>
-                </div>
-
-                {/* Primary SHARE Button */}
-                <button
-                  type="submit"
-                  disabled={isSubmitDisabled}
-                  className={`flex-1 min-w-0 py-2.5 px-4 rounded-xl disabled:bg-zinc-800/80 disabled:border-zinc-800 disabled:text-zinc-500 disabled:shadow-none font-mono font-bold text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed active:scale-[0.99] ${theme.buttonBg}`}
-                >
-                  <Send className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    {activeScheduledTime ? 'QUEUE SHARE' : 'SHARE'}
-                  </span>
-                </button>
-              </div>
-            </div>
+        {/* Inline Scheduler Drawer in Full-Screen Modal Mode (triggered from + More -> Schedule) */}
+        {isFullScreenModal && (showScheduler || activeScheduledTime) && (
+          <div className="pt-1">
+            {schedulerDrawerContent}
           </div>
         )}
+
+          </div>
+        </div>
       </form>
 
       <CreateEntityModal

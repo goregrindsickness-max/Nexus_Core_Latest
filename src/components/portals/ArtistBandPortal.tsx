@@ -322,6 +322,7 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
     handleDeleteExpense,
     handleSaveSalesGoal,
     accountBillingStatus,
+    guardBandWriteAction,
     showTrialWelcomeModal,
     onDismissTrialWelcome,
     trialReminderDismissed,
@@ -355,6 +356,7 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
         setV2RoleMenuOpen={setV2RoleMenuOpen}
         activeBand={activeBand}
         bands={bands}
+        setActiveBandId={props.setActiveBandId}
         simulatedMemberId={simulatedMemberId}
         setSimulatedMemberId={setSimulatedMemberId}
         bandLineup={bandLineup}
@@ -890,6 +892,8 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
             handleRestock={handleRestock}
             dbStatus={dbStatus}
             setSettingsExpandedSection={setSettingsExpandedSection}
+            accountBillingStatus={accountBillingStatus}
+            guardBandWriteAction={guardBandWriteAction}
           />
         )
       ) : (
@@ -988,6 +992,8 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
           setChecklistBank={setChecklistBank}
           onRouteVenueAddress={onRouteVenueAddress}
           distroDeckSubTab={distroDeckSubTab}
+          accountBillingStatus={accountBillingStatus}
+          guardBandWriteAction={guardBandWriteAction}
         />
       )}
     </Suspense>

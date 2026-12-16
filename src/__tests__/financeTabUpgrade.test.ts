@@ -4,6 +4,7 @@ import {
   convertCurrencyAmount,
   computeConvertedTotal,
   filterExpensesForBand,
+  filterRecordsForBand,
   getExpensesStorageKey,
   getSalesGoalStorageKey,
   getTeamSplitsStorageKey,
@@ -14,12 +15,18 @@ import {
   computeLocationYieldFromShows,
   computePromoterSplitsVarianceFromSettlements,
   computeStockVelocityRunway,
+  safeFiniteNumber,
+  safeDivide,
+  safePercentage,
+  clampSplitRate,
+  sanitizeSupabaseUpdatePayload,
 } from '../utils/financeHelpers';
 import {
   escapeCsvCell,
   buildCsvString,
   buildExcelSpreadsheetXml,
   generateFinancialPdfBlob,
+  triggerSafeFileDownload,
 } from '../utils/financeExport';
 import { BandExpense, InventoryItem, Sale, Show, ShowSettlementRecord } from '../types';
 
@@ -243,6 +250,99 @@ describe('financeTabUpgrade', () => {
       expect(blob).toBeInstanceOf(Blob);
       expect(blob.type).toBe('application/pdf');
       expect(blob.size).toBeGreaterThan(500);
+    });
+
+    it('routes Capacitor native WebView exports through native share/clipboard without broken <a download> anchor clicks', async () => {
+      const originalWindow = (globalThis as any).window;
+      const originalDocument = (globalThis as any).document;
+      const writeFile = vi.fn().mockResolvedValue({ uri: 'file:///cache/tour_report.csv' });
+      const share = vi.fn().mockResolvedValue(undefined);
+      const createElement = vi.fn();
+      const notify = vi.fn();
+
+      (globalThis as any).window = {
+        Capacitor: {
+          isNativePlatform: () => true,
+          Plugins: {
+            Filesystem: { writeFile },
+            Share: { share },
+          },
+        },
+      };
+      (globalThis as any).document = { createElement };
+
+      try {
+        const result = await triggerSafeFileDownload({
+          content: 'Date,Revenue\n2026-12-01,250',
+          filename: 'tour_report.csv',
+          mimeType: 'text/csv;charset=utf-8;',
+          triggerNotification: notify,
+        });
+
+        expect(result).toBe('shared');
+        expect(writeFile).toHaveBeenCalledTimes(1);
+        expect(share).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: 'file:///cache/tour_report.csv',
+          })
+        );
+        expect(createElement).not.toHaveBeenCalledWith('a');
+      } finally {
+        if (originalWindow === undefined) {
+          delete (globalThis as any).window;
+        } else {
+          (globalThis as any).window = originalWindow;
+        }
+        if (originalDocument === undefined) {
+          delete (globalThis as any).document;
+        } else {
+          (globalThis as any).document = originalDocument;
+        }
+      }
+    });
+  });
+
+  describe('Division-by-zero, NaN/null safety, and strict band isolation', () => {
+    it('guards division, percentages, split clamping, and Supabase update payloads against NaN/Infinity/null', () => {
+      expect(safeFiniteNumber(NaN, 0)).toBe(0);
+      expect(safeFiniteNumber(Infinity, 5)).toBe(5);
+      expect(safeFiniteNumber('42.5', 0)).toBe(42.5);
+
+      expect(safeDivide(100, 0, 0)).toBe(0);
+      expect(safeDivide(100, NaN, 0)).toBe(0);
+      expect(safeDivide(75, 3, 0)).toBe(25);
+
+      expect(safePercentage(50, 0)).toBeNull();
+      expect(safePercentage(25, 100)).toBe(25);
+
+      expect(clampSplitRate(-15)).toBe(0);
+      expect(clampSplitRate(180)).toBe(100);
+      expect(clampSplitRate(NaN)).toBe(0);
+      expect(clampSplitRate(33.333)).toBe(33.33);
+
+      const cleaned = sanitizeSupabaseUpdatePayload({
+        band_id: 'band-1',
+        amount: 45,
+        stripe_account_id: null,
+        notes: undefined,
+        badNumber: NaN,
+        infNumber: Infinity,
+      });
+      expect(cleaned).toEqual({
+        band_id: 'band-1',
+        amount: 45,
+      });
+    });
+
+    it('rejects cross-band records strictly via filterRecordsForBand', () => {
+      const records = [
+        { id: 'r1', band_id: 'band-a' },
+        { id: 'r2', band_id: 'band-b' },
+        { id: 'r3', bandId: 'band-a' },
+        { id: 'r4' },
+      ];
+      expect(filterRecordsForBand(records, 'band-a').map((r) => r.id)).toEqual(['r1', 'r3', 'r4']);
+      expect(filterRecordsForBand(records, 'band-b').map((r) => r.id)).toEqual(['r2', 'r4']);
     });
   });
 });

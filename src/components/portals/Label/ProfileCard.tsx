@@ -19,6 +19,7 @@ import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, execu
 import { BAND_DETAIL_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
+import { isBandUnclaimedSeeded, isBandClaimPending, isBandVerified } from '../../../utils/bandClaimUtils';
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
 import MarqueeText from '../../MarqueeText';
@@ -568,17 +569,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 } catch (_) {}
               }
 
-              if (!found && validUUID) {
-                try {
-                  const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).eq('creator_id', validUUID).order('created_at', { ascending: false }).limit(1).maybeSingle();
-                  if (data) found = data;
-                } catch (_) {}
-              }
-
               if (!found && queryName) {
                 try {
                   const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).ilike('band_name', `%${queryName.trim()}%`).limit(1).maybeSingle();
                   if (data) found = data;
+                } catch (_) {}
+              }
+
+              if (!found && validUUID) {
+                try {
+                  const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).eq('creator_id', validUUID).order('created_at', { ascending: false }).limit(25);
+                  if (Array.isArray(data) && data.length > 0) {
+                    const managed = data.filter(
+                      (row: any) => !isBandUnclaimedSeeded(row) && !isBandClaimPending(row)
+                    );
+                    found = managed.find((row: any) => isBandVerified(row)) || managed[0] || null;
+                  }
                 } catch (_) {}
               }
               return found;

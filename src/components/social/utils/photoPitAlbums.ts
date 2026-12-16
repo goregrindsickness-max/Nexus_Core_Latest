@@ -38,6 +38,27 @@ export interface PhotoPitVaultScope {
   activeBandName: string;
 }
 
+export const isLegacyAutoArchivedAsset = (post: any): boolean => {
+  if (!post || typeof post !== 'object') return false;
+  if (post.is_archived_asset === true || post.data?.is_archived_asset === true) {
+    return true;
+  }
+  const content = String(post.content || post.data?.content || '').trim().toLowerCase();
+  return content === 'archived profile photo' || content === 'archived cover photo';
+};
+
+export const detectWorkspaceFromMediaUrl = (
+  url?: string | null
+): 'band' | 'creative' | 'promoter' | 'label' | null => {
+  if (!url || typeof url !== 'string') return null;
+  const lower = url.toLowerCase();
+  if (/\/creative-(avatar|banner|cover|logo)[_.-]/.test(lower)) return 'creative';
+  if (/\/promoter-(avatar|banner|cover|logo)[_.-]/.test(lower)) return 'promoter';
+  if (/\/label-(avatar|banner|cover|logo)[_.-]/.test(lower)) return 'label';
+  if (/\/band-(avatar|banner|cover|logo)[_.-]/.test(lower)) return 'band';
+  return null;
+};
+
 export const resolvePhotoPitScope = (
   userProfile?: any,
   portalRole?: string,
@@ -50,9 +71,10 @@ export const resolvePhotoPitScope = (
     ? role === 'band' || role.includes('band') || role.includes('artist')
     : Boolean(activeBand?.id);
 
+  // Industry Pro is a personal profile (distinct from Creative Studio workspaces like Vortex Graphics)
   const isCreativeWorkspace =
     !isBandWorkspace &&
-    (role.includes('creative') || role.includes('industry') || role.includes('designer'));
+    (role === 'creative' || role.includes('creative') || role.includes('designer'));
   const isPromoterWorkspace = !isBandWorkspace && !isCreativeWorkspace && role.includes('promoter');
   const isLabelWorkspace = !isBandWorkspace && !isCreativeWorkspace && !isPromoterWorkspace && role.includes('label');
 
@@ -111,6 +133,9 @@ export const isPostInPhotoPitVault = (
   if (!post) return false;
   if (String(post.id).startsWith('mock_') || post.isMock) return false;
 
+  // Exclude legacy auto-archived profile/cover spam rows (active avatar & cover are injected cleanly per workspace)
+  if (isLegacyAutoArchivedAsset(post)) return false;
+
   const scope = resolvePhotoPitScope(opts.userProfile, opts.portalRole, opts.activeBand);
   const currentUserId = String(opts.currentUserId || scope.userId || '').trim();
   if (!currentUserId || currentUserId === 'guest') return false;
@@ -126,6 +151,14 @@ export const isPostInPhotoPitVault = (
   )
     .toLowerCase()
     .trim();
+  const mediaUrlCandidate = String(
+    post.media_url || post.image || post.data?.media_url || post.data?.image || ''
+  ).trim();
+  const inferredUrlWorkspace = detectWorkspaceFromMediaUrl(mediaUrlCandidate);
+
+  if (inferredUrlWorkspace && inferredUrlWorkspace !== scope.workspaceType) {
+    return false;
+  }
 
   const isOwnedByUser = Boolean(
     (pProfileId && pProfileId === currentUserId) ||
@@ -163,8 +196,16 @@ export const isPostInPhotoPitVault = (
     return false;
   }
 
-  // Personal / Industry Pro / Promoter / Label workspaces:
-  if (!isOwnedByUser) return false;
+  // Personal / Industry Pro / Creative / Promoter / Label workspaces:
+  const creativeEntityId = String(
+    opts.userProfile?.creative_id || opts.userProfile?.registered_creative_id || ''
+  ).trim();
+  const isOwnedByCreativeEntity = Boolean(
+    scope.isCreativeWorkspace &&
+      creativeEntityId &&
+      (pProfileId === creativeEntityId || pAuthorId === creativeEntityId)
+  );
+  if (!isOwnedByUser && !isOwnedByCreativeEntity) return false;
 
   // Exclude band-scoped assets unless authored in that personal workspace (not band workspace)
   if (pBandId || postWorkspace === 'band') {
@@ -173,12 +214,7 @@ export const isPostInPhotoPitVault = (
 
   // Keep creative / promoter / label / personal vaults cleanly separated when workspace_type is present
   if (scope.isCreativeWorkspace) {
-    if (
-      postWorkspace &&
-      postWorkspace !== 'creative' &&
-      !postWorkspace.includes('industry') &&
-      postWorkspace !== 'designer'
-    ) {
+    if (postWorkspace && postWorkspace !== 'creative' && postWorkspace !== 'designer') {
       return false;
     }
     return true;
@@ -198,13 +234,16 @@ export const isPostInPhotoPitVault = (
     return true;
   }
 
-  // Personal / Fan workspace: exclude creative/promoter/label/band-specific posts
+  // Personal / Fan / Industry Pro workspace: accept personal/fan/social/industry_pro, exclude creative/promoter/label/band
   if (
     postWorkspace &&
     postWorkspace !== 'fan' &&
+    postWorkspace !== 'fan_only' &&
     postWorkspace !== 'personal' &&
     postWorkspace !== 'social' &&
-    postWorkspace !== 'user'
+    postWorkspace !== 'user' &&
+    postWorkspace !== 'industry_pro' &&
+    postWorkspace !== 'industry pro'
   ) {
     return false;
   }
@@ -241,37 +280,33 @@ export const loadSavedPhotoPitFolders = (
   };
 
   if (scope.isBandWorkspace) {
-    baseFolders = readJsonArray(`nexus_photo_folders_${scope.scopeKey}`);
-    if (baseFolders.length === 0 && !scope.activeBandId) {
-      baseFolders =
-        readJsonArray(`nexus_photo_folders_band_${scope.userId}`).length > 0
-          ? readJsonArray(`nexus_photo_folders_band_${scope.userId}`)
-          : readJsonArray(`nexus_band_photo_folders_${scope.userId}`);
-    }
-    if (baseFolders.length === 0 && Array.isArray(activeBand?.photo_folders) && activeBand.photo_folders.length > 0) {
-      baseFolders = activeBand.photo_folders;
-    }
+    baseFolders = [
+      ...readJsonArray(`nexus_photo_folders_${scope.scopeKey}`),
+      ...(!scope.activeBandId
+        ? [
+            ...readJsonArray(`nexus_photo_folders_band_${scope.userId}`),
+            ...readJsonArray(`nexus_band_photo_folders_${scope.userId}`),
+          ]
+        : []),
+      ...(Array.isArray(activeBand?.photo_folders) ? activeBand.photo_folders : []),
+    ];
   } else if (scope.isCreativeWorkspace) {
-    baseFolders = readJsonArray(`nexus_photo_folders_${scope.scopeKey}`);
-    if (baseFolders.length === 0) {
-      baseFolders =
-        readJsonArray(`nexus_photo_folders_${scope.userId}_creative`).length > 0
-          ? readJsonArray(`nexus_photo_folders_${scope.userId}_creative`)
-          : readJsonArray(`nexus_photo_folders_creative_${scope.userId}`);
-    }
-    if (baseFolders.length === 0 && Array.isArray(userProfile?.creative_metadata?.photo_folders)) {
-      baseFolders = userProfile.creative_metadata.photo_folders;
-    }
+    baseFolders = [
+      ...readJsonArray(`nexus_photo_folders_${scope.scopeKey}`),
+      ...readJsonArray(`nexus_photo_folders_${scope.userId}_creative`),
+      ...readJsonArray(`nexus_photo_folders_creative_${scope.userId}`),
+      ...(Array.isArray(userProfile?.creative_metadata?.photo_folders)
+        ? userProfile.creative_metadata.photo_folders
+        : []),
+    ];
   } else if (scope.isPromoterWorkspace || scope.isLabelWorkspace) {
     baseFolders = readJsonArray(`nexus_photo_folders_${scope.scopeKey}`);
   } else {
-    baseFolders = readJsonArray(`nexus_photo_folders_${scope.scopeKey}`);
-    if (baseFolders.length === 0) {
-      baseFolders = readJsonArray(`nexus_photo_folders_${scope.userId}`);
-    }
-    if (baseFolders.length === 0 && Array.isArray(userProfile?.photo_folders) && userProfile.photo_folders.length > 0) {
-      baseFolders = userProfile.photo_folders;
-    }
+    baseFolders = [
+      ...readJsonArray(`nexus_photo_folders_${scope.scopeKey}`),
+      ...readJsonArray(`nexus_photo_folders_${scope.userId}`),
+      ...(Array.isArray(userProfile?.photo_folders) ? userProfile.photo_folders : []),
+    ];
   }
 
   const filtered = baseFolders

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { ShoppingCart, X, Trash2, Minus, Plus, CreditCard, Truck, MapPin, ShoppingBag, AlertTriangle } from 'lucide-react';
 import {
@@ -50,7 +51,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     activeCurrency
   );
 
-  return (
+  const drawerContent = (
     <AnimatePresence>
       {isCartOpen && (
         <motion.div
@@ -58,7 +59,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex justify-end"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[10070] flex justify-end"
           onClick={() => setIsCartOpen(false)}
         >
           <motion.div
@@ -377,4 +378,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') return drawerContent;
+  return createPortal(drawerContent, document.body);
 };

@@ -4272,13 +4272,12 @@ if (!leftDrawerOpen) return null;
                     if (userProfile?.id) {
                       const sbClient = getSupabase();
                       if (sbClient) {
-                        if (cropperType === 'avatar') {
-                          await autoArchiveProfileAssets(sbClient, userProfile.id, publicUrl, null, userProfile.name);
-                        } else {
-                          await autoArchiveProfileAssets(sbClient, userProfile.id, null, publicUrl, userProfile.name);
-                        }
-
                         if (isPersonalRole) {
+                          if (cropperType === 'avatar') {
+                            await autoArchiveProfileAssets(sbClient, userProfile.id, publicUrl, null, userProfile.name);
+                          } else {
+                            await autoArchiveProfileAssets(sbClient, userProfile.id, null, publicUrl, userProfile.name);
+                          }
                           const columnToUpdate = cropperType === 'avatar'
                             ? { avatar_url: publicUrl }
                             : { banner_url: publicUrl };

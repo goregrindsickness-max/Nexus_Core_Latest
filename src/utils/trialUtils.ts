@@ -35,6 +35,10 @@ export interface AccountBillingStatus {
   teamSeatLimit: number;
   monthlyBoostTokens: number;
   formattedTrialEndDate: string | null;
+  isLifetimeComp?: boolean;
+  promoCode?: string | null;
+  promoExpiresAt?: string | null;
+  formattedPromoEndDate?: string | null;
 }
 
 const resolveUserStorageKey = (userProfile?: any): string => {
@@ -188,7 +192,58 @@ export function getAccountBillingStatus(
       teamSeatLimit: 999,
       monthlyBoostTokens: 999,
       formattedTrialEndDate: null,
+      isLifetimeComp: true,
+      promoCode: null,
+      promoExpiresAt: null,
+      formattedPromoEndDate: null,
     };
+  }
+
+  // Evaluate gifted promo membership grant (1 month, 6 months, 1 year, or lifetime)
+  const promoGrant =
+    userProfile?.promo_grant ||
+    userProfile?.band_metadata?.promo_grant ||
+    null;
+
+  const hasActiveStripeSub =
+    typeof userProfile?.stripe_subscription_id === 'string' &&
+    userProfile.stripe_subscription_id.trim().startsWith('sub_');
+
+  let hasExpiredPromoOnly = false;
+  if (promoGrant && typeof promoGrant === 'object') {
+    const promoTier = normalizePaidTier(promoGrant.tier);
+    const isLifetimePromo = promoGrant.isLifetime === true || promoGrant.is_lifetime === true;
+    const promoEndMs = parseIsoOrEpochMs(promoGrant.expiresAt ?? promoGrant.expires_at);
+
+    if (promoTier && (isLifetimePromo || (promoEndMs !== null && promoEndMs > nowMs))) {
+      const tierCfg =
+        promoTier === 'touring_pro_plus'
+          ? BAND_PORTAL_BILLING.tiers.touring_pro_plus
+          : promoTier === 'touring_pro'
+            ? BAND_PORTAL_BILLING.tiers.touring_pro
+            : null;
+      const promoIso = promoEndMs ? new Date(promoEndMs).toISOString() : null;
+      return {
+        state: 'subscribed',
+        daysRemaining: promoEndMs ? Math.max(1, Math.ceil((promoEndMs - nowMs) / DAY_MS)) : 0,
+        trialStartedAt: null,
+        trialEndsAt: null,
+        effectiveTier: promoTier,
+        isWriteLocked: false,
+        bandProfileLimit: tierCfg ? tierCfg.bandProfileLimit : 1,
+        teamSeatLimit: tierCfg ? tierCfg.teamSeatLimit : 10,
+        monthlyBoostTokens: tierCfg ? tierCfg.monthlyBoostTokens : 0,
+        formattedTrialEndDate: null,
+        isLifetimeComp: isLifetimePromo,
+        promoCode: typeof promoGrant.code === 'string' ? promoGrant.code : null,
+        promoExpiresAt: promoIso,
+        formattedPromoEndDate: promoIso ? formatTrialDate(promoIso) : null,
+      };
+    }
+
+    if (promoEndMs !== null && promoEndMs <= nowMs && !hasActiveStripeSub) {
+      hasExpiredPromoOnly = true;
+    }
   }
 
   const rawSubStatus = String(userProfile?.subscription_status || '').toLowerCase().trim();
@@ -200,7 +255,7 @@ export function getAccountBillingStatus(
     .trim()
     .toLowerCase();
 
-  const paidTier = !isExplicitlyCanceled
+  const paidTier = !isExplicitlyCanceled && !hasExpiredPromoOnly
     ? normalizePaidTier(userProfile?.sub_tier) ||
       normalizePaidTier(userProfile?.subscription_tier) ||
       normalizePaidTier(activePlanFallback)
@@ -226,6 +281,10 @@ export function getAccountBillingStatus(
       teamSeatLimit: isEnterprise ? 999 : tierCfg ? tierCfg.teamSeatLimit : 10,
       monthlyBoostTokens: tierCfg ? tierCfg.monthlyBoostTokens : 0,
       formattedTrialEndDate: null,
+      isLifetimeComp: false,
+      promoCode: null,
+      promoExpiresAt: null,
+      formattedPromoEndDate: null,
     };
   }
 

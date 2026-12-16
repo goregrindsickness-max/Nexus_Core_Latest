@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { TrendingUp, Sparkles, Trash2, Edit2 } from 'lucide-react';
 import { V2ExpandableCard } from '../V2ExpandableCard';
 import {
@@ -8,6 +8,7 @@ import {
   isZeroDecimalCurrency,
 } from '../../utils/localePreferences';
 import { writeCachedBandExpenses } from '../../services/financeService';
+import { safeDivide, safeFiniteNumber } from '../../utils/financeHelpers';
 import { BandExpense } from '../../types';
 
 export interface Expense {
@@ -39,6 +40,8 @@ interface DecoupledFinanceCardsProps {
   onlyFirstThree?: boolean;
   noAccordions?: boolean;
   triggerNotification?: (msg: string) => void;
+  isWriteLocked?: boolean;
+  guardBandWriteAction?: (actionLabel: string) => boolean;
 }
 
 export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
@@ -59,6 +62,8 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
   onlyFirstThree = false,
   noAccordions = false,
   triggerNotification,
+  isWriteLocked = false,
+  guardBandWriteAction,
 }) => {
   const { preferences: localePrefs } = useLocalePreferences();
   const activeCurrency = localePrefs.currency;
@@ -67,15 +72,38 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
   const goalStep = zeroDec ? 5000 : 50;
   const goalPresets = zeroDec ? [15000, 25000, 50000, 100000] : [150, 250, 500, 1000];
 
+  const safeTodayRevenue = safeFiniteNumber(todayRevenue, 0);
+  const safeDailySalesGoal = Math.max(0, safeFiniteNumber(dailySalesGoal, 0));
+  const safeExpensePerShow = safeFiniteNumber(expensePerShow, 0);
+  const safeDailyExpensesTotal = safeFiniteNumber(dailyExpensesTotal, 0);
+  const safeRunningExpensesTotal = safeFiniteNumber(runningExpensesTotal, 0);
+
   const [newExpenseDesc, setNewExpenseDesc] = useState('');
   const [newExpenseAmount, setNewExpenseAmount] = useState('');
   const [isEditingSalesGoal, setIsEditingSalesGoal] = useState(false);
-  const [salesGoalInput, setSalesGoalInput] = useState(String(dailySalesGoal));
+  const [salesGoalInput, setSalesGoalInput] = useState(String(safeDailySalesGoal));
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const cumulativeRevenue = runningRevenueTotal ?? todayRevenue;
+  // Reset transient inputs & sync goal input cleanly when switching active bands
+  useEffect(() => {
+    setNewExpenseDesc('');
+    setNewExpenseAmount('');
+    setConfirmDeleteId(null);
+    setIsEditingSalesGoal(false);
+    setSalesGoalInput(String(safeDailySalesGoal));
+  }, [activeBandId]);
 
-  const targetPercentage = Math.floor((todayRevenue / (dailySalesGoal || 1)) * 100);
+  useEffect(() => {
+    if (!isEditingSalesGoal) {
+      setSalesGoalInput(String(safeDailySalesGoal));
+    }
+  }, [safeDailySalesGoal, isEditingSalesGoal]);
+
+  const cumulativeRevenue = safeFiniteNumber(runningRevenueTotal, safeTodayRevenue);
+
+  const rawGoalProgress =
+    safeDailySalesGoal > 0 ? safeDivide(safeTodayRevenue, safeDailySalesGoal, 0) * 100 : 0;
+  const targetPercentage = Math.max(0, Math.floor(safeFiniteNumber(rawGoalProgress, 0)));
   let motivationText = 'METRIC: LIVE';
   let motivationColor = 'text-zinc-500 border-zinc-800 bg-zinc-950/40';
   if (targetPercentage >= 100) {
@@ -92,7 +120,19 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
     motivationColor = 'text-orange-400 border-orange-400/20 bg-orange-950/10';
   }
 
+  const checkWriteAllowed = (label: string): boolean => {
+    if (guardBandWriteAction) {
+      return guardBandWriteAction(label);
+    }
+    if (isWriteLocked) {
+      triggerNotification?.('Free-tier view mode: upgrade your plan to modify financial records.');
+      return false;
+    }
+    return true;
+  };
+
   const handleRemoveExpense = (expense: Expense) => {
+    if (!checkWriteAllowed('Deleting tour expenses')) return;
     if (confirmDeleteId !== expense.id) {
       setConfirmDeleteId(expense.id);
       return;
@@ -206,19 +246,19 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
             <div className="flex justify-between items-center mb-2.5">
               <span className="text-[10px] font-mono uppercase text-rose-400 font-bold tracking-wider">TOUR EXPENSES</span>
               <span className="text-[8px] bg-rose-500/10 text-rose-400 px-1.5 py-0.5 rounded uppercase tracking-wider border border-rose-500/20 font-mono">
-                Per Show: {formatCurrency(expensePerShow, activeCurrency)}
+                Per Show: {formatCurrency(safeExpensePerShow, activeCurrency)}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2 mt-1 font-mono">
               <div className="bg-[#12080a] border border-rose-950/40 rounded-lg p-2 hover:border-rose-500/35 transition-all">
                 <span className="text-[7.5px] text-zinc-500 block leading-none">TODAY</span>
-                <span className="text-xs text-rose-400 font-extrabold mt-1 block">{formatCurrency(dailyExpensesTotal, activeCurrency)}</span>
+                <span className="text-xs text-rose-400 font-extrabold mt-1 block">{formatCurrency(safeDailyExpensesTotal, activeCurrency)}</span>
               </div>
 
               <div className="bg-[#12080a] border border-rose-950/40 rounded-lg p-2 text-right hover:border-rose-500/35 transition-all">
                 <span className="text-[7.5px] text-zinc-500 block leading-none">RUNNING TOTAL</span>
-                <span className="text-xs text-rose-400 font-extrabold mt-1 block">{formatCurrency(runningExpensesTotal, activeCurrency)}</span>
+                <span className="text-xs text-rose-400 font-extrabold mt-1 block">{formatCurrency(safeRunningExpensesTotal, activeCurrency)}</span>
               </div>
             </div>
 
@@ -295,6 +335,7 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!checkWriteAllowed('Adding new tour expenses')) return;
                     const parsed = Number(newExpenseAmount);
                     if (newExpenseDesc.trim() && Number.isFinite(parsed) && parsed > 0) {
                       handleAddExpense(newExpenseDesc.trim(), parsed);
@@ -371,7 +412,8 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
                 <div className="w-full flex flex-col items-center">
                   <div
                     onClick={() => {
-                      setSalesGoalInput(String(dailySalesGoal));
+                      if (!checkWriteAllowed('Updating daily sales goals')) return;
+                      setSalesGoalInput(String(safeDailySalesGoal));
                       setIsEditingSalesGoal(true);
                     }}
                     className="amber-chase-border cursor-pointer hover:scale-[1.03] transition-all duration-300 shadow-[0_4px_15px_rgba(245,158,11,0.18)] group"
@@ -379,7 +421,7 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
                   >
                     <div className="amber-chase-content px-5 py-2 flex items-center justify-center gap-2">
                       <span className="text-xl sm:text-2xl font-black text-amber-400 tracking-tight select-none">
-                        {formatCurrency(dailySalesGoal, activeCurrency, { maximumFractionDigits: 0 })}
+                        {formatCurrency(safeDailySalesGoal, activeCurrency, { maximumFractionDigits: 0 })}
                       </span>
                       <div className="p-0.5 rounded bg-amber-500/10 border border-amber-500/20 group-hover:bg-amber-500/20 transition-all">
                         <Edit2 className="w-2.5 h-2.5 text-amber-400 opacity-85" />
@@ -391,7 +433,8 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const stepGoal = Math.max(goalStep, dailySalesGoal - goalStep);
+                        if (!checkWriteAllowed('Updating daily sales goals')) return;
+                        const stepGoal = Math.max(goalStep, safeDailySalesGoal - goalStep);
                         handleSaveSalesGoal(stepGoal);
                       }}
                       className="px-2.5 py-1 text-[8.5px] font-mono leading-none bg-[#1d0d02] border border-amber-500/20 hover:border-amber-500/40 text-amber-400 rounded cursor-pointer transition-all active:scale-95"
@@ -402,7 +445,8 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const stepGoal = dailySalesGoal + goalStep;
+                        if (!checkWriteAllowed('Updating daily sales goals')) return;
+                        const stepGoal = safeDailySalesGoal + goalStep;
                         handleSaveSalesGoal(stepGoal);
                       }}
                       className="px-2.5 py-1 text-[8.5px] font-mono leading-none bg-[#071f16] border border-emerald-500/20 hover:border-emerald-500/40 text-emerald-400 rounded cursor-pointer transition-all active:scale-95"
@@ -416,7 +460,7 @@ export const DecoupledFinanceCards: React.FC<DecoupledFinanceCardsProps> = ({
               <div className="w-full mt-3 h-2.5 rounded-full bg-black/50 border border-zinc-800/40 overflow-hidden relative">
                 <div
                   style={{
-                    width: `${Math.min((todayRevenue / (dailySalesGoal || 1)) * 100, 100)}%`,
+                    width: `${Math.max(0, Math.min(100, safeFiniteNumber(rawGoalProgress, 0)))}%`,
                     backgroundColor:
                       targetPercentage >= 100
                         ? '#10b981'

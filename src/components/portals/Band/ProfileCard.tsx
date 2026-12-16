@@ -15,7 +15,7 @@ import {
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, upsertBandToDatabase, generateUUID } from '../../../supabase';
+import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, upsertBandToDatabase, generateUUID, verifyAndResyncBandLogo } from '../../../supabase';
 import { BAND_DETAIL_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList, selectProfilesSafe } from '../../../lib/supabaseQueryCache';
 import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
@@ -736,15 +736,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   } catch (_) {}
                 }
 
-                if (!found && validUUID) {
-                  try {
-                    const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).eq('creator_id', validUUID).order('created_at', { ascending: false }).limit(1);
-                    if (Array.isArray(data) && data.length > 0) {
-                      found = data[0];
-                    }
-                  } catch (_) {}
-                }
-
                 if (!found && (targetBandName || targetName)) {
                   const queryName = (targetBandName || targetName).trim();
                   try {
@@ -755,6 +746,19 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       const slugCandidate = queryName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
                       const { data: slugData } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).ilike('custom_slug', `%${slugCandidate}%`).limit(1).maybeSingle();
                       if (slugData) found = slugData;
+                    }
+                  } catch (_) {}
+                }
+
+                if (!found && validUUID) {
+                  try {
+                    const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).eq('creator_id', validUUID).order('created_at', { ascending: false }).limit(25);
+                    if (Array.isArray(data) && data.length > 0) {
+                      const managedCandidates = data.filter(
+                        (row: any) => !isBandUnclaimedSeeded(row) && !isBandClaimPending(row)
+                      );
+                      const verifiedMatch = managedCandidates.find((row: any) => isBandVerified(row));
+                      found = verifiedMatch || managedCandidates[0] || null;
                     }
                   } catch (_) {}
                 }
@@ -831,6 +835,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 : normalizedRecord
             );
             try {
+              if (cleanRecAvatar && normalizedRecord.id) {
+                verifyAndResyncBandLogo(cleanRecAvatar, normalizedRecord.id);
+              }
               const updatedMatch = communityBandManager.upsertBand(normalizedRecord, { isNew: false, skipRemoteSync: true });
               if (updatedMatch) {
                 setCommunityArchiveMatch((prev) =>
@@ -1017,7 +1024,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   React.useEffect(() => {
     const handleBandUpdate = (evt: any) => {
       const updated = evt?.detail;
-      if (!updated) return;
+      if (!updated || Array.isArray(updated)) return;
       const evtType = String(evt?.type || '');
       const eventRole = String(
         updated.role || updated.authorRole || updated.workspaceType || updated.workspace_type || ''
@@ -1054,21 +1061,31 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       }
 
       const base = selectedUserProfile || targetProfile;
-      const currentName = base?.name || base?.band_name || (base as any)?.full_name || '';
+      const currentName = base?.band_name || base?.bandName || base?.name || (base as any)?.full_name || '';
+      const currentBandIds = [base?.id, base?.band_id, selectedUserProfile?.band_id]
+        .filter(Boolean)
+        .map((val) => String(val));
+      const updatedBandId = updated.id || updated.band_id || updated.bandId;
 
       const isIdMatch = Boolean(
-        base?.id && updated.id &&
-        (base.id === updated.id || extractUUID(base.id) === extractUUID(updated.id))
-      );
-
-      const isNameMatch = Boolean(
-        currentName && (updated.name || updated.band_name || updated.authorName) && (
-          currentName.toLowerCase().trim() === (updated.name || updated.band_name || updated.authorName || '').toLowerCase().trim() ||
-          currentName.toLowerCase().replace(/[^a-z0-9]/g, '') === (updated.name || updated.band_name || updated.authorName || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        updatedBandId &&
+        currentBandIds.some(
+          (cid) => cid === String(updatedBandId) || (extractUUID(cid) && extractUUID(cid) === extractUUID(String(updatedBandId)))
         )
       );
 
+      const updatedName = String(updated.name || updated.band_name || updated.authorName || '').trim();
+      const isNameMatch = Boolean(
+        currentName && updatedName && (
+          currentName.toLowerCase().trim() === updatedName.toLowerCase() ||
+          currentName.toLowerCase().replace(/[^a-z0-9]/g, '') === updatedName.toLowerCase().replace(/[^a-z0-9]/g, '')
+        )
+      );
+
+      // Never let a save event for a DIFFERENT band (e.g. a newly seeded community band) overwrite the current user's band card.
+      const hasPayloadBandIdentity = Boolean(updatedBandId || updatedName);
       const isYouMatch = Boolean(
+        !hasPayloadBandIdentity &&
         (evtType !== 'nexus_avatar_updated' && evtType !== 'nexus_cover_updated') &&
         (base?.isYou || selectedUserProfile?.isYou || (userProfile?.id && (base?.id === userProfile.id || selectedUserProfile?.id === userProfile.id))) && (newAvatar || newBanner)
       );
@@ -1196,18 +1213,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     if (!fetchedBandData && !directMatch && !(isOwnBand && localSavedBand)) return null;
 
     const isGorg = isGorgasmBand(candidateName || fetchedBandData?.id || directMatch?.id, directMatch?.custom_slug || fetchedBandData?.custom_slug);
-    const targetBandUUID = userProfile?.band_id || fetchedBandData?.id || '';
-    const bandLogoFromStorage = typeof window !== 'undefined' ? (localStorage.getItem('nexus_core_band_avatar_' + targetBandUUID) || localStorage.getItem('nexus_band_logo')) : null;
-    const customUserLogo = isOwnBand ? (userProfile?.band_logo || bandLogoFromStorage) : null;
+    const targetBandUUID = fetchedBandData?.id || userProfile?.band_id || '';
+    const scopedBandLogo = typeof window !== 'undefined' && targetBandUUID
+      ? (localStorage.getItem('nexus_core_band_avatar_' + targetBandUUID) || localStorage.getItem('nexus_core_band_logo_' + targetBandUUID))
+      : null;
+    const customUserLogo = isOwnBand ? (userProfile?.band_logo || scopedBandLogo) : null;
     const rawLogo = pickBestBandImage(
-      customUserLogo,
       fetchedBandData?.logo_url,
       fetchedBandData?.avatar_url,
+      customUserLogo,
       isOwnBand ? localSavedBand?.logo_url : null,
       directMatch?.logo_url,
       directMatch?.avatar_url,
       isGorg ? GORGASM_OFFICIAL_LOGO : null
-    ) || customUserLogo || fetchedBandData?.logo_url || fetchedBandData?.avatar_url || (isOwnBand ? localSavedBand?.logo_url : null) || directMatch?.logo_url || directMatch?.avatar_url;
+    ) || fetchedBandData?.logo_url || fetchedBandData?.avatar_url || customUserLogo || (isOwnBand ? localSavedBand?.logo_url : null) || directMatch?.logo_url || directMatch?.avatar_url;
     const rawAvatar = rawLogo;
 
     const bandBannerFromStorage = typeof window !== 'undefined' ? (localStorage.getItem('nexus_core_band_cover_' + targetBandUUID) || localStorage.getItem('nexus_band_cover')) : null;
@@ -3906,7 +3925,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     return s;
                   };
 
-                  const rawTargetBandId = isEffTargetMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (effTarget?.band_id || (isTargetSelf ? userProfile?.band_id : null));
+                  const rawTargetBandId =
+                    effTarget?.band_id ||
+                    (isTargetSelf ? userProfile?.band_id : null) ||
+                    (isEffTargetMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : null);
                   const targetBandId = rawTargetBandId && String(rawTargetBandId) !== String(effTarget?.id || '') ? rawTargetBandId : null;
 
                   const targetBandNameDirect = (

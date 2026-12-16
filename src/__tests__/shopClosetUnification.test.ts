@@ -222,6 +222,12 @@ vi.mock('../../server/middleware/auth', () => ({
     }
     next();
   },
+  requireAdmin: (req: any, res: any, next: any) => {
+    const uid = req.headers['x-test-user-id'];
+    if (!uid) return res.status(401).json({ error: 'Auth required' });
+    req.authUser = { id: String(uid), email: `${uid}@nexuscore.test` };
+    next();
+  },
 }));
 
 import {

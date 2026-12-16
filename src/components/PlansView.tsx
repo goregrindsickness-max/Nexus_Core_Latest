@@ -12,11 +12,17 @@ import {
   X,
   AlertTriangle,
   ExternalLink,
+  Gift,
+  Copy,
+  Trash2,
+  Plus,
+  Sparkles,
 } from 'lucide-react';
 import { Band, UserProfile, UserReview } from '../types';
 import { BAND_PORTAL_BILLING, getAccountBillingStatus } from '../config/billingMatrix';
+import { isUnrestrictedBillingAccount } from '../utils/trialUtils';
 import { safeSetLocalStorageItem } from '../utils/safeStorage';
-import { authFetch } from '../utils/apiConfig';
+import { authFetch, isClientAdmin } from '../utils/apiConfig';
 
 export interface PlansViewProps {
   onBack: () => void;
@@ -76,7 +82,7 @@ const FAQ_ITEMS = [
   },
   {
     id: 'switching',
-    question: 'Can I switch between Touring Pro, Touring Pro+, or billing cycles?',
+    question: 'Can I switch between Touring Pro, Touring Pro Ultra, or billing cycles?',
     answer:
       'Yes. Upgrades, downgrades, and monthly-to-annual switches are prorated automatically through Stripe so you only pay the difference.',
   },
@@ -182,6 +188,24 @@ export default function PlansView({
   const [showsPerMonth, setShowsPerMonth] = useState<number>(8);
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
 
+  // Promo / Gift Code Redemption state
+  const [promoCodeInput, setPromoCodeInput] = useState<string>('');
+  const [promoRedeeming, setPromoRedeeming] = useState<boolean>(false);
+  const [promoFeedback, setPromoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Admin Gift Code Studio state (strictly visible to verified admin/founder accounts)
+  const isAdminAccount = useMemo(() => isClientAdmin(effectiveProfile), [effectiveProfile]);
+  const [showAdminGiftPanel, setShowAdminGiftPanel] = useState<boolean>(false);
+  const [adminCodes, setAdminCodes] = useState<any[]>([]);
+  const [adminCodesLoading, setAdminCodesLoading] = useState<boolean>(false);
+  const [adminCreatingCode, setAdminCreatingCode] = useState<boolean>(false);
+  const [giftTier, setGiftTier] = useState<'touring_pro' | 'touring_pro_plus'>('touring_pro');
+  const [giftDuration, setGiftDuration] = useState<'1_month' | '6_months' | '1_year' | 'lifetime'>('1_month');
+  const [giftMaxUses, setGiftMaxUses] = useState<number>(1);
+  const [giftCustomCode, setGiftCustomCode] = useState<string>('');
+  const [giftNote, setGiftNote] = useState<string>('');
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
   const touringPro = BAND_PORTAL_BILLING.tiers.touring_pro;
   const touringProPlus = BAND_PORTAL_BILLING.tiers.touring_pro_plus;
   const perShow = BAND_PORTAL_BILLING.singleUsePasses.per_show;
@@ -194,15 +218,31 @@ export default function PlansView({
     [effectiveProfile, activePlan]
   );
 
+  const isLifetimeFounder = useMemo(
+    () => isUnrestrictedBillingAccount(effectiveProfile),
+    [effectiveProfile]
+  );
+
   const currentTier: CanonicalBandTier = useMemo(() => {
+    if (billingStatus.state === 'subscribed' && billingStatus.effectiveTier !== 'free_for_life') {
+      return billingStatus.effectiveTier;
+    }
     const profileTier = normalizeBandTier(
       effectiveProfile?.sub_tier || effectiveProfile?.subscription_tier
     );
     if (profileTier !== 'free_for_life') return profileTier;
     return normalizeBandTier(activePlan);
-  }, [effectiveProfile, activePlan]);
+  }, [billingStatus, effectiveProfile, activePlan]);
 
   const hasPaidPlan = billingStatus.state === 'subscribed';
+  const hasStripeManagedBilling =
+    hasPaidPlan &&
+    !isLifetimeFounder &&
+    (!billingStatus.promoCode ||
+      Boolean(
+        effectiveProfile?.stripe_subscription_id &&
+          String(effectiveProfile.stripe_subscription_id).startsWith('sub_')
+      ));
   const hasRecurringPlan =
     currentTier === 'touring_pro' || currentTier === 'touring_pro_plus';
 
@@ -215,6 +255,197 @@ export default function PlansView({
     }),
     [billingStatus]
   );
+
+  const loadAdminPromoCodes = async () => {
+    if (!isAdminAccount) return;
+    setAdminCodesLoading(true);
+    try {
+      const res = await authFetch('/api/billing/promo-codes');
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setAdminCodes(Array.isArray(data.codes) ? data.codes : []);
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setAdminCodesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showAdminGiftPanel && isAdminAccount) {
+      void loadAdminPromoCodes();
+    }
+  }, [showAdminGiftPanel, isAdminAccount]);
+
+  const handleRedeemPromoCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = promoCodeInput.trim().toUpperCase();
+    if (!trimmed) {
+      setPromoFeedback({ type: 'error', message: 'Enter a promo or gift code first.' });
+      return;
+    }
+    if (!canManageBilling) {
+      setPromoFeedback({
+        type: 'error',
+        message: 'Only the band owner can redeem membership codes for this workspace.',
+      });
+      return;
+    }
+
+    setPromoRedeeming(true);
+    setPromoFeedback(null);
+    addLog(`[BILLING] Submitting promo code redemption...`);
+
+    try {
+      const response = await authFetch('/api/billing/promo-codes/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: trimmed }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'That promo code could not be redeemed.');
+      }
+
+      const grantedTier = normalizeBandTier(data.sub_tier || data.subscription_tier);
+      const planSlug =
+        grantedTier === 'touring_pro_plus'
+          ? 'touring-pro-plus'
+          : grantedTier === 'touring_pro'
+            ? 'touring-pro'
+            : grantedTier;
+
+      if (onSelectPlan) {
+        onSelectPlan(planSlug);
+      }
+      try {
+        localStorage.setItem('nexus_core_active_plan', planSlug);
+        window.dispatchEvent(new CustomEvent('nexus_core_active_plan_updated', { detail: planSlug }));
+      } catch {
+        // Ignore storage errors
+      }
+
+      const nextProfile = effectiveProfile
+        ? {
+            ...effectiveProfile,
+            sub_tier: grantedTier,
+            subscription_tier: grantedTier,
+            subscription_status: 'active' as any,
+            promo_grant: data.promo_grant || null,
+            band_metadata: {
+              ...(effectiveProfile.band_metadata && typeof effectiveProfile.band_metadata === 'object'
+                ? effectiveProfile.band_metadata
+                : {}),
+              ...(data.band_metadata && typeof data.band_metadata === 'object'
+                ? data.band_metadata
+                : {}),
+              promo_grant: data.promo_grant || null,
+            },
+          }
+        : null;
+
+      if (nextProfile) {
+        setLocalProfile(nextProfile);
+        if (setUserProfileProp) {
+          setUserProfileProp(nextProfile);
+        }
+        safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
+        window.dispatchEvent(
+          new CustomEvent('nexus_core_user_profile_updated', { detail: nextProfile })
+        );
+      }
+
+      const tierLabel = TIER_DISPLAY_NAMES[grantedTier];
+      const durationLabel = data.durationLabel || (data.promo_grant?.isLifetime ? 'Free for Life' : 'Gifted Access');
+      const expText = data.promo_grant?.expiresAt
+        ? ` (active through ${new Date(data.promo_grant.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })})`
+        : '';
+
+      setPromoCodeInput('');
+      setPromoFeedback({
+        type: 'success',
+        message: `${tierLabel} unlocked — ${durationLabel}${expText}.`,
+      });
+      triggerNotification(`Promo applied! ${tierLabel} unlocked (${durationLabel}).`);
+      addLog(`[BILLING] Redeemed promo code for ${tierLabel} (${durationLabel}).`);
+
+      if (showAdminGiftPanel && isAdminAccount) {
+        void loadAdminPromoCodes();
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to redeem promo code right now.';
+      setPromoFeedback({ type: 'error', message: msg });
+      triggerNotification(msg);
+      addLog(`[BILLING PROMO ERROR] ${msg}`);
+    } finally {
+      setPromoRedeeming(false);
+    }
+  };
+
+  const handleCreateGiftCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdminAccount) return;
+    setAdminCreatingCode(true);
+    try {
+      const res = await authFetch('/api/billing/promo-codes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tier: giftTier,
+          durationPreset: giftDuration,
+          maxUses: giftMaxUses,
+          customCode: giftCustomCode.trim() || undefined,
+          note: giftNote.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.promoCode) {
+        throw new Error(data.error || 'Failed to create gift code.');
+      }
+      setAdminCodes((prev) => [data.promoCode, ...prev]);
+      setGiftCustomCode('');
+      setGiftNote('');
+      setGiftMaxUses(1);
+      triggerNotification(`Created gift code: ${data.promoCode.code}`);
+      addLog(`[BILLING ADMIN] Created gift promo code ${data.promoCode.code}`);
+    } catch (err: any) {
+      triggerNotification(err?.message || 'Could not create gift code.');
+    } finally {
+      setAdminCreatingCode(false);
+    }
+  };
+
+  const handleRevokeGiftCode = async (code: string) => {
+    if (!isAdminAccount) return;
+    try {
+      const res = await authFetch(`/api/billing/promo-codes/${encodeURIComponent(code)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to revoke code.');
+      }
+      setAdminCodes((prev) =>
+        prev.map((c) => (c.code === code ? { ...c, isActive: false } : c))
+      );
+      triggerNotification(`Revoked promo code ${code}.`);
+    } catch (err: any) {
+      triggerNotification(err?.message || 'Could not revoke promo code.');
+    }
+  };
+
+  const handleCopyGiftCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      triggerNotification(`Copied ${code} to clipboard.`);
+      setTimeout(() => setCopiedCode((curr) => (curr === code ? null : curr)), 2000);
+    } catch {
+      triggerNotification(`Code: ${code}`);
+    }
+  };
 
   useEffect(() => {
     if (!showCancelModal) return;
@@ -481,7 +712,7 @@ export default function PlansView({
   return (
     <div
       id="plans-view-container"
-      className="min-h-screen bg-[#090a0f] text-zinc-100 font-sans selection:bg-emerald-400/20 selection:text-emerald-300 pb-20"
+      className="min-h-screen bg-[#090a0f] text-zinc-100 font-sans selection:bg-emerald-400/20 selection:text-emerald-300 pb-28"
     >
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6">
         {/* Top Navigation Row */}
@@ -505,7 +736,7 @@ export default function PlansView({
             </div>
           </div>
 
-          {hasPaidPlan && canManageBilling && (
+          {hasStripeManagedBilling && canManageBilling && (
             <button
               type="button"
               onClick={handleManageSubscription}
@@ -541,7 +772,26 @@ export default function PlansView({
             <span className="font-semibold text-white">
               {TIER_DISPLAY_NAMES[currentTier]}
             </span>
-            {hasPaidPlan ? (
+            {isLifetimeFounder ? (
+              <>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="text-emerald-400 font-semibold inline-flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Free for Life</span>
+                </span>
+              </>
+            ) : billingStatus.promoCode ? (
+              <>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="text-emerald-400 font-medium">
+                  {billingStatus.isLifetimeComp
+                    ? 'Gifted · Free for Life'
+                    : billingStatus.formattedPromoEndDate
+                      ? `Gifted · Active until ${billingStatus.formattedPromoEndDate}`
+                      : 'Gifted · Active'}
+                </span>
+              </>
+            ) : hasPaidPlan ? (
               <>
                 <span aria-hidden="true" className="text-zinc-600">·</span>
                 <span className="text-emerald-400 font-medium">
@@ -716,7 +966,7 @@ export default function PlansView({
             </div>
           </div>
 
-          {/* TOURING PRO+ (Violet Accent) */}
+          {/* TOURING PRO ULTRA (Violet Accent) */}
           <div
             className={`rounded-2xl border bg-[#11111d] p-6 flex flex-col justify-between transition-colors ${
               currentTier === 'touring_pro_plus'
@@ -766,7 +1016,11 @@ export default function PlansView({
                     className="w-full py-2.5 px-4 rounded-xl border border-violet-400/40 bg-violet-500/15 text-violet-200 text-xs font-bold cursor-default flex items-center justify-center gap-2"
                   >
                     <Check className="w-4 h-4" />
-                    <span>Current Plan</span>
+                    <span>
+                      {isLifetimeFounder || billingStatus.isLifetimeComp
+                        ? 'Current Plan · Free for Life'
+                        : 'Current Plan'}
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -818,6 +1072,295 @@ export default function PlansView({
             </div>
           </div>
         </div>
+
+        {/* 1B. PROMO / GIFT CODE REDEMPTION BAR (+ ADMIN GIFT GENERATOR FOR FOUNDER) */}
+        <section
+          aria-labelledby="promo-code-heading"
+          className="rounded-xl border border-white/10 bg-[#10121a] p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-emerald-400/10 border border-emerald-400/25 flex items-center justify-center text-emerald-400 shrink-0">
+                <Gift className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 id="promo-code-heading" className="text-sm font-semibold text-white">
+                  Have a Promo or Gift Code?
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Redeem a gifted 1-month, 6-month, 1-year, or lifetime membership pass.
+                </p>
+              </div>
+            </div>
+
+            {isAdminAccount && (
+              <button
+                type="button"
+                onClick={() => setShowAdminGiftPanel((prev) => !prev)}
+                className="self-start sm:self-auto px-3 py-1.5 rounded-lg border border-violet-400/30 bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                <span>{showAdminGiftPanel ? 'Hide Gift Generator' : 'Issue Gift Codes'}</span>
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleRedeemPromoCode} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={promoCodeInput}
+              onChange={(e) => {
+                setPromoCodeInput(e.target.value.toUpperCase());
+                if (promoFeedback) setPromoFeedback(null);
+              }}
+              placeholder="ENTER CODE (E.G. NEXUS-1M-XXXX)"
+              disabled={promoRedeeming || !canManageBilling}
+              maxLength={48}
+              aria-label="Promo or gift code"
+              className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#090a0f] border border-white/10 focus:border-emerald-400/70 text-xs sm:text-sm font-mono uppercase tracking-wider text-white placeholder:text-zinc-500 focus:outline-none disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={promoRedeeming || !promoCodeInput.trim() || !canManageBilling}
+              className="px-4 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#090a0f] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+            >
+              {promoRedeeming ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Redeeming...</span>
+                </>
+              ) : (
+                <span>Apply Code</span>
+              )}
+            </button>
+          </form>
+
+          {promoFeedback && (
+            <div
+              role="status"
+              className={`rounded-lg px-3.5 py-2.5 text-xs flex items-center gap-2 border ${
+                promoFeedback.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-400/30 text-rose-300'
+              }`}
+            >
+              {promoFeedback.type === 'success' ? (
+                <Check className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{promoFeedback.message}</span>
+            </div>
+          )}
+
+          {/* Admin-only Gift Membership Code Studio */}
+          {isAdminAccount && showAdminGiftPanel && (
+            <div className="mt-3 pt-4 border-t border-white/10 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                    Admin Gift Code Generator
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Create server-verified 1-month, 6-month, 1-year, or lifetime membership gifts.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadAdminPromoCodes}
+                  disabled={adminCodesLoading}
+                  className="p-1.5 rounded-lg border border-white/10 bg-[#090a0f] hover:bg-white/5 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  title="Refresh gift codes"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${adminCodesLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateGiftCode} className="space-y-3 rounded-xl bg-[#090a0f] border border-white/10 p-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Membership Tier
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setGiftTier('touring_pro')}
+                        className={`py-2 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          giftTier === 'touring_pro'
+                            ? 'bg-emerald-400/15 border-emerald-400/50 text-emerald-300'
+                            : 'bg-[#10121a] border-white/10 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {touringPro.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGiftTier('touring_pro_plus')}
+                        className={`py-2 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          giftTier === 'touring_pro_plus'
+                            ? 'bg-violet-500/20 border-violet-400/60 text-violet-200'
+                            : 'bg-[#10121a] border-white/10 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {touringProPlus.name}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Gift Duration
+                    </label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: '1_month', label: '1 Mo' },
+                          { id: '6_months', label: '6 Mos' },
+                          { id: '1_year', label: '1 Yr' },
+                          { id: 'lifetime', label: 'Life' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setGiftDuration(opt.id)}
+                          className={`py-2 px-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                            giftDuration === opt.id
+                              ? 'bg-emerald-400 text-[#090a0f] border-emerald-400 font-bold'
+                              : 'bg-[#10121a] border-white/10 text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    value={giftCustomCode}
+                    onChange={(e) => setGiftCustomCode(e.target.value.toUpperCase())}
+                    placeholder="Custom code (optional)"
+                    maxLength={32}
+                    className="px-3 py-2 rounded-lg bg-[#10121a] border border-white/10 text-xs font-mono uppercase text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-400/60"
+                  />
+                  <input
+                    type="text"
+                    value={giftNote}
+                    onChange={(e) => setGiftNote(e.target.value)}
+                    placeholder="Recipient / note (optional)"
+                    maxLength={140}
+                    className="px-3 py-2 rounded-lg bg-[#10121a] border border-white/10 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-400/60"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={giftMaxUses}
+                      onChange={(e) => setGiftMaxUses(Math.max(1, Number(e.target.value) || 1))}
+                      aria-label="Maximum redemptions"
+                      title="Max redemptions"
+                      className="w-20 px-2.5 py-2 rounded-lg bg-[#10121a] border border-white/10 text-xs font-mono text-white text-center focus:outline-none focus:border-violet-400/60"
+                    />
+                    <button
+                      type="submit"
+                      disabled={adminCreatingCode}
+                      className="flex-1 py-2 px-3 rounded-lg bg-violet-500 hover:bg-violet-400 text-white text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{adminCreatingCode ? 'Creating...' : 'Generate'}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+
+              {adminCodes.length > 0 && (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {adminCodes.map((item) => {
+                    const durationText =
+                      item.durationPreset === '1_month'
+                        ? '1 Month'
+                        : item.durationPreset === '6_months'
+                          ? '6 Months'
+                          : item.durationPreset === '1_year'
+                            ? '1 Year'
+                            : 'Lifetime';
+                    const tierText =
+                      item.tier === 'touring_pro_plus' ? touringProPlus.name : touringPro.name;
+                    return (
+                      <div
+                        key={item.code}
+                        className="rounded-lg border border-white/10 bg-[#090a0f] px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-white tracking-wider">
+                              {item.code}
+                            </span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25">
+                              {tierText} · {durationText}
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                                item.isActive
+                                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-400/25'
+                                  : 'bg-zinc-800 text-zinc-400 border-white/10'
+                              }`}
+                            >
+                              {item.isActive
+                                ? `Active (${item.usesCount}/${item.maxUses})`
+                                : item.usesCount >= item.maxUses
+                                  ? `Redeemed (${item.usesCount}/${item.maxUses})`
+                                  : 'Revoked'}
+                            </span>
+                          </div>
+                          {item.note && (
+                            <p className="text-[11px] text-zinc-400 truncate">{item.note}</p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyGiftCode(item.code)}
+                            className="px-2.5 py-1.5 rounded-md border border-white/10 bg-[#10121a] hover:bg-white/10 text-[11px] font-mono text-zinc-200 transition-colors cursor-pointer flex items-center gap-1"
+                          >
+                            {copiedCode === item.code ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span className="text-emerald-300">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                          {item.isActive && (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeGiftCode(item.code)}
+                              className="p-1.5 rounded-md border border-white/10 bg-[#10121a] hover:bg-rose-500/15 hover:border-rose-500/30 text-zinc-400 hover:text-rose-300 transition-colors cursor-pointer"
+                              title="Revoke code"
+                              aria-label={`Revoke ${item.code}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* 2. HORIZONTAL PAY-AS-YOU-GO PASSES STRIP */}
         <section aria-labelledby="pay-as-you-go-heading" className="space-y-3">
@@ -1078,7 +1621,7 @@ export default function PlansView({
             <span>Google Pay</span>
           </div>
 
-          {hasPaidPlan && canManageBilling && (
+          {hasStripeManagedBilling && canManageBilling && (
             <button
               type="button"
               onClick={handleManageSubscription}

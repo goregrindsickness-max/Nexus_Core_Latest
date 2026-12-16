@@ -5098,12 +5098,18 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
 
     const resolvedProfileId = dbProfile?.id || (userParam as any).id || (userParam as any).userId || (userParam as any).user_id || targetId || null;
 
-    const resolvedBandNameOutput = isTargetMiguel 
-      ? 'Virulent Excision' 
-      : (resolvedBandForTies?.name || dbProfile?.band_name || dbProfile?.bandName || (userParam as any)?.band_name || (userParam as any)?.bandName || null);
-    const resolvedBandIdOutput = isTargetMiguel
-      ? 'cbddb810-259b-4230-9968-3d402dfdb872'
-      : (resolvedBandForTies?.id || dbProfile?.band_id || (userParam as any)?.band_id || null);
+    const resolvedBandNameOutput =
+      resolvedBandForTies?.name ||
+      dbProfile?.band_name ||
+      dbProfile?.bandName ||
+      (userParam as any)?.band_name ||
+      (userParam as any)?.bandName ||
+      (isTargetMiguel ? 'Virulent Excision' : null);
+    const resolvedBandIdOutput =
+      resolvedBandForTies?.id ||
+      dbProfile?.band_id ||
+      (userParam as any)?.band_id ||
+      (isTargetMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : null);
 
     const resolvedEntityCategory = resolveProfileEntityCategory({
       ...(dbProfile || {}),

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Sparkles, X, Edit2, Upload, Check, ShieldCheck, ShieldAlert, Trash2, Plus, Briefcase, DollarSign, User } from 'lucide-react';
 import { Band, UserProfile } from '../../types';
@@ -113,6 +113,32 @@ export const ArtistManagementModal: React.FC<ArtistManagementModalProps> = ({
   userProfile
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'owned' | 'managed'>('all');
+  const createSectionRef = useRef<HTMLDivElement | null>(null);
+  const bandNameInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingFocusCreateRef = useRef(false);
+
+  useEffect(() => {
+    const onOpenBandManagement = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      if (detail?.mode === 'create') {
+        setEditingBand(null);
+        pendingFocusCreateRef.current = true;
+      }
+    };
+    window.addEventListener('nexus_open_band_management', onOpenBandManagement);
+    return () => window.removeEventListener('nexus_open_band_management', onOpenBandManagement);
+  }, [setEditingBand]);
+
+  useEffect(() => {
+    if (isOpen && !editingBand && pendingFocusCreateRef.current) {
+      pendingFocusCreateRef.current = false;
+      const timer = setTimeout(() => {
+        createSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        bandNameInputRef.current?.focus();
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, editingBand]);
 
   const filteredBands = bands.filter(b => {
     if (filterMode === 'owned') return !b.is_managed_client;
@@ -567,7 +593,7 @@ export const ArtistManagementModal: React.FC<ArtistManagementModalProps> = ({
                   </div>
 
                   {/* Add New Artist Form Section */}
-                  <div className="border-t border-zinc-850 pt-4">
+                  <div ref={createSectionRef} className="border-t border-zinc-850 pt-4">
                     <form onSubmit={handleCreateBand} className="space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[8.5px] font-mono uppercase text-[#00ffcc] tracking-wider font-extrabold block">
@@ -615,6 +641,7 @@ export const ArtistManagementModal: React.FC<ArtistManagementModalProps> = ({
                         <div>
                           <label className="text-[8px] font-mono uppercase text-zinc-500 block mb-1">Band / Artist Name</label>
                           <input 
+                            ref={bandNameInputRef}
                             type="text" 
                             placeholder={newBandForm?.is_managed_client ? "e.g. Sanguisugabogg / Snuffed on Sight" : "e.g. Spectral Decay"}
                             value={newBandForm?.name || ''}

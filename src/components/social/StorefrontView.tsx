@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ShoppingBag,
@@ -55,6 +56,8 @@ import { AddMarketplaceItemModal, SCENE_EXCHANGE_SUBCATEGORIES } from '../profil
 import { ShopOrdersConfirmationPanel } from './ShopOrdersConfirmationPanel';
 import { useLocalePreferences, formatCurrency, normalizeCurrencyCode, getCurrencySymbol } from '../../utils/localePreferences';
 import { invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
+import { isBandCatalogComingSoon, isBandVerified } from '../../utils/bandClaimUtils';
+import { communityBandManager } from '../../lib/communityBands';
 
 type ChatType = any;
 type ActiveShopLane = 'official' | 'exchange' | 'everything';
@@ -308,6 +311,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       lane: 'official' as const,
       sourceBadge: 'OFFICIAL' as const,
       sourceTable: m.sourceTable || 'shop_merch',
+      ...(m.comingSoon || m.isUnclaimedSeeded ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
       is_real_account: true,
     };
   }, []);
@@ -355,6 +359,48 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     };
   }, []);
 
+  const findMatchingBandForItem = useCallback(
+    (bandId?: string, bandName?: string) => {
+      const cleanId = String(bandId || '').trim().toLowerCase();
+      const cleanName = String(bandName || '').trim().toLowerCase();
+      const fromProp = (bands || []).find((b: any) => {
+        if (!b) return false;
+        const bId = String(b.id || '').trim().toLowerCase();
+        const bName = String(b.band_name || b.name || '').trim().toLowerCase();
+        return (cleanId && bId === cleanId) || (cleanName && bName === cleanName);
+      });
+      if (fromProp) return fromProp;
+      try {
+        if (bandId) {
+          const byId = communityBandManager.getById(bandId);
+          if (byId) return byId;
+        }
+        if (bandName) {
+          return communityBandManager.findByName(bandName) || communityBandManager.findMatch(bandName);
+        }
+      } catch {
+        // non-blocking
+      }
+      return null;
+    },
+    [bands]
+  );
+
+  const isItemComingSoon = useCallback(
+    (item: any): boolean => {
+      if (!item) return false;
+      if (item.lane === 'exchange' || item.sourceTable === 'user_marketplace_items') return false;
+      if (item.comingSoon || item.isUnclaimedSeeded) return true;
+      const bandId = item.band_id || item.bandId;
+      const bandName = item.bandName || item.band_name || item.artist || item.brand;
+      const matchedBand = findMatchingBandForItem(bandId, bandName);
+      if (!matchedBand) return false;
+      if (isBandVerified(matchedBand)) return false;
+      return isBandCatalogComingSoon(matchedBand);
+    },
+    [findMatchingBandForItem]
+  );
+
   const loadLocalRealCatalog = useCallback(() => {
     const loaded: any[] = [];
     const seenIds = new Set<string>();
@@ -396,6 +442,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
             if (seenIds.has(id)) return;
             seenIds.add(id);
 
+            const matchedBand = findMatchingBandForItem(
+              item.band_id || item.bandId,
+              item.artist || item.band || item.brand
+            );
+            const invComingSoon = Boolean(matchedBand && isBandCatalogComingSoon(matchedBand));
+
             loaded.push({
               id,
               name: item.name || item.title,
@@ -421,6 +473,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               lane: 'official',
               sourceBadge: 'OFFICIAL',
               sourceTable: 'shop_merch',
+              ...(invComingSoon ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
               is_real_account: true,
               created_at: item.created_at || item.updated_at || new Date().toISOString(),
             });
@@ -440,6 +493,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           const id = String(rel.id || `rel_cat_${idx}_${(rel.title || '').replace(/\s+/g, '_')}`);
           if (seenIds.has(id) || !(rel.title || rel.name)) return;
           seenIds.add(id);
+          const matchedBand = findMatchingBandForItem(rel.band_id, rel.artist || rel.band);
+          const relComingSoon = Boolean(matchedBand && isBandCatalogComingSoon(matchedBand));
           loaded.push({
             id,
             name: rel.title || rel.name,
@@ -462,6 +517,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
             lane: 'official',
             sourceBadge: 'OFFICIAL',
             sourceTable: 'shop_merch',
+            ...(relComingSoon ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
             is_real_account: true,
             created_at: rel.release_date || new Date().toISOString(),
           });
@@ -473,6 +529,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
     (bands || []).forEach((b: any) => {
       if (!Array.isArray(b?.discography)) return;
+      const bandComingSoon = isBandCatalogComingSoon(b);
       b.discography.forEach((rel: any, idx: number) => {
         const id = String(rel.id || `band_rel_${b.id || b.band_name}_${idx}`);
         if (seenIds.has(id) || !rel.title) return;
@@ -501,13 +558,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           lane: 'official',
           sourceBadge: 'OFFICIAL',
           sourceTable: 'shop_merch',
+          ...(bandComingSoon ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
           is_real_account: true,
         });
       });
     });
 
     setInventoryCatalogItems(loaded);
-  }, [bands]);
+  }, [bands, findMatchingBandForItem]);
 
   const loadOfficialPage = useCallback(
     async (pageNum: number, append: boolean) => {
@@ -764,7 +822,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     );
   };
 
-  // Curated Featured Drops for Hero Spotlight Carousel
+  // Curated Featured Drops for Hero Spotlight Carousel (prioritize purchasable items over unclaimed archives)
   const featuredDrops = useMemo(() => {
     const candidates = officialLaneCatalog.filter((item) => {
       if (!item || item.hidden) return false;
@@ -777,9 +835,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       }
       return true;
     });
-    return [...candidates]
+    const purchasable = candidates.filter((item) => !isItemComingSoon(item));
+    const pool = purchasable.length > 0 ? purchasable : candidates;
+    return [...pool]
       .sort((a, b) => {
         const score = (x: any) =>
+          (isItemComingSoon(x) ? -10 : 0) +
           (x.is_timed ? 4 : 0) +
           (x.isPreOrder ? 3 : 0) +
           (x.isLimited ? 2 : 0) +
@@ -787,7 +848,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
         return score(b) - score(a);
       })
       .slice(0, 4);
-  }, [officialLaneCatalog, shopBrandFilter, storeVersion]);
+  }, [officialLaneCatalog, shopBrandFilter, storeVersion, isItemComingSoon]);
 
   useEffect(() => {
     if (heroSlideIdx >= featuredDrops.length && featuredDrops.length > 0) {
@@ -862,6 +923,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       }
 
       if (activeFulfillmentPills.includes('free_shipping')) {
+        if (isItemComingSoon(item)) return false;
         const isLocalOnly =
           item.shipping_scope === 'Local Pick-up Only' || item.deliveryOption === 'local_meetup';
         if (isLocalOnly) return false;
@@ -890,9 +952,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
     const sorted = [...list];
     if (sortBy === 'price_asc') {
-      sorted.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
+      sorted.sort((a, b) => {
+        const aSoon = isItemComingSoon(a) ? 1 : 0;
+        const bSoon = isItemComingSoon(b) ? 1 : 0;
+        if (aSoon !== bSoon) return aSoon - bSoon;
+        return (Number(a.price) || 0) - (Number(b.price) || 0);
+      });
     } else if (sortBy === 'price_desc') {
-      sorted.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+      sorted.sort((a, b) => {
+        const aSoon = isItemComingSoon(a) ? 1 : 0;
+        const bSoon = isItemComingSoon(b) ? 1 : 0;
+        if (aSoon !== bSoon) return aSoon - bSoon;
+        return (Number(b.price) || 0) - (Number(a.price) || 0);
+      });
     } else if (sortBy === 'newest') {
       sorted.sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
     } else if (sortBy === 'urgency') {
@@ -917,6 +989,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     localePrefs.currency,
     sortBy,
     storeVersion,
+    isItemComingSoon,
   ]);
 
   const stopAudioPreview = useCallback(() => {
@@ -1166,6 +1239,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const modalResolvedPrice = selectedShopItem
     ? getItemFormatPrice(selectedShopItem, selectedSize || selectedShopItem.size)
     : 0;
+  const modalIsComingSoon = selectedShopItem ? isItemComingSoon(selectedShopItem) : false;
   const activeHeroItem = featuredDrops[heroSlideIdx] || featuredDrops[0] || null;
   const advancedFilterCount = activeFulfillmentPills.length + (sizeFilter !== 'all' ? 1 : 0);
   const hasAnyFilterActive =
@@ -1177,7 +1251,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
   return (
     <>
-      <div className="max-w-6xl mx-auto px-4 py-6 pb-24">
+      <div className="max-w-6xl mx-auto px-4 py-6 pb-[calc(8rem+env(safe-area-inset-bottom))]">
         {/* Centered Cyberpunk Obsidian Storefront Header */}
         <div className="relative overflow-hidden rounded-2xl bg-[#09090b] border border-zinc-800/90 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_32px_rgba(168,85,247,0.12)]">
           {/* Cyberpunk Grid & Dual-Neon Aura */}
@@ -1295,6 +1369,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               : null;
             const heroVerified = isSellerVerified(heroSeller, activeHeroItem.seller_id || activeHeroItem.band_id);
             const isHeroOwner = Boolean(currentUserId && activeHeroItem.seller_id === currentUserId);
+            const heroIsComingSoon = isItemComingSoon(activeHeroItem);
 
             return (
               <div className="bg-[#121216] border border-zinc-800 rounded-2xl overflow-hidden mb-5">
@@ -1313,8 +1388,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       referrerPolicy="no-referrer"
                       className="max-h-56 w-full object-contain transition-transform duration-300 group-hover:scale-105"
                     />
-                    <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-[#09090b]/90 border border-[#00ffcc]/50 text-[#00ffcc] text-[9px] font-mono font-black uppercase tracking-wider">
-                      Featured Drop
+                    <span
+                      className={`absolute top-3 left-3 px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider border ${
+                        heroIsComingSoon
+                          ? 'bg-amber-950/90 border-amber-500/50 text-amber-300'
+                          : 'bg-[#09090b]/90 border-[#00ffcc]/50 text-[#00ffcc]'
+                      }`}
+                    >
+                      {heroIsComingSoon ? 'Coming Soon' : 'Featured Drop'}
                     </span>
                     {featuredDrops.length > 1 && (
                       <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
@@ -1349,11 +1430,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                         <span className="inline-flex items-center gap-1.5 text-zinc-300">
                           <span className="text-[#A855F7] font-bold">{heroSeller}</span>
-                          {heroVerified && <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />}
+                          {heroVerified && !heroIsComingSoon && <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />}
                           <span className="text-zinc-600">·</span>
                           <span className="text-zinc-400">{resolveCanonicalSubcategory(activeHeroItem)}</span>
                         </span>
-                        {heroCountdown ? (
+                        {heroIsComingSoon ? (
+                          <span className="inline-flex items-center gap-1 text-amber-300 text-[11px] font-mono">
+                            <Clock className="w-3 h-3" />
+                            Unclaimed Archive
+                          </span>
+                        ) : heroCountdown ? (
                           <span className="inline-flex items-center gap-1 text-amber-400 text-[11px] font-mono tabular-nums">
                             <Clock className="w-3 h-3" />
                             {heroCountdown}
@@ -1393,35 +1479,67 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-zinc-800/80">
-                      <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
-                        <span className="text-2xl font-black text-[#00ffcc]">
-                          {formatCurrency(heroPrice, heroCurrency)}
-                        </span>
-                        {isPhysicalMediaItem(activeHeroItem) && (
-                          <span className="text-[11px] text-zinc-400">+ Digital Master</span>
-                        )}
-                      </div>
+                      {heroIsComingSoon ? (
+                        <div className="flex items-center gap-2 font-mono">
+                          <span className="text-sm font-black uppercase tracking-wider text-amber-300 inline-flex items-center gap-1.5">
+                            <Clock className="w-4 h-4" />
+                            Coming Soon
+                          </span>
+                          <span className="text-[11px] text-zinc-400">Pricing set once band claims</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
+                          <span className="text-2xl font-black text-[#00ffcc]">
+                            {formatCurrency(heroPrice, heroCurrency)}
+                          </span>
+                          {isPhysicalMediaItem(activeHeroItem) && (
+                            <span className="text-[11px] text-zinc-400">+ Digital Master</span>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openProductModal(activeHeroItem)}
-                          className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider border border-purple-400/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          Shop Drop
-                        </button>
-                        {!isHeroOwner && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const payload = buildCheckoutPayload(activeHeroItem, heroDefaultVariant, 1);
-                              addToCart(payload, heroDefaultVariant, 1);
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <ShoppingCart className="w-3.5 h-3.5 text-[#00ffcc]" />
-                            <span>Quick Add</span>
-                          </button>
+                        {heroIsComingSoon ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openProductModal(activeHeroItem)}
+                              className="px-4 py-2 rounded-xl bg-[#18181b] hover:bg-zinc-800 text-zinc-200 text-xs font-bold uppercase tracking-wider border border-zinc-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              Preview Release
+                            </button>
+                            <button
+                              type="button"
+                              disabled
+                              className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-300 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-not-allowed whitespace-nowrap shrink-0"
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>Coming Soon</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openProductModal(activeHeroItem)}
+                              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider border border-purple-400/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              Shop Drop
+                            </button>
+                            {!isHeroOwner && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const payload = buildCheckoutPayload(activeHeroItem, heroDefaultVariant, 1);
+                                  addToCart(payload, heroDefaultVariant, 1);
+                                }}
+                                className="px-3.5 py-2 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <ShoppingCart className="w-3.5 h-3.5 text-[#00ffcc]" />
+                                <span>Quick Add</span>
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1726,6 +1844,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                 const resolvedCardPrice = getItemFormatPrice(item, defaultVariant);
                 const cardCurrency = normalizeCurrencyCode(item.currency || localePrefs.currency);
                 const isCardOwner = Boolean(currentUserId && item.seller_id === currentUserId);
+                const isComingSoon = isItemComingSoon(item);
 
                 const formatSummary = (() => {
                   const sizesArr: string[] = Array.isArray(item.sizes) ? item.sizes : [];
@@ -1758,7 +1877,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           alt={item.name}
                           referrerPolicy="no-referrer"
                           className={`w-full h-full object-contain p-3 transition-transform duration-300 group-hover:scale-105 ${
-                            isSoldOut ? 'opacity-40 grayscale' : ''
+                            isSoldOut && !isComingSoon ? 'opacity-40 grayscale' : ''
                           }`}
                         />
                       ) : (
@@ -1768,15 +1887,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         </div>
                       )}
 
-                      {/* Lane Badge: OFFICIAL vs CLOSET / P2P */}
+                      {/* Lane Badge: COMING SOON vs OFFICIAL vs CLOSET / P2P */}
                       <span
                         className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider border ${
-                          isCloset
-                            ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
-                            : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
+                          isComingSoon
+                            ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
+                            : isCloset
+                              ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
+                              : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
                         }`}
                       >
-                        {isCloset ? 'CLOSET / P2P' : 'OFFICIAL'}
+                        {isComingSoon ? 'COMING SOON' : isCloset ? 'CLOSET / P2P' : 'OFFICIAL'}
                       </span>
 
                       {/* Wishlist Button */}
@@ -1794,7 +1915,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         <Heart className={`w-4 h-4 ${isSaved ? 'fill-[#E11D48] text-[#E11D48]' : ''}`} />
                       </button>
 
-                      {isSoldOut && (
+                      {isSoldOut && !isComingSoon && (
                         <div className="absolute inset-0 flex items-center justify-center bg-black/55 pointer-events-none">
                           <span className="px-3 py-1 bg-[#09090b] border border-[#E11D48]/60 text-xs font-mono font-black uppercase tracking-wider text-[#E11D48] rounded">
                             Sold Out
@@ -1811,7 +1932,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           <span className="text-zinc-600 shrink-0">·</span>
                           <span className="truncate inline-flex items-center gap-1">
                             {sellerLabel}
-                            {sellerVerified && (
+                            {sellerVerified && !isComingSoon && (
                               <ShieldCheck className="w-3 h-3 text-[#00ffcc] shrink-0" />
                             )}
                           </span>
@@ -1837,43 +1958,57 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       </div>
 
                       <div className="pt-2 border-t border-zinc-800/60 flex items-center justify-between gap-2 font-mono tabular-nums">
-                        <div className="min-w-0">
-                          <div className="text-sm font-black text-[#00ffcc]">
-                            {formatCurrency(resolvedCardPrice, cardCurrency)}
-                          </div>
-                          <div className="text-[10px] truncate text-zinc-400">
-                            {isCloset ? (
-                              isLocalOnly ? (
-                                <span className="text-purple-300">Local Pickup</span>
-                              ) : shippingNum > 0 ? (
-                                `+${formatCurrency(shippingNum, cardCurrency)} ship`
-                              ) : (
-                                <span className="text-emerald-400">Free Ship</span>
-                              )
-                            ) : countdown ? (
-                              <span className="text-amber-400">{countdown}</span>
-                            ) : item.isPreOrder ? (
-                              <span className="text-sky-400">Pre-Order</span>
-                            ) : isPhysicalMediaItem(item) ? (
-                              <span className="text-zinc-400">+ Digital</span>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        {!isSoldOut && !isCardOwner && (
+                        {isComingSoon ? (
                           <button
                             type="button"
-                            aria-label={`Quick add ${item.name} to bag`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const payload = buildCheckoutPayload(item, defaultVariant, 1);
-                              addToCart(payload, defaultVariant, 1);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#09090b] hover:bg-purple-600 border border-zinc-700 hover:border-[#A855F7] text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            disabled
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full py-1.5 px-2.5 rounded-lg bg-[#09090b] border border-amber-500/35 text-amber-300 text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-not-allowed"
                           >
-                            <ShoppingCart className="w-3 h-3 text-[#00ffcc]" />
-                            <span>Add</span>
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>Coming Soon</span>
                           </button>
+                        ) : (
+                          <>
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-[#00ffcc]">
+                                {formatCurrency(resolvedCardPrice, cardCurrency)}
+                              </div>
+                              <div className="text-[10px] truncate text-zinc-400">
+                                {isCloset ? (
+                                  isLocalOnly ? (
+                                    <span className="text-purple-300">Local Pickup</span>
+                                  ) : shippingNum > 0 ? (
+                                    `+${formatCurrency(shippingNum, cardCurrency)} ship`
+                                  ) : (
+                                    <span className="text-emerald-400">Free Ship</span>
+                                  )
+                                ) : countdown ? (
+                                  <span className="text-amber-400">{countdown}</span>
+                                ) : item.isPreOrder ? (
+                                  <span className="text-sky-400">Pre-Order</span>
+                                ) : isPhysicalMediaItem(item) ? (
+                                  <span className="text-zinc-400">+ Digital</span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            {!isSoldOut && !isCardOwner && (
+                              <button
+                                type="button"
+                                aria-label={`Quick add ${item.name} to bag`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const payload = buildCheckoutPayload(item, defaultVariant, 1);
+                                  addToCart(payload, defaultVariant, 1);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#09090b] hover:bg-purple-600 border border-zinc-700 hover:border-[#A855F7] text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <ShoppingCart className="w-3 h-3 text-[#00ffcc]" />
+                                <span>Add</span>
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1942,15 +2077,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       </div>
 
       {/* PRODUCT DETAIL MODAL */}
-      <AnimatePresence>
-        {selectedShopItem && (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[110] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.96, opacity: 0 }}
-              className="bg-[#121216] border border-zinc-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl relative flex flex-col max-h-[92vh]"
-            >
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {selectedShopItem && (
+              <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[10050] flex items-center justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <motion.div
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-[#121216] border border-zinc-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl relative flex flex-col max-h-[90dvh]"
+                >
               <button
                 type="button"
                 onClick={() => setSelectedShopItem(null)}
@@ -1979,12 +2116,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                     />
                     <span
                       className={`absolute top-3 left-3 px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider border ${
-                        modalIsExchange
-                          ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
-                          : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
+                        modalIsComingSoon
+                          ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
+                          : modalIsExchange
+                            ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
+                            : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
                       }`}
                     >
-                      {modalIsExchange ? 'CLOSET / P2P' : 'OFFICIAL'}
+                      {modalIsComingSoon ? 'COMING SOON' : modalIsExchange ? 'CLOSET / P2P' : 'OFFICIAL'}
                     </span>
                     <button
                       type="button"
@@ -2063,20 +2202,32 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
                       <h3 className="text-xl font-black text-white mt-1.5 leading-snug">{selectedShopItem.name}</h3>
 
-                      <div className="flex items-center gap-3 mt-2 font-mono tabular-nums">
-                        <span className="text-2xl font-black text-[#00ffcc]">
-                          {formatCurrency(modalResolvedPrice, modalCurrency)}
-                        </span>
-                        {modalIsCloset && (
-                          <span className="text-xs text-zinc-400">
-                            {selectedShopItem.shipping_scope === 'Local Pick-up Only'
-                              ? 'Local Pickup Only'
-                              : Number(selectedShopItem.shipping_price || 0) > 0
-                                ? `+${formatCurrency(Number(selectedShopItem.shipping_price), modalCurrency)} shipping`
-                                : 'Free Shipping'}
+                      {modalIsComingSoon ? (
+                        <div className="mt-2.5 space-y-2">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/35 text-amber-300 text-xs font-mono font-black uppercase tracking-wider">
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Coming Soon · Pricing Pending</span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 leading-relaxed">
+                            This release is part of an unclaimed band archive. Pricing and ordering will open once the band claims its profile.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-3 mt-2 font-mono tabular-nums">
+                          <span className="text-2xl font-black text-[#00ffcc]">
+                            {formatCurrency(modalResolvedPrice, modalCurrency)}
                           </span>
-                        )}
-                      </div>
+                          {modalIsCloset && (
+                            <span className="text-xs text-zinc-400">
+                              {selectedShopItem.shipping_scope === 'Local Pick-up Only'
+                                ? 'Local Pickup Only'
+                                : Number(selectedShopItem.shipping_price || 0) > 0
+                                  ? `+${formatCurrency(Number(selectedShopItem.shipping_price), modalCurrency)} shipping`
+                                  : 'Free Shipping'}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {modalUpcomingShows.length > 0 && (
                         <div className="mt-2.5 p-2.5 rounded-xl bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-xs text-[#00ffcc] flex items-start gap-2">
@@ -2150,7 +2301,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                 }`}
                               >
                                 <span>{size}</span>
-                                {modalIsMedia && (
+                                {modalIsMedia && !modalIsComingSoon && (
                                   <span className="ml-1.5 opacity-80">
                                     {formatCurrency(vPrice, modalCurrency)}
                                   </span>
@@ -2163,7 +2314,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                     )}
 
                     {/* Quantity Stepper for Official Merch */}
-                    {!modalIsExchange && (
+                    {!modalIsExchange && !modalIsComingSoon && (
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-mono uppercase text-zinc-400">Quantity</span>
                         <div className="flex items-center bg-[#18181b] border border-zinc-800 rounded-xl p-1">
@@ -2359,75 +2510,90 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
                   {/* Primary Action Footer */}
                   <div className="pt-4 border-t border-zinc-800 space-y-2">
-                    <button
-                      type="button"
-                      disabled={modalStockInfo.isVariantSoldOut || modalListingStatus === 'sold' || isModalOwner}
-                      onClick={() => {
-                        const payload = buildCheckoutPayload(selectedShopItem, selectedSize || selectedShopItem.size, pdpQty);
-                        setSelectedShopItem(null);
-                        openCheckout('merch', payload);
-                      }}
-                      className="w-full py-3 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-purple-400/30 cursor-pointer"
-                    >
-                      <Zap className="w-4 h-4 text-[#00ffcc]" />
-                      {modalListingStatus === 'sold' || modalStockInfo.isVariantSoldOut
-                        ? 'Sold Out'
-                        : isModalOwner
-                          ? 'Your Active Listing'
-                          : 'Buy with Protected Payout'}
-                    </button>
-
-                    <div className="flex gap-2">
-                      {!isModalOwner && (
+                    {modalIsComingSoon ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full py-3 bg-[#18181b] border border-amber-500/40 text-amber-300 text-xs font-mono font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-not-allowed"
+                      >
+                        <Clock className="w-4 h-4" />
+                        Coming Soon — Ordering Opens When Band Claims
+                      </button>
+                    ) : (
+                      <>
                         <button
                           type="button"
-                          disabled={modalStockInfo.isVariantSoldOut || modalListingStatus === 'sold'}
+                          disabled={modalStockInfo.isVariantSoldOut || modalListingStatus === 'sold' || isModalOwner}
                           onClick={() => {
                             const payload = buildCheckoutPayload(selectedShopItem, selectedSize || selectedShopItem.size, pdpQty);
                             setSelectedShopItem(null);
-                            addToCart(payload, selectedSize || selectedShopItem.size || undefined, modalIsCloset ? 1 : pdpQty);
-                            setSelectedSize('');
+                            openCheckout('merch', payload);
                           }}
-                          className="flex-1 py-2.5 bg-[#18181b] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                          className="w-full py-3 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-purple-400/30 cursor-pointer"
                         >
-                          <ShoppingCart className="w-4 h-4" /> Add to Cart
+                          <Zap className="w-4 h-4 text-[#00ffcc]" />
+                          {modalListingStatus === 'sold' || modalStockInfo.isVariantSoldOut
+                            ? 'Sold Out'
+                            : isModalOwner
+                              ? 'Your Active Listing'
+                              : 'Buy with Protected Payout'}
                         </button>
-                      )}
-                      {selectedShopItem.allow_negotiation !== false && !isModalOwner && (
-                        <button
-                          type="button"
-                          onClick={() => setShowMakeOfferPanel((prev) => !prev)}
-                          className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-300 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Repeat className="w-3.5 h-3.5" /> Offer
-                        </button>
-                      )}
-                      {!isModalOwner && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const sellerName =
-                              selectedShopItem.seller_name || selectedShopItem.seller || selectedShopItem.artist || 'Seller';
-                            openChatWithUser(
-                              sellerName,
-                              'Seller',
-                              `Hi! Reaching out about "${selectedShopItem.name}".`
-                            );
-                            setSelectedShopItem(null);
-                          }}
-                          className="px-3.5 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-300 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" /> DM
-                        </button>
-                      )}
-                    </div>
+
+                        <div className="flex gap-2">
+                          {!isModalOwner && (
+                            <button
+                              type="button"
+                              disabled={modalStockInfo.isVariantSoldOut || modalListingStatus === 'sold'}
+                              onClick={() => {
+                                const payload = buildCheckoutPayload(selectedShopItem, selectedSize || selectedShopItem.size, pdpQty);
+                                setSelectedShopItem(null);
+                                addToCart(payload, selectedSize || selectedShopItem.size || undefined, modalIsCloset ? 1 : pdpQty);
+                                setSelectedSize('');
+                              }}
+                              className="flex-1 py-2.5 bg-[#18181b] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <ShoppingCart className="w-4 h-4" /> Add to Cart
+                            </button>
+                          )}
+                          {selectedShopItem.allow_negotiation !== false && !isModalOwner && (
+                            <button
+                              type="button"
+                              onClick={() => setShowMakeOfferPanel((prev) => !prev)}
+                              className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-300 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Repeat className="w-3.5 h-3.5" /> Offer
+                            </button>
+                          )}
+                          {!isModalOwner && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sellerName =
+                                  selectedShopItem.seller_name || selectedShopItem.seller || selectedShopItem.artist || 'Seller';
+                                openChatWithUser(
+                                  sellerName,
+                                  'Seller',
+                                  `Hi! Reaching out about "${selectedShopItem.name}".`
+                                );
+                                setSelectedShopItem(null);
+                              }}
+                              className="px-3.5 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-300 border border-zinc-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" /> DM
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
-            </motion.div>
-          </div>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
       {/* Unified Closet Listing Modal */}
       <AddMarketplaceItemModal

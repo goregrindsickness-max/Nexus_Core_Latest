@@ -24,11 +24,13 @@ import {
   Check,
   Maximize2,
   SlidersHorizontal,
+  Clock,
 } from 'lucide-react';
 import { getShopCategoryFallback } from '../social/StorefrontView';
 import { authFetch } from '../../utils/apiConfig';
 import { isItemBelongingToBandOrSplit } from '../../services/discographySyncService';
 import { communityBandManager } from '../../lib/communityBands';
+import { isBandCatalogComingSoon } from '../../utils/bandClaimUtils';
 import {
   getItemAvailableStock,
   isPhysicalMediaItem,
@@ -147,6 +149,18 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   const resolvedBandName = labelName || activeBand?.band_name || activeBand?.name || 'Official Store';
   const resolvedBandId = activeBandId || activeBand?.id || '';
   const currencyShippingDefaults = getCurrencyShippingDefaults(activeCurrency);
+  const resolvedCommunityBand = useMemo(
+    () =>
+      (resolvedBandId ? communityBandManager.getById(resolvedBandId) : null) ||
+      (resolvedBandName
+        ? communityBandManager.findByName(resolvedBandName) || communityBandManager.findMatch(resolvedBandName)
+        : null),
+    [resolvedBandId, resolvedBandName]
+  );
+  const isStorefrontComingSoon = useMemo(() => {
+    const candidate = activeBand || resolvedCommunityBand;
+    return Boolean(candidate && isBandCatalogComingSoon(candidate));
+  }, [activeBand, resolvedCommunityBand]);
 
   const [savedBandConfig, setSavedBandConfig] = useState<BandStorefrontSettings>(() =>
     readBandStorefrontConfig(resolvedBandId, activeBand)
@@ -451,15 +465,17 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
 
     const combined = [...localInventoryList, ...releasesList, ...apparelList];
     const matching = combined.filter((item) => isItemBelongingToBandOrSplit(item, resolvedBandId, resolvedBandName));
-    if (matching.length > 0) return deduplicateStorefrontItems(matching);
+    if (matching.length > 0) {
+      const deduped = deduplicateStorefrontItems(matching);
+      return isStorefrontComingSoon
+        ? deduped.map((it) => ({ ...it, comingSoon: true, isUnclaimedSeeded: true }))
+        : deduped;
+    }
 
-    const commBand =
-      (resolvedBandId ? communityBandManager.getById(resolvedBandId) : null) ||
-      (resolvedBandName
-        ? communityBandManager.findByName(resolvedBandName) || communityBandManager.findMatch(resolvedBandName)
-        : null);
+    const commBand = resolvedCommunityBand;
 
     if (commBand && Array.isArray(commBand.discography) && commBand.discography.length > 0) {
+      const commComingSoon = isStorefrontComingSoon || isBandCatalogComingSoon(commBand);
       const authenticMediaItems = commBand.discography
         .map((rel: any, idx: number) => {
           const cover = rel.image_url || rel.cover_url || rel.cover_image || rel.coverUrl || rel.coverImage || '';
@@ -492,6 +508,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
             brand: resolvedBandName,
             artist: resolvedBandName,
             band_id: commBand.id || resolvedBandId,
+            ...(commComingSoon ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
           };
         })
         .filter((item) => Boolean(item.thumbnail));
@@ -500,7 +517,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
     }
 
     return [];
-  }, [catalogReleases, catalogApparel, filteredInventory, resolvedBandId, resolvedBandName, stockVersion]);
+  }, [catalogReleases, catalogApparel, filteredInventory, resolvedBandId, resolvedBandName, stockVersion, isStorefrontComingSoon, resolvedCommunityBand]);
 
   const filteredMerchItems = useMemo(() => {
     return allShopItems.filter((item) => {
@@ -689,6 +706,10 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   };
 
   const handleAddToCart = (item: any, size?: string) => {
+    if (item?.comingSoon || item?.isUnclaimedSeeded || isStorefrontComingSoon) {
+      triggerNotification?.('This release is Coming Soon and not yet open for ordering.');
+      return;
+    }
     const chosenSize = size || (item.sizes && item.sizes.length > 0 ? item.sizes[0] : 'Standard');
     const stockCheck = getItemAvailableStock(item, chosenSize);
 
@@ -734,6 +755,10 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
   };
 
   const handleInstantCheckout = (item: any, size?: string) => {
+    if (item?.comingSoon || item?.isUnclaimedSeeded || isStorefrontComingSoon) {
+      triggerNotification?.('This release is Coming Soon and not yet open for ordering.');
+      return;
+    }
     const chosenSize = size || (item.sizes && item.sizes.length > 0 ? item.sizes[0] : 'Standard');
     if (getItemAvailableStock(item, chosenSize).isVariantSoldOut) {
       triggerNotification?.(`"${item.name}" (${chosenSize}) is sold out.`);
@@ -1248,15 +1273,24 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                   </div>
 
                   <div className="flex items-baseline justify-between pt-1 font-mono tabular-nums">
-                    <span className="text-sm font-black text-white">
-                      {formatCurrency(Number(item.price || 0), normalizeCurrencyCode(item.currency || activeCurrency))}
-                    </span>
-                    {!itemStock.isUnlimited &&
-                      itemStock.totalStock !== null &&
-                      itemStock.totalStock > 0 &&
-                      itemStock.totalStock <= 5 && (
-                        <span className="text-[11px] text-rose-400">Only {itemStock.totalStock} left</span>
-                      )}
+                    {item.comingSoon || item.isUnclaimedSeeded || isStorefrontComingSoon ? (
+                      <span className="w-full py-1 px-2 rounded-lg bg-[#09090b] border border-amber-500/35 text-amber-300 text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>Coming Soon</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-sm font-black text-white">
+                          {formatCurrency(Number(item.price || 0), normalizeCurrencyCode(item.currency || activeCurrency))}
+                        </span>
+                        {!itemStock.isUnlimited &&
+                          itemStock.totalStock !== null &&
+                          itemStock.totalStock > 0 &&
+                          itemStock.totalStock <= 5 && (
+                            <span className="text-[11px] text-rose-400">Only {itemStock.totalStock} left</span>
+                          )}
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1418,11 +1452,22 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                   </div>
                   <div className="flex items-baseline justify-between gap-2 mt-1">
                     <h3 className="text-lg font-black text-white">{selectedShopItem.name}</h3>
-                    <span className="text-lg font-black text-rose-400 font-mono tabular-nums">
-                      {formatCurrency(pdpActivePrice, normalizeCurrencyCode(selectedShopItem.currency || activeCurrency))}
-                    </span>
+                    {selectedShopItem.comingSoon || selectedShopItem.isUnclaimedSeeded || isStorefrontComingSoon ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/35 text-amber-300 text-xs font-mono font-black uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0">
+                        <Clock className="w-3.5 h-3.5" /> Coming Soon
+                      </span>
+                    ) : (
+                      <span className="text-lg font-black text-rose-400 font-mono tabular-nums">
+                        {formatCurrency(pdpActivePrice, normalizeCurrencyCode(selectedShopItem.currency || activeCurrency))}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-zinc-400 mt-2 leading-relaxed">{selectedShopItem.description}</p>
+                  {(selectedShopItem.comingSoon || selectedShopItem.isUnclaimedSeeded || isStorefrontComingSoon) && (
+                    <p className="text-[11px] text-amber-300/80 mt-2 font-mono">
+                      Pricing and ordering will open once {resolvedBandName} claims this profile.
+                    </p>
+                  )}
                 </div>
 
                 {/* 30s Audio Previews for Physical Releases */}
@@ -1513,7 +1558,7 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                             }`}
                           >
                             <span>{s}</span>
-                            {showFmtPrice && (
+                            {showFmtPrice && !(selectedShopItem.comingSoon || selectedShopItem.isUnclaimedSeeded || isStorefrontComingSoon) && (
                               <span className={`text-[10px] tabular-nums ${selectedSize === s ? 'text-rose-100' : 'text-zinc-400'}`}>
                                 {formatCurrency(fmtPrice, normalizeCurrencyCode(selectedShopItem.currency || activeCurrency))}
                               </span>
@@ -1525,56 +1570,70 @@ export const PublicStorefrontView: React.FC<PublicStorefrontViewProps> = ({
                   </div>
                 )}
 
-                {/* Quantity Stepper capped at live stock */}
-                <div className="flex items-center gap-3 pt-1">
-                  <span className="text-xs uppercase text-zinc-400 font-mono">Quantity:</span>
-                  <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+                {selectedShopItem.comingSoon || selectedShopItem.isUnclaimedSeeded || isStorefrontComingSoon ? (
+                  <div className="pt-2">
                     <button
                       type="button"
-                      onClick={() => setSelectedQty(Math.max(1, selectedQty - 1))}
-                      className="p-1.5 hover:bg-zinc-800 rounded text-zinc-400 hover:text-white cursor-pointer"
+                      disabled
+                      className="w-full py-3 bg-[#121216] border border-amber-500/40 text-amber-300 text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-not-allowed font-mono"
                     >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="px-3 text-xs font-mono font-bold text-white tabular-nums">{selectedQty}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cap = pdpStock.isUnlimited
-                          ? 8
-                          : Math.max(1, pdpStock.variantStock ?? pdpStock.totalStock ?? 8);
-                        setSelectedQty(Math.min(cap, selectedQty + 1));
-                      }}
-                      className="p-1.5 hover:bg-zinc-800 rounded text-zinc-400 hover:text-white cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Clock className="w-4 h-4" /> Coming Soon — Not Yet Available
                     </button>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {/* Quantity Stepper capped at live stock */}
+                    <div className="flex items-center gap-3 pt-1">
+                      <span className="text-xs uppercase text-zinc-400 font-mono">Quantity:</span>
+                      <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedQty(Math.max(1, selectedQty - 1))}
+                          className="p-1.5 hover:bg-zinc-800 rounded text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-3 text-xs font-mono font-bold text-white tabular-nums">{selectedQty}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cap = pdpStock.isUnlimited
+                              ? 8
+                              : Math.max(1, pdpStock.variantStock ?? pdpStock.totalStock ?? 8);
+                            setSelectedQty(Math.min(cap, selectedQty + 1));
+                          }}
+                          className="p-1.5 hover:bg-zinc-800 rounded text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
 
-                {/* Actions */}
-                <div className="pt-2 flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={pdpStock.isVariantSoldOut}
-                    onClick={() => handleInstantCheckout(selectedShopItem, selectedSize)}
-                    className="w-full py-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-pointer font-mono"
-                  >
-                    <Zap className="w-4 h-4 fill-white" />{' '}
-                    {pdpStock.isVariantSoldOut ? 'Sold Out' : '1-Tap Checkout'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pdpStock.isVariantSoldOut}
-                    onClick={() => {
-                      handleAddToCart(selectedShopItem, selectedSize);
-                      setSelectedShopItem(null);
-                    }}
-                    className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-zinc-800 cursor-pointer font-mono"
-                  >
-                    <ShoppingCart className="w-4 h-4" /> Add to Cart
-                  </button>
-                </div>
+                    {/* Actions */}
+                    <div className="pt-2 flex flex-col gap-2">
+                      <button
+                        type="button"
+                        disabled={pdpStock.isVariantSoldOut}
+                        onClick={() => handleInstantCheckout(selectedShopItem, selectedSize)}
+                        className="w-full py-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 cursor-pointer font-mono"
+                      >
+                        <Zap className="w-4 h-4 fill-white" />{' '}
+                        {pdpStock.isVariantSoldOut ? 'Sold Out' : '1-Tap Checkout'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pdpStock.isVariantSoldOut}
+                        onClick={() => {
+                          handleAddToCart(selectedShopItem, selectedSize);
+                          setSelectedShopItem(null);
+                        }}
+                        className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 text-xs font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-zinc-800 cursor-pointer font-mono"
+                      >
+                        <ShoppingCart className="w-4 h-4" /> Add to Cart
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             </motion.div>
           </div>

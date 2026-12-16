@@ -1031,16 +1031,24 @@ export async function autoArchiveProfileAssets(
       } catch (e) {}
     };
 
+    const stripQuery = (u?: string | null) =>
+      typeof u === 'string' ? u.split('?')[0].trim().toLowerCase() : '';
+    const isPersonalHttpUrl = (u?: string | null) => {
+      if (!u || typeof u !== 'string') return false;
+      const trimmed = u.trim();
+      if (!/^https?:\/\//i.test(trimmed)) return false;
+      const lower = trimmed.toLowerCase();
+      if (/\/(creative|promoter|label|band)-(avatar|banner|cover|logo)[_.-]/.test(lower)) {
+        return false;
+      }
+      return true;
+    };
+
     if (
-      newAvatarUrl &&
-      typeof newAvatarUrl === 'string' &&
-      newAvatarUrl.trim().length > 0 &&
-      currentAvatar &&
-      typeof currentAvatar === 'string' &&
-      currentAvatar.trim().length > 0 &&
-      currentAvatar !== newAvatarUrl &&
-      !currentAvatar.includes('Nexus%20Icon%20Circuits.png') &&
-      !currentAvatar.startsWith('data:image/')
+      isPersonalHttpUrl(newAvatarUrl) &&
+      isPersonalHttpUrl(currentAvatar) &&
+      stripQuery(currentAvatar) !== stripQuery(newAvatarUrl) &&
+      !String(currentAvatar).includes('Nexus%20Icon%20Circuits.png')
     ) {
       console.log(`[AutoArchive] Archiving previous avatar: ${currentAvatar}`);
       newFoldersSet.add('Profile Pics');
@@ -1049,14 +1057,9 @@ export async function autoArchiveProfileAssets(
     }
 
     if (
-      newBannerUrl &&
-      typeof newBannerUrl === 'string' &&
-      newBannerUrl.trim().length > 0 &&
-      currentBanner &&
-      typeof currentBanner === 'string' &&
-      currentBanner.trim().length > 0 &&
-      currentBanner !== newBannerUrl &&
-      !currentBanner.startsWith('data:image/')
+      isPersonalHttpUrl(newBannerUrl) &&
+      isPersonalHttpUrl(currentBanner) &&
+      stripQuery(currentBanner) !== stripQuery(newBannerUrl)
     ) {
       console.log(`[AutoArchive] Archiving previous banner: ${currentBanner}`);
       newFoldersSet.add('Cover Images');

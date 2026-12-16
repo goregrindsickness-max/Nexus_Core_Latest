@@ -110,6 +110,10 @@ export function useAuthSession(options: UseAuthSessionOptions) {
           parsed.band_id = 'cbddb810-259b-4230-9968-3d402dfdb872';
           parsed.band_name = 'Virulent Excision';
           parsed.bandName = 'Virulent Excision';
+          parsed.sub_tier = 'touring_pro_plus';
+          parsed.subscription_tier = 'touring_pro_plus';
+          parsed.subscription_status = 'active';
+          parsed.unrestricted_access = true;
 
           const cleanSavedBio = localStorage.getItem('nexus_user_bio');
           const authenticPersonalBio =
@@ -307,9 +311,23 @@ export function useAuthSession(options: UseAuthSessionOptions) {
               accountType: normalized.account_type || prev.account_type,
             });
             const preservedPersonalAvatar = resolvePreservedPersonalAvatarForHydration(prev, normalized);
+            const isFounderAccount =
+              String(normalized?.id || prev?.id || '') === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
+              String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'goregrindsickness@gmail.com' ||
+              String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'm3dina99@gmail.com' ||
+              String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'miguel@thenexuscoreapp.com';
+
             const merged = {
               ...prev,
               ...normalized,
+              ...(isFounderAccount
+                ? {
+                    sub_tier: 'touring_pro_plus',
+                    subscription_tier: 'touring_pro_plus',
+                    subscription_status: 'active',
+                    unrestricted_access: true,
+                  }
+                : {}),
               ...(preservedPersonalAvatar
                 ? {
                     avatar_url: preservedPersonalAvatar,

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   ShieldCheck,
@@ -241,8 +242,8 @@ export function WalletOAuthModal({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-[300] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in">
+  const modalContent = (
+    <div className="fixed inset-0 z-[10110] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto animate-in fade-in">
       <div className="bg-[#0b0d12] border border-zinc-800 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-[0_0_60px_rgba(0,0,0,0.85)] space-y-5 relative overflow-hidden my-auto text-zinc-200">
         
         {/* Glow ambient */}
@@ -624,4 +625,7 @@ export function WalletOAuthModal({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 }

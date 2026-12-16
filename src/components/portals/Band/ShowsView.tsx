@@ -5218,11 +5218,23 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
     return gridData.reduce((sum, d) => sum + d.penalty, 0);
   }, [gridData]);
 
-  const venueApparelCut = apparelGross * (venueApparelCutPct / 100);
-  const venueMediaCut = mediaGross * (venueMediaCutPct / 100);
+  const safeApparelCutPct = Number.isFinite(Number(venueApparelCutPct))
+    ? Math.max(0, Math.min(100, Number(venueApparelCutPct)))
+    : 0;
+  const safeMediaCutPct = Number.isFinite(Number(venueMediaCutPct))
+    ? Math.max(0, Math.min(100, Number(venueMediaCutPct)))
+    : 0;
+  const safeGuaranteeAmount = Number.isFinite(Number(guaranteeAmount)) ? Math.max(0, Number(guaranteeAmount)) : 0;
+  const safeGrossMerchSales = Number.isFinite(Number(grossMerchSales)) ? Math.max(0, Number(grossMerchSales)) : 0;
+  const safeVariancePenalty = Number.isFinite(Number(totalVariancePenalty)) ? Math.max(0, Number(totalVariancePenalty)) : 0;
+
+  const venueApparelCut = (Number.isFinite(apparelGross) ? apparelGross : 0) * (safeApparelCutPct / 100);
+  const venueMediaCut = (Number.isFinite(mediaGross) ? mediaGross : 0) * (safeMediaCutPct / 100);
   const venueRawCut = venueApparelCut + venueMediaCut;
-  const netVenueCut = Math.max(0, venueRawCut - totalVariancePenalty);
-  const bandNetPayout = guaranteeAmount + grossMerchSales - netVenueCut;
+  const netVenueCut = Math.max(0, Number.isFinite(venueRawCut - safeVariancePenalty) ? venueRawCut - safeVariancePenalty : 0);
+  const bandNetPayout = Number.isFinite(safeGuaranteeAmount + safeGrossMerchSales - netVenueCut)
+    ? safeGuaranteeAmount + safeGrossMerchSales - netVenueCut
+    : 0;
 
   const handleSaveSnapshot = async () => {
     setIsSaving(true);
@@ -5323,9 +5335,13 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
       setShows(prev => prev.map(s => s.id === show.id ? updatedShow : s));
       
       if (!settledViaServer && supabase) {
+        const safeShowUpdate: Record<string, any> = { status: 'Closed' };
+        if (Number.isFinite(bandNetPayout)) {
+          safeShowUpdate.revenue = Number(bandNetPayout.toFixed(2));
+        }
         await supabase
           .from('shows')
-          .update({ status: 'Closed', revenue: bandNetPayout })
+          .update(safeShowUpdate)
           .eq('id', show.id);
         invalidateSupabaseQueryCache('shows:');
       }

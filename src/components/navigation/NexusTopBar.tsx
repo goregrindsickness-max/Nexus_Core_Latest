@@ -33,6 +33,8 @@ import { CreateEntityModal } from '../social/modals/CreateEntityModal';
 import { FestivalLineupEditorModal } from '../social/modals/FestivalLineupEditorModal';
 import { normalizeLabelEntityKey } from '../social/navigation/SwipableWorkspaceEntityCard';
 import { UnifiedPortalSwitcher } from './UnifiedPortalSwitcher';
+import { getAccountBillingStatus } from '../../utils/trialUtils';
+import { BAND_PORTAL_BILLING } from '../../config/billingMatrix';
 
 export interface NexusTopBarProps {
   activeTab: string;
@@ -55,6 +57,7 @@ export interface NexusTopBarProps {
   setV2RoleMenuOpen?: (open: boolean) => void;
   activeBand?: Band | null;
   bands?: Band[];
+  setActiveBandId?: (id: string) => void;
   simulatedMemberId?: string;
   setSimulatedMemberId?: (id: string) => void;
   bandLineup?: any[];
@@ -97,6 +100,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   setV2RoleMenuOpen: externalSetV2RoleMenuOpen,
   activeBand,
   bands = [],
+  setActiveBandId,
   simulatedMemberId = '',
   setSimulatedMemberId,
   bandLineup = [],
@@ -446,6 +450,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                       setDashboardV2ActiveNav={setDashboardV2ActiveNav}
                       activeBand={activeBand}
                       activeBandId={activeBand?.id}
+                      setActiveBandId={setActiveBandId}
                       bands={bands}
                       managedEntities={managedEntities}
                       showSectionLabel={false}
@@ -455,16 +460,20 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                               const isTourManagerMode =
                                 userProfile?.band_role_mode === 'tour_manager' ||
                                 userProfile?.role?.toLowerCase() === 'tour manager';
-                              const currentLimit =
-                                userProfile?.sub_tier === 'touring_pro_plus' || activePlan === 'touring-pro-plus'
-                                  ? 5
-                                  : userProfile?.sub_tier === 'touring_pro' || activePlan === 'touring-pro'
-                                  ? 2
-                                  : userProfile?.sub_tier === 'enterprise_circuit'
+                              const billingStatus = getAccountBillingStatus(userProfile, activePlan);
+                              const displayLimit =
+                                userProfile?.sub_tier === 'enterprise_circuit'
                                   ? 999
+                                  : billingStatus.effectiveTier === 'touring_pro_plus'
+                                  ? BAND_PORTAL_BILLING.tiers.touring_pro_plus.bandProfileLimit
+                                  : billingStatus.effectiveTier === 'touring_pro'
+                                  ? BAND_PORTAL_BILLING.tiers.touring_pro.bandProfileLimit
                                   : userProfile?.sub_tier === 'power_user_pro'
                                   ? 2
-                                  : 1;
+                                  : billingStatus.bandProfileLimit;
+                              const canAddBand =
+                                !billingStatus.isWriteLocked &&
+                                (billingStatus.isLifetimeComp || bands.length < displayLimit);
 
                               const switchToMemberMode = () => {
                                 if (!isTourManagerMode) return;
@@ -547,15 +556,34 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                                     type="button"
                                     onClick={() => {
                                       setRoleMenuOpen(false);
-                                      setActiveTab('plans');
+                                      if (canAddBand) {
+                                        window.dispatchEvent(
+                                          new CustomEvent('nexus_open_band_management', {
+                                            detail: { mode: 'create' },
+                                          })
+                                        );
+                                      } else {
+                                        if (triggerNotification) {
+                                          triggerNotification(
+                                            billingStatus.isWriteLocked
+                                              ? 'Upgrade your plan to add additional band profiles.'
+                                              : `You've reached your plan limit of ${displayLimit} band ${displayLimit === 1 ? 'profile' : 'profiles'}. Upgrade to add more.`
+                                          );
+                                        }
+                                        setActiveTab('plans');
+                                      }
                                     }}
-                                    title={`Add Another Band/Artist (${bands.length}/${currentLimit})`}
+                                    title={
+                                      canAddBand
+                                        ? `Add Another Band/Artist (${bands.length}/${displayLimit === 999 ? '∞' : displayLimit})`
+                                        : `Band limit reached (${bands.length}/${displayLimit === 999 ? '∞' : displayLimit}) — Upgrade plan`
+                                    }
                                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-950/80 hover:bg-emerald-500/15 border border-emerald-500/30 hover:border-emerald-400/60 text-emerald-300 hover:text-white text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                                   >
                                     <Plus className="w-3 h-3 shrink-0" />
                                     <span>Band</span>
                                     <span className="font-mono tabular-nums text-[9.5px] text-emerald-400/80">
-                                      {bands.length}/{currentLimit}
+                                      {bands.length}/{displayLimit === 999 ? '∞' : displayLimit}
                                     </span>
                                   </button>
                                 </div>

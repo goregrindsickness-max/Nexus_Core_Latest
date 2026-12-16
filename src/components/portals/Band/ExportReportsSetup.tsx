@@ -12,6 +12,9 @@ import {
   getScheduledExportsStorageKey,
   computeConvertedTotal,
   convertCurrencyAmount,
+  filterExpensesForBand,
+  filterRecordsForBand,
+  safeFiniteNumber,
 } from '../../../utils/financeHelpers';
 import {
   buildCsvString,
@@ -53,6 +56,8 @@ interface ExportReportsSetupProps {
   inventory: InventoryItem[];
   expenses?: BandExpense[];
   activeBandId?: string;
+  isWriteLocked?: boolean;
+  guardBandWriteAction?: (actionLabel: string) => boolean;
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
@@ -67,16 +72,34 @@ function formatByteSize(bytes: number): string {
 }
 
 export default function ExportReportsSetup({
-  sales = [],
-  shows = [],
-  inventory = [],
-  expenses = [],
+  sales: rawSales = [],
+  shows: rawShows = [],
+  inventory: rawInventory = [],
+  expenses: rawExpenses = [],
   activeBandId,
+  isWriteLocked = false,
+  guardBandWriteAction,
   onBack,
   triggerNotification,
   addLog,
   bandName
 }: ExportReportsSetupProps) {
+  const sales = useMemo(
+    () => filterRecordsForBand<Sale>(rawSales, activeBandId, false),
+    [rawSales, activeBandId]
+  );
+  const shows = useMemo(
+    () => filterRecordsForBand<Show>(rawShows, activeBandId, false),
+    [rawShows, activeBandId]
+  );
+  const inventory = useMemo(
+    () => filterRecordsForBand<InventoryItem>(rawInventory, activeBandId, Boolean(activeBandId)),
+    [rawInventory, activeBandId]
+  );
+  const expenses = useMemo(
+    () => filterExpensesForBand(rawExpenses, activeBandId),
+    [rawExpenses, activeBandId]
+  );
   // Current interactive configurations
   const [reportType, setReportType] = useState<'full_tour' | 'single_show' | 'inventory' | 'financial' | 'tax' | 'reconciliation'>('full_tour');
   const [exportFormat, setExportFormat] = useState<'PDF' | 'CSV' | 'Excel' | 'JSON'>('PDF');
@@ -188,7 +211,11 @@ export default function ExportReportsSetup({
 
   useEffect(() => {
     setEmailSubject(`${bandName} Tour Financial Report`);
-  }, [bandName]);
+    setRecentExports([]);
+    setIsPreviewOpen(false);
+    setIsEmailOpen(false);
+    setIsScheduleOpen(false);
+  }, [bandName, activeBandId]);
 
   // Custom uploaded logo filename / ref
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -550,9 +577,16 @@ export default function ExportReportsSetup({
     addLog(`Exported report file: ${filename} (${targetFormat}, ${newExport.size})`);
   };
 
-  // Scheduled exporter handle
+  // Scheduled exporter handle (write-gated when post-trial free-tier is active; actual exports remain 100% unlocked)
   const handleAddScheduleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardBandWriteAction && !guardBandWriteAction('Saving export presets')) {
+      return;
+    }
+    if (isWriteLocked) {
+      triggerNotification('Free-tier view mode: upgrade your plan to save new export presets. Immediate exports remain unlocked.');
+      return;
+    }
     if (!newScheduleName.trim()) {
       triggerNotification('Please provide a preset report name');
       return;
@@ -563,7 +597,7 @@ export default function ExportReportsSetup({
       name: newScheduleName.trim(),
       frequency: newScheduleFrequency,
       nextRun: 'Manual / Saved Preset',
-      recipients: parseInt(newScheduleRecipients) || 1,
+      recipients: Math.max(1, Math.round(safeFiniteNumber(newScheduleRecipients, 1))),
       reportType,
       exportFormat,
     };
@@ -576,6 +610,13 @@ export default function ExportReportsSetup({
   };
 
   const handleDeleteSchedule = (id: string, name: string) => {
+    if (guardBandWriteAction && !guardBandWriteAction('Deleting saved export presets')) {
+      return;
+    }
+    if (isWriteLocked) {
+      triggerNotification('Free-tier view mode: upgrade your plan to modify saved export presets.');
+      return;
+    }
     persistSchedules(schedules.filter(s => s.id !== id));
     addLog(`Deleted saved export preset: ${name}`);
     triggerNotification(`Removed export preset: ${name}`);
@@ -1202,7 +1243,16 @@ export default function ExportReportsSetup({
           {/* SAVE PRESET / SCHEDULE */}
           <button 
             type="button"
-            onClick={() => setIsScheduleOpen(true)}
+            onClick={() => {
+              if (guardBandWriteAction && !guardBandWriteAction('Saving export presets')) {
+                return;
+              }
+              if (isWriteLocked) {
+                triggerNotification('Free-tier view mode: upgrade your plan to save export presets.');
+                return;
+              }
+              setIsScheduleOpen(true);
+            }}
             className="min-h-[44px] py-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/30 rounded-xl text-zinc-300 hover:text-white transition-all flex flex-col items-center gap-1.5 p-1 cursor-pointer active:scale-95"
           >
             <Clock className="w-4 h-4 text-amber-400" />
@@ -1457,7 +1507,11 @@ export default function ExportReportsSetup({
               <div className="p-4 bg-zinc-950 border-t border-zinc-800 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => triggerReportPrint(triggerNotification)}
+                  onClick={() =>
+                    triggerReportPrint(triggerNotification, () =>
+                      triggerDownloadPayload('PDF', reportType)
+                    )
+                  }
                   className="flex-1 min-h-[44px] py-2 bg-[#00ffcc] hover:bg-[#00e6b8] text-black rounded-xl text-xs font-mono font-bold uppercase cursor-pointer flex items-center justify-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />

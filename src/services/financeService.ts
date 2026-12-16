@@ -2,7 +2,11 @@ import { BandExpense, Show, ShowSettlementRecord } from '../types';
 import { getSupabase } from './clientService';
 import { enqueueOfflineAction, isNetworkOrConnectivityError } from './offlineSyncService';
 import { executeWithSchemaResilience, generateUUID } from './schemaResilienceService';
-import { getExpensesStorageKey } from '../utils/financeHelpers';
+import {
+  getExpensesStorageKey,
+  safeFiniteNumber,
+  sanitizeSupabaseUpdatePayload,
+} from '../utils/financeHelpers';
 import {
   DEFAULT_QUERY_TTL_MS,
   cachedSupabaseQuery,
@@ -24,17 +28,18 @@ function isTableMissingError(error: any): boolean {
 }
 
 export function sanitizeBandExpenseForDb(expense: BandExpense): Record<string, any> {
-  return {
+  const safeAmount = Math.max(0, safeFiniteNumber(expense.amount, 0));
+  return sanitizeSupabaseUpdatePayload({
     id: expense.id,
     band_id: expense.band_id,
-    description: expense.description,
+    description: String(expense.description || '').trim() || expense.category || 'Expense',
     category: expense.category || 'Gas/Travel',
-    amount: Number(expense.amount) || 0,
+    amount: safeAmount,
     currency: expense.currency || 'USD',
     date: expense.date || new Date().toISOString().split('T')[0],
-    ...(expense.show_id ? { show_id: expense.show_id } : {}),
+    show_id: expense.show_id || undefined,
     created_at: expense.created_at || new Date().toISOString(),
-  };
+  });
 }
 
 export function readCachedBandExpenses(bandId?: string | null): BandExpense[] {
@@ -276,7 +281,12 @@ export async function fetchBandSettlements(
   bandId: string | null | undefined,
   shows: Show[] = []
 ): Promise<ShowSettlementRecord[]> {
-  const scopedShows = (shows || []).filter((s) => !bandId || !s.band_id || s.band_id === bandId);
+  const cleanBandId = String(bandId || '').trim();
+  const scopedShows = (shows || []).filter((s) => {
+    if (!s?.id) return false;
+    if (!cleanBandId) return !s.band_id;
+    return !s.band_id || s.band_id === cleanBandId;
+  });
   const showById = new Map<string, Show>();
   scopedShows.forEach((s) => {
     if (s?.id) showById.set(s.id, s);
@@ -284,17 +294,25 @@ export async function fetchBandSettlements(
 
   const byShowId = new Map<string, ShowSettlementRecord>();
 
-  // 1. Hydrate local final settlements cached on device
+  // 1. Hydrate local final settlements cached on device (strictly scoped to band's shows)
   if (typeof window !== 'undefined') {
     scopedShows.forEach((s) => {
       try {
         const raw = localStorage.getItem(`nexus_core_settlement_final_${s.id}`);
         if (raw) {
           const parsed = JSON.parse(raw);
+          if (cleanBandId && parsed?.band_id && parsed.band_id !== cleanBandId) {
+            return;
+          }
           byShowId.set(s.id, {
             ...parsed,
             show_id: s.id,
-            band_id: s.band_id || bandId || undefined,
+            band_id: s.band_id || cleanBandId || undefined,
+            gross_merch_sales: safeFiniteNumber(parsed.gross_merch_sales, 0),
+            show_guarantee: safeFiniteNumber(parsed.show_guarantee, 0),
+            variance_penalty_total: safeFiniteNumber(parsed.variance_penalty_total, 0),
+            net_venue_cut: safeFiniteNumber(parsed.net_venue_cut, 0),
+            band_net_payout: safeFiniteNumber(parsed.band_net_payout, 0),
             show_name: s.festival_name || s.name,
             city: s.city,
             date: s.date,
@@ -321,13 +339,19 @@ export async function fetchBandSettlements(
       if (!error && Array.isArray(data)) {
         data.forEach((row: any) => {
           const linkedShow = showById.get(row.show_id);
+          if (!linkedShow) return;
           byShowId.set(row.show_id, {
             ...row,
-            band_id: linkedShow?.band_id || bandId || undefined,
-            show_name: linkedShow?.festival_name || linkedShow?.name || 'Live Show',
-            city: linkedShow?.city,
-            date: linkedShow?.date,
-            currency: linkedShow?.settlement_currency || linkedShow?.currency,
+            band_id: linkedShow.band_id || cleanBandId || undefined,
+            gross_merch_sales: safeFiniteNumber(row.gross_merch_sales, 0),
+            show_guarantee: safeFiniteNumber(row.show_guarantee, 0),
+            variance_penalty_total: safeFiniteNumber(row.variance_penalty_total, 0),
+            net_venue_cut: safeFiniteNumber(row.net_venue_cut, 0),
+            band_net_payout: safeFiniteNumber(row.band_net_payout, 0),
+            show_name: linkedShow.festival_name || linkedShow.name || 'Live Show',
+            city: linkedShow.city,
+            date: linkedShow.date,
+            currency: linkedShow.settlement_currency || linkedShow.currency,
           });
         });
       }
@@ -341,12 +365,12 @@ export async function fetchBandSettlements(
     if (!byShowId.has(s.id) && (s.status === 'Closed' || s.is_settled)) {
       byShowId.set(s.id, {
         show_id: s.id,
-        band_id: s.band_id || bandId || undefined,
+        band_id: s.band_id || cleanBandId || undefined,
         created_at: s.settled_at || s.date || s.created_at,
         gross_merch_sales: 0,
-        show_guarantee: Number(s.guarantee_amount || 0),
+        show_guarantee: safeFiniteNumber(s.guarantee_amount, 0),
         net_venue_cut: 0,
-        band_net_payout: Number(s.revenue ?? s.guarantee_amount ?? 0),
+        band_net_payout: safeFiniteNumber(s.revenue ?? s.guarantee_amount, 0),
         currency: s.settlement_currency || s.currency,
         status: s.status || 'Closed',
         show_name: s.festival_name || s.name,

@@ -185,6 +185,10 @@ export interface MainTabRouterProps {
   dashboardV2ActiveNav?: string;
   setDashboardV2ActiveNav?: (nav: any) => void;
   onNavigateToTab?: (tab: string, subNav?: string) => void;
+
+  // Trial / Billing Read-Only Write Guards
+  accountBillingStatus?: any;
+  guardBandWriteAction?: (actionLabel: string) => boolean;
 }
 
 export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
@@ -291,6 +295,8 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     setChecklistBank,
     onRouteVenueAddress,
     distroDeckSubTab,
+    accountBillingStatus,
+    guardBandWriteAction,
   } = props;
 
   const renderActiveTab = () => {
@@ -574,33 +580,26 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     case 'reports':
       return (
         <div className="flex-grow overflow-y-auto">
-          <PremiumGate
-            currentTier={userProfile?.sub_tier}
-            requiredTier="power_user_pro"
-            featureName="MARKET_ANALYTIC_COMPILES"
-            onUpgradeSuccess={(newTier) => {
-              triggerNotification(`🔓 System unlocked! Access status upgraded to: ${newTier.toUpperCase()}`);
-            }}
-          >
-            <ReportsView
-              sales={filteredSales}
-              shows={filteredShows}
-              setShows={setShows}
-              inventory={filteredInventory}
-              expenses={filteredExpenses ?? expenses}
-              setExpenses={setExpenses}
-              activeBandId={activeBand?.id || activeBandId}
-              bandLineup={bandLineup}
-              crewMembers={crewMembers}
-              handleAddExpenseProp={handleAddExpense}
-              handleDeleteExpenseProp={handleDeleteExpense}
-              isOnline={isOnline}
-              onBack={() => setActiveTab('home-v2')}
-              triggerNotification={triggerNotification}
-              addLog={addLog}
-              bandName={activeBand?.name || 'Artist'}
-            />
-          </PremiumGate>
+          <ReportsView
+            sales={filteredSales || []}
+            shows={filteredShows || []}
+            setShows={setShows}
+            inventory={filteredInventory || []}
+            expenses={filteredExpenses || []}
+            setExpenses={setExpenses}
+            activeBandId={activeBand?.id || activeBandId}
+            bandLineup={bandLineup}
+            crewMembers={crewMembers}
+            handleAddExpenseProp={handleAddExpense}
+            handleDeleteExpenseProp={handleDeleteExpense}
+            isOnline={isOnline}
+            isWriteLocked={Boolean(accountBillingStatus?.isWriteLocked)}
+            guardBandWriteAction={guardBandWriteAction}
+            onBack={() => setActiveTab('home-v2')}
+            triggerNotification={triggerNotification}
+            addLog={addLog}
+            bandName={activeBand?.name || 'Artist'}
+          />
         </div>
       );
 

@@ -108,4 +108,40 @@ describe('Invariant 9: Photo Pit Vault Scope & Cross-Workspace Isolation', () =>
     expect(isPostInPhotoPitVault(personalPost, creativeOpts)).toBe(false);
     expect(isPostInPhotoPitVault(creativePost, creativeOpts)).toBe(true);
   });
+
+  it('keeps Industry Pro personal vault isolated from Creative Studio and Promoter assets while retaining social albums', () => {
+    const industryScope = resolvePhotoPitScope(userProfile, 'industry_pro', activeBand);
+    expect(industryScope.workspaceType).toBe('personal');
+    expect(industryScope.isCreativeWorkspace).toBe(false);
+    expect(industryScope.scopeKey).toBe('personal_user-1');
+
+    const industryOpts = { currentUserId: 'user-1', portalRole: 'industry_pro', activeBand, userProfile };
+
+    const logosAlbumPost = {
+      id: 'post-logo-1',
+      profile_id: 'user-1',
+      workspace_type: 'social',
+      media_url: 'https://cdn.example.com/storage/v1/object/public/photo-pit/user-1/logo.webp',
+      data: { workspace_type: 'social', gallery_folder: "Logos I've Designed/ Revamped" },
+    };
+    const vortexCreativePost = {
+      id: 'post-vortex-1',
+      profile_id: 'user-1',
+      workspace_type: 'creative',
+      media_url: 'https://cdn.example.com/storage/v1/object/public/avatars/user-1/creative-avatar_123.webp',
+      data: { workspace_type: 'creative' },
+    };
+    const promoterBannerArchive = {
+      id: 'post-promoter-arch',
+      profile_id: 'user-1',
+      workspace_type: 'fan',
+      content: 'Archived Cover Photo',
+      media_url: 'https://cdn.example.com/storage/v1/object/public/bannersv2/user-1/promoter-banner_123.webp',
+      data: { gallery_folder: 'Cover Images', is_archived_asset: true },
+    };
+
+    expect(isPostInPhotoPitVault(logosAlbumPost, industryOpts)).toBe(true);
+    expect(isPostInPhotoPitVault(vortexCreativePost, industryOpts)).toBe(false);
+    expect(isPostInPhotoPitVault(promoterBannerArchive, industryOpts)).toBe(false);
+  });
 });

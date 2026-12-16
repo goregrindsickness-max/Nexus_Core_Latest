@@ -655,31 +655,33 @@ export default function TourWeatherPanel({
 
   const renderHeroIcon = () => {
     if (isRefreshing) {
-      return <RefreshCw className="w-7 h-7 text-emerald-400 animate-spin shrink-0" />;
+      return <RefreshCw className="w-7 h-7 text-white animate-spin shrink-0 drop-shadow" />;
     }
     switch (activeMetrics.iconType) {
       case 'clear':
         return activeMetrics.isNight ? (
-          <Moon className="w-7 h-7 text-sky-200 shrink-0" />
+          <Moon className="w-7 h-7 text-sky-100 shrink-0 drop-shadow-[0_0_10px_rgba(186,230,253,0.75)]" />
         ) : (
-          <Sun className="w-7 h-7 text-amber-400 shrink-0" />
+          <Sun className="w-7 h-7 text-amber-200 shrink-0 drop-shadow-[0_0_12px_rgba(253,224,71,0.85)]" />
         );
       case 'cloudy':
-        return <CloudSun className="w-7 h-7 text-teal-300 shrink-0" />;
+        return <CloudSun className="w-7 h-7 text-white shrink-0 drop-shadow-[0_2px_8px_rgba(15,23,42,0.45)]" />;
       case 'fog':
-        return <Cloud className="w-7 h-7 text-zinc-300 shrink-0" />;
+        return <Cloud className="w-7 h-7 text-slate-100 shrink-0 drop-shadow-[0_2px_8px_rgba(15,23,42,0.4)]" />;
       case 'drizzle':
-        return <CloudRain className="w-7 h-7 text-sky-300 shrink-0" />;
+        return <CloudRain className="w-7 h-7 text-sky-100 shrink-0 drop-shadow-[0_2px_8px_rgba(15,23,42,0.5)]" />;
       case 'rain':
-        return <CloudRain className="w-7 h-7 text-sky-400 shrink-0" />;
+        return <CloudRain className="w-7 h-7 text-sky-100 shrink-0 drop-shadow-[0_2px_8px_rgba(15,23,42,0.55)]" />;
       case 'snow':
-        return <CloudSnow className="w-7 h-7 text-cyan-200 shrink-0" />;
+        return <CloudSnow className="w-7 h-7 text-white shrink-0 drop-shadow-[0_0_10px_rgba(224,242,254,0.75)]" />;
       case 'thunder':
-        return <CloudLightning className="w-7 h-7 text-amber-400 shrink-0" />;
+        return <CloudLightning className="w-7 h-7 text-amber-200 shrink-0 drop-shadow-[0_0_12px_rgba(251,191,36,0.8)]" />;
       default:
-        return <Compass className="w-7 h-7 text-zinc-400 shrink-0" />;
+        return <Compass className="w-7 h-7 text-white/90 shrink-0" />;
     }
   };
+
+  const todayForecast = activeMetrics.forecast?.[0];
 
   return (
     <div className="space-y-4 text-left font-sans">
@@ -734,8 +736,8 @@ export default function TourWeatherPanel({
         </div>
       </div>
 
-      {/* HERO WEATHER READOUT WITH REALISTIC HTML5 CANVAS ATMOSPHERIC BACKDROP */}
-      <div className="relative rounded-xl overflow-hidden border border-zinc-800/90 bg-zinc-950">
+      {/* HERO WEATHER READOUT WITH REALISTIC LUMINOUS HTML5 ATMOSPHERIC SKY */}
+      <div className="relative rounded-2xl overflow-hidden border border-white/15 ring-1 ring-inset ring-white/15 shadow-[0_14px_36px_rgba(0,0,0,0.45)] min-h-[184px] flex flex-col justify-between bg-slate-900">
         {/* Realistic HTML5 Canvas Atmospheric Layer */}
         <WeatherCanvasBackdrop
           condition={activeMetrics.iconType}
@@ -743,28 +745,29 @@ export default function TourWeatherPanel({
           windMph={activeMetrics.windMph}
         />
 
-        {/* Crisp Dark Venue Scrim for High-Contrast Typography */}
+        {/* Measured Legibility Scrim — preserves vivid sky & sun/moon while ensuring AA+ contrast on left text */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/85 via-black/65 to-black/35"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/55 via-slate-950/22 to-transparent"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/45"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/50 via-transparent to-slate-950/15"
         />
 
-        {/* Foreground Content */}
-        <div className="relative z-10 p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+        {/* Foreground Atmospheric Content */}
+        <div className="relative z-10 p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+          {/* Top Location & Refresh Row */}
+          <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[11px] font-mono text-zinc-200 uppercase tracking-widest font-black truncate drop-shadow">
-                {activeMetrics.locationHeader}
+              <MapPin className="w-3.5 h-3.5 text-white/85 shrink-0 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]" />
+              <span className="text-xs font-semibold text-white tracking-wide truncate drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)]">
+                {activeMetrics.locationHeader.replace(/^GPS:\s*/i, '')}
               </span>
-              {selectedStopKey !== 'gps' && activeMetrics.isShowDateMatched && (
-                <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold shrink-0">
-                  Show Day Match
-                </span>
-              )}
+              <span aria-hidden="true" className="text-white/45 text-xs shrink-0">·</span>
+              <span className="text-[11px] font-medium text-white/80 shrink-0 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
+                {selectedStopKey === 'gps' ? 'Live GPS' : activeMetrics.isShowDateMatched ? 'Show Day' : 'Tour Stop'}
+              </span>
             </div>
 
             <button
@@ -777,35 +780,39 @@ export default function TourWeatherPanel({
                   setRefreshNonce((n) => n + 1);
                 }
               }}
-              className="text-zinc-300 hover:text-emerald-400 transition-colors p-1 rounded-lg bg-black/40 border border-white/10 cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-xl bg-slate-950/30 hover:bg-slate-950/50 text-white/90 hover:text-white border border-white/20 backdrop-blur-md transition-colors flex items-center justify-center cursor-pointer shrink-0 shadow-sm"
               title="Refresh forecast"
+              aria-label="Refresh weather forecast"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-emerald-400' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-emerald-300' : ''}`} />
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 py-1">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-black/55 border border-white/15 flex items-center justify-center backdrop-blur-sm">
+          {/* Primary Temperature & Condition Row */}
+          <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
+            <div className="flex items-center gap-3.5">
+              <div className="w-13 h-13 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),0_8px_20px_rgba(0,0,0,0.22)] flex items-center justify-center shrink-0">
                 {renderHeroIcon()}
               </div>
               <div>
-                <span className="text-3xl sm:text-4xl text-white font-mono font-black tracking-tight tabular-nums drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] block">
+                <span className="text-4xl sm:text-5xl text-white font-bold tracking-tight tabular-nums leading-none drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)] block">
                   {activeMetrics.temp}
                 </span>
-                <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest">
-                  {activeMetrics.isNight ? 'Nighttime Atmosphere' : 'Daytime Atmosphere'}
-                </span>
+                <p className="text-sm sm:text-base text-white/95 font-medium mt-1 drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)]">
+                  {activeMetrics.condition}
+                </p>
               </div>
             </div>
 
-            <div className="pl-4 border-l border-white/15">
-              <p className="text-sm sm:text-base text-white font-semibold drop-shadow">
-                {activeMetrics.condition}
+            <div className="text-left sm:text-right space-y-0.5">
+              <p className="text-xs font-mono text-white/90 tabular-nums drop-shadow-[0_1px_6px_rgba(0,0,0,0.55)]">
+                Feels like <span className="text-white font-bold">{activeMetrics.feelsLike}</span>
               </p>
-              <p className="text-xs font-mono text-zinc-300 tabular-nums mt-0.5">
-                Feels Like <span className="text-emerald-300 font-bold">{activeMetrics.feelsLike}</span>
-              </p>
+              {todayForecast && (
+                <p className="text-xs font-mono text-white/80 tabular-nums drop-shadow-[0_1px_6px_rgba(0,0,0,0.55)]">
+                  H: {todayForecast.tempMax} <span aria-hidden="true" className="text-white/45 mx-0.5">·</span> L: {todayForecast.tempMin}
+                </p>
+              )}
             </div>
           </div>
         </div>

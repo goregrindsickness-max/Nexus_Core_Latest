@@ -2,7 +2,9 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   sanitizeBandPayload,
   upsertBandToDatabase,
+  verifyAndResyncBandLogo,
 } from '@/src/services/bandService';
+import { isBandCatalogComingSoon } from '@/src/utils/bandClaimUtils';
 import {
   sanitizeReleaseForDb,
   upsertReleasesBatchToDatabase,
@@ -391,5 +393,83 @@ describe('Invariant 2: Band Curation Persistence & Entity Claims', () => {
     expect(localStorage.getItem(`nexus_core_band_logo_${avatarRow.id}`)).toBe(avatarRow.avatar_url);
     expect(localStorage.getItem(`nexus_core_band_logo_${noLogoRow.id}`)).toBeNull();
   });
+
+  it('never overwrites the active band logo (Virulent Excision) when verifyAndResyncBandLogo runs for another seeded band (Party Cannon)', () => {
+    const VE_ID = 'cbddb810-259b-4230-9968-3d402dfdb872';
+    const VE_LOGO = 'https://mock.supabase.co/storage/v1/object/public/avatars/ve-logo.jpg';
+    const PC_ID = '11111111-2222-4333-8444-555555555555';
+    const PC_LOGO = 'https://mock.supabase.co/storage/v1/object/public/community-bands/party-cannon-logo.png';
+
+    localStorage.setItem(
+      'nexus_active_band',
+      JSON.stringify({ id: VE_ID, name: 'Virulent Excision', custom_slug: 'virulent-excision', logo_url: VE_LOGO, avatar_url: VE_LOGO })
+    );
+    localStorage.setItem(
+      'nexus_registered_bands',
+      JSON.stringify([
+        { id: VE_ID, name: 'Virulent Excision', custom_slug: 'virulent-excision', logo_url: VE_LOGO, avatar_url: VE_LOGO },
+      ])
+    );
+    localStorage.setItem(
+      'nexus_community_bands_v2',
+      JSON.stringify([
+        { id: VE_ID, name: 'Virulent Excision', custom_slug: 'virulent-excision', logo_url: VE_LOGO, avatar_url: VE_LOGO },
+        { id: PC_ID, name: 'Party Cannon', custom_slug: 'party-cannon', logo_url: '', avatar_url: '' },
+      ])
+    );
+    localStorage.setItem(
+      'nexus_bands_list',
+      JSON.stringify([
+        { id: VE_ID, name: 'Virulent Excision', custom_slug: 'virulent-excision', logo_url: VE_LOGO, avatar_url: VE_LOGO },
+        { id: PC_ID, name: 'Party Cannon', custom_slug: 'party-cannon', logo_url: '', avatar_url: '' },
+      ])
+    );
+
+    verifyAndResyncBandLogo(PC_LOGO, PC_ID);
+
+    const activeAfter = JSON.parse(localStorage.getItem('nexus_active_band') || '{}');
+    const regAfter = JSON.parse(localStorage.getItem('nexus_registered_bands') || '[]');
+    const commAfter = JSON.parse(localStorage.getItem('nexus_community_bands_v2') || '[]');
+    const listAfter = JSON.parse(localStorage.getItem('nexus_bands_list') || '[]');
+
+    expect(activeAfter.logo_url).toBe(VE_LOGO);
+    expect(regAfter.find((b: any) => b.id === VE_ID)?.logo_url).toBe(VE_LOGO);
+    expect(commAfter.find((b: any) => b.id === VE_ID)?.logo_url).toBe(VE_LOGO);
+    expect(listAfter.find((b: any) => b.id === VE_ID)?.logo_url).toBe(VE_LOGO);
+    // Party Cannon's own cache entry IS updated cleanly
+    expect(commAfter.find((b: any) => b.id === PC_ID)?.logo_url).toBe(PC_LOGO);
+    expect(listAfter.find((b: any) => b.id === PC_ID)?.logo_url).toBe(PC_LOGO);
+  });
+
+  it('flags unclaimed seeded community archive bands as Coming Soon while keeping verified/claimed bands purchasable', () => {
+    expect(
+      isBandCatalogComingSoon({
+        id: '11111111-2222-4333-8444-555555555555',
+        band_name: 'Party Cannon',
+        verification_status: 'community_archive',
+        is_seeded: true,
+        creator_id: OWNER_USER_ID,
+        owner_id: null,
+      })
+    ).toBe(true);
+
+    expect(
+      isBandCatalogComingSoon({
+        id: '33333333-4444-4555-8666-777777777777',
+        band_name: 'Claimed Official Band',
+        verification_status: 'verified_official',
+        is_verified: true,
+        owner_id: OWNER_USER_ID,
+      })
+    ).toBe(false);
+
+    expect(
+      isBandCatalogComingSoon({
+        id: 'cbddb810-259b-4230-9968-3d402dfdb872',
+        band_name: 'Virulent Excision',
+      })
+    ).toBe(false);
+  });
 });
+
 

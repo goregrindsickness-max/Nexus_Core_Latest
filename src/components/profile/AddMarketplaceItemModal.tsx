@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Upload, Package, CheckCircle2, AlertTriangle, Loader2, MapPin, Trash2 } from 'lucide-react';
 import { getSupabase, uploadBase64ToStorage } from '../../supabase';
@@ -262,19 +263,19 @@ export function AddMarketplaceItemModal({
     }
   };
 
-  return (
+  const modalContent = (
     <AnimatePresence>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
+        className="fixed inset-0 z-[10060] flex items-center justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/85 backdrop-blur-sm"
       >
         <motion.div
           initial={{ opacity: 0, scale: 0.96, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 16 }}
-          className="bg-[#121216] border border-zinc-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+          className="bg-[#121216] border border-zinc-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
         >
           {/* Header */}
           <div className="flex items-center justify-between p-4 border-b border-zinc-800 bg-[#09090b] shrink-0">
@@ -606,4 +607,7 @@ export function AddMarketplaceItemModal({
       </motion.div>
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 }

@@ -161,6 +161,81 @@ export function generateFinancialPdfBlob(options: {
   return doc.output('blob');
 }
 
+function isCapacitorNativeRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const cap = (window as any).Capacitor;
+    if (typeof cap?.isNativePlatform === 'function') {
+      return Boolean(cap.isNativePlatform());
+    }
+    if (cap?.platform && cap.platform !== 'web') {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      try {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error || new Error('Failed to encode file'));
+        reader.readAsDataURL(blob);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function tryCapacitorNativeFileShare(
+  blob: Blob,
+  filename: string
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const plugins = (window as any).Capacitor?.Plugins;
+  const filesystem = plugins?.Filesystem;
+  const share = plugins?.Share;
+  if (!filesystem?.writeFile || !share?.share) {
+    return false;
+  }
+  try {
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, '_');
+    const base64Data = await blobToBase64(blob);
+    const writeRes = await filesystem.writeFile({
+      path: `exports/${Date.now()}_${safeName}`,
+      data: base64Data,
+      directory: 'CACHE',
+      recursive: true,
+    });
+    const uri = writeRes?.uri;
+    if (!uri) return false;
+    await share.share({
+      title: filename,
+      url: uri,
+      dialogTitle: `Export ${filename}`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function triggerSafeFileDownload(options: {
   content: Blob | string;
   filename: string;
@@ -170,26 +245,58 @@ export async function triggerSafeFileDownload(options: {
 }): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
   const { content, filename, mimeType, plainTextFallback, triggerNotification } = options;
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
-  const isCapacitorNative =
-    typeof window !== 'undefined' &&
-    Boolean((window as any).Capacitor?.isNativePlatform?.());
+  const isCapacitorNative = isCapacitorNativeRuntime();
 
-  // On native mobile WebViews, try Web Share with File first when supported
-  if (isCapacitorNative && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-    try {
-      const file = new File([blob], filename, { type: mimeType });
-      const canShareFiles = (navigator as any).canShare?.({ files: [file] });
-      if (canShareFiles) {
-        await navigator.share({ title: filename, files: [file] });
-        triggerNotification?.(`Shared ${filename} via native share sheet.`);
-        return 'shared';
-      }
-    } catch {
-      // fall through to standard Blob link / clipboard fallback
+  // 1. Native Android/iOS Capacitor WebView path (never rely on broken <a download> blobs)
+  if (isCapacitorNative) {
+    const sharedViaCapPlugins = await tryCapacitorNativeFileShare(blob, filename);
+    if (sharedViaCapPlugins) {
+      triggerNotification?.(`Exported ${filename} via native share sheet.`);
+      return 'shared';
     }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const file = new File([blob], filename, { type: mimeType });
+        const canShareFiles = (navigator as any).canShare?.({ files: [file] });
+        if (canShareFiles) {
+          await navigator.share({ title: filename, files: [file] });
+          triggerNotification?.(`Shared ${filename} via native share sheet.`);
+          return 'shared';
+        }
+      } catch {
+        // fall through to text share / clipboard fallback
+      }
+    }
+
+    const textBody =
+      plainTextFallback ?? (typeof content === 'string' ? content : undefined);
+    if (typeof navigator !== 'undefined') {
+      if (textBody && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({ title: filename, text: textBody });
+          triggerNotification?.(`Shared ${filename} report data.`);
+          return 'shared';
+        } catch {
+          // fall through to clipboard
+        }
+      }
+      if (textBody && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(textBody);
+          triggerNotification?.(`Copied ${filename} contents to clipboard.`);
+          return 'copied';
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    triggerNotification?.('Unable to open native export sheet on this device.');
+    return 'failed';
   }
 
-  // Standard browser Blob anchor download
+  // 2. Standard desktop/mobile browser Blob anchor download
   if (typeof document !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
     try {
       const url = URL.createObjectURL(blob);
@@ -207,16 +314,14 @@ export async function triggerSafeFileDownload(options: {
           // ignore
         }
       }, 1500);
-      if (!isCapacitorNative) {
-        triggerNotification?.(`${filename} exported successfully.`);
-        return 'downloaded';
-      }
+      triggerNotification?.(`${filename} exported successfully.`);
+      return 'downloaded';
     } catch {
       // fall through to share/clipboard fallback
     }
   }
 
-  // Fallback for restrictive sandbox WebViews: share text or copy CSV/JSON to clipboard
+  // 3. Fallback for restrictive sandbox WebViews: share text or copy CSV/JSON to clipboard
   if (typeof navigator !== 'undefined') {
     const textBody =
       plainTextFallback ?? (typeof content === 'string' ? content : undefined);
@@ -244,14 +349,29 @@ export async function triggerSafeFileDownload(options: {
   return 'failed';
 }
 
-export function triggerReportPrint(triggerNotification?: (msg: string) => void): void {
+export function triggerReportPrint(
+  triggerNotification?: (msg: string) => void,
+  nativePdfFallback?: () => void | Promise<void>
+): void {
+  if (isCapacitorNativeRuntime() && nativePdfFallback) {
+    void nativePdfFallback();
+    return;
+  }
   if (typeof window === 'undefined' || typeof window.print !== 'function') {
+    if (nativePdfFallback) {
+      void nativePdfFallback();
+      return;
+    }
     triggerNotification?.('Print is not supported in this environment.');
     return;
   }
   try {
     window.print();
   } catch {
+    if (nativePdfFallback) {
+      void nativePdfFallback();
+      return;
+    }
     triggerNotification?.('Unable to open print dialog in this WebView.');
   }
 }

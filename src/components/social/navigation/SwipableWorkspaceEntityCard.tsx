@@ -972,6 +972,8 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
   const touchStartXRef = useRef<number | null>(null);
   const touchDeltaXRef = useRef<number>(0);
   const didSwipeRef = useRef<boolean>(false);
+  const lastSyncedActiveIdRef = useRef<string | undefined>(activeEntityId);
+  const entityIdsKey = entities.map((e) => String(e.id || '')).join('|');
 
   useEffect(() => {
     if (currentIndex >= entities.length) {
@@ -981,13 +983,15 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
 
   useEffect(() => {
     if (!activeEntityId || entities.length <= 1) return;
+    if (lastSyncedActiveIdRef.current === activeEntityId) return;
+    lastSyncedActiveIdRef.current = activeEntityId;
     const foundIdx = entities.findIndex(
       (e) => String(e.id).toLowerCase() === String(activeEntityId).toLowerCase()
     );
     if (foundIdx >= 0) {
       setCurrentIndex(foundIdx);
     }
-  }, [activeEntityId, entities]);
+  }, [activeEntityId, entityIdsKey]);
 
   // Clear image errors and fallback index if entity logo URLs change
   const currentLogoKey = entities

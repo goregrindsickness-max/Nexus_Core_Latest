@@ -4,6 +4,10 @@ import { Search, Folder, ImageIcon, X, RefreshCw } from 'lucide-react';
 import { socialFeedStore, profileStore, creativeNodesStore } from '../../utils/indexedDB';
 import { getDeletedPostIdsLocal } from '../social/utils/feedCacheUtils';
 import { normalizeImageUrl, purgeStaleIndexedDBPhotos } from '../../utils/photoPitSyncUtils';
+import {
+  isLegacyAutoArchivedAsset,
+  detectWorkspaceFromMediaUrl,
+} from '../social/utils/photoPitAlbums';
 
 interface GalleryTabProps {
   profileId?: string;
@@ -214,7 +218,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     feed,
   };
 
-  // Derive resolved workspace type
+  // Derive resolved workspace type — keep Industry Pro / Fan personal profiles strictly separate from Creative/Promoter/Band/Label workspaces
   const targetWorkspaceType = (
     workspaceType ||
     portalRole ||
@@ -224,29 +228,48 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     selectedUserProfile?.account_type ||
     selectedUserProfile?.role ||
     ''
-  ).toLowerCase();
+  ).toLowerCase().trim();
+
+  const isExplicitPersonalType =
+    targetWorkspaceType === 'personal' ||
+    targetWorkspaceType === 'fan' ||
+    targetWorkspaceType === 'fan_only' ||
+    targetWorkspaceType === 'social' ||
+    targetWorkspaceType === 'industry_pro' ||
+    targetWorkspaceType === 'industry pro' ||
+    targetWorkspaceType.includes('industry');
 
   const isBandWorkspace =
-    targetWorkspaceType.includes('band') ||
-    targetWorkspaceType.includes('artist') ||
-    Boolean(selectedUserProfile?.band_name || selectedUserProfile?.bandName);
+    !isExplicitPersonalType &&
+    (targetWorkspaceType === 'band' ||
+      targetWorkspaceType.includes('band') ||
+      targetWorkspaceType.includes('artist') ||
+      (!targetWorkspaceType && Boolean(selectedUserProfile?.band_name || selectedUserProfile?.bandName)));
 
   const isCreativeWorkspace =
+    !isExplicitPersonalType &&
     !isBandWorkspace &&
-    (targetWorkspaceType.includes('creative') ||
-      targetWorkspaceType.includes('industry') ||
-      Boolean(selectedUserProfile?.creative_id || selectedUserProfile?.creative_metadata));
+    (targetWorkspaceType === 'creative' ||
+      targetWorkspaceType.includes('creative') ||
+      targetWorkspaceType.includes('designer') ||
+      (!targetWorkspaceType && Boolean(selectedUserProfile?.creative_id || selectedUserProfile?.creative_metadata)));
 
   const isPromoterWorkspace =
+    !isExplicitPersonalType &&
     !isBandWorkspace &&
     !isCreativeWorkspace &&
-    (targetWorkspaceType.includes('promoter') || Boolean(selectedUserProfile?.promoter_metadata));
+    (targetWorkspaceType === 'promoter' ||
+      targetWorkspaceType.includes('promoter') ||
+      (!targetWorkspaceType && Boolean(selectedUserProfile?.promoter_metadata)));
 
   const isLabelWorkspace =
+    !isExplicitPersonalType &&
     !isBandWorkspace &&
     !isCreativeWorkspace &&
     !isPromoterWorkspace &&
-    (targetWorkspaceType.includes('label') || Boolean(selectedUserProfile?.label_company_name));
+    (targetWorkspaceType === 'label' ||
+      targetWorkspaceType.includes('label') ||
+      (!targetWorkspaceType && Boolean(selectedUserProfile?.label_company_name)));
 
   // Derive primitive stable keys for useEffect triggers
   const primaryId = String(
@@ -515,13 +538,31 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           ''
         ).toLowerCase().trim();
 
+        const activeWorkspaceKind: 'band' | 'creative' | 'promoter' | 'label' | 'personal' = isBandWorkspace
+          ? 'band'
+          : isCreativeWorkspace
+            ? 'creative'
+            : isPromoterWorkspace
+              ? 'promoter'
+              : isLabelWorkspace
+                ? 'label'
+                : 'personal';
+
         const isPostForActiveWorkspace = (p: any): boolean => {
           if (!p) return false;
-          const postWorkspace = (p.workspace_type || p.data?.workspace_type || '').toLowerCase();
+          if (isLegacyAutoArchivedAsset(p)) return false;
+
+          const postWorkspace = (p.workspace_type || p.data?.workspace_type || p.data?.workspaceType || '').toLowerCase().trim();
           const authorRole = (p.author?.role || p.data?.author?.role || '').toLowerCase();
           const authorName = (p.author?.name || p.data?.author?.name || p.authorName || '').toLowerCase().trim();
           const pProfId = p.profile_id || p.data?.profile_id || p.data?.postedBy || p.author?.id;
           const pUserId = p.user_id || p.data?.user_id;
+          const pBandId = p.band_id || p.bandId || p.data?.band_id || p.data?.bandId;
+          const mediaCandidate = String(p.media_url || p.image || p.data?.media_url || p.data?.image || '').trim();
+          const inferredUrlWs = detectWorkspaceFromMediaUrl(mediaCandidate);
+          if (inferredUrlWs && inferredUrlWs !== activeWorkspaceKind) {
+            return false;
+          }
 
           if (isBandWorkspace) {
             // STRICT ISOLATION: Reject if explicitly tagged as creative, industry pro, promoter, or label
@@ -561,8 +602,8 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           }
 
           if (isCreativeWorkspace) {
-            // STRICT ISOLATION: Reject band posts
-            if (postWorkspace === 'band' || authorRole.includes('artist') || authorRole.includes('band')) {
+            // STRICT ISOLATION: Reject non-creative workspace posts
+            if (pBandId || (postWorkspace && postWorkspace !== 'creative' && postWorkspace !== 'designer')) {
               return false;
             }
             if (pProfId && candidateIds.includes(pProfId)) return true;
@@ -571,18 +612,31 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           }
 
           if (isPromoterWorkspace) {
-            if (postWorkspace && postWorkspace !== 'promoter') return false;
+            if (pBandId || (postWorkspace && postWorkspace !== 'promoter')) return false;
             if (pProfId && candidateIds.includes(pProfId)) return true;
             return false;
           }
 
           if (isLabelWorkspace) {
-            if (postWorkspace && postWorkspace !== 'label') return false;
+            if (pBandId || (postWorkspace && postWorkspace !== 'label')) return false;
             if (pProfId && candidateIds.includes(pProfId)) return true;
             return false;
           }
 
-          // Fan / fallback
+          // Personal / Fan / Industry Pro: strictly exclude band, creative, promoter, and label workspace posts
+          if (pBandId) return false;
+          if (
+            postWorkspace &&
+            postWorkspace !== 'fan' &&
+            postWorkspace !== 'fan_only' &&
+            postWorkspace !== 'personal' &&
+            postWorkspace !== 'social' &&
+            postWorkspace !== 'user' &&
+            postWorkspace !== 'industry_pro' &&
+            postWorkspace !== 'industry pro'
+          ) {
+            return false;
+          }
           if (pProfId && candidateIds.includes(pProfId)) return true;
           if (pUserId && candidateIds.includes(pUserId)) return true;
           return false;
@@ -594,18 +648,25 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         if (supabase && candidateIds.length > 0) {
           try {
             const orFilter = candidateIds
-              .map((id) => `profile_id.eq.${id},user_id.eq.${id}`)
+              .map((id) => `profile_id.eq.${id}`)
               .join(',');
 
             const { data, error: selectErr } = await supabase
               .from('nexus_posts')
-              .select('id, profile_id, content, media_url, reactions, created_at')
+              .select('id, profile_id, workspace_type, content, media_url, reactions, data, created_at')
               .or(orFilter)
-              .limit(30)
+              .not('media_url', 'is', null)
+              .limit(200)
               .order('created_at', { ascending: false });
 
             if (!selectErr && Array.isArray(data)) {
-              dbRows = data.filter(isPostForActiveWorkspace);
+              dbRows = data.filter((row: any) => {
+                let parsedData: any = {};
+                try {
+                  parsedData = typeof row.data === 'string' ? JSON.parse(row.data) : row.data || {};
+                } catch {}
+                return isPostForActiveWorkspace({ ...parsedData, ...row, data: parsedData });
+              });
             } else if (selectErr) {
               console.warn('[GalleryTab] Posts fetch notice:', selectErr);
             }

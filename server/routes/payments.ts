@@ -19,8 +19,15 @@ import {
 } from '../lib/clients';
 import {
   requireAuth,
+  requireAdmin,
   optionalAuth,
 } from '../middleware/auth';
+import {
+  readPromoCodesFromStore,
+  createPromoCodeRecord,
+  revokePromoCodeRecord,
+  redeemPromoCodeForUser,
+} from '../services/promoCodeService';
 import {
   resolveSafeAppOrigin,
   resolveSafeRedirectUrl,
@@ -465,7 +472,7 @@ const BILLING_PLAN_CATALOG: Record<string, BillingCatalogEntry> = {
   },
   touring_pro_plus: {
     canonicalTier: 'touring_pro_plus',
-    tierName: 'Touring Pro+',
+    tierName: 'Touring Pro Ultra',
     mode: 'subscription',
     monthlyCents: 2999,
     annualTotalCents: 28788, // $23.99/mo billed annually (20% savings)
@@ -474,7 +481,7 @@ const BILLING_PLAN_CATALOG: Record<string, BillingCatalogEntry> = {
   },
   band_pro_plus: {
     canonicalTier: 'touring_pro_plus',
-    tierName: 'Touring Pro+',
+    tierName: 'Touring Pro Ultra',
     mode: 'subscription',
     monthlyCents: 2999,
     annualTotalCents: 28788,
@@ -4143,6 +4150,146 @@ paymentsRouter.post(
       console.error('[STRIPE SYNC BILLING SESSION ERROR]:', e);
       return res.status(500).json({
         error: e.message || 'Failed to verify billing checkout session.',
+      });
+    }
+  }
+);
+
+// 2e. Gift Membership Promo Codes — Admin Create / List / Revoke & Authenticated User Redemption
+paymentsRouter.get('/api/billing/promo-codes', requireAdmin, (_req, res) => {
+  try {
+    const codes = readPromoCodesFromStore();
+    return res.json({ codes });
+  } catch (e: any) {
+    console.error('[PROMO CODES LIST ERROR]:', e);
+    return res.status(500).json({ error: 'Failed to load promo codes.' });
+  }
+});
+
+paymentsRouter.post(
+  '/api/billing/promo-codes',
+  requireAdmin,
+  apiMutationLimiter,
+  (req, res) => {
+    try {
+      const { tier, durationPreset, maxUses, customCode, note } = req.body || {};
+      const createdBy = req.authUser?.email || req.authUser?.id || 'admin';
+      const { record, error } = createPromoCodeRecord({
+        tier,
+        durationPreset,
+        maxUses,
+        customCode,
+        note,
+        createdBy,
+      });
+      if (error || !record) {
+        return res.status(400).json({ error: error || 'Unable to create promo code.' });
+      }
+      return res.status(201).json({ promoCode: record });
+    } catch (e: any) {
+      console.error('[PROMO CODE CREATE ERROR]:', e);
+      return res.status(500).json({ error: 'Failed to create promo code.' });
+    }
+  }
+);
+
+paymentsRouter.delete(
+  '/api/billing/promo-codes/:code',
+  requireAdmin,
+  apiMutationLimiter,
+  (req, res) => {
+    try {
+      const { revoked, record, error } = revokePromoCodeRecord(String(req.params.code || ''));
+      if (!revoked) {
+        return res.status(404).json({ error: error || 'Promo code not found.' });
+      }
+      return res.json({ revoked: true, promoCode: record });
+    } catch (e: any) {
+      console.error('[PROMO CODE REVOKE ERROR]:', e);
+      return res.status(500).json({ error: 'Failed to revoke promo code.' });
+    }
+  }
+);
+
+paymentsRouter.post(
+  '/api/billing/promo-codes/redeem',
+  requireAuth,
+  paymentLimiter,
+  async (req, res) => {
+    try {
+      const userId = req.authUser!.id;
+      const userEmail = req.authUser!.email || null;
+      const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
+      const supabase = getSupabaseService();
+
+      let existingBandMeta: Record<string, any> = {};
+      if (supabase) {
+        try {
+          const { data: profileRow } = await supabase
+            .from('profiles')
+            .select('id, band_metadata')
+            .eq('id', userId)
+            .maybeSingle();
+          if (profileRow?.band_metadata && typeof profileRow.band_metadata === 'object') {
+            existingBandMeta = profileRow.band_metadata;
+          }
+        } catch {
+          // Non-fatal: continue with empty band_metadata
+        }
+      }
+
+      const result = redeemPromoCodeForUser({
+        code: rawCode,
+        userId,
+        userEmail,
+        existingPromoGrant: existingBandMeta?.promo_grant || null,
+      });
+
+      if (result.error || !result.grant) {
+        return res.status(result.statusCode || 400).json({
+          error: result.error || 'Unable to redeem promo code.',
+        });
+      }
+
+      const { grant, durationLabel } = result;
+      const mergedBandMetadata = {
+        ...existingBandMeta,
+        promo_grant: grant,
+      };
+
+      if (supabase) {
+        await syncProfileBillingColumns(supabase, 'id', userId, {
+          subscriptionTier: grant.tier,
+          subTier: grant.tier,
+          subscriptionStatus: 'active',
+        });
+
+        try {
+          await supabase
+            .from('profiles')
+            .update({
+              band_metadata: mergedBandMetadata,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', userId);
+        } catch (metaErr) {
+          console.warn('[PROMO CODE METADATA SYNC WARN]:', metaErr);
+        }
+      }
+
+      return res.json({
+        redeemed: true,
+        sub_tier: grant.tier,
+        subscription_tier: grant.tier,
+        subscription_status: 'active',
+        promo_grant: grant,
+        band_metadata: mergedBandMetadata,
+        durationLabel,
+      });
+    } catch (e: any) {
+      console.error('[PROMO CODE REDEEM ERROR]:', e);
+      return res.status(500).json({
+        error: e.message || 'Failed to redeem promo code.',
       });
     }
   }

@@ -447,6 +447,12 @@ export function deduplicateStorefrontItems<T extends Record<string, any>>(items:
       if (!target.currency && rawItem.currency) {
         target.currency = rawItem.currency;
       }
+      if (!target.comingSoon && rawItem.comingSoon) {
+        target.comingSoon = true;
+      }
+      if (!target.isUnclaimedSeeded && rawItem.isUnclaimedSeeded) {
+        target.isUnclaimedSeeded = true;
+      }
       keys.forEach((k) => registerKey(k, existingIdx!));
       continue;
     }

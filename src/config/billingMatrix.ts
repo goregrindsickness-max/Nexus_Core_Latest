@@ -9,7 +9,7 @@ export const BAND_PORTAL_BILLING = {
       monthlyBoostTokens: 2
     },
     touring_pro_plus: {
-      name: 'Touring Pro+',
+      name: 'Touring Pro Ultra',
       monthlyPrice: 29.99,
       annualMonthlyPrice: 23.99, // 20% savings, billed annually at $287.88
       bandProfileLimit: 5,

@@ -8,7 +8,8 @@ import {
   stripEntityPrefix,
 } from '../lib/supabaseAdmin';
 import {
-  getResend,
+  checkResendConnectivity,
+  sendResendEmail,
   emailLogs,
   recordEmailLog,
   getNexusEmailWrapper,
@@ -396,30 +397,17 @@ authRouter.get(['/auth/paypal/callback', '/auth/paypal/callback/'], async (req, 
 // ============================================================
 authRouter.get('/api/emails/test-connectivity', requireAdmin, async (_req, res) => {
   try {
-    const resend = getResend();
-    if (!resend) {
-      return res.status(400).json({
-        connected: false,
-        error: 'RESEND_API_KEY is not configured in environment variables.',
-      });
-    }
-
-    const { data, error } = await resend.domains.list();
-    if (error) {
-      return res.status(400).json({
-        connected: false,
-        error: error.message || 'Failed to authenticate with Resend API.',
-        details: error,
-      });
-    }
-
-    res.json({
-      connected: true,
-      domains: data?.data || [],
-      message: 'Resend API key is valid and connected.',
-    });
+    const status = await checkResendConnectivity();
+    return res.json(status);
   } catch (e: any) {
-    res.status(500).json({ connected: false, error: e.message });
+    return res.status(500).json({
+      connected: false,
+      resend_enabled: false,
+      apiKeyPresent: false,
+      apiKeyMasked: 'Not configured',
+      apiKeyLength: 0,
+      error: e.message,
+    });
   }
 });
 
@@ -428,9 +416,13 @@ authRouter.get('/api/emails/dispatch-logs', requireAdmin, (_req, res) => {
 });
 
 authRouter.post('/api/emails/send-test', requireAdmin, emailLimiter, async (req, res) => {
-  const { toEmail, fromDomain = 'thenexuscoreapp.com' } = req.body;
-  const fromLine =
-    fromDomain === 'onboarding'
+  const { toEmail, fromDomain = 'thenexuscoreapp.com', fromEmail } = req.body || {};
+  const cleanFromEmail = typeof fromEmail === 'string' ? fromEmail.trim() : '';
+  const isAllowedFromEmail =
+    /^[^\s@]+@(thenexuscoreapp\.com|resend\.dev)$/i.test(cleanFromEmail);
+  const fromLine = isAllowedFromEmail
+    ? `Nexus Core App <${cleanFromEmail}>`
+    : fromDomain === 'onboarding'
       ? 'Nexus Core <onboarding@resend.dev>'
       : 'Nexus Core App <system@thenexuscoreapp.com>';
   const subject = 'Nexus Core // Live Email Diagnostic Test';
@@ -439,17 +431,6 @@ authRouter.post('/api/emails/send-test', requireAdmin, emailLimiter, async (req,
   try {
     if (!toEmail) {
       return res.status(400).json({ error: 'Recipient email (toEmail) is required.' });
-    }
-
-    const resend = getResend();
-    if (!resend) {
-      recordEmailLog('send-test', toEmail, fromLine, subject, 'SIMULATED', {
-        error: 'No RESEND_API_KEY in environment',
-      });
-      return res.json({
-        simulated: true,
-        message: 'Simulated email (RESEND_API_KEY missing in server environment).',
-      });
     }
 
     const rawBody = `
@@ -475,12 +456,23 @@ authRouter.post('/api/emails/send-test', requireAdmin, emailLimiter, async (req,
       </p>
     `;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error, simulated } = await sendResendEmail({
       from: fromLine,
       to: toEmail,
       subject,
       html: getNexusEmailWrapper(rawBody, 'Resend diagnostic test transmission successful.', appUrl),
     });
+
+    if (simulated) {
+      recordEmailLog('send-test', toEmail, fromLine, subject, 'SIMULATED', {
+        error: 'No RESEND_API_KEY in environment',
+      });
+      return res.json({
+        success: true,
+        simulated: true,
+        message: 'Simulated email (RESEND_API_KEY missing in server environment).',
+      });
+    }
 
     if (error) {
       recordEmailLog('send-test', toEmail, fromLine, subject, 'FAILED', error);
@@ -505,7 +497,6 @@ authRouter.post('/api/emails/send-test', requireAdmin, emailLimiter, async (req,
     res.status(500).json({
       success: false,
       error: e.message || 'An exception occurred while invoking the Resend client.',
-      stack: e.stack,
     });
   }
 });
@@ -535,14 +526,6 @@ authRouter.post('/api/emails/invite', requireAuth, emailLimiter, async (req, res
           error: 'Forbidden: You are not authorized to send team invites for this entity.',
         });
       }
-    }
-
-    const resend = getResend();
-    if (!resend) {
-      recordEmailLog('invite', email || '', fromLine, subject, 'SIMULATED', {
-        error: 'No RESEND_API_KEY config',
-      });
-      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
     }
 
     const cleanEmail = email.trim();
@@ -592,12 +575,19 @@ authRouter.post('/api/emails/invite', requireAuth, emailLimiter, async (req, res
       </p>
     `;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error, simulated } = await sendResendEmail({
       from: fromLine,
       to: cleanEmail,
       subject,
       html: getNexusEmailWrapper(rawHtml, `Authorized invitation to join ${safeBandName} as ${safeRole}.`, appUrl),
     });
+
+    if (simulated) {
+      recordEmailLog('invite', cleanEmail, fromLine, subject, 'SIMULATED', {
+        error: 'No RESEND_API_KEY config',
+      });
+      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
+    }
 
     if (error) {
       recordEmailLog('invite', cleanEmail, fromLine, subject, 'FAILED', error);
@@ -666,14 +656,6 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
     const cleanEmail = email.trim();
     const confirmationUrl = `${appUrl}/?guest_confirm=1&email=${encodeURIComponent(cleanEmail)}&guestName=${encodeURIComponent(guestName || '')}&band=${encodeURIComponent(bandName || '')}&date=${encodeURIComponent(showDate || '')}&venue=${encodeURIComponent(venueName || '')}&pass_type=${encodeURIComponent(passType)}`;
 
-    const resend = getResend();
-    if (!resend) {
-      recordEmailLog('guestlist', cleanEmail, fromLine, subject, 'SIMULATED', {
-        error: 'No RESEND_API_KEY config',
-      });
-      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
-    }
-
     const safeGuest = escapeHtml(guestName || 'VIP Guest');
     const safeBand = escapeHtml(bandName || 'the concert');
     const safeVenue = escapeHtml(venueName || '');
@@ -740,12 +722,19 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
       </p>
     `;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error, simulated } = await sendResendEmail({
       from: fromLine,
       to: cleanEmail,
       subject,
       html: getNexusEmailWrapper(rawHtml, `Your guestlist credentials for ${safeBand} are confirmed.`, appUrl),
     });
+
+    if (simulated) {
+      recordEmailLog('guestlist', cleanEmail, fromLine, subject, 'SIMULATED', {
+        error: 'No RESEND_API_KEY config',
+      });
+      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
+    }
 
     if (error) {
       recordEmailLog('guestlist', cleanEmail, fromLine, subject, 'FAILED', error);
@@ -788,14 +777,6 @@ authRouter.post('/api/emails/vip-loyalty', requireAuth, emailLimiter, async (req
     }
 
     const cleanEmail = email.trim();
-    const resend = getResend();
-    if (!resend) {
-      recordEmailLog('vip-loyalty', cleanEmail, fromLine, subject, 'SIMULATED', {
-        error: 'No RESEND_API_KEY config',
-      });
-      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
-    }
-
     const safeFanName = escapeHtml(fanName || 'VIP Fan');
     const safeBandName = escapeHtml(bandName || 'our touring group');
     const safeDiscountCode = escapeHtml(discountCode || 'VIP10OFF');
@@ -830,12 +811,19 @@ authRouter.post('/api/emails/vip-loyalty', requireAuth, emailLimiter, async (req
       </p>
     `;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error, simulated } = await sendResendEmail({
       from: fromLine,
       to: cleanEmail,
       subject,
       html: getNexusEmailWrapper(rawHtml, `Welcome to the exclusive VIP List for ${safeBandName}!`, appUrl),
     });
+
+    if (simulated) {
+      recordEmailLog('vip-loyalty', cleanEmail, fromLine, subject, 'SIMULATED', {
+        error: 'No RESEND_API_KEY config',
+      });
+      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
+    }
 
     if (error) {
       recordEmailLog('vip-loyalty', cleanEmail, fromLine, subject, 'FAILED', error);
@@ -890,18 +878,6 @@ authRouter.post('/api/emails/financial-report', requireAuth, emailLimiter, async
     }
 
     const cleanEmail = email.trim();
-    const resend = getResend();
-    if (!resend) {
-      recordEmailLog('financial-report', cleanEmail, fromLine, subject, 'SIMULATED', {
-        error: 'No RESEND_API_KEY config',
-      });
-      return res.json({
-        success: true,
-        simulated: true,
-        message: 'Financial report email queued in simulated mode (no RESEND_API_KEY configured).',
-      });
-    }
-
     const safeLines = Array.isArray(summaryLines)
       ? summaryLines.slice(0, 25).map((line: any) => escapeHtml(String(line || '')))
       : [];
@@ -929,12 +905,23 @@ authRouter.post('/api/emails/financial-report', requireAuth, emailLimiter, async
       </p>
     `;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error, simulated } = await sendResendEmail({
       from: fromLine,
       to: cleanEmail,
       subject,
       html: getNexusEmailWrapper(rawHtml, `${safeBandLabel} financial report summary`, appUrl),
     });
+
+    if (simulated) {
+      recordEmailLog('financial-report', cleanEmail, fromLine, subject, 'SIMULATED', {
+        error: 'No RESEND_API_KEY config',
+      });
+      return res.json({
+        success: true,
+        simulated: true,
+        message: 'Financial report email queued in simulated mode (no RESEND_API_KEY configured).',
+      });
+    }
 
     if (error) {
       recordEmailLog('financial-report', cleanEmail, fromLine, subject, 'FAILED', error);

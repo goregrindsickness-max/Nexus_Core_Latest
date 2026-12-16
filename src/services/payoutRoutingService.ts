@@ -209,14 +209,17 @@ export function savePayoutRoute(
     };
     const targetTable = tableByType[routeInput.entityType];
     if (targetTable) {
+      const dbUpdatePayload: Record<string, any> = {
+        payout_method: savedRoute.preferredMethod,
+        updated_at: new Date().toISOString(),
+      };
+      if (savedRoute.stripeAccountId) {
+        dbUpdatePayload.stripe_account_id = savedRoute.stripeAccountId;
+      }
       Promise.resolve(
         supabase
           .from(targetTable)
-          .update({
-            stripe_account_id: savedRoute.stripeAccountId || null,
-            payout_method: savedRoute.preferredMethod,
-            updated_at: new Date().toISOString(),
-          })
+          .update(dbUpdatePayload)
           .eq('id', routeInput.entityId)
       ).catch(() => {});
     }
@@ -844,9 +847,19 @@ export async function fetchPayoutLedgerFromServer(filters?: {
     const res = await authFetch(`/api/payments/ledger${queryStr ? `?${queryStr}` : ''}`);
     if (!res.ok) return { entries: [], summary: emptySummary };
     const data = await res.json();
+    const rawSummary = data?.summary || emptySummary;
+    const toSafeCents = (val: unknown): number => {
+      const n = Number(val);
+      return Number.isFinite(n) ? n : 0;
+    };
     return {
       entries: Array.isArray(data?.entries) ? data.entries : [],
-      summary: data?.summary || emptySummary,
+      summary: {
+        pendingConfirmationCents: toSafeCents(rawSummary.pendingConfirmationCents),
+        clearingCents: toSafeCents(rawSummary.clearingCents),
+        readyForPayoutCents: toSafeCents(rawSummary.readyForPayoutCents),
+        paidToDateCents: toSafeCents(rawSummary.paidToDateCents),
+      },
     };
   } catch {
     return { entries: [], summary: emptySummary };

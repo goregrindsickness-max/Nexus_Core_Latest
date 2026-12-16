@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Zap,
@@ -679,8 +680,8 @@ export function StripeCheckoutModal({
   const displayAuthor = rawItem?.bandName || rawItem?.band || rawItem?.artist || post?.authorName || 'Official Artist';
   const displayImage = rawItem?.flyer || rawItem?.thumbnail || rawItem?.image || rawItem?.coverUrl || post?.merchData?.thumbnail || 'https://images.unsplash.com/photo-1540039155733-5bb30b53aa14?w=800&q=80';
 
-  return (
-    <div className="fixed inset-0 z-[10090] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+  const modalContent = (
+    <div className="fixed inset-0 z-[10090] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto">
       <div className="bg-[#0e1014] border border-rose-500/40 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-[0_0_60px_rgba(244,63,94,0.25)] space-y-4 my-auto relative text-zinc-200">
         {/* Top Header */}
         <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3.5">
@@ -1837,6 +1838,9 @@ export function StripeCheckoutModal({
       )}
     </div>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 }
 
 export default StripeCheckoutModal;

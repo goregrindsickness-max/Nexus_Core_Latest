@@ -77,6 +77,25 @@ export function isBandUnclaimedSeeded(band?: any): boolean {
   return !hasOwner;
 }
 
+const CANONICAL_VERIFIED_BAND_IDS = new Set([
+  'cbddb810-259b-4230-9968-3d402dfdb872', // Virulent Excision
+]);
+
+/**
+ * Returns true when a band's catalog releases belong to an unclaimed / seeded archive band
+ * that does not yet have a verified owner controlling storefront pricing & fulfillment.
+ */
+export function isBandCatalogComingSoon(band?: any): boolean {
+  if (!band) return false;
+  const bandId = String(band.id || band.band_id || '').trim().toLowerCase();
+  const bandName = String(band.band_name || band.name || '').trim().toLowerCase();
+  if (CANONICAL_VERIFIED_BAND_IDS.has(bandId) || bandName === 'virulent excision') {
+    return false;
+  }
+  if (isBandVerified(band)) return false;
+  return isBandUnclaimedSeeded(band) || isBandClaimPending(band);
+}
+
 export function canUserEditBand(band?: any, userProfile?: any): boolean {
   if (!band || !userProfile) return false;
   const uid = String(userProfile.id || userProfile.user_id || '').trim();

@@ -167,16 +167,16 @@ export const BandcampSearchHelper: React.FC<BandcampSearchHelperProps> = ({
   };
 
   return (
-    <div className={`p-3 rounded-xl bg-gradient-to-b from-[#02181f]/90 via-zinc-950 to-black border border-cyan-500/40 space-y-2.5 shadow-[0_0_18px_rgba(6,182,212,0.12)] ${className}`}>
+    <div className={`p-3 rounded-xl bg-[#090a0f] border border-violet-500/30 space-y-2.5 shadow-[0_0_18px_rgba(139,92,246,0.1)] ${className}`}>
       {/* Header bar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Disc className="w-4 h-4 text-cyan-400 animate-spin" style={{ animationDuration: '6s' }} />
-          <span className="text-[10px] font-mono font-black uppercase tracking-wider text-cyan-300 drop-shadow-[0_0_8px_rgba(6,182,212,0.5)]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Disc className="w-4 h-4 text-emerald-400 animate-spin shrink-0" style={{ animationDuration: '6s' }} />
+          <span className="text-[10px] font-mono font-black uppercase tracking-wider text-emerald-300 truncate">
             SEARCH SONGS ON BANDCAMP
           </span>
         </div>
-        <span className="text-[8.5px] font-mono font-bold text-cyan-400/80 bg-cyan-950/70 border border-cyan-500/30 px-1.5 py-0.5 rounded">
+        <span className="text-[8.5px] font-mono font-bold text-violet-300 bg-violet-500/15 border border-violet-500/35 px-1.5 py-0.5 rounded shrink-0">
           QUICK EMBED HELPER
         </span>
       </div>
@@ -184,14 +184,14 @@ export const BandcampSearchHelper: React.FC<BandcampSearchHelperProps> = ({
       {/* Search Input Field */}
       <div className="relative flex items-center gap-1.5">
         <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-cyan-400/70 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-emerald-400/70 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder="Type song title or artist name (e.g. Sanguisugabogg, Mortician)..."
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
             onKeyDown={handleKeyDown}
-            className="w-full bg-black/80 text-xs text-white placeholder:text-zinc-500 border border-cyan-500/40 rounded-lg pl-8 pr-8 py-2 font-mono focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40 transition-all"
+            className="w-full bg-[#10121b] text-xs text-white placeholder:text-zinc-500 border border-white/15 rounded-lg pl-8 pr-8 py-2 font-mono focus:outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400/30 transition-all"
           />
           {query && (
             <button
@@ -214,12 +214,12 @@ export const BandcampSearchHelper: React.FC<BandcampSearchHelperProps> = ({
           type="button"
           onClick={() => triggerSearch(query)}
           disabled={isSearching || !query.trim()}
-          className="px-3 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-500/50 hover:border-cyan-400 text-cyan-300 text-xs font-mono font-bold uppercase transition-all shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+          className="px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/45 hover:border-emerald-400 text-emerald-300 text-xs font-mono font-bold uppercase transition-all shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
         >
           {isSearching ? (
-            <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
           ) : (
-            <Search className="w-3.5 h-3.5 text-cyan-400" />
+            <Search className="w-3.5 h-3.5 text-emerald-400" />
           )}
           <span className="hidden sm:inline">FIND</span>
         </button>

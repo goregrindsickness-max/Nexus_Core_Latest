@@ -43,7 +43,7 @@ const TIER_LABELS: Record<SubscriptionTier, string> = {
   free_for_life: 'FREE FOR LIFE',
   power_user_pro: 'POWER-USER PRO CONSOLE',
   touring_pro: 'TOURING PRO',
-  touring_pro_plus: 'TOURING PRO+',
+  touring_pro_plus: 'TOURING PRO ULTRA',
   enterprise_circuit: 'ENTERPRISE CIRCUIT',
   per_show: 'PER SHOW PASS',
   per_tour: 'PER TOUR PASS',

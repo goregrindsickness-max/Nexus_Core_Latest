@@ -1303,6 +1303,17 @@ export default function App() {
             : mapWorkspaceToDefaultTab(ws);
           saveWorkspacePreference(ws, nextTab, e.detail?.id);
         }
+        if (e.detail.band_id && ws === 'band') {
+          const nextBandId = String(e.detail.band_id);
+          setActiveBandId(nextBandId);
+          try {
+            localStorage.setItem('nexus_active_band_id', nextBandId);
+            if (e.detail.id) {
+              localStorage.setItem(`nexus_core_${e.detail.id}_active_band_id`, nextBandId);
+              profileStore.setItem(`nexus_core_${e.detail.id}_active_band_id`, nextBandId).catch(() => {});
+            }
+          } catch (_) {}
+        }
         if (activeTab === 'social') return;
         if (ws === 'band') {
           setActiveTab('home-v2');
@@ -1318,9 +1329,25 @@ export default function App() {
         }
       }
     };
+    const handleActiveBandChanged = (e: any) => {
+      const nextBandId = String(e?.detail?.bandId || '').trim();
+      if (!nextBandId) return;
+      setActiveBandId(nextBandId);
+      try {
+        localStorage.setItem('nexus_active_band_id', nextBandId);
+        if (userProfile?.id) {
+          localStorage.setItem(`nexus_core_${userProfile.id}_active_band_id`, nextBandId);
+          profileStore.setItem(`nexus_core_${userProfile.id}_active_band_id`, nextBandId).catch(() => {});
+        }
+      } catch (_) {}
+    };
     window.addEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
-    return () => window.removeEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
-  }, [activeTab]);
+    window.addEventListener('nexus_active_band_changed', handleActiveBandChanged);
+    return () => {
+      window.removeEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
+      window.removeEventListener('nexus_active_band_changed', handleActiveBandChanged);
+    };
+  }, [activeTab, setActiveBandId, userProfile?.id]);
 
   useEffect(() => {
     const handleRegisterWorkspace = (e: any) => {
@@ -2762,12 +2789,21 @@ export default function App() {
           (userProfile?.bandName && (isCommunityBandRecord(userProfile.bandName) || userProfile.bandName.toLowerCase().includes('necroticgorebeast') || userProfile.bandName.toLowerCase().includes('molested') || userProfile.bandName.toLowerCase() === 'dying fetus'))
         );
 
+        const hasValidOwnedBandSelected = Boolean(
+          userProfile?.band_id &&
+          !isCorruptCommunityBand &&
+          userBands.some((b: any) => String(b.id) === String(userProfile.band_id))
+        );
+
         if (isOwnerMiguel || isCorruptCommunityBand) {
-          const needsVEFix = isOwnerMiguel && (
-            userProfile?.band_id !== 'cbddb810-259b-4230-9968-3d402dfdb872' ||
-            userProfile?.band_name !== 'Virulent Excision' ||
-            userProfile?.bandName !== 'Virulent Excision'
-          );
+          const needsVEFix =
+            isOwnerMiguel &&
+            !hasValidOwnedBandSelected &&
+            (
+              userProfile?.band_id !== 'cbddb810-259b-4230-9968-3d402dfdb872' ||
+              userProfile?.band_name !== 'Virulent Excision' ||
+              userProfile?.bandName !== 'Virulent Excision'
+            );
 
           if (isCorruptCommunityBand || needsVEFix) {
             userProfile.band_id = isOwnerMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : null;
@@ -2793,7 +2829,12 @@ export default function App() {
           const primaryBand = userBands[0];
           const hasMissingBandFields = !userProfile.band_id || !userProfile.band_name || !userProfile.bandName;
           const isPrimaryValid = !isCommunityBandRecord(primaryBand.id) && !isCommunityBandRecord(primaryBand.name);
-          if (isPrimaryValid && ((isOwnerMiguel && userProfile.band_name !== 'Virulent Excision') || (!isOwnerMiguel && hasMissingBandFields && !primaryBand.name?.toLowerCase().includes('virulent')))) {
+          if (
+            isPrimaryValid &&
+            !hasValidOwnedBandSelected &&
+            ((isOwnerMiguel && userProfile.band_name !== 'Virulent Excision') ||
+              (!isOwnerMiguel && hasMissingBandFields && !primaryBand.name?.toLowerCase().includes('virulent')))
+          ) {
             const updatedProfile = {
               ...userProfile,
               band_id: isOwnerMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (userProfile.band_id || primaryBand.id),
@@ -3475,10 +3516,21 @@ export default function App() {
 
   const activeBand = useMemo(() => {
     if (!isBandRegistered) return null;
+    if (bands && bands.length > 0) {
+      if (activeBandId) {
+        const matched = bands.find(b => String(b.id) === String(activeBandId));
+        if (matched) return matched;
+      }
+      if (userProfile?.band_id) {
+        const matchedByProfile = bands.find(b => String(b.id) === String(userProfile.band_id));
+        if (matchedByProfile) return matchedByProfile;
+      }
+    }
+
     const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
     if (isOwnerMiguel) {
       const veBand = bands.find(b => b.id === 'cbddb810-259b-4230-9968-3d402dfdb872' || (b.name || '').toLowerCase().includes('virulent excision')) || bands[0];
-      if (veBand && (veBand.id === 'cbddb810-259b-4230-9968-3d402dfdb872' || (veBand.name || veBand.band_name || '').toLowerCase().includes('virulent excision'))) {
+      if (veBand) {
         return veBand;
       }
       return {
@@ -3493,14 +3545,6 @@ export default function App() {
     }
 
     if (!bands || bands.length === 0) return null;
-    if (activeBandId) {
-      const matched = bands.find(b => String(b.id) === String(activeBandId));
-      if (matched) return matched;
-    }
-    if (userProfile?.band_id) {
-      const matchedByProfile = bands.find(b => String(b.id) === String(userProfile.band_id));
-      if (matchedByProfile) return matchedByProfile;
-    }
     return bands[0] || null;
   }, [bands, activeBandId, isBandRegistered, userProfile]);
 
@@ -3815,7 +3859,9 @@ export default function App() {
       genre: newBandForm.genre.trim() || '',
       logo_url: bandLogo,
       cover_url: bandCover,
+      creator_id: userProfile?.id || undefined,
       is_verified: true,
+      verification_status: 'verified_official',
       is_managed_client: Boolean(newBandForm.is_managed_client),
       management_role: newBandForm.is_managed_client ? newBandForm.management_role : 'owner',
       management_commission_pct: newBandForm.is_managed_client ? newBandForm.management_commission_pct : undefined,
@@ -3926,10 +3972,20 @@ export default function App() {
     setActiveBandId(newId);
     try {
       localStorage.setItem('nexus_active_band_id', newId);
+      if (userProfile?.id) {
+        localStorage.setItem(`nexus_core_${userProfile.id}_active_band_id`, newId);
+        profileStore.setItem(`nexus_core_${userProfile.id}_active_band_id`, newId).catch(() => {});
+        const nextBandList = [...bands.filter((b) => b.id !== newBand.id), newBand];
+        localStorage.setItem(`nexus_core_${userProfile.id}_bands`, JSON.stringify(nextBandList));
+        profileStore.setItem(`nexus_core_${userProfile.id}_bands`, nextBandList).catch(() => {});
+      }
     } catch (_) {}
     setActiveTab('home-v2');
     setDashboardV2ActiveNav('EVENTS');
     setIsBandModalOpen(false);
+    try {
+      window.dispatchEvent(new CustomEvent('nexus_band_created', { detail: newBand }));
+    } catch (_) {}
 
     // Reset form
     setNewBandForm({
@@ -5315,16 +5371,19 @@ export default function App() {
   }, [filteredExpenses, activeBandCurrency]);
 
   const expensePerShow = useMemo(() => {
-    const showsCount = filteredShows.length || 1;
+    const showsCount = filteredShows.length;
+    if (showsCount <= 0 || !Number.isFinite(runningExpensesTotal)) return 0;
     return runningExpensesTotal / showsCount;
   }, [runningExpensesTotal, filteredShows.length]);
 
-  // Derived top selling items with active images from inventory
+  // Derived top selling items with active images from band-scoped inventory
   const topSellingItems = useMemo(() => {
     // Collect and sum quantities
     const itemMap: Record<string, number> = {};
     filteredSales.forEach(sale => {
-      itemMap[sale.item_name] = (itemMap[sale.item_name] || 0) + (sale.quantity || 1);
+      if (sale.refunded) return;
+      const qty = Number(sale.quantity);
+      itemMap[sale.item_name] = (itemMap[sale.item_name] || 0) + (Number.isFinite(qty) && qty > 0 ? qty : 1);
     });
 
     const sortedList = Object.entries(itemMap)
@@ -5332,7 +5391,7 @@ export default function App() {
       .sort((a, b) => b.count - a.count);
 
     const mapped = sortedList.slice(0, 3).map(si => {
-      const dbMatch = inventory.find(inv => inv.name === si.name);
+      const dbMatch = filteredInventory.find(inv => inv.name === si.name);
       return {
         name: si.name,
         count: si.count,
@@ -5556,6 +5615,7 @@ export default function App() {
   };
 
   const handleDeleteExpense = (expenseId: string, description?: string) => {
+    if (!guardBandWriteAction('Deleting tour expenses')) return;
     setExpenses(prev => prev.filter(item => item.id !== expenseId));
     deleteBandExpense(expenseId, activeBandId, isOnline).catch(() => {});
     if (description) {
@@ -5567,7 +5627,9 @@ export default function App() {
   };
 
   const handleSaveSalesGoal = (amount: number) => {
-    const cleanGoal = Math.max(0, Number(amount) || 0);
+    if (!guardBandWriteAction('Updating daily sales goals')) return;
+    const numericGoal = Number(amount);
+    const cleanGoal = Number.isFinite(numericGoal) ? Math.max(0, numericGoal) : 0;
     setDailySalesGoal(cleanGoal);
     try {
       const suffix = activeBandId || userProfile?.id || 'offline';
@@ -6958,6 +7020,7 @@ list.push({
             setPendingFlightIsAdding={setPendingFlightIsAdding}
             distroDeckSubTab={distroDeckSubTab}
             accountBillingStatus={accountBillingStatus}
+            guardBandWriteAction={guardBandWriteAction}
             showTrialWelcomeModal={showTrialWelcomeModal}
             onDismissTrialWelcome={handleDismissTrialWelcome}
             trialReminderDismissed={trialReminderDismissed}
@@ -7069,6 +7132,10 @@ list.push({
         handleDataSubmit={handleDataSubmit}
         triggerNotification={triggerNotification}
         bandManagement={bandManagement}
+        handleCreateBand={handleCreateBand}
+        editingBand={editingBand}
+        setEditingBand={setEditingBand}
+        bandLogoUrl={bandLogoUrl}
         bands={bands}
         activeBand={activeBand}
         activeBandId={activeBandId}

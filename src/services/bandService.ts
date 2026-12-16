@@ -7,6 +7,7 @@ import {
   cachedSupabaseQuery,
   invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
+import { isBandUnclaimedSeeded, isBandClaimPending } from '../utils/bandClaimUtils';
 
 export const PRIMARY_GENRE_KEYWORDS = new Set([
   'extreme metal',
@@ -658,24 +659,32 @@ export async function upsertBandToDatabase(
         delete memoryBand.lineup;
       }
 
-      // 1. Registered bands
+      // 1. Registered bands (only add new entries if this is an owned/managed band, not an unclaimed seeded archive)
+      const isSeededArchiveBand = isBandUnclaimedSeeded(cleanBand) || isBandClaimPending(cleanBand);
       const regRaw = localStorage.getItem('nexus_registered_bands');
       const registered: any[] = regRaw ? JSON.parse(regRaw) : [];
       const regIdx = registered.findIndex((b: any) => b.id === bandId || ensureUUID(b.id) === bandId);
       if (regIdx >= 0) {
         registered[regIdx] = { ...registered[regIdx], ...memoryBand };
-      } else {
+        localStorage.setItem('nexus_registered_bands', JSON.stringify(registered));
+      } else if (!isSeededArchiveBand) {
         registered.push({ ...memoryBand, lineup: parsedLineupArray });
+        localStorage.setItem('nexus_registered_bands', JSON.stringify(registered));
       }
-      localStorage.setItem('nexus_registered_bands', JSON.stringify(registered));
 
       // 2. Active band
+      let updatedActiveBand = false;
       const activeRaw = localStorage.getItem('nexus_active_band');
+      const activeBandIdStored = localStorage.getItem('nexus_active_band_id');
+      if (activeBandIdStored && (activeBandIdStored === bandId || ensureUUID(activeBandIdStored) === bandId)) {
+        updatedActiveBand = true;
+      }
       if (activeRaw) {
         try {
           const activeParsed = JSON.parse(activeRaw);
           if (activeParsed.id === bandId || ensureUUID(activeParsed.id) === bandId) {
             localStorage.setItem('nexus_active_band', JSON.stringify({ ...activeParsed, ...memoryBand }));
+            updatedActiveBand = true;
           }
         } catch (_) {}
       }
@@ -694,6 +703,7 @@ export async function upsertBandToDatabase(
           }
         } catch (_) {}
       }
+      (cleanBand as any).__matchedActiveBand = updatedActiveBand;
     }
     invalidateSupabaseQueryCache('bands:');
     invalidateSupabaseQueryCache('communityBands:');
@@ -702,13 +712,18 @@ export async function upsertBandToDatabase(
     console.warn('[bandService] Local cache sync notice:', storageErr);
   }
 
+  const matchedActiveBand = Boolean((cleanBand as any).__matchedActiveBand);
+  delete (cleanBand as any).__matchedActiveBand;
+
   // Broadcast window events to all UI listeners (always pass parsed array lineup, never raw JSON string)
   const eventDetail = {
     ...cleanBand,
     ...(hasExplicitLineupField || parsedLineupArray.length > 0 ? { lineup: parsedLineupArray } : {})
   };
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('nexus_active_band_updated', { detail: eventDetail }));
+    if (matchedActiveBand) {
+      window.dispatchEvent(new CustomEvent('nexus_active_band_updated', { detail: eventDetail }));
+    }
     window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: eventDetail }));
     if (cleanBand.logo_url) {
       verifyAndResyncBandLogo(cleanBand.logo_url, cleanBand.id);
@@ -1138,13 +1153,19 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
     const isStorageUrl = url.includes('supabase.co/storage') || url.startsWith('http') || url.startsWith('data:');
     if (!isStorageUrl) return;
 
+    const normalizedBandId = bandId ? String(bandId).trim() : '';
+    const normalizedBandUUID = normalizedBandId ? ensureUUID(normalizedBandId) : '';
+
     // 1. Check nexus_active_band
     const activeRaw = localStorage.getItem('nexus_active_band');
     let activeBandObj: any = null;
     if (activeRaw) {
       try {
         activeBandObj = JSON.parse(activeRaw);
-        const targetMatch = !bandId || activeBandObj.id === bandId || ensureUUID(activeBandObj.id) === ensureUUID(bandId) || activeBandObj.custom_slug === bandId;
+        const targetMatch = !normalizedBandId ||
+          activeBandObj.id === normalizedBandId ||
+          ensureUUID(activeBandObj.id) === normalizedBandUUID ||
+          activeBandObj.custom_slug === normalizedBandId;
         if (targetMatch && activeBandObj.logo_url !== url) {
           console.log('[verifyAndResyncBandLogo] Mismatch detected in nexus_active_band. Forcing re-sync...', { cached: activeBandObj.logo_url, newUrl: url });
           activeBandObj.logo_url = url;
@@ -1156,9 +1177,28 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
       } catch (_) {}
     }
 
-    const activeId = activeBandObj?.id;
-    const activeSlug = activeBandObj?.custom_slug;
-    const activeName = activeBandObj?.name?.toLowerCase();
+    // Only fall back to activeBandObj matching when no explicit bandId was supplied.
+    // When bandId IS provided (e.g. saving a curated/seeded band), NEVER overwrite the active band's logo!
+    const useActiveFallback = !normalizedBandId;
+    const activeId = useActiveFallback ? activeBandObj?.id : undefined;
+    const activeSlug = useActiveFallback ? activeBandObj?.custom_slug : undefined;
+    const activeName = useActiveFallback ? (activeBandObj?.name || activeBandObj?.band_name)?.toLowerCase() : undefined;
+
+    const matchesTargetBand = (b: any): boolean => {
+      if (!b) return false;
+      if (normalizedBandId) {
+        return Boolean(
+          b.id === normalizedBandId ||
+          (b.id && ensureUUID(b.id) === normalizedBandUUID) ||
+          (b.custom_slug && b.custom_slug === normalizedBandId)
+        );
+      }
+      return Boolean(
+        (activeId && (b.id === activeId || (b.id && ensureUUID(b.id) === ensureUUID(activeId)))) ||
+        (activeSlug && b.custom_slug === activeSlug) ||
+        (activeName && (b.name?.toLowerCase() === activeName || b.band_name?.toLowerCase() === activeName))
+      );
+    };
 
     // 2. Check nexus_registered_bands
     const regRaw = localStorage.getItem('nexus_registered_bands');
@@ -1167,11 +1207,7 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
       if (Array.isArray(registered)) {
         let changed = false;
         registered = registered.map((b: any) => {
-          const matches = (bandId && (b.id === bandId || ensureUUID(b.id) === ensureUUID(bandId))) ||
-                          (activeId && (b.id === activeId || ensureUUID(b.id) === ensureUUID(activeId))) ||
-                          (activeSlug && b.custom_slug === activeSlug) ||
-                          (activeName && b.name?.toLowerCase() === activeName);
-          if (matches && b.logo_url !== url) {
+          if (matchesTargetBand(b) && b.logo_url !== url) {
             changed = true;
             return { ...b, logo_url: url, avatar_url: url, avatar: url };
           }
@@ -1190,11 +1226,7 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
       if (Array.isArray(commList)) {
         let changed = false;
         commList = commList.map((b: any) => {
-          const matches = (bandId && (b.id === bandId || ensureUUID(b.id) === ensureUUID(bandId))) ||
-                          (activeId && (b.id === activeId || ensureUUID(b.id) === ensureUUID(activeId))) ||
-                          (activeSlug && b.custom_slug === activeSlug) ||
-                          (activeName && (b.name?.toLowerCase() === activeName || b.band_name?.toLowerCase() === activeName));
-          if (matches && b.logo_url !== url) {
+          if (matchesTargetBand(b) && b.logo_url !== url) {
             changed = true;
             return { ...b, logo_url: url, avatar_url: url, avatar: url };
           }
@@ -1214,11 +1246,7 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
       if (Array.isArray(list)) {
         let changed = false;
         list = list.map((b: any) => {
-          const matches = (bandId && (b.id === bandId || ensureUUID(b.id) === ensureUUID(bandId))) ||
-                          (activeId && (b.id === activeId || ensureUUID(b.id) === ensureUUID(activeId))) ||
-                          (activeSlug && b.custom_slug === activeSlug) ||
-                          (activeName && (b.name?.toLowerCase() === activeName || b.band_name?.toLowerCase() === activeName));
-          if (matches && b.logo_url !== url) {
+          if (matchesTargetBand(b) && b.logo_url !== url) {
             changed = true;
             return { ...b, logo_url: url, avatar_url: url, avatar: url };
           }

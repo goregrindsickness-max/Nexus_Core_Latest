@@ -2,6 +2,8 @@ import { getSupabase } from './clientService';
 import { uploadBase64ToStorage } from './storageService';
 import { deduplicateStorefrontItems, extractReleaseFormatMeta } from './shopCommerceService';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import { isBandCatalogComingSoon, isBandVerified } from '../utils/bandClaimUtils';
+import { communityBandManager } from '../lib/communityBands';
 
 export type ShopLane = 'official' | 'exchange';
 
@@ -47,6 +49,8 @@ export interface ShopMerchItem {
   lane?: ShopLane;
   sourceTable?: 'shop_merch' | 'nexus_shop_items' | 'user_marketplace_items' | 'inventory' | 'releases';
   sourceBadge?: 'OFFICIAL' | 'CLOSET / P2P';
+  comingSoon?: boolean;
+  isUnclaimedSeeded?: boolean;
   created_at?: string;
 }
 
@@ -154,12 +158,39 @@ function mapOfficialMerchRow(item: any, sourceTable: 'shop_merch' | 'nexus_shop_
   };
 }
 
+interface ShopBandLookupMeta {
+  name: string;
+  currency?: string;
+  isComingSoon?: boolean;
+}
+
+function resolveBandComingSoon(
+  bandId?: string,
+  bandName?: string,
+  dbBand?: any
+): boolean {
+  if (dbBand && isBandVerified(dbBand)) return false;
+  if (dbBand && isBandCatalogComingSoon(dbBand)) return true;
+  try {
+    const commMatch =
+      (bandId ? communityBandManager.getById(bandId) : null) ||
+      (bandName ? communityBandManager.findByName(bandName) || communityBandManager.findMatch(bandName) : null);
+    if (commMatch && isBandCatalogComingSoon(commMatch)) {
+      return true;
+    }
+  } catch {
+    // non-blocking community cache lookup
+  }
+  return false;
+}
+
 function mapInventoryRowToShopItem(
   row: any,
-  bandLookup: Map<string, { name: string; currency?: string }>
+  bandLookup: Map<string, ShopBandLookupMeta>
 ): ShopMerchItem {
   const bandMeta = row.band_id ? bandLookup.get(String(row.band_id)) : undefined;
   const bandName = bandMeta?.name || row.band_name || 'Official Band';
+  const itemComingSoon = Boolean(bandMeta?.isComingSoon);
   const itemTypeStr = String(row.item_type || '').toLowerCase();
   const isPhysical =
     itemTypeStr.includes('vinyl') ||
@@ -226,16 +257,21 @@ function mapInventoryRowToShopItem(
     lane: 'official',
     sourceTable: 'inventory',
     sourceBadge: 'OFFICIAL',
+    ...(itemComingSoon ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
     created_at: row.created_at || new Date().toISOString(),
   };
 }
 
 function mapReleaseRowToShopItem(
   rel: any,
-  bandLookup: Map<string, { name: string; currency?: string }>
+  bandLookup: Map<string, ShopBandLookupMeta>
 ): ShopMerchItem {
   const bandMeta = rel.band_id ? bandLookup.get(String(rel.band_id)) : undefined;
   const bandName = bandMeta?.name || rel.label || 'Official Band';
+  const itemComingSoon =
+    bandMeta?.isComingSoon !== undefined
+      ? bandMeta.isComingSoon
+      : resolveBandComingSoon(rel.band_id ? String(rel.band_id) : undefined, bandName);
   const parsedFormats =
     typeof rel.formats === 'string'
       ? (() => {
@@ -309,6 +345,7 @@ function mapReleaseRowToShopItem(
     lane: 'official',
     sourceTable: 'releases',
     sourceBadge: 'OFFICIAL',
+    ...(itemComingSoon ? { comingSoon: true, isUnclaimedSeeded: true } : {}),
     created_at: rel.created_at || new Date().toISOString(),
   };
 }
@@ -488,27 +525,53 @@ export async function fetchOfficialShopItems(
     )
   );
 
-  const bandLookup = new Map<string, { name: string; currency?: string }>();
+  const bandLookup = new Map<string, ShopBandLookupMeta>();
   if (bandIds.length > 0) {
     try {
       let bRes: { data: any[] | null; error: any } = await supabase
         .from('bands')
-        .select('id, name, band_name, default_currency')
+        .select('id, name, band_name, default_currency, verification_status, is_verified, is_seeded, owner_id, creator_id, curated_by')
         .in('id', bandIds);
+      if (bRes.error) {
+        bRes = await supabase
+          .from('bands')
+          .select('id, name, band_name, default_currency, verification_status, is_verified, owner_id, creator_id')
+          .in('id', bandIds);
+      }
+      if (bRes.error) {
+        bRes = await supabase
+          .from('bands')
+          .select('id, name, band_name, default_currency')
+          .in('id', bandIds);
+      }
       if (bRes.error) {
         bRes = await supabase.from('bands').select('id, name').in('id', bandIds);
       }
       if (!bRes.error && Array.isArray(bRes.data)) {
         bRes.data.forEach((b: any) => {
+          const resolvedName = b.band_name || b.name || 'Official Band';
           bandLookup.set(String(b.id), {
-            name: b.band_name || b.name || 'Official Band',
+            name: resolvedName,
             currency: b.default_currency ? String(b.default_currency).toUpperCase() : undefined,
+            isComingSoon: resolveBandComingSoon(String(b.id), resolvedName, b),
           });
         });
       }
     } catch {
       // non-blocking band metadata fallback
     }
+    // Ensure any bandId missing from Supabase bands result still checks local community archive status
+    bandIds.forEach((bid) => {
+      if (!bandLookup.has(bid)) {
+        const comm = communityBandManager.getById(bid);
+        if (comm) {
+          bandLookup.set(bid, {
+            name: comm.name || 'Official Band',
+            isComingSoon: resolveBandComingSoon(bid, comm.name, comm),
+          });
+        }
+      }
+    });
   }
 
   if (!merchRes.error && Array.isArray(merchRes.data)) {

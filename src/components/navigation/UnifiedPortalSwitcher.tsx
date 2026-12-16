@@ -529,8 +529,41 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     selectedEntity: WorkspaceEntityItem
   ) => {
     onClose();
-    if (workspaceKey === 'band' && setActiveBandId && selectedEntity.id) {
-      setActiveBandId(selectedEntity.id);
+    if (workspaceKey === 'band' && selectedEntity.id) {
+      if (setActiveBandId) {
+        setActiveBandId(selectedEntity.id);
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('nexus_active_band_id', selectedEntity.id);
+          localStorage.setItem(
+            'nexus_active_band',
+            JSON.stringify({
+              id: selectedEntity.id,
+              name: selectedEntity.name,
+              logo_url: selectedEntity.logoUrl || '',
+              handle: selectedEntity.handle || '',
+            })
+          );
+          if (userProfile?.id) {
+            localStorage.setItem(`nexus_core_${userProfile.id}_active_band_id`, selectedEntity.id);
+            profileStore
+              .setItem(`nexus_core_${userProfile.id}_active_band_id`, selectedEntity.id)
+              .catch(() => {});
+          }
+          window.dispatchEvent(
+            new CustomEvent('nexus_active_band_changed', {
+              detail: {
+                bandId: selectedEntity.id,
+                bandName: selectedEntity.name,
+                band: selectedEntity.rawEntity || null,
+              },
+            })
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
     }
     if (setPortalRole) setPortalRole(workspaceKey);
     if (switchRole) switchRole(workspaceKey);
@@ -549,6 +582,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     if (workspaceKey === 'band') {
       updatedProfile.band_id = selectedEntity.id || userProfile?.band_id;
       updatedProfile.band_name = selectedEntity.name || userProfile?.band_name;
+      updatedProfile.bandName = selectedEntity.name || userProfile?.bandName;
       updatedProfile.band_handle = selectedEntity.handle || userProfile?.band_handle;
       updatedProfile.band_logo = selectedEntity.logoUrl || userProfile?.band_logo;
       await persistProfileSwitch(updatedProfile, 'band', 'industry_pro', 'home-v2');

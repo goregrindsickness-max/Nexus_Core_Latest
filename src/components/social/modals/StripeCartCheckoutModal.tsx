@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Zap,
@@ -338,8 +339,8 @@ export function StripeCartCheckoutModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[250] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in">
+  const modalContent = (
+    <div className="fixed inset-0 z-[10080] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto animate-in fade-in">
       <div className="bg-[#0e1014] border border-rose-500/40 rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-[0_0_60px_rgba(244,63,94,0.25)] space-y-4 relative overflow-hidden my-auto text-zinc-200">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
@@ -986,6 +987,9 @@ export function StripeCartCheckoutModal({
       )}
     </div>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 }
 
 export default StripeCartCheckoutModal;

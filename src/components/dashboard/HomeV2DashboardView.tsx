@@ -1420,7 +1420,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                    activeBandId={activeBand?.id || activeBandId}
                    addLog={addLog}
                    dashboardV2ActiveNav={dashboardV2ActiveNav}
-                   expenses={filteredExpenses ?? expenses}
+                   expenses={filteredExpenses || []}
                    inventory={filteredInventory || []}
                    renderDecoupledFinanceCards={renderDecoupledFinanceCards}
                    sales={filteredSales || []}
@@ -1445,6 +1445,9 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                    setDashboardV2ActiveNav={setDashboardV2ActiveNav}
                    setActiveTab={setActiveTab}
                    isOnline={isOnline}
+                   isWriteLocked={Boolean(props.accountBillingStatus?.isWriteLocked)}
+                   guardBandWriteAction={props.guardBandWriteAction}
+                   onOpenPlans={() => setActiveTab('plans')}
                  />
                )}
 

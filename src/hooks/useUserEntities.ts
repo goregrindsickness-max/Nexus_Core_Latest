@@ -319,9 +319,16 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
                   userProfile.bandName.toLowerCase() === 'dying fetus'))
           );
 
+          const hasValidOwnedBandSelected = Boolean(
+            userProfile?.band_id &&
+            !isCorruptCommunityBand &&
+            userBands.some((b: any) => String(b.id) === String(userProfile.band_id))
+          );
+
           if (isOwnerMiguel || isCorruptCommunityBand) {
             const needsVEFix =
               isOwnerMiguel &&
+              !hasValidOwnedBandSelected &&
               (userProfile?.band_id !== 'cbddb810-259b-4230-9968-3d402dfdb872' ||
                 userProfile?.band_name !== 'Virulent Excision' ||
                 userProfile?.bandName !== 'Virulent Excision');
@@ -363,6 +370,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
               !isCommunityBandRecord(primaryBand.name);
             if (
               isPrimaryValid &&
+              !hasValidOwnedBandSelected &&
               ((isOwnerMiguel && userProfile.band_name !== 'Virulent Excision') ||
                 (!isOwnerMiguel &&
                   hasMissingBandFields &&
@@ -559,9 +567,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
           }
 
           let userActiveId = '';
-          if (isOwnerMiguel) {
-            userActiveId = 'cbddb810-259b-4230-9968-3d402dfdb872';
-          } else if (
+          if (
             cachedActiveBandIdStr &&
             userBands.some((b: any) => String(b.id) === String(cachedActiveBandIdStr))
           ) {
@@ -571,6 +577,11 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
             userBands.some((b: any) => String(b.id) === String(userProfile.band_id))
           ) {
             userActiveId = String(userProfile.band_id);
+          } else if (
+            isOwnerMiguel &&
+            userBands.some((b: any) => String(b.id) === 'cbddb810-259b-4230-9968-3d402dfdb872')
+          ) {
+            userActiveId = 'cbddb810-259b-4230-9968-3d402dfdb872';
           } else if (userBands.length > 0 && userBands[0]?.id) {
             userActiveId = String(userBands[0].id);
           }
