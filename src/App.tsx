@@ -5994,7 +5994,7 @@ list.push({
                 ? 'bg-[#0c0e12] pb-0' 
                 : (userProfile?.account_type === 'industry_pro' || userProfile?.account_type === 'fan_only')
                   ? 'bg-black pb-0'
-                  : 'bg-[#0c0e12] pb-20'
+                  : 'bg-[#0c0e12] pb-0'
             }`
     }`} style={{ fontSize: '16px' }}>
       <SwipeBackEdgeIndicator state={swipeBackState} />
@@ -7023,6 +7023,8 @@ list.push({
         setPendingFlightIsAdding={setPendingFlightIsAdding}
         setAutoOpenSettlementShowId={setAutoOpenSettlementShowId}
         playPttSound={playPttSound}
+        isPttOpen={isPttOpen}
+        setIsPttOpen={setIsPttOpen}
         commitInventoryMutation={commitInventoryMutation}
         teamActivities={teamActivities}
         setIsUpgradeMode={setIsUpgradeMode}

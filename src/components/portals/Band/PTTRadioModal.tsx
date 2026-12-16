@@ -94,6 +94,13 @@ export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({
     ) {
       return;
     }
+    if (e.type === 'pointerleave') {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          return;
+        }
+      } catch {}
+    }
     activePointerIdRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
@@ -117,7 +124,7 @@ export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="ptt-radio-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4"
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -135,7 +142,7 @@ export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 24 }}
             transition={{ type: 'spring', damping: 26, stiffness: 220 }}
-            className="relative w-full max-w-sm bg-[#090a0f] border border-emerald-400/25 rounded-3xl p-5 shadow-2xl z-50 overflow-hidden text-left"
+            className="relative w-full max-w-sm bg-[#090a0f] border border-emerald-400/25 rounded-3xl p-5 shadow-2xl z-[70] overflow-hidden text-left"
           >
             <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-emerald-400/70 to-transparent" />
 
@@ -291,8 +298,10 @@ export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({
                 onPointerDown={handlePointerDown}
                 onPointerUp={handlePointerEnd}
                 onPointerCancel={handlePointerEnd}
-                style={{ touchAction: 'none' }}
-                className={`w-20 h-20 rounded-full flex flex-col items-center justify-center transition-transform duration-150 shadow-xl select-none cursor-pointer border-4 ${
+                onPointerLeave={handlePointerEnd}
+                onContextMenu={(e) => e.preventDefault()}
+                style={{ touchAction: isRecording ? 'none' : 'manipulation' }}
+                className={`pointer-events-auto w-20 h-20 rounded-full flex flex-col items-center justify-center transition-transform duration-150 shadow-xl select-none cursor-pointer border-4 ${
                   isRecording
                     ? 'bg-rose-500 border-[#090a0f] text-white scale-95 ring-4 ring-rose-500/30'
                     : isUploading

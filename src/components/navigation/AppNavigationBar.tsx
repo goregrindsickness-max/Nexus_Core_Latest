@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
 import { usePttStore } from '../../store/usePttStore';
@@ -104,9 +104,13 @@ export function AppNavigationBar({
     actions: pttActions,
   } = usePttStore();
 
+  const PTT_HOLD_THRESHOLD_MS = 250;
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didHoldTransmitRef = useRef<boolean>(false);
   const activePointerIdRef = useRef<number | null>(null);
+  const pointerDownAtRef = useRef<number>(0);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const [isRadioPressed, setIsRadioPressed] = useState(false);
 
   const remainingPttSec = Math.max(
     0,
@@ -135,11 +139,19 @@ export function AppNavigationBar({
     setDashboardV2ActiveNav('EVENTS');
   };
 
+  const openPttModal = () => {
+    pttActions.resetUnread();
+    setIsPttOpen(true);
+    playPttSound('static');
+  };
+
   const handleRadioPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.preventDefault();
+    setIsRadioPressed(true);
     activePointerIdRef.current = e.pointerId;
+    pointerDownAtRef.current = Date.now();
     didHoldTransmitRef.current = false;
+    suppressNextClickRef.current = false;
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
     } catch {}
@@ -151,8 +163,9 @@ export function AppNavigationBar({
     holdTimerRef.current = setTimeout(() => {
       holdTimerRef.current = null;
       didHoldTransmitRef.current = true;
+      suppressNextClickRef.current = true;
       pttActions.startRecording();
-    }, 240);
+    }, PTT_HOLD_THRESHOLD_MS);
   };
 
   const handleRadioPointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -162,6 +175,16 @@ export function AppNavigationBar({
     ) {
       return;
     }
+
+    if (e.type === 'pointerleave') {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          return;
+        }
+      } catch {}
+    }
+
+    setIsRadioPressed(false);
     activePointerIdRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
@@ -174,20 +197,36 @@ export function AppNavigationBar({
       holdTimerRef.current = null;
     }
 
-    if (didHoldTransmitRef.current) {
+    const elapsedMs = pointerDownAtRef.current ? Date.now() - pointerDownAtRef.current : 0;
+
+    if (didHoldTransmitRef.current || isPttRecording) {
       didHoldTransmitRef.current = false;
+      suppressNextClickRef.current = true;
       pttActions.stopRecording();
-    } else if (!isPttRecording && e.type === 'pointerup') {
-      pttActions.resetUnread();
-      setIsPttOpen(true);
-      playPttSound('static');
+      setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 350);
+    } else if (e.type === 'pointerup' && elapsedMs < PTT_HOLD_THRESHOLD_MS) {
+      suppressNextClickRef.current = true;
+      openPttModal();
+      setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 350);
     }
+  };
+
+  const handleRadioClick = () => {
+    if (suppressNextClickRef.current || didHoldTransmitRef.current || isPttRecording) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    openPttModal();
   };
 
   return (
     <React.Fragment>
         {/* FLOATING DARK-OBSIDIAN BOTTOM DOCK */}
-        <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[520px] z-40 pointer-events-none">
+        <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[520px] z-40 bg-transparent pointer-events-none">
           {/* Live Hold-to-Talk Waveform & Timer Pill above dock */}
           <AnimatePresence>
             {(isPttRecording || isPttUploading) && (
@@ -303,18 +342,21 @@ export function AppNavigationBar({
               )}
             </button>
 
-            {/* 5. PTT RADIO (Tap for modal, Hold >=240ms to transmit directly) */}
+            {/* 5. PTT RADIO (Tap for modal, Hold >=250ms to transmit directly) */}
             <button
               type="button"
               onPointerDown={handleRadioPointerDown}
               onPointerUp={handleRadioPointerEnd}
               onPointerCancel={handleRadioPointerEnd}
-              style={{ touchAction: 'none' }}
+              onPointerLeave={handleRadioPointerEnd}
+              onClick={handleRadioClick}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{ touchAction: isRadioPressed ? 'none' : 'manipulation' }}
               aria-label="Crew Radio — tap for feed or hold to talk"
               title="Tap to open Radio · Hold to transmit"
-              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1.5 px-1 rounded-xl border transition-colors cursor-pointer select-none whitespace-nowrap shrink-0 ${
+              className={`pointer-events-auto relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1.5 px-1 rounded-xl border transition-all cursor-pointer select-none whitespace-nowrap shrink-0 ${
                 isPttRecording
-                  ? 'bg-rose-500/20 border-rose-500/60 text-rose-300'
+                  ? 'bg-rose-500/20 border-rose-500/70 text-rose-300 shadow-[0_0_20px_rgba(244,63,94,0.45)]'
                   : isPttOpen
                     ? 'bg-violet-500/15 border-violet-400/40 text-violet-300'
                     : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5'

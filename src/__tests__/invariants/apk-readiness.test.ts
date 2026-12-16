@@ -29,7 +29,12 @@ describe('Android Pre-APK Readiness Invariants', () => {
       'mipmap-xxxhdpi/ic_launcher_round.png',
       'mipmap-xxxhdpi/ic_launcher_foreground.png',
       'drawable/splash.png',
-      'drawable/ic_stat_notification.png',
+      'drawable/ic_stat_notification.xml',
+      'drawable-mdpi/ic_stat_name.png',
+      'drawable-hdpi/ic_stat_name.png',
+      'drawable-xhdpi/ic_stat_name.png',
+      'drawable-xxhdpi/ic_stat_name.png',
+      'drawable-xxxhdpi/ic_stat_name.png',
       'raw/beep.wav',
     ];
 
@@ -37,6 +42,35 @@ describe('Android Pre-APK Readiness Invariants', () => {
       const full = path.join(resRoot, rel);
       expect(fs.existsSync(full), `Missing Android resource: ${rel}`).toBe(true);
       expect(fs.statSync(full).size, `Empty Android resource: ${rel}`).toBeGreaterThan(0);
+    }
+
+    // Ensure no conflicting ic_stat_notification.png exists alongside ic_stat_notification.xml
+    expect(
+      fs.existsSync(path.join(resRoot, 'drawable/ic_stat_notification.png')),
+      'Duplicate resource: drawable/ic_stat_notification.png must not coexist with drawable/ic_stat_notification.xml'
+    ).toBe(false);
+
+    const notifXml = fs.readFileSync(path.join(resRoot, 'drawable/ic_stat_notification.xml'), 'utf8');
+    expect(notifXml).toContain('@drawable/ic_stat_name');
+
+    // Guard against duplicate base names (e.g. foo.png + foo.xml) inside any res/ folder
+    for (const folder of fs.readdirSync(resRoot)) {
+      const folderPath = path.join(resRoot, folder);
+      if (!fs.statSync(folderPath).isDirectory()) continue;
+      const seenBaseNames = new Map<string, string[]>();
+      for (const file of fs.readdirSync(folderPath)) {
+        const ext = path.extname(file);
+        const base = ext ? file.slice(0, -ext.length) : file;
+        const list = seenBaseNames.get(base) || [];
+        list.push(file);
+        seenBaseNames.set(base, list);
+      }
+      for (const [base, files] of seenBaseNames.entries()) {
+        expect(
+          files.length,
+          `Duplicate Android resource base name "${base}" in ${folder}: ${files.join(', ')}`
+        ).toBe(1);
+      }
     }
 
     const styles = fs.readFileSync(path.join(resRoot, 'values/styles.xml'), 'utf8');
