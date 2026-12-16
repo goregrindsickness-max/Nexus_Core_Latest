@@ -182,8 +182,12 @@ export function syncScopedFollowsFromServer(followedTargetIds: string[], explici
 export function isEntityTargetObject(target: any): boolean {
   if (!target || typeof target !== 'object') return false;
   const typeStr = String(target.type || target.category || target.portalRole || target.account_type || target.target_type || '').toLowerCase().trim();
+  const accType = String(target.account_type || '').toLowerCase().trim();
+  const roleStr = String(target.role || '').toLowerCase().trim();
   const idStr = String(target.id || '').toLowerCase().trim();
-  return Boolean(
+
+  // 1. Explicit entity profile flags / entity types always win
+  if (
     target.isBandProfile === true ||
     target.isBand === true ||
     target.isRealBand === true ||
@@ -194,11 +198,6 @@ export function isEntityTargetObject(target: any): boolean {
     target.is_promoter === true ||
     target.isLabelProfile === true ||
     target.isCreativeProfile === true ||
-    target.band_id ||
-    target.bandId ||
-    target.label_id ||
-    target.promoter_id ||
-    target.creative_id ||
     ['band', 'bands', 'label', 'labels', 'promoter', 'promoters', 'venue', 'venues', 'creative', 'creatives', 'archive'].includes(typeStr) ||
     idStr.startsWith('db-band-') ||
     idStr.startsWith('real-b-') ||
@@ -207,6 +206,28 @@ export function isEntityTargetObject(target: any): boolean {
     idStr.startsWith('db-pr-') ||
     idStr.startsWith('promoter-') ||
     idStr.startsWith('artist-')
+  ) {
+    return true;
+  }
+
+  // 2. Explicit personal markers prevent affiliated band_id/label_id/promoter_id/creative_id metadata
+  //    on a user's `profiles` row from turning their personal profile into an entity target.
+  if (
+    target.isPersonal === true ||
+    target.isIndustryProPersonal === true ||
+    ['user', 'person', 'people', 'personal', 'fan', 'fan_only', 'fan only', 'industry_pro', 'industry pro', 'member'].includes(typeStr) ||
+    ['user', 'person', 'people', 'personal', 'fan', 'fan_only', 'fan only', 'industry_pro', 'industry pro', 'member'].includes(accType) ||
+    ['fan', 'fan listener', 'fan only', 'listener', 'member', 'community member', 'industry pro', 'user', 'supporter'].includes(roleStr)
+  ) {
+    return false;
+  }
+
+  return Boolean(
+    target.band_id ||
+    target.bandId ||
+    target.label_id ||
+    target.promoter_id ||
+    target.creative_id
   );
 }
 
@@ -240,8 +261,8 @@ export function getTargetFollowKeys(target: any): string[] {
 
     // 1. Candidate IDs
     // CRITICAL: Never treat creator_id, owner_id, author_id (or user_id/profile_id on entity cards)
-    // as the follow key for a band/label/promoter/creative, otherwise following the creator marks
-    // every entity they created/uploaded as followed.
+    // as the follow key for a band/label/promoter/creative, and never treat affiliated band_id on a
+    // personal profile as the follow key for the person.
     const candidateIds = isEntity
       ? [
           target.id,
@@ -249,6 +270,9 @@ export function getTargetFollowKeys(target: any): string[] {
           target.rawId,
           target.band_id,
           target.bandId,
+          target.label_id,
+          target.promoter_id,
+          target.creative_id,
           target.artist_id,
           target.artistId,
           target.followed_id,
@@ -264,10 +288,6 @@ export function getTargetFollowKeys(target: any): string[] {
           target.profileId,
           target.followed_id,
           target.followedId,
-          target.artist_id,
-          target.artistId,
-          target.band_id,
-          target.bandId,
         ];
 
     candidateIds.forEach(id => {
@@ -276,7 +296,7 @@ export function getTargetFollowKeys(target: any): string[] {
       }
     });
 
-    // 2. Candidate Names and Handles (never include generic titles, and skip personal full_name on entity records)
+    // 2. Candidate Names and Handles (never include generic titles, and keep personal vs entity names isolated)
     const candidateNames = isEntity
       ? [
           target.band_name,
@@ -298,16 +318,8 @@ export function getTargetFollowKeys(target: any): string[] {
           target.name,
           target.full_name,
           target.fullName,
-          target.band_name,
-          target.bandName,
+          target.display_name,
           target.target_name,
-          target.artist_name,
-          target.headliner,
-          target.label_company_name,
-          target.business_name,
-          target.creative_name,
-          target.agency_name,
-          target.promoter_name,
           target.console_handle,
           target.handle,
           target.username,

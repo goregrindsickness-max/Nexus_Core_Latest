@@ -8,7 +8,21 @@ import { useBandManagement } from './hooks/useBandManagement';
 import { useTourLogistics } from './hooks/useTourLogistics';
 import { useAppVersionCheck } from './hooks/useAppVersionCheck';
 import { useModalStore } from './store/useModalStore';
+import { usePttStore } from './store/usePttStore';
+import { useBandPttRadio } from './hooks/useBandPttRadio';
+import { playPttSound } from './utils/audioEngine';
 import { BAND_PORTAL_BILLING } from './config/billingMatrix';
+import {
+  getAccountBillingStatus,
+  persistTrialStartIfMissing,
+  hasSeenTrialWelcome,
+  markTrialWelcomeSeen,
+  isTrialReminderDismissedToday,
+  dismissTrialReminderForToday,
+  isUnrestrictedBillingAccount,
+  hasClosedAdminTrialPreview,
+  closeAdminTrialPreview,
+} from './utils/trialUtils';
 import { useBandState } from "./hooks/useBandState";
 import { useInventoryState } from "./hooks/useInventoryState";
 import { useOffersManagement } from "./hooks/useOffersManagement";
@@ -26,7 +40,7 @@ import {
   fetchCachedShowsList,
   hasAuthenticatedSupabaseSession,
 } from './lib/supabaseQueryCache';
-import React, { useState, useEffect, useMemo, useRef, useLayoutEffect, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useLayoutEffect, useCallback, Suspense } from 'react';
 import { inventoryStore, posSalesStore, itinerariesStore, socialFeedStore, reviewsStore, showsStore, registrationStagingStore, venuesStore, offersStore, routingBeaconsStore, creativeNodesStore, expensesStore, profileStore } from './utils/indexedDB';
 import { safeSetLocalStorageItem } from './utils/safeStorage';
 import { authFetch, getApiEndpoint, isClientAdmin } from './utils/apiConfig';
@@ -180,6 +194,7 @@ import {
   resolveLabelCover
 } from './utils/bandProfileUtils';
 import { initOfflineQueue, getSupabase, testSupabaseConnection, getSupabaseUrl, getSupabaseAnonKey, subscribeToTable, sanitizeInventoryItemForDb, executeWithSchemaResilience, getOfflineQueue, processOfflineQueue, isBypassRequiredError, handleDatabaseFailover, saveToFailoverCache, generateUUID, uploadBase64ToStorage, fetchUserBands, sanitizeBandPayload, ensureValidSupabaseAuthSession, autoSyncCreativeProfile, autoSyncPromoterProfile, normalizeLoadedProfile, fetchUserCreatives, resolveInventoryImageUrl, fetchInventoryItems } from './supabase';
+import { filterOwnedManagedBands } from './services/bandService';
 import {
   resolvePreservedPersonalAvatarForHydration,
   isCleanPersonalAvatarCandidate,
@@ -522,7 +537,7 @@ export default function App() {
     return () => window.removeEventListener('unhandledrejection', handleUnhandledRejection);
   }, []);
 
-      const [isPttRecording, setIsPttRecording] = useState<boolean>(false);
+      const isPttRecording = usePttStore((s) => s.isRecording);
 
   const [isInitialHydrated, setIsInitialHydrated] = useState(false);
   const activeBandIdRef = useRef<string>('');
@@ -1149,19 +1164,84 @@ export default function App() {
 
     // Handle Subscription Billing Checkout Return Handshake
     if (params.get('billing_success') === '1') {
-      const tier = params.get('tier');
-      if (tier) {
-        setUserProfile((prev: any) =>
-          prev
+      const rawTier = params.get('tier');
+      const returnedSessionId = params.get('session_id');
+      const normalizeReturnedTier = (t: string | null) => {
+        if (!t) return null;
+        const cleaned = t.trim().toLowerCase().replace(/-/g, '_');
+        if (cleaned === 'band_pro' || cleaned === 'touring_pro') return 'touring_pro';
+        if (cleaned === 'band_pro_plus' || cleaned === 'touring_pro_plus') return 'touring_pro_plus';
+        return cleaned;
+      };
+      const normalizedTier = normalizeReturnedTier(rawTier);
+
+      const applySyncedTier = (
+        tierValue: string | null,
+        extraFields?: { stripe_customer_id?: string | null; stripe_subscription_id?: string | null }
+      ) => {
+        if (!tierValue) return;
+        const planSlug =
+          tierValue === 'touring_pro_plus'
+            ? 'touring-pro-plus'
+            : tierValue === 'touring_pro'
+              ? 'touring-pro'
+              : tierValue;
+        try {
+          localStorage.setItem('nexus_core_active_plan', planSlug);
+          window.dispatchEvent(new CustomEvent('nexus_core_active_plan_updated', { detail: planSlug }));
+        } catch (_) {}
+
+        setUserProfile((prev: any) => {
+          const updated = prev
             ? {
                 ...prev,
-                subscription_tier: tier,
+                sub_tier: tierValue,
+                subscription_tier: tierValue,
                 subscription_status: 'active',
+                ...(extraFields?.stripe_customer_id
+                  ? { stripe_customer_id: extraFields.stripe_customer_id }
+                  : {}),
+                ...(extraFields?.stripe_subscription_id
+                  ? { stripe_subscription_id: extraFields.stripe_subscription_id }
+                  : {}),
               }
-            : prev
-        );
+            : prev;
+          if (updated) {
+            try {
+              safeSetLocalStorageItem('nexus_core_user_profile', updated);
+              window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
+            } catch (_) {}
+          }
+          return updated;
+        });
+      };
+
+      if (normalizedTier) {
+        applySyncedTier(normalizedTier);
       }
-      triggerNotification?.('⚡ Subscription Activated: Your workspace tier has been upgraded.');
+
+      if (returnedSessionId && returnedSessionId.startsWith('cs_')) {
+        authFetch('/api/stripe/sync-billing-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: returnedSessionId, tier: normalizedTier }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.synced && data.sub_tier) {
+              applySyncedTier(data.sub_tier, {
+                stripe_customer_id: data.stripe_customer_id,
+                stripe_subscription_id: data.stripe_subscription_id,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+
+      triggerNotification?.('Subscription activated — your workspace tier is now unlocked.');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (params.get('billing_canceled') === '1') {
+      triggerNotification?.('Checkout canceled — your current plan has not changed.');
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
@@ -1500,79 +1580,7 @@ export default function App() {
   }, []);
 
 
-  const playPttSound = (type: 'beep-on' | 'beep-off' | 'static') => {
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      
-      if (type === 'beep-on') {
-        const osc1 = ctx.createOscillator();
-        const osc2 = ctx.createOscillator();
-        const gain = ctx.createGain();
-        
-        osc1.frequency.value = 880;
-        osc2.frequency.value = 1109;
-        osc1.type = 'sine';
-        osc2.type = 'sine';
-        
-        gain.gain.setValueAtTime(0.08, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
-        
-        osc1.connect(gain);
-        osc2.connect(gain);
-        gain.connect(ctx.destination);
-        
-        osc1.start();
-        osc2.start();
-        osc1.stop(ctx.currentTime + 0.15);
-        osc2.stop(ctx.currentTime + 0.15);
-      } else if (type === 'beep-off') {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        
-        osc.frequency.setValueAtTime(554, ctx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(370, ctx.currentTime + 0.2);
-        osc.type = 'triangle';
-        
-        gain.gain.setValueAtTime(0.08, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-        
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        
-        osc.start();
-        osc.stop(ctx.currentTime + 0.25);
-      } else if (type === 'static') {
-        const bufferSize = ctx.sampleRate * 0.25;
-        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < bufferSize; i++) {
-          data[i] = Math.random() * 2 - 1;
-        }
-        const noise = ctx.createBufferSource();
-        noise.buffer = buffer;
-        
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'bandpass';
-        filter.frequency.value = 1000;
-        filter.Q.value = 1.2;
-        
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.03, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-        
-        noise.connect(filter);
-        filter.connect(gain);
-        gain.connect(ctx.destination);
-        
-        noise.start();
-        noise.stop(ctx.currentTime + 0.25);
-      }
-    } catch (e) {
-      console.warn("AudioContext warning:", e);
-    }
-  };
+  // Shared Web Audio synth effects imported from ./utils/audioEngine
   
   const renderTime = (time24Str: string) => {
     try {
@@ -1594,7 +1602,215 @@ export default function App() {
   };
   
   // Live Trial Timer & Active Subscription custom hook
-  const { activePlan, setActivePlan, currentTime, getTrialCountdownStr, isTrialExpired } = useSubscriptionTimer();
+  const { activePlan, setActivePlan, currentTime, getTrialCountdownStr, isTrialExpired } =
+    useSubscriptionTimer(userProfile);
+
+  const accountBillingStatus = useMemo(
+    () => getAccountBillingStatus(userProfile, activePlan, currentTime.getTime()),
+    [userProfile, activePlan, currentTime]
+  );
+
+  const [showTrialWelcomeModal, setShowTrialWelcomeModal] = useState<boolean>(false);
+  const [trialReminderDismissed, setTrialReminderDismissed] = useState<boolean>(false);
+  const [expiredBannerDismissed, setExpiredBannerDismissed] = useState<boolean>(false);
+  const [trialUpgradePromptAction, setTrialUpgradePromptAction] = useState<string | null>(null);
+  const persistedTrialUserRef = useRef<string | null>(null);
+  const isUnrestrictedAdmin = useMemo(
+    () => isUnrestrictedBillingAccount(userProfile),
+    [userProfile]
+  );
+
+  // Persist trial_started_at & trial_ends_at once per user (defaulting to profiles.created_at)
+  useEffect(() => {
+    if (!userProfile) return;
+    const uid = String(userProfile.id || userProfile.email || '');
+    if (!uid || persistedTrialUserRef.current === uid) return;
+    persistedTrialUserRef.current = uid;
+
+    setTrialReminderDismissed(isTrialReminderDismissedToday(userProfile));
+    setExpiredBannerDismissed(
+      isUnrestrictedBillingAccount(userProfile)
+        ? hasClosedAdminTrialPreview(userProfile)
+        : false
+    );
+
+    persistTrialStartIfMissing(userProfile, getSupabase())
+      .then((persisted) => {
+        if (
+          persisted &&
+          (!userProfile.trial_started_at || !userProfile.trial_ends_at)
+        ) {
+          setUserProfile((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  trial_started_at: prev.trial_started_at || persisted.trial_started_at,
+                  trial_ends_at: prev.trial_ends_at || persisted.trial_ends_at,
+                  band_metadata: {
+                    ...(prev.band_metadata && typeof prev.band_metadata === 'object'
+                      ? prev.band_metadata
+                      : {}),
+                    trial_started_at:
+                      prev.band_metadata?.trial_started_at || persisted.trial_started_at,
+                    trial_ends_at:
+                      prev.band_metadata?.trial_ends_at || persisted.trial_ends_at,
+                  },
+                }
+              : prev
+          );
+        }
+      })
+      .catch(() => {});
+  }, [userProfile?.id]);
+
+  // Day-0 Trial Start Welcome Modal on first Band Workspace entry (non-blocking, tracked once per user)
+  useEffect(() => {
+    if (!userProfile) return;
+    const workspace = String(userProfile.active_workspace || '').toLowerCase();
+    const isBandPortalActive =
+      workspace === 'band' ||
+      workspace === 'artist' ||
+      (!workspace && Boolean(activeBandId));
+    if (!isBandPortalActive) return;
+
+    if (
+      accountBillingStatus.state === 'trial_active' &&
+      !hasSeenTrialWelcome(userProfile)
+    ) {
+      setShowTrialWelcomeModal(true);
+    }
+  }, [userProfile?.id, userProfile?.active_workspace, activeBandId, accountBillingStatus.state]);
+
+  const handleDismissTrialWelcome = useCallback(() => {
+    setShowTrialWelcomeModal(false);
+    if (userProfile) {
+      markTrialWelcomeSeen(userProfile, getSupabase());
+    }
+  }, [userProfile]);
+
+  const handleDismissTrialReminder = useCallback(() => {
+    setTrialReminderDismissed(true);
+    if (userProfile) {
+      dismissTrialReminderForToday(userProfile);
+    }
+  }, [userProfile]);
+
+  const handleDismissExpiredBanner = useCallback(() => {
+    setExpiredBannerDismissed(true);
+    if (userProfile && isUnrestrictedBillingAccount(userProfile)) {
+      closeAdminTrialPreview(userProfile);
+    }
+  }, [userProfile]);
+
+  useEffect(() => {
+    const handleBandClaimApproved = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      const approvedBand = detail.band;
+      const ownerId = String(detail.ownerId || approvedBand?.owner_id || '').trim();
+      const currentUid = String(userProfile?.id || '').trim();
+      if (!currentUid || !ownerId || ownerId !== currentUid) return;
+
+      if (approvedBand && approvedBand.id) {
+        const normalizedBand = {
+          ...approvedBand,
+          name: approvedBand.name || approvedBand.band_name || 'Artist',
+          band_name: approvedBand.band_name || approvedBand.name || 'Artist',
+          owner_id: ownerId,
+          creator_id: ownerId,
+          verification_status: 'verified',
+          is_verified: true,
+        };
+        setBands((prev: any[]) => {
+          const list = Array.isArray(prev) ? prev : [];
+          const idx = list.findIndex((b) => String(b.id) === String(normalizedBand.id));
+          if (idx >= 0) {
+            const copy = [...list];
+            copy[idx] = { ...copy[idx], ...normalizedBand };
+            return copy;
+          }
+          return [normalizedBand, ...list];
+        });
+        if (!activeBandId) {
+          setActiveBandId(normalizedBand.id);
+        }
+      }
+
+      if (detail.trialApplied && detail.trialStartedAt && detail.trialEndsAt) {
+        setUserProfile((prev: any) => {
+          if (!prev) return prev;
+          const nextProfile = {
+            ...prev,
+            trial_started_at: detail.trialStartedAt,
+            trial_ends_at: detail.trialEndsAt,
+            prior_verified_band_trial: true,
+            band_metadata: {
+              ...(prev.band_metadata && typeof prev.band_metadata === 'object'
+                ? prev.band_metadata
+                : {}),
+              trial_started_at: detail.trialStartedAt,
+              trial_ends_at: detail.trialEndsAt,
+              prior_verified_band_trial: true,
+              trial_approved_band_id: approvedBand?.id || detail.bandId || '',
+              trial_welcome_seen: false,
+            },
+          };
+          safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
+          return nextProfile;
+        });
+        setShowTrialWelcomeModal(true);
+      }
+    };
+
+    window.addEventListener('nexus_band_claim_approved', handleBandClaimApproved);
+    return () => {
+      window.removeEventListener('nexus_band_claim_approved', handleBandClaimApproved);
+    };
+  }, [userProfile?.id, activeBandId, setBands, setActiveBandId, setUserProfile]);
+
+  const guardBandWriteAction = useCallback(
+    (actionLabel: string): boolean => {
+      if (!accountBillingStatus.isWriteLocked) {
+        return true;
+      }
+      setTrialUpgradePromptAction(actionLabel);
+      return false;
+    },
+    [accountBillingStatus.isWriteLocked]
+  );
+
+  const guardedSetIsModalOpen = useCallback(
+    (open: boolean) => {
+      if (open && accountBillingStatus.isWriteLocked) {
+        setTrialUpgradePromptAction('Creating new shows, sales, or tour notes');
+        return;
+      }
+      setIsModalOpen(open);
+    },
+    [accountBillingStatus.isWriteLocked, setIsModalOpen]
+  );
+
+  const guardedSetIsBandModalOpen = useCallback(
+    (open: boolean) => {
+      if (
+        open &&
+        !editingBand &&
+        (accountBillingStatus.isWriteLocked ||
+          bands.length >= accountBillingStatus.bandProfileLimit)
+      ) {
+        setTrialUpgradePromptAction('Creating additional band profiles');
+        return;
+      }
+      setIsBandModalOpen(open);
+    },
+    [
+      accountBillingStatus.isWriteLocked,
+      accountBillingStatus.bandProfileLimit,
+      bands.length,
+      editingBand,
+      setIsBandModalOpen,
+    ]
+  );
 
   // Long-press behavior for "New Sale" button (cancels on scroll/drag > 8px or pointercancel)
   const newSalePressTimer = useRef<NodeJS.Timeout | null>(null);
@@ -2437,7 +2653,7 @@ export default function App() {
         let remoteBands: any[] | null = null;
         if (supabase && navigator.onLine && userProfile?.id) {
           try {
-            const userBandsData = await fetchUserBands(userProfile.id);
+            const userBandsData = await fetchUserBands(userProfile.id, userProfile);
             if (Array.isArray(userBandsData)) {
               remoteBands = userBandsData;
             }
@@ -2457,10 +2673,13 @@ export default function App() {
           userBands = [];
         }
 
+        // Exclude seeded or community-curated archive bands the user does not run/manage
+        userBands = filterOwnedManagedBands(userBands, userProfile, userProfile?.id);
+
         const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
 
         if (isOwnerMiguel) {
-          // Preserve all user bands for multi-band switching; ensure Virulent Excision exists as default fallback if empty
+          // Preserve all user-owned/managed bands for multi-band switching; ensure Virulent Excision exists as default fallback if empty
           const hasVirulent = userBands.some((b: any) => {
             const bId = String(b.id || '').trim();
             const bName = String(b.name || b.band_name || '').trim().toLowerCase();
@@ -2475,7 +2694,8 @@ export default function App() {
                 genre: 'Brutal Death Metal',
                 logo_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
                 cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
-                owner_id: userProfile?.id
+                owner_id: userProfile?.id,
+                is_verified: true,
               },
               ...userBands,
             ];
@@ -3269,6 +3489,13 @@ export default function App() {
     return bands[0] || null;
   }, [bands, activeBandId, isBandRegistered, userProfile]);
 
+  useBandPttRadio({
+    activeBand,
+    userProfile,
+    isPttOpen,
+    triggerNotification,
+  });
+
 
   // 1. When activeBand changes, load its authoritative Supabase data first, falling back to localStorage only when DB fields are undefined
   useEffect(() => {
@@ -3519,14 +3746,19 @@ export default function App() {
   const handleCreateBand = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const currentLimit = 
-      userProfile?.sub_tier === 'touring_pro_plus' ? BAND_PORTAL_BILLING.tiers.touring_pro_plus.bandProfileLimit :
-      userProfile?.sub_tier === 'touring_pro' ? BAND_PORTAL_BILLING.tiers.touring_pro.bandProfileLimit :
-      userProfile?.sub_tier === 'enterprise_circuit' ? 999 :
-      userProfile?.sub_tier === 'power_user_pro' ? 2 : 1;
-      
+    if (accountBillingStatus.isWriteLocked) {
+      setIsBandModalOpen(false);
+      setTrialUpgradePromptAction('Creating additional band profiles');
+      return;
+    }
+
+    const currentLimit = accountBillingStatus.bandProfileLimit;
+
     if (bands.length >= currentLimit) {
-      triggerNotification(`Band Profile limit reached (${currentLimit}). Upgrade your subscription to add more.`);
+      setIsBandModalOpen(false);
+      setTrialUpgradePromptAction(
+        `Adding more than ${currentLimit} band ${currentLimit === 1 ? 'profile' : 'profiles'}`
+      );
       return;
     }
 
@@ -3567,7 +3799,16 @@ export default function App() {
       band_name: newBandForm.name.trim(),
       genre: newBandForm.genre.trim() || '',
       logo_url: bandLogo,
-      cover_url: bandCover
+      cover_url: bandCover,
+      is_verified: true,
+      is_managed_client: Boolean(newBandForm.is_managed_client),
+      management_role: newBandForm.is_managed_client ? newBandForm.management_role : 'owner',
+      management_commission_pct: newBandForm.is_managed_client ? newBandForm.management_commission_pct : undefined,
+      management_day_rate: newBandForm.is_managed_client ? newBandForm.management_day_rate : undefined,
+      executive_contact_name: newBandForm.is_managed_client ? newBandForm.executive_contact_name : undefined,
+      executive_contact_email: newBandForm.is_managed_client ? newBandForm.executive_contact_email : undefined,
+      executive_contact_phone: newBandForm.is_managed_client ? newBandForm.executive_contact_phone : undefined,
+      client_roster_notes: newBandForm.is_managed_client ? newBandForm.client_roster_notes : undefined,
     };
 
     // Store new band
@@ -3585,7 +3826,11 @@ export default function App() {
       if (supabase && navigator.onLine) {
         const cleanPayload = sanitizeBandPayload({
           ...newBand,
-          creator_id: userProfile?.id || null
+          creator_id: userProfile?.id || null,
+          is_verified: true,
+          verification_platform: newBandForm.is_managed_client
+            ? 'Tour Manager Client Roster'
+            : 'Official Band Direct Registration',
         });
         await executeWithSchemaResilience(
           async (payload) => await supabase.from('bands').upsert([payload]),
@@ -4112,7 +4357,31 @@ export default function App() {
     triggerNotification,
   });
 
+  const guardedCommitInventoryMutation = useCallback(
+    (items: any) => {
+      if (!guardBandWriteAction('Adding or updating merch inventory')) return;
+      commitInventoryMutation(items);
+    },
+    [guardBandWriteAction, commitInventoryMutation]
+  );
+
+  const guardedCommitFlightMutation = useCallback(
+    (nextFlights: any) => {
+      if (!guardBandWriteAction('Adding or updating tour flights')) return;
+      commitFlightMutation(nextFlights);
+    },
+    [guardBandWriteAction, commitFlightMutation]
+  );
+
   const handleDataSubmit = async (type: 'sale' | 'show' | 'note', payload: any) => {
+    const actionLabel =
+      type === 'sale'
+        ? 'Recording new POS sales'
+        : type === 'show'
+          ? 'Creating or editing shows'
+          : 'Adding new tour notes';
+    if (!guardBandWriteAction(actionLabel)) return;
+
     const supabase = getSupabase();
     const id = Math.random().toString(36).substring(2, 9);
     const timestamp = new Date().toISOString();
@@ -5192,6 +5461,7 @@ export default function App() {
   }, [isLeftCardPaused, isGlobalHoverPaused]);
 
   const handleAddExpense = (description: string, amount: number, category: string = 'Gas/Travel', showId?: string) => {
+    if (!guardBandWriteAction('Adding new tour expenses')) return;
     const cleanDesc = description.trim();
     const numericAmt = Number(amount);
     if (!cleanDesc || !Number.isFinite(numericAmt) || numericAmt <= 0) return;
@@ -6449,7 +6719,7 @@ list.push({
             setSelectedGuestlistShowId={setSelectedGuestlistShowId}
             sales={sales}
             setModalType={setModalType}
-            setIsModalOpen={setIsModalOpen}
+            setIsModalOpen={guardedSetIsModalOpen}
             sortedShows={sortedShows}
             setPromoCardActiveSlot={setPromoCardActiveSlot}
             promoCardActiveSlot={promoCardActiveSlot}
@@ -6489,7 +6759,7 @@ list.push({
             activeEventsSection={activeEventsSection}
             checkedPreDriveItems={checkedPreDriveItems}
             checklistBank={checklistBank}
-            commitFlightMutation={commitFlightMutation}
+            commitFlightMutation={guardedCommitFlightMutation}
             customMpg={customMpg}
             driveHoursElapsed={driveHoursElapsed}
             filteredSales={filteredSales}
@@ -6551,7 +6821,7 @@ list.push({
             handleDeleteExpense={handleDeleteExpense}
             handleSaveSalesGoal={handleSaveSalesGoal}
             setEditingBand={setEditingBand}
-            setIsBandModalOpen={setIsBandModalOpen}
+            setIsBandModalOpen={guardedSetIsBandModalOpen}
             bandInfoBio={bandInfoBio}
             setBandInfoBio={setBandInfoBio}
             bandInfoCustomSlug={bandInfoCustomSlug}
@@ -6593,7 +6863,7 @@ list.push({
             logs={logs}
             dbStatus={dbStatus}
             editingItem={editingItem}
-            commitInventoryMutation={commitInventoryMutation}
+            commitInventoryMutation={guardedCommitInventoryMutation}
             setIsCashDrawerOpen={setIsCashDrawerOpen}
             setAutoOpenSettlementShowId={setAutoOpenSettlementShowId}
             processingGlobalSyncQueue={processingGlobalSyncQueue}
@@ -6622,12 +6892,22 @@ list.push({
             pendingFlightIsAdding={pendingFlightIsAdding}
             setPendingFlightIsAdding={setPendingFlightIsAdding}
             distroDeckSubTab={distroDeckSubTab}
+            accountBillingStatus={accountBillingStatus}
+            showTrialWelcomeModal={showTrialWelcomeModal}
+            onDismissTrialWelcome={handleDismissTrialWelcome}
+            trialReminderDismissed={trialReminderDismissed}
+            onDismissTrialReminder={handleDismissTrialReminder}
+            trialUpgradePromptAction={trialUpgradePromptAction}
+            onCloseTrialUpgradePrompt={() => setTrialUpgradePromptAction(null)}
+            isUnrestrictedAdmin={isUnrestrictedAdmin}
+            expiredBannerDismissed={expiredBannerDismissed}
+            onDismissExpiredBanner={handleDismissExpiredBanner}
           />
         )}
       </div>
         {/* Offline Queue Reconciler bottom status bar banner */}
         {(!offlineSyncIsOnline || isOfflineSimActive || offlineQueueLength > 0 || offlineIsSyncing) && (
-          <div id="offline-queue-indicator" className={`fixed ${(!isLoggedOut && !showSplash && (!userProfile?.account_type || userProfile?.account_type === 'band') && activeTab !== 'social') ? 'bottom-[72px]' : 'bottom-0'} w-full sm:max-w-[620px] bg-black/90 border-t border-b border-zinc-900 px-4 py-1.5 flex items-center justify-between z-45 font-mono text-[8.5px] uppercase tracking-wider text-[#00ffcc] select-none shadow-[0_-5px_15px_rgba(0,0,0,0.4)]`}>
+          <div id="offline-queue-indicator" className={`fixed ${(!isLoggedOut && !showSplash && (!userProfile?.account_type || userProfile?.account_type === 'band' || userProfile?.active_workspace === 'band') && activeTab !== 'social') ? 'bottom-[84px]' : 'bottom-0'} w-full sm:max-w-[620px] bg-black/90 border-t border-b border-zinc-900 px-4 py-1.5 flex items-center justify-between z-45 font-mono text-[8.5px] uppercase tracking-wider text-[#00ffcc] select-none shadow-[0_-5px_15px_rgba(0,0,0,0.4)]`}>
             <div className="flex items-center gap-1.5 font-bold">
               <span className={`w-1.5 h-1.5 rounded-full inline-block ${offlineIsSyncing ? 'bg-[#00ffcc] animate-ping' : 'bg-amber-400 animate-pulse'}`} />
               <span>
@@ -6643,7 +6923,7 @@ list.push({
           </div>
         )}
 
-        {/* Rectangular Navigation Bar (Push-to-talk, Quick Actions) - Band Workspace Only (not on Social Feed, Promoter, Creative, Label, or Industry Pro) */}
+        {/* Floating Dark-Obsidian Bottom Dock - Persistent across Band Workspace pages */}
         {!isLoggedOut &&
           !showSplash &&
           !isPromoterWorkspaceActive &&
@@ -6656,10 +6936,32 @@ list.push({
           userProfile?.account_type !== 'fan_only' &&
           userProfile?.active_workspace !== 'fan_only' &&
           isBandRegistered &&
-          (activeTab === 'home' || activeTab === 'home-v2') && (
+          [
+            'home',
+            'home-v2',
+            'shows',
+            'sales',
+            'new-sale',
+            'inventory',
+            'add-item',
+            'studio',
+            'finance',
+            'reports',
+            'flights',
+            'checklist',
+            'notes',
+            'guestlist',
+            'setlists',
+            'merchandise-printers',
+            'black-book',
+            'promo-hub',
+            'distro-deck',
+            'on-route-essentials',
+          ].includes(activeTab as string) && (
           <AppNavigationBar
             activeTab={activeTab}
             setActiveTab={setActiveTab}
+            dashboardV2ActiveNav={dashboardV2ActiveNav}
             setDashboardV2ActiveNav={setDashboardV2ActiveNav}
             promoHubSubTab={promoHubSubTab}
             setPromoHubSubTab={setPromoHubSubTab}
@@ -6690,12 +6992,15 @@ list.push({
         setUserProfile={setUserProfile}
         activeTab={activeTab as string}
         setActiveTab={setActiveTab as any}
+        dashboardV2ActiveNav={dashboardV2ActiveNav}
+        setDashboardV2ActiveNav={setDashboardV2ActiveNav}
         shows={filteredShows.length > 0 ? filteredShows : shows}
         inventory={filteredInventory}
         filteredInventory={filteredInventory}
         setInventory={setInventory}
-        sales={sales}
+        sales={filteredSales.length > 0 ? filteredSales : sales}
         setSales={setSales}
+        expenses={filteredExpenses}
         handleDataSubmit={handleDataSubmit}
         triggerNotification={triggerNotification}
         bandManagement={bandManagement}
@@ -6716,6 +7021,7 @@ list.push({
         setEditingItem={setEditingItem}
         setPendingOpenShowsForm={setPendingOpenShowsForm}
         setPendingFlightIsAdding={setPendingFlightIsAdding}
+        setAutoOpenSettlementShowId={setAutoOpenSettlementShowId}
         playPttSound={playPttSound}
         commitInventoryMutation={commitInventoryMutation}
         teamActivities={teamActivities}

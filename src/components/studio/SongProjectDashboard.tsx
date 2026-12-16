@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Plus,
   Disc,
@@ -124,6 +124,25 @@ export const SongProjectDashboard: React.FC<SongProjectDashboardProps> = ({
     if (stageFilter === 'ALL') return projects;
     return projects.filter((p) => p.status === stageFilter);
   }, [projects, stageFilter]);
+
+  useEffect(() => {
+    const handleQuickAction = (e: Event) => {
+      const action = (e as CustomEvent)?.detail?.action;
+      if (action === 'new-song') {
+        setNewSongModalOpen(true);
+      } else if (action === 'upload-stem') {
+        if (projects.length > 0) {
+          onSelectProject(projects[0].id);
+          triggerNotification?.(`Opened "${projects[0].title}" — tap Add Stem to upload.`);
+        } else {
+          setNewSongModalOpen(true);
+          triggerNotification?.('Create a song session first to attach stems.');
+        }
+      }
+    };
+    window.addEventListener('nexus_studio_quick_action', handleQuickAction);
+    return () => window.removeEventListener('nexus_studio_quick_action', handleQuickAction);
+  }, [projects, onSelectProject, triggerNotification]);
 
   return (
     <div className="w-full bg-[#090a0f] text-zinc-100 px-3 sm:px-4 pt-3 pb-6 space-y-4">

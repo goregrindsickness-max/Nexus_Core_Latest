@@ -112,6 +112,17 @@ export const mockStripeClient: any = {
       id: 'cus_test_deterministic_001',
       email: params?.email || 'test@nexuscore.app',
     })),
+    list: vi.fn(async () => ({
+      data: [],
+    })),
+  },
+  billingPortal: {
+    sessions: {
+      create: vi.fn(async (params: any) => ({
+        id: 'bps_test_deterministic_001',
+        url: `https://billing.stripe.mock/p/session/${params?.customer || 'cus_test_deterministic_001'}`,
+      })),
+    },
   },
   subscriptions: {
     retrieve: vi.fn(async (id: string) => ({
@@ -172,6 +183,8 @@ export function resetStripeMock(): void {
   vi.mocked(mockStripeClient.checkout.sessions.retrieve).mockClear();
   vi.mocked(mockStripeClient.paymentIntents.create).mockClear();
   vi.mocked(mockStripeClient.customers.create).mockClear();
+  vi.mocked(mockStripeClient.customers.list).mockClear();
+  vi.mocked(mockStripeClient.billingPortal.sessions.create).mockClear();
   vi.mocked(mockStripeClient.subscriptions.retrieve).mockClear();
   vi.mocked(mockStripeClient.subscriptions.update).mockClear();
   vi.mocked(mockStripeClient.subscriptions.cancel).mockClear();

@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
+import { usePttStore } from '../../store/usePttStore';
+import { PTT_MAX_DURATION_MS } from '../../services/pttRadioService';
 import {
   Home,
   Plus,
@@ -28,6 +30,8 @@ import {
   HelpCircle,
   UserPlus,
   LogOut,
+  ShoppingCart,
+  Loader2,
 } from 'lucide-react';
 import { Band, UserProfile, normalizeRegisteredWorkspaces, hasRegisteredWorkspace } from '../../types';
 import { 
@@ -53,8 +57,8 @@ export interface AppNavigationBarProps {
   setIsQuickActionPanelOpen: (open: boolean) => void;
   isPttOpen: boolean;
   setIsPttOpen: (open: boolean) => void;
-  isPttRecording: boolean;
-  playPttSound: (sound: string) => void;
+  isPttRecording?: boolean;
+  playPttSound: (sound: 'beep-on' | 'beep-off' | 'static') => void;
   isNavMenuOpen: boolean;
   setIsNavMenuOpen: (open: boolean) => void;
   activeBand: Band | null;
@@ -79,7 +83,6 @@ export function AppNavigationBar({
   setIsQuickActionPanelOpen,
   isPttOpen,
   setIsPttOpen,
-  isPttRecording,
   playPttSound,
   isNavMenuOpen,
   setIsNavMenuOpen,
@@ -92,58 +95,247 @@ export function AppNavigationBar({
   setIsLoggedOut,
   setShowSplash,
 }: AppNavigationBarProps) {
+  const {
+    isRecording: isPttRecording,
+    isUploading: isPttUploading,
+    recordingElapsedMs,
+    unreadCount: pttUnreadCount,
+    activeBandName: pttBandName,
+    actions: pttActions,
+  } = usePttStore();
+
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didHoldTransmitRef = useRef<boolean>(false);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  const remainingPttSec = Math.max(
+    0,
+    Math.ceil((PTT_MAX_DURATION_MS - recordingElapsedMs) / 1000)
+  );
+
+  const isHomeActive =
+    (activeTab === 'home-v2' || activeTab === 'home') &&
+    (!dashboardV2ActiveNav || dashboardV2ActiveNav === 'EVENTS');
+
+  const isShowsActive = ['shows', 'flights', 'setlists', 'guestlist'].includes(activeTab);
+
+  const isSalesActive =
+    ['sales', 'new-sale', 'inventory', 'add-item', 'merchandise-printers'].includes(activeTab) ||
+    (activeTab === 'home-v2' &&
+      (dashboardV2ActiveNav === 'SALES' || dashboardV2ActiveNav === 'MERCH'));
+
+  const handleHomeTap = () => {
+    if (isHomeActive) {
+      const container = document.getElementById('v2-dashboard-scroll-container');
+      container?.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setActiveTab('home-v2');
+    setDashboardV2ActiveNav('EVENTS');
+  };
+
+  const handleRadioPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    activePointerIdRef.current = e.pointerId;
+    didHoldTransmitRef.current = false;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+    }
+
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
+      didHoldTransmitRef.current = true;
+      pttActions.startRecording();
+    }, 240);
+  };
+
+  const handleRadioPointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (
+      activePointerIdRef.current !== null &&
+      e.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+
+    if (didHoldTransmitRef.current) {
+      didHoldTransmitRef.current = false;
+      pttActions.stopRecording();
+    } else if (!isPttRecording && e.type === 'pointerup') {
+      pttActions.resetUnread();
+      setIsPttOpen(true);
+      playPttSound('static');
+    }
+  };
+
   return (
     <React.Fragment>
-        {/* RECTANGULAR BOTTOM ACTION BAR (STAND IN NAV DECORATION BAR) */}
-        <div className="fixed bottom-0 w-full sm:max-w-[620px] bg-[#0c0e12]/98 border-t border-[#1b1e25] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] grid grid-cols-3 items-center z-10 shadow-[0_-15px_30px_rgba(0,0,0,0.5)]">
-          <div className="flex justify-start">
+        {/* FLOATING DARK-OBSIDIAN BOTTOM DOCK */}
+        <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[520px] z-40 pointer-events-none">
+          {/* Live Hold-to-Talk Waveform & Timer Pill above dock */}
+          <AnimatePresence>
+            {(isPttRecording || isPttUploading) && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                className="mb-2 mx-auto w-fit px-3.5 py-1.5 rounded-full bg-[#090a0f]/95 backdrop-blur-md border border-rose-500/40 shadow-[0_8px_24px_rgba(0,0,0,0.75)] flex items-center gap-2.5 pointer-events-auto"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase text-rose-400 whitespace-nowrap tabular-nums">
+                  {isPttUploading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
+                      <span className="text-violet-300">Uploading Clip...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-rose-500" />
+                      <span>LIVE TX · {remainingPttSec}s</span>
+                    </>
+                  )}
+                </span>
+                {!isPttUploading && (
+                  <div className="flex items-end gap-0.5 h-3.5" aria-hidden="true">
+                    {[45, 85, 60, 100, 50, 75].map((pct, i) => (
+                      <div
+                        key={`dock-tx-bar-${i}`}
+                        className="w-[2.5px] bg-emerald-400 rounded-full"
+                        style={{ height: `${pct}%` }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <span className="text-[10px] text-zinc-400 truncate max-w-[110px]">
+                  {activeBand?.name || pttBandName}
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <nav
+            aria-label="Band workspace dock"
+            className="pointer-events-auto bg-[#090a0f]/95 backdrop-blur-xl border border-emerald-400/20 rounded-2xl px-2 py-1.5 shadow-[0_14px_38px_rgba(0,0,0,0.85)] grid grid-cols-5 items-center gap-1"
+          >
+            {/* 1. HOME (tap again to scroll top) */}
             <button
+              type="button"
+              onClick={handleHomeTap}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1.5 px-1 rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isHomeActive
+                  ? 'bg-emerald-400/12 border-emerald-400/35 text-emerald-300'
+                  : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
+              }`}
+            >
+              <Home className="w-4 h-4 stroke-[2]" />
+              <span className="text-[10px] font-semibold tracking-tight leading-none">
+                Home
+              </span>
+              {isHomeActive && (
+                <span className="w-4 h-0.5 rounded-full bg-emerald-400 mt-0.5" />
+              )}
+            </button>
+
+            {/* 2. SHOWS */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('shows')}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1.5 px-1 rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isShowsActive
+                  ? 'bg-emerald-400/12 border-emerald-400/35 text-emerald-300'
+                  : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
+              }`}
+            >
+              <Calendar className="w-4 h-4 stroke-[2]" />
+              <span className="text-[10px] font-semibold tracking-tight leading-none">
+                Shows
+              </span>
+              {isShowsActive && (
+                <span className="w-4 h-0.5 rounded-full bg-emerald-400 mt-0.5" />
+              )}
+            </button>
+
+            {/* 3. CONTEXT-AWARE QUICK ADD (+) */}
+            <button
+              type="button"
+              onClick={() => setIsQuickActionPanelOpen(true)}
+              aria-label="Open context quick actions"
+              title="Quick Actions"
+              className="flex items-center justify-center min-h-[44px] h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-[#090a0f] font-bold transition-all cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.25)]"
+            >
+              <Plus className="w-5 h-5 stroke-[2.75]" />
+            </button>
+
+            {/* 4. SALES / POS */}
+            <button
+              type="button"
               onClick={() => {
                 setActiveTab('home-v2');
-                setDashboardV2ActiveNav('EVENTS');
+                setDashboardV2ActiveNav('SALES');
               }}
-              className={`flex flex-col items-center justify-center gap-1.5 py-2 w-[90px] rounded-xl border transition-all duration-200 hover:scale-105 active:scale-95 ${
-                activeTab === 'home-v2' 
-                  ? 'bg-[#00ffcc]/10 border-[#00ffcc]/30 text-[#00ffcc] shadow-[0_0_15px_rgba(0,255,204,0.15)]' 
-                  : 'bg-zinc-900/50 border-zinc-800 text-teal-600/50 hover:text-teal-400 hover:bg-zinc-800/80'
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1.5 px-1 rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isSalesActive
+                  ? 'bg-emerald-400/12 border-emerald-400/35 text-emerald-300'
+                  : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
               }`}
             >
-              <Home className="w-5 h-5 stroke-[2]" />
-              <span className="text-[10px] font-mono font-bold tracking-wider uppercase">Home</span>
-            </button>          </div>
-
-          <div className="flex justify-center">
-            {/* Glowing central Quick Add (50% Larger!) */}
-            <button
-              onClick={() => setIsQuickActionPanelOpen(true)}
-              className="w-18 h-18 rounded-full bg-[#00ffcc] text-black shadow-xl flex items-center justify-center -translate-y-6 hover:scale-110 active:scale-95 transition-all border-4 border-[#0c0e12] cursor-pointer shadow-[#00ffcc]/20 relative z-50"
-              title="Quick Actions panel"
-            >
-              <Plus className="w-9 h-9 text-black stroke-[3.5]" />
-            </button>          </div>
-
-          <div className="flex justify-end relative">
-            {/* New PTT Radio Button linked directly to PTT Radio Modal */}
-            <button
-              onClick={() => {
-                setIsPttOpen(true);
-                playPttSound('static');
-              }}
-              className={`flex flex-col items-center justify-center gap-1.5 py-2 w-[90px] rounded-xl border transition-all duration-200 hover:scale-105 active:scale-95 ${
-                isPttOpen 
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.15)]' 
-                  : 'bg-zinc-900/50 border-zinc-800 text-amber-600/50 hover:text-amber-400 hover:bg-zinc-800/80'
-              }`}
-            >
-              <Radio className="w-5 h-5 stroke-[2]" />
-              <span className="text-[10px] font-mono font-bold tracking-wider uppercase">Radio</span>
-              {isPttRecording && (
-                <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5 z-30">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-red-500 border border-black"></span>
-                </span>
+              <ShoppingCart className="w-4 h-4 stroke-[2]" />
+              <span className="text-[10px] font-semibold tracking-tight leading-none">
+                Sales
+              </span>
+              {isSalesActive && (
+                <span className="w-4 h-0.5 rounded-full bg-emerald-400 mt-0.5" />
               )}
-            </button>          </div>
+            </button>
+
+            {/* 5. PTT RADIO (Tap for modal, Hold >=240ms to transmit directly) */}
+            <button
+              type="button"
+              onPointerDown={handleRadioPointerDown}
+              onPointerUp={handleRadioPointerEnd}
+              onPointerCancel={handleRadioPointerEnd}
+              style={{ touchAction: 'none' }}
+              aria-label="Crew Radio — tap for feed or hold to talk"
+              title="Tap to open Radio · Hold to transmit"
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1.5 px-1 rounded-xl border transition-colors cursor-pointer select-none whitespace-nowrap shrink-0 ${
+                isPttRecording
+                  ? 'bg-rose-500/20 border-rose-500/60 text-rose-300'
+                  : isPttOpen
+                    ? 'bg-violet-500/15 border-violet-400/40 text-violet-300'
+                    : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
+              }`}
+            >
+              <Radio className="w-4 h-4 stroke-[2]" />
+              <span className="text-[10px] font-semibold tracking-tight leading-none">
+                {isPttRecording ? 'TX' : 'Radio'}
+              </span>
+
+              {isPttRecording ? (
+                <span className="absolute -top-1.5 right-0.5 px-1 py-0.5 rounded bg-rose-500 text-white text-[8px] font-mono font-bold leading-none uppercase">
+                  LIVE TX
+                </span>
+              ) : pttUnreadCount > 0 ? (
+                <span className="absolute -top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-400 text-[#090a0f] text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
+                  {pttUnreadCount > 9 ? '9+' : pttUnreadCount}
+                </span>
+              ) : null}
+            </button>
+          </nav>
         </div>
 
         {/* Navigation Menu Dropdown */}

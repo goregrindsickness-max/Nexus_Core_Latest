@@ -1,8 +1,17 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Shirt, Building2, Radio, History, Archive } from 'lucide-react';
+import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Shirt, Building2, Radio, History, Archive, Share2 } from 'lucide-react';
 import { hasRegisteredWorkspace } from '../../../types';
 import { getProfileGlowInfo } from '../../../utils/profileGlow';
+import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
+import {
+  ProfileStickyHeader,
+  ProfileStatsStrip,
+  ProfileHandleAndMeta,
+  ProfileAnthemHeader,
+  ProfileTabBar,
+  copyProfileTextToClipboard,
+} from '../../profile/ProfileCardChrome';
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
@@ -18,7 +27,7 @@ import BandBookingModal from '../../social/modals/BandBookingModal';
 import SubmitBandToPromoterModal from '../../social/modals/SubmitBandToPromoterModal';
 import PromoterEventsModal from '../../social/modals/PromoterEventsModal';
 import PromoterArchivesModal from '../../social/modals/PromoterArchivesModal';
-import { SonicFootprint, ListenerMetric, calculateListenerMetrics } from '../../profile/SonicFootprint';
+import { ListenerMetric, calculateListenerMetrics } from '../../profile/SonicFootprint';
 import { TimelineTab } from '../../profile/TimelineTab';
 import { BandcampEmbedCard } from '../../social/embeds/BandcampEmbedCard';
 import { ProfileMarketplaceTab } from '../../profile/ProfileMarketplaceTab';
@@ -141,6 +150,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [fetchedProfileData, setFetchedProfileData] = React.useState<any>(null);
   const [fetchedPromoterRecord, setFetchedPromoterRecord] = React.useState<any>(null);
   const [isEditingBio, setIsEditingBio] = React.useState(false);
+  const [showStickyHeader, setShowStickyHeader] = React.useState(false);
+  const [copiedShare, setCopiedShare] = React.useState(false);
+
+  React.useEffect(() => {
+    setShowStickyHeader(false);
+    setCopiedShare(false);
+  }, [selectedUserProfile?.id]);
   const [promoterBioText, setPromoterBioText] = React.useState<string>(() => {
     const defaultPromoterBio = 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.';
     const personalBio = (userProfile as any)?.bio;
@@ -887,6 +903,131 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     isSelfUserPro
   );
   
+  const cardTheme = resolveProfileCardTheme(effTarget, 'promoter');
+  const isCardYou = Boolean(selectedUserProfile?.isYou || effTarget?.isYou);
+  const promoterCompanyName =
+    effTarget?.promoter_metadata?.brand_name ||
+    effTarget?.promoter_metadata?.agency_name ||
+    effTarget?.promoter_agency ||
+    effTarget?.promoter_brand ||
+    effTarget?.promoter_name ||
+    effTarget?.agency_name ||
+    effTarget?.company_name ||
+    (isTargetExplicitSelf
+      ? userProfile?.promoter_metadata?.brand_name ||
+        userProfile?.promoter_metadata?.agency_name ||
+        userProfile?.promoter_agency ||
+        userProfile?.promoter_brand ||
+        userProfile?.promoter_name
+      : null);
+  const isPromoterAccountTitle = Boolean(
+    effTarget?.type === 'promoter' ||
+      effTarget?.account_type === 'promoter' ||
+      effTarget?.role === 'Promoter' ||
+      effTarget?.portalRole === 'promoter' ||
+      targetRole === 'promoter' ||
+      isTargetExplicitSelf
+  );
+  const cardDisplayName =
+    (isPromoterAccountTitle && promoterCompanyName) ||
+    effTarget.name ||
+    effTarget.full_name ||
+    effTarget.legalName ||
+    effTarget.band_name ||
+    (selectedUserProfile as any)?.full_name ||
+    selectedUserProfile?.name ||
+    'Promoter';
+  const cardHandle =
+    effTarget?.console_handle ||
+    effTarget?.handle ||
+    selectedUserProfile?.console_handle ||
+    selectedUserProfile?.handle ||
+    'promoter';
+  const cardAvatarUrl =
+    resolvedPromoterLogo || effTarget.avatar || effTarget.avatar_url || selectedUserProfile?.avatar || '';
+  const cardFallbackInitials =
+    String(cardDisplayName)
+      .replace(/^@+/, '')
+      .trim()
+      .split(/\s+/)
+      .map((part: string) => part[0])
+      .filter(Boolean)
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'P';
+  const followersDisplayCount =
+    liveProfileStats?.followers !== undefined
+      ? liveProfileStats.followers
+      : (effTarget.followersCount !== undefined ? effTarget.followersCount : (effTarget.followers || 0));
+  const followingDisplayCount =
+    liveProfileStats?.following !== undefined
+      ? liveProfileStats.following
+      : (effTarget.followingCount !== undefined ? effTarget.followingCount : (effTarget.following || 0));
+
+  const handleFollowAction = async () => {
+    if (isCardYou) {
+      return;
+    }
+    const isCurrentlyFollowed =
+      isProfileFollowedGlobally(effTarget) || isProfileFollowedGlobally(selectedUserProfile);
+    const nextFollowed = !isCurrentlyFollowed;
+    saveFollowStateGlobally(effTarget, nextFollowed);
+    saveFollowStateGlobally(selectedUserProfile, nextFollowed);
+    const diff = nextFollowed ? 1 : -1;
+    setSelectedUserProfile((prev: any) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        isFollowed: nextFollowed,
+        followersCount: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
+        followers: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
+      };
+    });
+    if (setLiveProfileStats) {
+      setLiveProfileStats((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              followers: Math.max(0, (prev.followers || 0) + diff),
+              isFollowedByMe: nextFollowed,
+            }
+          : {
+              followers: Math.max(0, diff),
+              following: 0,
+              shares: 0,
+              isFollowedByMe: nextFollowed,
+            }
+      );
+    }
+    if (handleFollowProfile) {
+      const targetToFollow = {
+        ...selectedUserProfile,
+        id: selectedUserProfile?.raw_id || selectedUserProfile?.id,
+        name: effTarget?.name || selectedUserProfile?.name || selectedUserProfile?.promoter_name,
+        role: 'Promoter',
+        type: 'promoter',
+      };
+      await handleFollowProfile(targetToFollow, nextFollowed ? 'follow' : 'unfollow');
+    }
+  };
+
+  const handleShareProfile = async () => {
+    const cleanHandle = String(cardHandle || 'promoter').replace(/^@+/, '');
+    const shareText =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/?profile=${encodeURIComponent(cleanHandle)}`
+        : `@${cleanHandle}`;
+    const ok = await copyProfileTextToClipboard(
+      shareText,
+      `Copied ${cardDisplayName}'s profile link`,
+      triggerNotification
+    );
+    if (ok) {
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 1800);
+    }
+  };
+
   return (
     <>
       <AnimatePresence>
@@ -897,24 +1038,41 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[999999] p-4 pt-12 pb-24 bg-black/85 backdrop-blur-md overflow-y-auto flex flex-col items-center gap-6 xl:flex-row xl:items-start xl:justify-center xl:p-12"
+          onScroll={(e) => setShowStickyHeader(e.currentTarget.scrollTop > 175)}
           onClick={() => setSelectedUserProfile(null)}
         >
           <motion.div
             key="public-profile-modal-card"
-            initial={{ scale: 0.95, y: 15, opacity: 0 }}
+            initial={{ scale: 0.96, y: 14, opacity: 0 }}
             animate={{ scale: 1, y: 0, opacity: 1 }}
-            exit={{ scale: 0.95, y: 15, opacity: 0 }}
-            transition={{ type: "spring", damping: 25, stiffness: 350 }}
-            className="relative w-full max-w-md bg-[#0b0c0e] rounded-2xl overflow-hidden shrink-0 transition-all border"
-            style={getProfileGlowInfo(effTarget).cardStyle}
+            exit={{ scale: 0.96, y: 14, opacity: 0 }}
+            transition={{ type: "spring", damping: 28, stiffness: 360 }}
+            className="relative w-full max-w-md bg-[#090a0f] rounded-2xl overflow-x-clip shrink-0 transition-all border"
+            style={cardTheme.cardStyle}
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Sticky Frosted Mini-Header on Scroll */}
+            <ProfileStickyHeader
+              visible={showStickyHeader}
+              theme={cardTheme}
+              displayName={cardDisplayName}
+              avatarUrl={typeof cardAvatarUrl === 'string' ? cardAvatarUrl : null}
+              fallbackInitials={cardFallbackInitials}
+              isYou={isCardYou}
+              isFollowed={Boolean(selectedUserProfile?.isFollowed)}
+              onFollowClick={handleFollowAction}
+              onBack={() => (onBackProfile ? onBackProfile() : setSelectedUserProfile(null))}
+              onClose={() => setSelectedUserProfile(null)}
+              onShare={handleShareProfile}
+              copied={copiedShare}
+            />
+
             {/* Cover Banner */}
-            <div className="h-48 w-full bg-gradient-to-r from-rose-950/60 via-zinc-900 to-purple-950/60 relative overflow-hidden flex items-center justify-center group">
+            <div className={`h-60 sm:h-64 w-full rounded-t-2xl bg-gradient-to-br ${cardTheme.bannerFallbackClass} relative overflow-hidden flex items-center justify-center group`}>
               {(effTarget.banner_url || effTarget.cover_url || effTarget.banner) ? (
                 <img 
                   src={effTarget.banner_url || effTarget.cover_url || effTarget.banner} 
-                  className="absolute inset-0 w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform duration-300" 
+                  className="absolute inset-0 w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500" 
                   alt="Cover Banner" 
                   onClick={(e) => {
                     e.stopPropagation();
@@ -931,27 +1089,31 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 />
               ) : (
                 <>
-                  <div className={`absolute inset-0 bg-[radial-gradient(circle_at_top,_var(--tw-gradient-stops))] ${(selectedUserProfile?.role || '').toLowerCase().includes('label') ? 'from-orange-900/20' : 'from-rose-900/10'} via-transparent to-transparent`} />
-                  <div className="absolute inset-0 opacity-[0.05] bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:14px_24px]" />
+                  <div className="absolute inset-0" style={cardTheme.ambientGlowStyle} />
+                  <div className="absolute inset-0 opacity-[0.045] bg-[linear-gradient(to_right,#ffffff_1px,transparent_1px),linear-gradient(to_bottom,#ffffff_1px,transparent_1px)] bg-[size:18px_24px]" />
                 </>
               )}
+
+              {/* Extended cinematic multi-stop dissolve into #090a0f canvas */}
+              <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent via-35% to-[#090a0f] pointer-events-none" />
+              <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#090a0f] via-[#090a0f]/75 via-40% to-transparent pointer-events-none" />
               
               {selectedUserProfile.isYou && (
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10">
                   <button 
                     onClick={() => {
                       setSelectedUserProfile(null);
                       setLeftDrawerOpen?.(true);
                       setDrawerCurrentView?.('profile');
                     }} 
-                    className="px-3 py-1.5 bg-black/80 hover:bg-black text-white text-[10px] font-bold uppercase font-mono tracking-widest rounded border border-zinc-700 flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 bg-[#090a0f]/85 hover:bg-[#090a0f] text-white text-[10px] font-bold uppercase font-mono tracking-widest rounded-lg border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Edit2 className="w-3 h-3" /> Edit Cover Image
+                    <Edit2 className="w-3 h-3" /> Edit Cover
                   </button>
                 </div>
               )}
 
-              {/* Top Left: Back Button to previous profile card */}
+              {/* Top Left: Glass Back Button */}
               <button
                 type="button"
                 onClick={(e) => {
@@ -962,38 +1124,57 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     setSelectedUserProfile(null);
                   }
                 }}
-                className="absolute top-4 left-4 bg-black/60 hover:bg-black/90 text-white rounded-full p-1.5 transition-all border border-zinc-800 hover:border-zinc-600 hover:scale-105 z-10 flex items-center justify-center group shadow-md"
+                className="absolute top-3.5 left-3.5 w-9 h-9 bg-[#090a0f]/65 hover:bg-[#090a0f]/90 backdrop-blur-md text-zinc-200 hover:text-white rounded-full transition-colors border border-white/[0.12] z-20 flex items-center justify-center shadow-lg cursor-pointer"
                 title="Go back to previous profile card"
                 aria-label="Go back"
               >
-                <ArrowLeft className="w-4 h-4 text-zinc-300 group-hover:text-white transition-colors" />
+                <ArrowLeft className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => setSelectedUserProfile(null)}
-                className="absolute top-4 right-4 bg-black/60 hover:bg-black/90 text-white rounded-full p-1.5 transition-all border border-zinc-800 z-10"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              {/* Top Right: Glass Share & Close Controls */}
+              <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5 z-20">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleShareProfile();
+                  }}
+                  className="w-9 h-9 bg-[#090a0f]/65 hover:bg-[#090a0f]/90 backdrop-blur-md text-zinc-200 hover:text-white rounded-full transition-colors border border-white/[0.12] flex items-center justify-center shadow-lg cursor-pointer"
+                  title="Copy profile link"
+                  aria-label="Share profile"
+                >
+                  {copiedShare ? <Check className={`w-4 h-4 ${cardTheme.accentTextClass}`} /> : <Share2 className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedUserProfile(null)}
+                  className="w-9 h-9 bg-[#090a0f]/65 hover:bg-[#090a0f]/90 backdrop-blur-md text-zinc-200 hover:text-white rounded-full transition-colors border border-white/[0.12] flex items-center justify-center shadow-lg cursor-pointer"
+                  aria-label="Close profile"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Profile Body */}
-            <div className="px-5 pb-6 pt-2 relative transform-gpu isolate">
+            <div className="px-5 pb-6 pt-1 relative transform-gpu isolate">
+              {/* Soft unclipped ambient Yellow radial aura behind hero */}
+              <div
+                className="pointer-events-none absolute -top-24 inset-x-0 h-56 opacity-80"
+                style={cardTheme.ambientGlowStyle}
+              />
+
               {selectedUserProfile.isYou && (
-                <span className="absolute top-2 right-5 text-[10px] uppercase tracking-widest font-mono text-rose-500 font-bold bg-rose-500/5 px-2.5 py-1 rounded border border-rose-950/40 shadow-[0_0_10px_rgba(244,63,94,0.05)] z-20">
+                <span className={`absolute -top-6 right-5 text-[10px] uppercase tracking-wider font-mono font-bold px-2.5 py-1 rounded-md border backdrop-blur-md z-20 ${cardTheme.selfChipClass}`}>
                   Your Profile
                 </span>
               )}
               {/* Avatar section */}
               <div className="flex flex-col items-start mb-2 relative z-10 transform-gpu isolate">
-                <div className="relative group/avatar -mt-14 flex flex-col items-start">
+                <div className="relative group/avatar -mt-24 sm:-mt-28 flex flex-col items-start">
                   <div 
-                    className="relative p-[3px] rounded-full mb-2 cursor-pointer transition-transform duration-200 hover:scale-105"
-                    style={{
-                      backgroundColor: getProfileGlowInfo(effTarget).color,
-                      boxShadow: `0 0 20px ${getProfileGlowInfo(effTarget).color}88, 0 0 36px ${getProfileGlowInfo(effTarget).color}33`
-                    }}
+                    className="relative p-[2.5px] rounded-full mb-2.5 cursor-pointer transition-transform duration-200 hover:scale-[1.03]"
+                    style={cardTheme.avatarOuterRingStyle}
                     onClick={(e) => {
                       e.stopPropagation();
                       const avatarImg = resolvedPromoterLogo || effTarget.avatar || effTarget.avatar_url || selectedUserProfile.avatar;
@@ -1061,295 +1242,159 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   </div>
                 </div>
 
-                {/* Identity: Band Name, Handle, Location right under avatar */}
-                <div className="w-full mt-1">
-                  <h2 className="text-xl font-black text-white uppercase tracking-tight font-display flex items-center gap-1.5">
-                    {(() => {
-                      const promoterCompanyName = 
-                        effTarget?.promoter_metadata?.brand_name ||
-                        effTarget?.promoter_metadata?.agency_name ||
-                        effTarget?.promoter_agency ||
-                        effTarget?.promoter_brand ||
-                        effTarget?.promoter_name ||
-                        effTarget?.agency_name ||
-                        effTarget?.company_name ||
-                        (isTargetExplicitSelf ? (
-                          userProfile?.promoter_metadata?.brand_name ||
-                          userProfile?.promoter_metadata?.agency_name ||
-                          userProfile?.promoter_agency ||
-                          userProfile?.promoter_brand ||
-                          userProfile?.promoter_name
-                        ) : null);
-                      const isPromoterAccount = Boolean(
-                        effTarget?.type === 'promoter' || 
-                        effTarget?.account_type === 'promoter' || 
-                        effTarget?.role === 'Promoter' || 
-                        effTarget?.portalRole === 'promoter' || 
-                        targetRole === 'promoter' || 
-                        isTargetExplicitSelf
-                      );
-                      if (isPromoterAccount && promoterCompanyName) {
-                        return promoterCompanyName;
-                      }
-                      return effTarget.name || effTarget.full_name || effTarget.legalName || effTarget.band_name || (selectedUserProfile as any)?.full_name || selectedUserProfile.name || 'Nexus Live Productions';
-                    })()}
-                    {selectedUserProfile.isYou && <Shield className={`w-4 h-4 ${(selectedUserProfile?.role || '').toLowerCase().includes('label') ? 'text-orange-400 shadow-[0_0_8px_rgba(249,115,22,0.4)]' : 'text-purple-400 shadow-[0_0_8px_rgba(168,85,247,0.4)]'}`} />}
+                {/* Identity: Display Name, Copyable Handle & Clean Inline Metadata */}
+                <div className="w-full mt-0.5">
+                  <h2 className="text-2xl font-black text-white uppercase tracking-tight font-display leading-tight flex items-center gap-2 flex-wrap">
+                    <span>{cardDisplayName}</span>
+                    {selectedUserProfile.isYou && <Shield className={`w-4 h-4 ${cardTheme.accentIconClass}`} />}
                   </h2>
 
-                  <div className="text-xs font-mono text-[#39ff14] font-bold mt-0.5">
-                    <span className="text-green-400 font-mono text-sm">
-                      {effTarget?.console_handle 
-                        ? `@${effTarget.console_handle.replace('@', '')}` 
-                        : effTarget?.handle 
-                        ? `@${effTarget.handle.replace('@', '')}` 
-                        : '@user'}
-                    </span>
-                  </div>
+                  <ProfileHandleAndMeta
+                    theme={cardTheme}
+                    handle={cardHandle}
+                    metaItems={[
+                      formatLocationDisplay(effTarget),
+                      'Promoter & Live Booking',
+                    ]}
+                    triggerNotification={triggerNotification}
+                  />
 
-                  <div className="flex items-center gap-2 text-zinc-400 text-xs font-mono mt-1">
-                    <span className="flex items-center gap-1">
-                      <MapPin className={`w-3.5 h-3.5 ${(selectedUserProfile?.role || '').toLowerCase().includes('label') ? 'text-orange-500' : 'text-purple-500'}`} /> 
-                      {formatLocationDisplay(effTarget)}
-                    </span>
-                  </div>
-
-                  {/* Genres / Genre Tags & Label Name (Bands only) */}
+                  {/* Tiered Action Hierarchy: Dominant Yellow Follow CTA + Dark-Glass Utility Rail + Recessed Stats */}
                   {(() => {
-                    const prof = effTarget;
-                    const r = (prof?.portalRole || prof?.role || prof?.account_type || '').toLowerCase();
-                    const isBandProfile = !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
+                    const isYou = isCardYou;
 
-                    if (!isBandProfile) return null;
+                    const openDirectMessage = async (e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      if (isYou) return;
 
-                    let rawList: string[] = [];
-
-                    const micro = prof?.micro_genres || prof?.profileMicroGenres;
-                    if (Array.isArray(micro) && micro.length > 0) {
-                      rawList.push(...micro);
-                    } else if (typeof micro === 'string' && micro.trim()) {
-                      rawList.push(...micro.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean));
-                    }
-
-                    const tags = prof?.genre_tags || prof?.genres;
-                    if (Array.isArray(tags) && tags.length > 0) {
-                      rawList.push(...tags);
-                    } else if (typeof tags === 'string' && tags.trim()) {
-                      rawList.push(...tags.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean));
-                    }
-
-                    if (rawList.length === 0 && prof?.genre) {
-                      if (typeof prof.genre === 'string') {
-                        rawList.push(...prof.genre.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean));
-                      } else if (Array.isArray(prof.genre)) {
-                        rawList.push(...prof.genre);
+                      let targetId = effTarget?.id || (typeof targetProfile === 'string' ? targetProfile : null);
+                      if (targetId && !targetId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
+                        const realProfile = allProfiles.find(p => p.email?.toLowerCase().trim() === targetId?.toLowerCase().trim());
+                        if (realProfile?.id && realProfile.id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
+                          targetId = realProfile.id;
+                        }
                       }
-                    }
+                      const targetName = effTarget?.full_name || effTarget?.name || effTarget?.console_handle || effTarget?.username || 'User';
+                      if (!targetId) targetId = effTarget?.name || 'user';
 
-                    const genresList = Array.from(new Set(rawList.filter(Boolean))).slice(0, 4);
-
-                    const labelName = 
-                      prof?.record_label || 
-                      prof?.label_name || 
-                      prof?.labelName || 
-                      prof?.label || 
-                      selectedUserProfile?.record_label || 
-                      selectedUserProfile?.label_name || 
-                      selectedUserProfile?.labelName || 
-                      selectedUserProfile?.label;
-
-                    if (genresList.length === 0 && (!labelName || typeof labelName !== 'string' || !labelName.trim())) return null;
-
-                    return (
-                      <div className="mt-2.5 mb-1 space-y-1">
-                        {genresList.length > 0 && (
-                          <div className="flex items-center text-zinc-400 text-xs">
-                            <Music className="w-3.5 h-3.5 mr-1.5 flex-shrink-0 text-emerald-500" />
-                            <div className="truncate font-mono text-[11px] text-zinc-300 font-bold">
-                              {genresList.join(' • ')}
-                            </div>
-                          </div>
-                        )}
-
-                        {labelName && typeof labelName === 'string' && labelName.trim() && (
-                          <div className="flex items-center text-zinc-400 text-xs">
-                            <Building2 className="w-3.5 h-3.5 mr-1.5 flex-shrink-0 text-violet-400" />
-                            <span className="font-mono text-[11px] text-violet-300 font-bold truncate">
-                              Label: {labelName.trim()}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Action Buttons Grid: Follow, Message, Join Team (conditional), Storefront (conditional) */}
-                  {(() => {
-                    const isYou = Boolean(selectedUserProfile?.isYou || effTarget?.isYou);
-                    const r = (effTarget?.portalRole || effTarget?.role || effTarget?.account_type || selectedUserProfile?.role || selectedUserProfile?.portalRole || selectedUserProfile?.account_type || '').toLowerCase();
-                    const isPersonalOrFan = effTarget?.isPersonal === true || 
-                      selectedUserProfile?.isPersonal === true || 
-                      effTarget?.type === 'user' || 
-                      selectedUserProfile?.type === 'user' || 
-                      r === 'fan' || 
-                      r.includes('fan listener') || 
-                      r.includes('industry pro') || 
-                      r === 'industry' || 
-                      r === 'listener';
-
-                    const showJoinTeam = !isPersonalOrFan && (
-                      effTarget?.isBandProfile || 
-                      effTarget?.type === 'band' || 
-                      r.includes('band') || 
-                      r.includes('artist') || 
-                      r.includes('creative') || 
-                      r.includes('label') || 
-                      r.includes('promoter')
-                    );
-
-                    const showStorefront = !isPersonalOrFan && (
-                      effTarget?.isBandProfile || 
-                      effTarget?.type === 'band' || 
-                      r.includes('band') || 
-                      r.includes('artist') || 
-                      r.includes('creative') || 
-                      r.includes('label') || 
-                      r.includes('promoter') || 
-                      effTarget?.hasStorefront === true || 
-                      effTarget?.has_storefront === true
-                    );
+                      window.dispatchEvent(
+                        new CustomEvent('nexus_open_chat', {
+                          detail: {
+                            profile_id: targetId,
+                            name: targetName,
+                            username: targetName,
+                            avatar_url: effTarget?.avatar || effTarget?.avatar_url || null,
+                          },
+                        })
+                      );
+                      openFloatingChat?.(targetId, effTarget);
+                    };
 
                     return (
-                      <div className="mt-3 grid grid-cols-2 gap-2 w-full">
-                        {/* 1. Follow Button */}
-                        <button
-                          onClick={async () => {
-                            if (isYou) {
-                              return;
-                            }
-                            const isCurrentlyFollowed = isProfileFollowedGlobally(effTarget) || isProfileFollowedGlobally(selectedUserProfile);
-                            const nextFollowed = !isCurrentlyFollowed;
-                            saveFollowStateGlobally(effTarget, nextFollowed);
-                            saveFollowStateGlobally(selectedUserProfile, nextFollowed);
-                            const diff = nextFollowed ? 1 : -1;
-                            setSelectedUserProfile((prev: any) => {
-                              if (!prev) return null;
-                              return {
-                                ...prev,
-                                isFollowed: nextFollowed,
-                                followersCount: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
-                                followers: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff)
-                              };
-                            });
-                            if (setLiveProfileStats) {
-                              setLiveProfileStats((prev: any) => prev ? {
-                                ...prev,
-                                followers: Math.max(0, (prev.followers || 0) + diff),
-                                isFollowedByMe: nextFollowed
-                              } : {
-                                followers: Math.max(0, diff),
-                                following: 0,
-                                shares: 0,
-                                isFollowedByMe: nextFollowed
-                              });
-                            }
-                            if (handleFollowProfile) {
-                              const targetToFollow = {
-                                ...selectedUserProfile,
-                                id: selectedUserProfile?.raw_id || selectedUserProfile?.id,
-                                name: effTarget?.name || selectedUserProfile?.name || selectedUserProfile?.promoter_name,
-                                role: 'Promoter',
-                                type: 'promoter'
-                              };
-                              await handleFollowProfile(targetToFollow, nextFollowed ? 'follow' : 'unfollow');
-                            }
-                          }}
-                          className={`w-full py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors uppercase font-mono cursor-pointer ${
-                            selectedUserProfile?.isFollowed 
-                              ? 'bg-zinc-900 border border-purple-500/30 text-purple-400 hover:bg-zinc-800' 
-                              : 'bg-rose-600 text-white hover:bg-rose-500 shadow-md'
-                          }`}
-                        >
-                          {selectedUserProfile?.isFollowed ? (
-                            <>
-                              <UserCheck className="w-3.5 h-3.5" /> Followed
-                            </>
+                      <div className="mt-4 space-y-2.5 w-full">
+                        <div className="flex items-center gap-2">
+                          {!isYou ? (
+                            <button
+                              type="button"
+                              onClick={handleFollowAction}
+                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${
+                                selectedUserProfile?.isFollowed
+                                  ? cardTheme.followedCtaClass
+                                  : cardTheme.primaryCtaClass
+                              }`}
+                            >
+                              {selectedUserProfile?.isFollowed ? (
+                                <>
+                                  <UserCheck className="w-4 h-4" />
+                                  <span>Following</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserPlus className="w-4 h-4" />
+                                  <span>Follow</span>
+                                </>
+                              )}
+                            </button>
                           ) : (
-                            <>
-                              <UserPlus className="w-3.5 h-3.5" /> Follow
-                            </>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedUserProfile(null);
+                                setLeftDrawerOpen?.(true);
+                                setDrawerCurrentView?.('profile');
+                              }}
+                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.primaryCtaClass}`}
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Edit Profile</span>
+                            </button>
                           )}
-                        </button>
 
-                        {/* 2. EVENTS Button (Upcoming shows, tours, festivals) */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            setShowEventsModal(true);
-                          }}
-                          className="w-full py-2.5 px-3 bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-400 hover:to-amber-400 text-black text-xs font-black rounded-xl flex items-center justify-center gap-1.5 transition-all uppercase font-mono shadow-[0_0_15px_rgba(234,179,8,0.25)] hover:shadow-[0_0_20px_rgba(234,179,8,0.4)] cursor-pointer active:scale-95 border border-yellow-300/40"
-                          title="Upcoming shows, tours, and festivals"
-                        >
-                          <Calendar className="w-3.5 h-3.5 text-black" /> EVENTS
-                        </button>
+                          {!isYou && (
+                            <button
+                              type="button"
+                              onClick={openDirectMessage}
+                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.utilityBtnClass}`}
+                              title="Secure Direct Message"
+                            >
+                              <MessageSquare className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
+                              <span>Message</span>
+                            </button>
+                          )}
+                        </div>
 
-                        {/* 3. Message Button (Full width col-span-2 with Purple Glow) */}
-                        <button
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              setShowEventsModal(true);
+                            }}
+                            className={`flex-1 min-h-[40px] px-3 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer ${cardTheme.utilityBtnClass}`}
+                            title="Upcoming shows, tours, and festivals"
+                          >
+                            <Calendar className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
+                            <span>Events</span>
+                          </button>
 
-                            if (isYou) {
-                              return;
-                            }
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              setShowArchivesModal(true);
+                            }}
+                            className={`flex-1 min-h-[40px] px-3 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer ${cardTheme.utilityBtnClass}`}
+                            title="All past shows and historic festival archives"
+                          >
+                            <History className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
+                            <span>Archives</span>
+                          </button>
+                        </div>
 
-                            let targetId = effTarget?.id || (typeof targetProfile === 'string' ? targetProfile : null);
-
-                            if (targetId && !targetId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
-                              const realProfile = allProfiles.find(p => p.email?.toLowerCase().trim() === targetId?.toLowerCase().trim());
-                              if (realProfile?.id && realProfile.id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
-                                targetId = realProfile.id;
-                              }
-                            }
-
-                            const targetName = effTarget?.full_name || effTarget?.name || effTarget?.console_handle || effTarget?.username || 'User';
-
-                            if (!targetId) {
-                              targetId = effTarget?.name || 'user';
-                            }
-
-                            window.dispatchEvent(
-                              new CustomEvent('nexus_open_chat', {
-                                detail: {
-                                  profile_id: targetId,
-                                  name: targetName,
-                                  username: targetName,
-                                  avatar_url: effTarget?.avatar || effTarget?.avatar_url || null,
-                                },
-                              })
-                            );
-                            openFloatingChat?.(targetId, effTarget);
-                          }}
-                          className="col-span-2 w-full py-2.5 px-4 bg-gradient-to-r from-purple-950/60 via-[#180a29] to-purple-950/60 hover:from-purple-900/70 hover:to-purple-900/70 border border-purple-500/50 hover:border-purple-400 text-purple-200 hover:text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all uppercase font-mono cursor-pointer shadow-[0_0_15px_rgba(168,85,247,0.3)] hover:shadow-[0_0_22px_rgba(168,85,247,0.55)] active:scale-98"
-                          title="Secure Direct Message"
-                        >
-                          <MessageSquare className="w-4 h-4 text-purple-400" /> Message
-                        </button>
-
-                        {/* 4. ARCHIVES Button (All past shows & historic festivals) */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            setShowArchivesModal(true);
-                          }}
-                          className="col-span-2 w-full py-2.5 px-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 hover:border-yellow-500/40 text-yellow-400 hover:text-yellow-300 text-xs font-black rounded-xl flex items-center justify-center gap-1.5 transition-all uppercase font-mono shadow-md cursor-pointer active:scale-95"
-                          title="All past shows and historic festival archives"
-                        >
-                          <History className="w-3.5 h-3.5 text-yellow-400" /> ARCHIVES
-                        </button>
+                        <ProfileStatsStrip
+                          theme={cardTheme}
+                          items={[
+                            {
+                              label: 'Followers',
+                              value: followersDisplayCount,
+                              onClick: () => setViewingFollowersOrFollowing?.('followers'),
+                            },
+                            {
+                              label: 'Following',
+                              value: followingDisplayCount,
+                              onClick: () => setViewingFollowersOrFollowing?.('following'),
+                            },
+                            {
+                              label: 'Shows',
+                              value: liveRoutingStats.showsCount,
+                              onClick: () => setShowEventsModal(true),
+                            },
+                          ]}
+                          className="mt-1"
+                        />
                       </div>
                     );
                   })()}
@@ -1383,12 +1428,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     if (isProAccount) {
                       badgesToRender.push({
                         label: '⚡ INDUSTRY PRO',
-                        classes: 'bg-purple-950/85 border border-purple-500/60 text-purple-300 shadow-[0_0_8px_rgba(168,85,247,0.3)]'
+                        classes: 'bg-violet-950/80 border border-violet-500/50 text-violet-300'
                       });
                     } else {
                       badgesToRender.push({
                         label: '🤘 FAN SUPPORTER',
-                        classes: 'bg-emerald-950/85 border border-emerald-500/60 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                        classes: 'bg-cyan-950/80 border border-cyan-500/50 text-cyan-300'
                       });
                     }
                   }
@@ -2520,60 +2565,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                    </div>
                  )}
 
-                  {/* Stats Ledger Row */}
-                {(() => {
-                  const followersVal = liveProfileStats?.followers !== undefined ? liveProfileStats.followers : (effTarget.followersCount !== undefined ? effTarget.followersCount : (effTarget.followers || 0));
-                  const followingVal = liveProfileStats?.following !== undefined ? liveProfileStats.following : (effTarget.followingCount !== undefined ? effTarget.followingCount : (effTarget.following || 0));
-
-                  return (
-                    <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3 mt-4 transition-all duration-200 hover:border-yellow-500/40 shadow-inner">
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-900/80 px-1">
-                        <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
-                          <Activity className="w-3 h-3 text-yellow-400 animate-pulse" />
-                          Network Telemetry
-                        </span>
-                        <span className="text-[8px] font-mono text-emerald-400 bg-emerald-950/50 border border-emerald-800/50 px-1.5 py-0.5 rounded-full flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                          Live Node
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-center">
-                        <div 
-                          onClick={() => setViewingFollowersOrFollowing?.('followers')}
-                          className="rounded-lg p-2 transition-all border border-zinc-900/60 bg-zinc-900/40 flex flex-col items-center justify-center hover:bg-yellow-950/40 cursor-pointer group/stat hover:border-yellow-700/40 hover:shadow-lg hover:shadow-yellow-950/30"
-                        >
-                          <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono uppercase tracking-wider group-hover/stat:text-yellow-300 transition-colors">
-                            <Users className="w-3.5 h-3.5 text-yellow-400 group-hover/stat:scale-110 transition-transform" />
-                            Followers
-                          </div>
-                          <div className="text-base font-black text-white font-mono mt-1 group-hover/stat:text-yellow-200 group-hover/stat:scale-105 transition-all">
-                            {followersVal.toLocaleString()}
-                          </div>
-                          <div className="text-[8px] text-zinc-500 font-mono uppercase tracking-tight mt-1 group-hover/stat:text-yellow-400 flex items-center gap-0.5 transition-colors">
-                            View Roster <ArrowUpRight className="w-2.5 h-2.5 opacity-60 group-hover/stat:opacity-100 group-hover/stat:translate-x-0.5 transition-all" />
-                          </div>
-                        </div>
-
-                        <div 
-                          onClick={() => setViewingFollowersOrFollowing?.('following')}
-                          className="rounded-lg p-2 transition-all border border-zinc-900/60 bg-zinc-900/40 flex flex-col items-center justify-center hover:bg-yellow-950/40 cursor-pointer group/stat hover:border-yellow-700/40 hover:shadow-lg hover:shadow-yellow-950/30"
-                        >
-                          <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono uppercase tracking-wider group-hover/stat:text-yellow-300 transition-colors">
-                            <UserCheck className="w-3.5 h-3.5 text-yellow-400 group-hover/stat:scale-110 transition-transform" />
-                            Following
-                          </div>
-                          <div className="text-base font-black text-white font-mono mt-1 group-hover/stat:text-yellow-200 group-hover/stat:scale-105 transition-all">
-                            {followingVal.toLocaleString()}
-                          </div>
-                          <div className="text-[8px] text-zinc-500 font-mono uppercase tracking-tight mt-1 group-hover/stat:text-yellow-400 flex items-center gap-0.5 transition-colors">
-                            View List <ArrowUpRight className="w-2.5 h-2.5 opacity-60 group-hover/stat:opacity-100 group-hover/stat:translate-x-0.5 transition-all" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
+                  {/* Stats are surfaced in the machined hero ProfileStatsStrip above */}
 
                 {/* Genres We Book Section for Promoter Profiles */}
                 {(() => {
@@ -2643,21 +2635,21 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   if (allGenres.length === 0) return null;
 
                   return (
-                    <div className="mt-3 bg-zinc-950/80 border border-zinc-900 hover:border-yellow-500/30 rounded-xl p-3 transition-colors">
+                    <div className="mt-3 bg-[#0e1017] border border-white/[0.08] rounded-xl p-3 transition-colors">
                       <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center justify-between">
                         <span className="flex items-center gap-1.5">
-                          <Tag className="w-3.5 h-3.5 text-yellow-400" />
+                          <Tag className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
                           <span>Genres We Book</span>
                         </span>
                         <span className="text-[9px] text-zinc-500 font-mono font-medium">
                           {allGenres.length} {allGenres.length === 1 ? 'Genre' : 'Genres'}
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-1 max-h-48 overflow-y-auto custom-scrollbar p-0.5">
+                      <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto custom-scrollbar p-0.5">
                         {allGenres.map((genre, idx) => (
                           <span
                             key={`promoter-profile-item-${idx}`}
-                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] leading-tight font-mono font-bold tracking-tight border transition-all shadow-sm bg-yellow-950/40 border-yellow-800/40 text-yellow-300 hover:border-yellow-500 hover:text-yellow-200"
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] leading-tight font-mono font-semibold border transition-colors bg-yellow-950/35 border-yellow-500/30 text-yellow-300"
                           >
                             #{genre}
                           </span>
@@ -2730,22 +2722,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 }
 
                 return (
-                  <div className="mt-3 mb-2 flex flex-col relative transition-all">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className={`px-2 py-0.5 rounded text-[8.5px] font-mono font-black uppercase tracking-wider border ${badgeTheme}`}>
-                        🎬 {playerTitle}
-                      </span>
-                      {songUrl && (
-                        <a
-                          href={songUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[9px] font-mono text-zinc-400 hover:text-white transition-colors flex items-center gap-0.5 hover:underline"
-                        >
-                          Open <ArrowUpRight className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
+                  <div className="mt-4 mb-2 flex flex-col relative transition-all">
+                    <ProfileAnthemHeader
+                      theme={cardTheme}
+                      label={playerTitle}
+                      trackTitle={songTitle || undefined}
+                      songUrl={songUrl || undefined}
+                      isActive={Boolean(embedUrl || songUrl)}
+                    />
 
                     {((songUrl && songUrl.includes('bandcamp.com')) || (embedUrl && embedUrl.includes('bandcamp.com'))) ? (
                       <div className="w-full my-1 max-w-full overflow-hidden">
@@ -3072,18 +3056,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       );
                     }
                     
-                    // Sonic Footprint only on user accounts, not on any workspace profiles
-                    if (!isWorkspace) {
-                      return (
-                        <div className="mt-2">
-                          <SonicFootprint 
-                            profile={selectedUserProfile} 
-                            onActionClick={() => {}} 
-                          />
-                        </div>
-                      );
-                    }
-
+                    // Personal Sonic Footprint is strictly Fan & Industry Pro only (never Promoter workspace cards)
                     return null;
                   })()}
                 </div>
@@ -3127,25 +3100,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 }
 
                 return (
-                  <div className="mt-6 flex flex-nowrap overflow-x-auto hide-scrollbar items-center justify-start sm:justify-around border-b border-zinc-800 bg-zinc-950/60 p-1 sm:p-2 w-full gap-1 sm:gap-2">
-                    {tabButtons.map((tab, idx) => {
-                      const isActive = profileActiveTab === tab.id;
-                      return (
-                        <button
-                          key={`${tab.id}-${idx}`}
-                          onClick={() => setProfileActiveTab(tab.id)}
-                          className={`flex items-center justify-center space-x-1.5 sm:space-x-2 px-2.5 sm:px-3 py-2.5 text-[10px] sm:text-xs font-bold tracking-tight sm:tracking-wider uppercase transition-all border-b-2 sm:flex-1 text-center ${
-                            isActive
-                              ? 'border-purple-500 text-purple-300 shadow-[0_10px_15px_-3px_rgba(168,85,247,0.3)] font-black'
-                              : 'border-transparent text-zinc-500 hover:text-zinc-300'
-                          }`}
-                        >
-                          {tab.icon}
-                          <span className="whitespace-nowrap">{tab.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <ProfileTabBar
+                    theme={cardTheme}
+                    tabs={tabButtons}
+                    activeTab={profileActiveTab}
+                    onSelectTab={setProfileActiveTab}
+                    layoutGroupId="promoter-profile-tabs"
+                  />
                 );
               })()}
 
@@ -3563,6 +3524,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     profileName={selectedUserProfile?.name}
                     isYou={selectedUserProfile?.isYou}
                     selectedUserProfile={selectedUserProfile}
+                    targetProfile={targetProfile}
                     workspaceType="promoter"
                     portalRole="promoter"
                     triggerPictureViewer={triggerPictureViewer}

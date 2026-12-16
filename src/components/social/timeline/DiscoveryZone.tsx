@@ -27,13 +27,17 @@ import {
   Search,
   Eye,
   SlidersHorizontal,
-  ArrowRight
+  ArrowRight,
+  Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getSupabase } from '../../../supabase';
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME, getTargetFollowKeys } from '../../../utils/followSyncService';
-import { communityBandManager, purgeDeletedAndZombieBands, isDeletedOrZombieBand } from '../../../lib/communityBands';
+import { communityBandManager, CommunityBandRecord, purgeDeletedAndZombieBands, isDeletedOrZombieBand } from '../../../lib/communityBands';
 import { resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
+import { isBandVerified, isBandClaimPending, isBandUnclaimedSeeded } from '../../../utils/bandClaimUtils';
+import { getApiEndpoint } from '../../../utils/apiConfig';
+import BandClaimHandoverModal from '../modals/BandClaimHandoverModal';
 import { createMonogramPlaceholderSvg } from '../../../utils/imageFallbacks';
 import {
   fetchCachedBandsDirectory,
@@ -71,8 +75,12 @@ export interface DiscoveryProfile {
   isBandProfile?: boolean;
   isRealBand?: boolean;
   is_community_archive?: boolean;
+  is_seeded?: boolean;
   verification_status?: string;
   is_verified?: boolean;
+  claimed_by_user_id?: string | null;
+  claim_token?: string | null;
+  claim_submitted_at?: string | null;
   status?: string;
   is_split_up?: boolean;
   founded_year?: string;
@@ -394,8 +402,19 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
   const [supabaseBands, setSupabaseBands] = useState<DiscoveryProfile[]>([]);
   const [supabaseOthers, setSupabaseOthers] = useState<DiscoveryProfile[]>([]);
   const [realSceneUsers, setRealSceneUsers] = useState<RealPersonFollower[]>([]);
+  const [claimSummaryMap, setClaimSummaryMap] = useState<Record<string, any>>({});
+  const [claimingBandRecord, setClaimingBandRecord] = useState<CommunityBandRecord | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+
+  const currentUserProfile = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('nexus_core_user_profile');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, [currentUserId]);
 
   // Synchronize and query real profiles strictly from Supabase tables
   const fetchSupabaseData = useCallback(async () => {
@@ -417,13 +436,24 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     try {
       const DISCOVERY_PAGE_SIZE = 20;
 
-      const [allBands, allCreatives, allProfiles, allLabels, allPromoters] = await Promise.all([
+      const [allBands, allCreatives, allProfiles, allLabels, allPromoters, claimsSummaryRes] = await Promise.all([
         fetchCachedBandsDirectory(client),
         fetchCachedCreativesDirectory(client).catch(() => []),
         fetchCachedProfilesDirectory(client),
         fetchCachedLabelsDirectory(client).catch(() => []),
         fetchCachedPromotersDirectory(client).catch(() => []),
+        fetch(getApiEndpoint('/api/bands/claims/summary'))
+          .then((r) => (r.ok ? r.json() : {}))
+          .catch(() => ({})),
       ]);
+
+      const remoteClaimsSummary: Record<string, any> =
+        claimsSummaryRes && typeof (claimsSummaryRes as any).summary === 'object'
+          ? (claimsSummaryRes as any).summary
+          : {};
+      setClaimSummaryMap(remoteClaimsSummary);
+
+      const localCommunityBands = communityBandManager.getAll();
 
       const bData = allBands.slice(0, DISCOVERY_PAGE_SIZE);
       const cData = allCreatives.slice(0, DISCOVERY_PAGE_SIZE);
@@ -444,7 +474,47 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             ? b.micro_genres.join(' / ')
             : (b.micro_genres || 'Death Metal');
           const avatarUrl = b.logo_url || b.cover_url || b.avatar_url || resolveHeroImage(b);
-          const isArchive = b.verification_status === 'community_archive';
+          const claimInfo = remoteClaimsSummary[b.id];
+          const localMatch = localCommunityBands.find(
+            (cb) =>
+              cb.id === b.id ||
+              (cb.name || '').toLowerCase().trim() === bName.toLowerCase().trim()
+          );
+
+          const resolvedStatus =
+            claimInfo?.verification_status ||
+            b.verification_status ||
+            localMatch?.verification_status ||
+            (b.is_verified ? 'verified' : 'unclaimed');
+
+          const resolvedVerified =
+            claimInfo?.is_verified === true ||
+            b.is_verified === true ||
+            resolvedStatus === 'verified' ||
+            resolvedStatus === 'verified_official';
+
+          const resolvedOwnerId =
+            claimInfo?.owner_id ??
+            b.owner_id ??
+            localMatch?.owner_id ??
+            (resolvedVerified ? b.creator_id : null);
+
+          const resolvedClaimedBy =
+            claimInfo?.claimed_by_user_id ??
+            b.claimed_by_user_id ??
+            localMatch?.claimed_by_user_id ??
+            null;
+
+          const isSeededArchive =
+            !resolvedVerified &&
+            (b.is_seeded === true ||
+              b.verification_platform === 'Community Curated Archive' ||
+              localMatch?.is_community_archive === true ||
+              resolvedStatus === 'unclaimed' ||
+              resolvedStatus === 'community_archive' ||
+              resolvedStatus === 'pending_verification' ||
+              resolvedStatus === 'claim_pending' ||
+              !resolvedOwnerId);
 
           const existingIdx = fetchedBands.findIndex(fb =>
             fb.name.toLowerCase().trim() === bName.toLowerCase().trim() ||
@@ -457,8 +527,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             raw_id: b.id,
             band_id: b.id,
             user_id: b.creator_id,
+            creator_id: b.creator_id,
+            owner_id: resolvedOwnerId || undefined,
             name: bName.trim(),
-            role: isArchive ? 'Archive Band' : 'Band',
+            role: isSeededArchive && !resolvedVerified ? 'Archive Band' : 'Band',
             portalRole: 'band',
             category: 'bands',
             genre: genreStr,
@@ -472,13 +544,17 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             banner_url: b.cover_url || b.banner_url || '',
             isBandProfile: true,
             isRealBand: true,
-            is_community_archive: isArchive,
-            verification_status: b.verification_status || (b.is_verified ? 'verified_official' : 'community_archive'),
-            is_verified: b.is_verified === true || b.verification_status === 'verified_official',
+            is_community_archive: isSeededArchive,
+            is_seeded: isSeededArchive,
+            verification_status: resolvedStatus,
+            is_verified: resolvedVerified,
+            claimed_by_user_id: resolvedClaimedBy,
+            claim_submitted_at: claimInfo?.claim_submitted_at || localMatch?.claim_submitted_at || null,
+            claim_token: localMatch?.claim_token || null,
             status: b.status,
             is_split_up: b.is_split_up || b.status === 'split-up',
             founded_year: b.founded_year,
-            followers_count: 150,
+            followers_count: localMatch?.followers_count || 150,
             followed: false
           };
 
@@ -793,6 +869,8 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     };
 
     window.addEventListener('nexus_community_bands_updated', handleUpdate);
+    window.addEventListener('nexus_band_claims_updated', handleUpdate);
+    window.addEventListener('nexus_band_claim_approved', handleUpdate);
     window.addEventListener('nexus_band_created', handleUpdate);
     window.addEventListener('nexus_avatar_updated', handleUpdate);
     window.addEventListener('nexus_profile_updated', handleUpdate);
@@ -800,6 +878,8 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
 
     return () => {
       window.removeEventListener('nexus_community_bands_updated', handleUpdate);
+      window.removeEventListener('nexus_band_claims_updated', handleUpdate);
+      window.removeEventListener('nexus_band_claim_approved', handleUpdate);
       window.removeEventListener('nexus_band_created', handleUpdate);
       window.removeEventListener('nexus_avatar_updated', handleUpdate);
       window.removeEventListener('nexus_profile_updated', handleUpdate);
@@ -1233,6 +1313,55 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     const realProof = getRealFollowerProof(profile, realSceneUsers, currentUserId);
     const isPlaying = playingProfileId === profile.id;
 
+    const claimTargetId = String(profile.raw_id || profile.band_id || profile.id || '');
+    const remoteClaimOverride = claimSummaryMap[claimTargetId];
+    const effectiveBandClaimShape = isBand
+      ? {
+          ...profile,
+          verification_status:
+            remoteClaimOverride?.verification_status || profile.verification_status,
+          is_verified:
+            remoteClaimOverride?.is_verified ?? profile.is_verified,
+          owner_id: remoteClaimOverride?.owner_id ?? profile.owner_id,
+        }
+      : profile;
+
+    const bandVerified = isBand && isBandVerified(effectiveBandClaimShape);
+    const bandClaimPending = isBand && isBandClaimPending(effectiveBandClaimShape);
+    const bandUnclaimedSeeded = isBand && isBandUnclaimedSeeded(effectiveBandClaimShape);
+
+    const handleOpenClaimModal = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (bandClaimPending || bandVerified) return;
+      const existing =
+        communityBandManager.getById(claimTargetId) ||
+        communityBandManager.findByName(profile.name);
+      const record: CommunityBandRecord =
+        existing ||
+        communityBandManager.upsertBand(
+          {
+            id: claimTargetId,
+            name: profile.name,
+            band_name: profile.name,
+            genre: profile.genre || 'Extreme Metal',
+            bio: profile.desc || '',
+            avatar_url: profile.avatar_url || profile.avatar || '',
+            logo_url: profile.logo_url || profile.avatar || '',
+            cover_url: profile.banner_url || profile.banner || '',
+            banner_url: profile.banner_url || profile.banner || '',
+            verification_status: 'unclaimed',
+            is_verified: false,
+            is_seeded: true,
+            is_community_archive: true,
+            followers_count: profile.followers_count || 150,
+            discography: [],
+            lineup: [],
+          },
+          { isNew: false, skipRemoteSync: true }
+        );
+      setClaimingBandRecord(record);
+    };
+
     const handleOpenCard = () => {
       if (hasDraggedRef.current) return;
       if (profile.name && profile.name.toLowerCase().includes('nexus live')) {
@@ -1267,7 +1396,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
         exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.15 } }}
         whileHover={{ y: -3 }}
         transition={{ type: 'spring', stiffness: 350, damping: 25 }}
-        className="w-[280px] sm:w-[295px] min-w-[280px] sm:min-w-[295px] max-w-[295px] h-[450px] bg-[#18191a] hover:bg-[#1f2022] border border-zinc-800/90 hover:border-zinc-700/80 rounded-2xl flex flex-col justify-between relative group/card transition-all duration-200 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden shrink-0"
+        className="w-[280px] sm:w-[295px] min-w-[280px] sm:min-w-[295px] max-w-[295px] min-h-[450px] bg-[#18191a] hover:bg-[#1f2022] border border-zinc-800/90 hover:border-zinc-700/80 rounded-2xl flex flex-col justify-between relative group/card transition-all duration-200 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden shrink-0"
         style={{ scrollSnapAlign: 'start' }}
       >
         {/* Top Hero Poster (h-[270px]) */}
@@ -1309,11 +1438,18 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             </span>
 
             {isBand && (
-              <span 
-                className={`text-[8px] font-mono font-black uppercase tracking-wider px-1.5 py-0.5 rounded border shadow-sm backdrop-blur-md ${getBandStatusBadgeClass(resolveBandStatus(profile))}`}
-              >
-                {getBandStatusLabel(resolveBandStatus(profile))}
-              </span>
+              bandClaimPending ? (
+                <span className="text-[8px] font-mono font-black uppercase tracking-wider px-1.5 py-0.5 rounded border shadow-sm backdrop-blur-md bg-violet-950/90 text-violet-300 border-violet-500/50 flex items-center gap-1">
+                  <Clock className="w-2.5 h-2.5" />
+                  <span>Verification Pending</span>
+                </span>
+              ) : (
+                <span 
+                  className={`text-[8px] font-mono font-black uppercase tracking-wider px-1.5 py-0.5 rounded border shadow-sm backdrop-blur-md ${getBandStatusBadgeClass(resolveBandStatus(profile))}`}
+                >
+                  {getBandStatusLabel(resolveBandStatus(profile))}
+                </span>
+              )
             )}
           </div>
 
@@ -1358,7 +1494,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
               >
                 {profile.name}
               </h4>
-              {isBand && (profile.is_verified || profile.verification_status === 'verified_official') && (
+              {bandVerified && (
                 <span title="Verified Artist" className="inline-flex items-center shrink-0">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 </span>
@@ -1442,6 +1578,33 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
               <span>Preview</span>
             </button>
           </div>
+
+          {isBand && (bandUnclaimedSeeded || bandClaimPending) && (
+            <div className="mt-2">
+              {bandClaimPending ? (
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="w-full h-7 rounded-lg bg-violet-950/35 border border-violet-500/35 text-violet-300 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-not-allowed opacity-90"
+                  title="Verification claim is currently pending admin review"
+                >
+                  <Clock className="w-3 h-3 text-violet-400" />
+                  <span>Verification Pending</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOpenClaimModal}
+                  className="w-full h-7 rounded-lg bg-[#090a0f] hover:bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  title="Verify your band role to claim this page"
+                >
+                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  <span>Claim Band Page</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </motion.div>
     );
@@ -1710,6 +1873,31 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
           </div>
         )}
       </AnimatePresence>
+
+      {claimingBandRecord && (
+        <BandClaimHandoverModal
+          isOpen={Boolean(claimingBandRecord)}
+          onClose={() => setClaimingBandRecord(null)}
+          bandRecord={claimingBandRecord}
+          currentUserId={currentUserId || currentUserProfile?.id || ''}
+          userProfile={currentUserProfile}
+          triggerNotification={onTriggerNotification}
+          onClaimSuccess={(updatedBand) => {
+            setClaimSummaryMap((prev) => ({
+              ...prev,
+              [updatedBand.id]: {
+                band_id: updatedBand.id,
+                verification_status: updatedBand.verification_status,
+                is_verified: false,
+                has_pending_claim: true,
+                claim_submitted_at: updatedBand.claim_submitted_at || new Date().toISOString(),
+                owner_id: null,
+              },
+            }));
+            fetchSupabaseData();
+          }}
+        />
+      )}
     </>
   );
 };

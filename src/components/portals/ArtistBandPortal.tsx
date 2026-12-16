@@ -2,6 +2,11 @@ import React, { Suspense } from 'react';
 import { Lock } from 'lucide-react';
 import { NexusTopBar } from '../navigation/NexusTopBar';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import {
+  TrialWelcomeModal,
+  TrialWorkspaceStatusBanner,
+  TrialUpgradePromptModal,
+} from '../billing/TrialLifecycleBanners';
 
 const HomeDashboardView = lazyWithRetry(() =>
   import('../dashboard/HomeDashboardView').then((m) => ({ default: m.HomeDashboardView }))
@@ -316,6 +321,16 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
     handleAddExpense,
     handleDeleteExpense,
     handleSaveSalesGoal,
+    accountBillingStatus,
+    showTrialWelcomeModal,
+    onDismissTrialWelcome,
+    trialReminderDismissed,
+    onDismissTrialReminder,
+    trialUpgradePromptAction,
+    onCloseTrialUpgradePrompt,
+    isUnrestrictedAdmin,
+    expiredBannerDismissed,
+    onDismissExpiredBanner,
   } = props;
 
   return (
@@ -364,6 +379,41 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
         offers={offers || []}
         bandJoinRequests={bandJoinRequests || []}
       />
+
+      {accountBillingStatus && activeTab !== 'plans' && (
+        <TrialWorkspaceStatusBanner
+          billingStatus={accountBillingStatus}
+          reminderDismissed={Boolean(trialReminderDismissed)}
+          onDismissReminder={() => onDismissTrialReminder?.()}
+          onOpenPlans={() => setActiveTab('plans')}
+          isUnrestrictedAdmin={Boolean(isUnrestrictedAdmin)}
+          expiredBannerDismissed={Boolean(expiredBannerDismissed)}
+          onDismissExpiredBanner={() => onDismissExpiredBanner?.()}
+        />
+      )}
+
+      {accountBillingStatus && (
+        <>
+          <TrialWelcomeModal
+            isOpen={Boolean(showTrialWelcomeModal)}
+            billingStatus={accountBillingStatus}
+            onDismiss={() => onDismissTrialWelcome?.()}
+            onViewPlans={() => {
+              onDismissTrialWelcome?.();
+              setActiveTab('plans');
+            }}
+          />
+          <TrialUpgradePromptModal
+            actionLabel={trialUpgradePromptAction || null}
+            billingStatus={accountBillingStatus}
+            onClose={() => onCloseTrialUpgradePrompt?.()}
+            onOpenPlans={() => {
+              onCloseTrialUpgradePrompt?.();
+              setActiveTab('plans');
+            }}
+          />
+        </>
+      )}
 
       {isTabRestricted(activeTab, activeClearanceLevel) ? (
         <div className="flex-grow flex flex-col items-center justify-center p-8 text-center min-h-[70vh] bg-[#030303] text-zinc-300">

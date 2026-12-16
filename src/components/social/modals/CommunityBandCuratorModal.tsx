@@ -37,7 +37,11 @@ import {
   Wand2,
   Filter,
   ArrowUpDown,
-  Eye
+  Eye,
+  Mail,
+  Link2,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react';
 import {
   communityBandManager,
@@ -71,6 +75,9 @@ import { uploadBase64ToStorage, generateUUID, ensureUUID } from '../../../supaba
 import { BAND_DETAIL_COLUMNS, RELEASE_LIST_COLUMNS } from '../../../lib/supabaseQueryCache';
 import { MASTER_GENRES } from '../../../constants/genres';
 import { MetalArchivesImportModal } from './MetalArchivesImportModal';
+import { authFetch, isClientAdmin } from '../../../utils/apiConfig';
+import { isBandClaimPending } from '../../../utils/bandClaimUtils';
+import { applyVerifiedBandClaimTrial } from '../../../utils/trialUtils';
 
 const getReleaseCoverUrl = (r: any, bandName?: string): string => {
   if (!r) return '';
@@ -244,6 +251,7 @@ interface CommunityBandCuratorModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialBand?: CommunityBandRecord | null;
+  initialPage?: 'list' | 'editor' | 'claims';
   userProfile?: any;
   onSaved?: (band: CommunityBandRecord) => void;
   triggerNotification?: (msg: string) => void;
@@ -253,11 +261,18 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   isOpen,
   onClose,
   initialBand,
+  initialPage,
   userProfile,
   onSaved,
   triggerNotification
 }) => {
-  const [activePage, setActivePage] = useState<'list' | 'editor'>('list');
+  const isAdmin = isClientAdmin(userProfile);
+  const [activePage, setActivePage] = useState<'list' | 'editor' | 'claims'>('list');
+  const [pendingClaims, setPendingClaims] = useState<any[]>([]);
+  const [claimsLoading, setClaimsLoading] = useState(false);
+  const [claimActionBusyId, setClaimActionBusyId] = useState<string | null>(null);
+  const [claimVerifyInputs, setClaimVerifyInputs] = useState<Record<string, string>>({});
+  const [claimsError, setClaimsError] = useState<string | null>(null);
   const [bandsList, setBandsList] = useState<CommunityBandRecord[]>([]);
   const [selectedBand, setSelectedBand] = useState<CommunityBandRecord | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -535,6 +550,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
       if (isOpening) {
         loadBands();
+        if (isAdmin) {
+          loadPendingClaims();
+        }
       }
 
       if (isOpening || isDifferentBand) {
@@ -549,7 +567,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         );
 
         prevBandKeyRef.current = currentBandKey;
-        if (!isSameActiveBand) {
+        if (initialPage === 'claims' && isAdmin) {
+          setActivePage('claims');
+        } else if (!isSameActiveBand) {
           if (initialBand) {
             populateForm(initialBand);
             setActivePage('editor');
@@ -564,7 +584,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       populateReqIdRef.current++;
     }
     prevIsOpenRef.current = isOpen;
-  }, [isOpen, initialBand?.id, initialBand?.name]);
+  }, [isOpen, initialBand?.id, initialBand?.name, initialPage, isAdmin]);
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -647,14 +667,149 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     };
 
     window.addEventListener('nexus_community_bands_updated', handleUpdate);
+    window.addEventListener('nexus_band_claims_updated', handleUpdate);
     window.addEventListener('nexus_avatar_updated', handleUpdate);
     window.addEventListener('nexus_discography_imported', handleDiscoImported as EventListener);
     return () => {
       window.removeEventListener('nexus_community_bands_updated', handleUpdate);
+      window.removeEventListener('nexus_band_claims_updated', handleUpdate);
       window.removeEventListener('nexus_avatar_updated', handleUpdate);
       window.removeEventListener('nexus_discography_imported', handleDiscoImported as EventListener);
     };
   }, []);
+
+  const loadPendingClaims = async () => {
+    if (!isAdmin) return;
+    setClaimsLoading(true);
+    setClaimsError(null);
+    try {
+      const mergedMap = new Map<string, any>();
+      const res = await authFetch('/api/bands/claims/pending');
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data?.claims)) {
+          for (const c of data.claims) {
+            if (c?.band_id) mergedMap.set(String(c.band_id), c);
+          }
+        }
+      }
+      const localPending = communityBandManager.getAll().filter(isBandClaimPending);
+      for (const b of localPending) {
+        if (!mergedMap.has(String(b.id))) {
+          mergedMap.set(String(b.id), {
+            band_id: b.id,
+            band_name: b.name || (b as any).band_name || 'Unknown Band',
+            claimed_by_user_id: b.claimed_by_user_id || '',
+            claimant_name: b.claim_metadata?.claimant_name || '',
+            band_role: b.claim_metadata?.band_role || '',
+            contact_email: b.claim_metadata?.contact_email || '',
+            bandcamp_url: b.claim_metadata?.bandcamp_url || b.bandcamp_url || '',
+            instagram_url: b.claim_metadata?.instagram_url || '',
+            facebook_url: b.claim_metadata?.facebook_url || '',
+            metal_archives_url: b.claim_metadata?.metal_archives_url || b.metal_archives_url || '',
+            proof_notes: b.claim_metadata?.proof_notes || '',
+            claim_token: b.claim_token || '',
+            claim_submitted_at: b.claim_submitted_at || '',
+            verification_status: 'pending_verification',
+          });
+        }
+      }
+      setPendingClaims(Array.from(mergedMap.values()));
+    } catch (err: any) {
+      setClaimsError(err?.message || 'Unable to load pending claims.');
+    } finally {
+      setClaimsLoading(false);
+    }
+  };
+
+  const handleApproveClaim = async (claim: any) => {
+    if (!isAdmin || !claim?.band_id) return;
+    setClaimActionBusyId(claim.band_id);
+    setClaimsError(null);
+    try {
+      const codeInput = (claimVerifyInputs[claim.band_id] || '').trim();
+      const res = await authFetch(`/api/bands/${encodeURIComponent(claim.band_id)}/claim/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          verification_code: codeInput || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to approve claim.');
+      }
+
+      const approvedLocal = communityBandManager.approveBandClaim(
+        claim.band_id,
+        claim.claimed_by_user_id
+      );
+
+      if (
+        claim.claimed_by_user_id &&
+        userProfile?.id &&
+        String(claim.claimed_by_user_id) === String(userProfile.id)
+      ) {
+        const localTrial = applyVerifiedBandClaimTrial(userProfile, claim.band_id);
+        if (localTrial.trialApplied) {
+          window.dispatchEvent(
+            new CustomEvent('nexus_core_user_profile_updated', {
+              detail: localTrial.updatedProfile,
+            })
+          );
+        }
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('nexus_band_claim_approved', {
+          detail: {
+            bandId: claim.band_id,
+            band: approvedLocal || data?.band,
+            ownerId: claim.claimed_by_user_id,
+            trialApplied: Boolean(data?.trialApplied),
+            trialStartedAt: data?.trialStartedAt || data?.trial_started_at || null,
+            trialEndsAt: data?.trialEndsAt || data?.trial_ends_at || null,
+          },
+        })
+      );
+
+      setPendingClaims((prev) => prev.filter((c) => String(c.band_id) !== String(claim.band_id)));
+      setBandsList(communityBandManager.getAll());
+      triggerNotification?.(
+        `Approved claim for "${claim.band_name}". Ownership transferred${data?.trialApplied ? ' & 14-day Touring Pro Trial activated' : ''}.`
+      );
+    } catch (err: any) {
+      setClaimsError(err?.message || 'Failed to approve verification claim.');
+    } finally {
+      setClaimActionBusyId(null);
+    }
+  };
+
+  const handleRejectClaim = async (claim: any) => {
+    if (!isAdmin || !claim?.band_id) return;
+    setClaimActionBusyId(claim.band_id);
+    setClaimsError(null);
+    try {
+      const res = await authFetch(`/api/bands/${encodeURIComponent(claim.band_id)}/claim/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Rejected by moderator' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to reject claim.');
+      }
+
+      communityBandManager.rejectBandClaim(claim.band_id);
+      setPendingClaims((prev) => prev.filter((c) => String(c.band_id) !== String(claim.band_id)));
+      setBandsList(communityBandManager.getAll());
+      triggerNotification?.(`Rejected claim for "${claim.band_name}". Band page returned to unclaimed status.`);
+    } catch (err: any) {
+      setClaimsError(err?.message || 'Failed to reject verification claim.');
+    } finally {
+      setClaimActionBusyId(null);
+    }
+  };
 
   const populateForm = (band: CommunityBandRecord) => {
     const reqId = ++populateReqIdRef.current;
@@ -1470,8 +1625,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                 <h3 className="text-xs sm:text-base font-black text-white font-display uppercase tracking-wide truncate">
-                  {activePage === 'editor' 
-                    ? (name.trim() ? name : (isCreatingNew ? 'New Archive' : 'Band Editor')) 
+                  {activePage === 'editor'
+                    ? (name.trim() ? name : (isCreatingNew ? 'New Archive' : 'Band Editor'))
+                    : activePage === 'claims'
+                    ? 'Pending Band Claims'
                     : 'Community Band Hub'}
                 </h3>
                 <span className="hidden xs:inline-block text-[8px] sm:text-[9px] font-mono font-black uppercase px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 shrink-0">
@@ -1479,14 +1636,43 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 </span>
               </div>
               <p className="text-[10px] sm:text-xs text-zinc-400 font-sans truncate hidden sm:block">
-                {activePage === 'list' 
+                {activePage === 'list'
                   ? 'Select an existing archive or create a new community band profile.'
+                  : activePage === 'claims'
+                  ? 'Verify artist proof of ownership to transfer page control and start 14-day trials.'
                   : (isCreatingNew ? 'Creating New Archive' : `Editing: ${selectedBand?.name || 'Band'}`)}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {isAdmin && activePage !== 'editor' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activePage === 'claims') {
+                    setActivePage('list');
+                  } else {
+                    setActivePage('claims');
+                    loadPendingClaims();
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-lg font-mono text-[11px] font-bold uppercase flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  activePage === 'claims'
+                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                    : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-violet-300'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{activePage === 'claims' ? 'Archives' : 'Pending Claims'}</span>
+                {pendingClaims.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded bg-violet-500/25 border border-violet-500/40 text-[10px] text-violet-200 tabular-nums">
+                    {pendingClaims.length}
+                  </span>
+                )}
+              </button>
+            )}
+
             {activePage === 'editor' && (
               <>
                 <button
@@ -1886,6 +2072,163 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* PAGE 1B: ADMIN PENDING CLAIMS QUEUE */}
+        {activePage === 'claims' && isAdmin && (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-[#090a0f]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
+              <div>
+                <h4 className="text-sm font-mono font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span>Band Ownership Verification Queue ({pendingClaims.length})</span>
+                </h4>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Verify the claimant&apos;s NX-CLAIM code and official links before approving ownership handover.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadPendingClaims}
+                disabled={claimsLoading}
+                className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-mono font-bold text-zinc-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${claimsLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Queue</span>
+              </button>
+            </div>
+
+            {claimsError && (
+              <div className="p-3 rounded-xl border border-red-500/40 bg-red-950/25 text-xs text-red-200 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                <span>{claimsError}</span>
+              </div>
+            )}
+
+            {claimsLoading && pendingClaims.length === 0 ? (
+              <div className="py-12 text-center text-xs font-mono text-zinc-400">
+                Loading pending verification claims...
+              </div>
+            ) : pendingClaims.length === 0 ? (
+              <div className="py-14 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/50 space-y-2">
+                <ShieldCheck className="w-7 h-7 text-emerald-400/70 mx-auto" />
+                <p className="text-sm font-bold text-zinc-200">No Pending Band Claims</p>
+                <p className="text-xs text-zinc-500">All seeded band ownership requests have been reviewed.</p>
+              </div>
+            ) : (
+              <div className="space-y-3 pb-4">
+                {pendingClaims.map((claim) => {
+                  const busy = claimActionBusyId === claim.band_id;
+                  const links = [
+                    { label: 'Bandcamp', url: claim.bandcamp_url },
+                    { label: 'Instagram', url: claim.instagram_url },
+                    { label: 'Facebook', url: claim.facebook_url },
+                    { label: 'Metal Archives', url: claim.metal_archives_url },
+                  ].filter((l) => Boolean(l.url && String(l.url).trim()));
+
+                  return (
+                    <div
+                      key={claim.band_id}
+                      className="p-4 rounded-2xl border border-zinc-800 bg-[#0d1017] space-y-3"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h5 className="text-base font-black text-white truncate">
+                              {claim.band_name}
+                            </h5>
+                            <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-violet-950/60 border border-violet-500/40 text-violet-300">
+                              Pending Verification
+                            </span>
+                          </div>
+                          <div className="text-xs text-zinc-400 font-mono flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span>Role: <strong className="text-zinc-200">{claim.band_role}</strong></span>
+                            <span className="inline-flex items-center gap-1">
+                              <Mail className="w-3 h-3 text-emerald-400" />
+                              <strong className="text-zinc-200">{claim.contact_email}</strong>
+                            </span>
+                            {claim.claim_submitted_at && (
+                              <span>Submitted {new Date(claim.claim_submitted_at).toLocaleDateString()}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="px-3 py-1.5 rounded-lg bg-black/60 border border-emerald-500/30 shrink-0">
+                          <span className="text-[9px] font-mono uppercase text-zinc-500 block">Claim Token</span>
+                          <span className="text-xs font-mono font-black text-emerald-400 tracking-wider">
+                            {claim.claim_token}
+                          </span>
+                        </div>
+                      </div>
+
+                      {links.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {links.map((lnk) => {
+                            const href = /^https?:\/\//i.test(lnk.url) ? lnk.url : `https://${lnk.url}`;
+                            return (
+                              <a
+                                key={lnk.label}
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-200 flex items-center gap-1"
+                              >
+                                <Link2 className="w-3 h-3 text-violet-400" />
+                                <span>{lnk.label}</span>
+                                <ExternalLink className="w-2.5 h-2.5 text-zinc-500" />
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {claim.proof_notes && (
+                        <p className="text-xs text-zinc-300 bg-black/40 border border-zinc-800/80 rounded-lg p-2.5 leading-relaxed">
+                          {claim.proof_notes}
+                        </p>
+                      )}
+
+                      <div className="pt-2 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <input
+                          type="text"
+                          value={claimVerifyInputs[claim.band_id] || ''}
+                          onChange={(e) =>
+                            setClaimVerifyInputs((prev) => ({
+                              ...prev,
+                              [claim.band_id]: e.target.value,
+                            }))
+                          }
+                          placeholder={`Confirm code (optional, e.g. ${claim.claim_token})`}
+                          className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:border-emerald-500 outline-none"
+                        />
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleRejectClaim(claim)}
+                            className="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-red-950/40 border border-red-500/35 text-red-300 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleApproveClaim(claim)}
+                            className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-mono font-black uppercase flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{busy ? 'Processing...' : 'Approve'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

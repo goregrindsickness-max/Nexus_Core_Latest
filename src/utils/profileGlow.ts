@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveProfileEntityCategory } from './profileTimelineAndFollows';
 
 export interface ProfileGlowInfo {
   type: 'industry_pro' | 'fan' | 'band' | 'promoter' | 'creative' | 'label';
@@ -15,10 +16,8 @@ export interface ProfileGlowInfo {
 export const getProfileGlowInfo = (profile: any): ProfileGlowInfo => {
   const rLower = (profile?.role || profile?.portalRole || profile?.account_type || profile?.type || '').toLowerCase();
   const accType = (profile?.account_type || profile?.type || profile?.portalRole || '').toLowerCase();
-  const rawType = (profile?.type || '').toLowerCase();
-  const isPersonal = profile?.isPersonal === true || profile?.isIndustryProPersonal === true;
   const workspaces = [
-    ...(profile?.registered_workspaces || [])
+    ...(Array.isArray(profile?.registered_workspaces) ? profile.registered_workspaces : [])
   ].map((w: any) => typeof w === 'string' ? w.toLowerCase() : (w?.type ? String(w.type).toLowerCase() : ''));
 
   const createInfo = (
@@ -37,132 +36,138 @@ export const getProfileGlowInfo = (profile: any): ProfileGlowInfo => {
     rgb,
     glowClass,
     cardStyle: {
-      borderColor: `${color}bb`,
-      boxShadow: `0 0 24px rgba(${rgb}, 0.28), 0 0 50px rgba(${rgb}, 0.12), inset 0 0 12px rgba(${rgb}, 0.08)`
+      borderColor: `rgba(${rgb}, 0.34)`,
+      boxShadow: `0 24px 64px -16px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.05), 0 0 36px rgba(${rgb}, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.08)`
     },
     badgeBg,
     badgeText,
     badgeBorder
   });
 
-  // 1. Explicit Creative Profile (Neon Pink / Magenta: #ff007f)
-  if (rawType === 'creative' || accType === 'creative' || profile?.portalRole === 'creative' || rLower === 'creative' || rLower.includes('creative specialist') || rLower.includes('designer') || rLower.includes('photographer') || rLower.includes('videographer') || rLower.includes('audio engineer')) {
+  const entityCategory = resolveProfileEntityCategory(profile);
+
+  // 1. Creative = Fuchsia (#d946ef)
+  if (entityCategory === 'creative') {
     return createInfo(
       'creative',
       'Creative Specialist',
-      '#ff007f',
-      '255, 0, 127',
+      '#d946ef',
+      '217, 70, 239',
       'pulse-glow-magenta',
-      'bg-pink-950/40',
-      'text-pink-400',
-      'border-pink-500/50'
+      'bg-fuchsia-950/40',
+      'text-fuchsia-400',
+      'border-fuchsia-500/40'
     );
   }
 
-  // 2. Explicit Record Label Profile (Neon Orange: #ff6b00)
-  if (rawType === 'label' || accType === 'label' || profile?.portalRole === 'label' || rLower === 'label' || rLower.includes('record label') || rLower.includes('label executive')) {
+  // 2. Label = Amber (#f59e0b)
+  if (entityCategory === 'label') {
     return createInfo(
       'label',
       'Record Label',
-      '#ff6b00',
-      '255, 107, 0',
+      '#f59e0b',
+      '245, 158, 11',
       'pulse-glow-orange',
-      'bg-orange-950/40',
-      'text-orange-400',
-      'border-orange-500/50'
+      'bg-amber-950/40',
+      'text-amber-400',
+      'border-amber-500/40'
     );
   }
 
-  // 3. Explicit Promoter / Venue Profile (Neon Yellow: #ffe600)
-  if (rawType === 'promoter' || accType === 'promoter' || profile?.portalRole === 'promoter' || rLower === 'promoter' || rLower.includes('venue') || rLower.includes('talent buyer') || rLower.includes('booking agent')) {
+  // 3. Promoter = Yellow (#eab308)
+  if (entityCategory === 'promoter') {
     return createInfo(
       'promoter',
       'Promoter / Venue',
-      '#ffe600',
-      '255, 230, 0',
+      '#eab308',
+      '234, 179, 8',
       'pulse-glow-yellow',
-      'bg-amber-950/40',
-      'text-amber-400',
-      'border-amber-500/50'
+      'bg-yellow-950/40',
+      'text-yellow-400',
+      'border-yellow-500/40'
     );
   }
 
-  // 4. Explicit Band / Artist Profile (Neon Green: #39ff14)
-  if (profile?.isBandProfile || rawType === 'band' || accType === 'band' || profile?.portalRole === 'band' || (rLower.includes('band') && !rLower.includes('fan')) || (rLower.includes('artist') && !rLower.includes('fan')) || rLower.includes('musician') || rLower.includes('group')) {
+  // 4. Band = Emerald (#10b981)
+  if (entityCategory === 'band') {
     return createInfo(
       'band',
       'Band / Artist',
-      '#39ff14',
-      '57, 255, 20',
+      '#10b981',
+      '16, 185, 129',
       'pulse-glow-green',
       'bg-emerald-950/40',
-      'text-[#39ff14]',
-      'border-[#39ff14]/50'
+      'text-emerald-400',
+      'border-emerald-500/40'
     );
   }
 
-  // 5. Explicit Fan check (Electric Cyan: #00e5ff)
-  if (
-    accType === 'fan' || 
-    accType === 'fan_only' || 
-    accType === 'listener' || 
-    rLower === 'fan' || 
-    rLower === 'fan_only' || 
-    rLower === 'fan listener' || 
-    (rLower.includes('fan') && !rLower.includes('industry')) ||
-    ((workspaces.includes('fan') || workspaces.includes('fan_only')) && !workspaces.some(w => ['creative', 'band', 'promoter', 'label', 'industry_pro', 'industry pro'].includes(w)))
-  ) {
+  // 5. Explicit Fan = Cyan (#06b6d4)
+  const isExplicitFan =
+    (accType === 'fan' ||
+      accType === 'fan_only' ||
+      accType === 'listener' ||
+      rLower === 'fan' ||
+      rLower === 'fan_only' ||
+      rLower === 'fan listener' ||
+      (rLower.includes('fan') && !rLower.includes('industry'))) &&
+    profile?.is_pro !== true &&
+    !rLower.includes('industry');
+
+  if (isExplicitFan) {
     return createInfo(
       'fan',
       'Fan Supporter',
-      '#00e5ff',
-      '0, 229, 255',
+      '#06b6d4',
+      '6, 182, 212',
       'pulse-glow-blue',
       'bg-cyan-950/40',
       'text-cyan-400',
-      'border-cyan-500/50'
+      'border-cyan-500/40'
     );
   }
 
-  // 6. Industry Pro (Cyber Purple: #a855f7)
+  // 6. Industry Pro = Violet (#8b5cf6)
   if (
-    isPersonal ||
-    workspaces.includes('industry_pro') || 
+    workspaces.includes('industry_pro') ||
     workspaces.includes('industry pro') ||
-    profile?.account_type === 'industry_pro' || 
-    profile?.account_type === 'industry pro' || 
-    profile?.account_type === 'pro' || 
-    profile?.account_type === 'admin' || 
-    profile?.is_pro === true || 
-    rLower.includes('industry_pro') || 
-    rLower.includes('industry pro') || 
-    rLower.includes('industry') || 
-    rLower.includes('operator') || 
-    rLower.includes('founder') || 
-    rLower.includes('admin') || 
-    rLower.includes('chief')
+    profile?.account_type === 'industry_pro' ||
+    profile?.account_type === 'industry pro' ||
+    profile?.account_type === 'pro' ||
+    profile?.account_type === 'admin' ||
+    profile?.is_pro === true ||
+    profile?.hasProAccess === true ||
+    profile?.isIndustryProPersonal === true ||
+    rLower.includes('industry_pro') ||
+    rLower.includes('industry pro') ||
+    rLower.includes('industry') ||
+    rLower.includes('operator') ||
+    rLower.includes('founder') ||
+    rLower.includes('admin') ||
+    rLower.includes('chief') ||
+    workspaces.some((w) => ['creative', 'band', 'promoter', 'label'].includes(w))
   ) {
     return createInfo(
       'industry_pro',
       'Industry Pro',
-      '#a855f7',
-      '168, 85, 247',
+      '#8b5cf6',
+      '139, 92, 246',
       'pulse-glow-purple',
-      'bg-purple-950/40',
-      'text-purple-400',
-      'border-purple-500/50'
+      'bg-violet-950/40',
+      'text-violet-400',
+      'border-violet-500/40'
     );
   }
 
-  // 7. Fallback Fan Supporter = Electric Cyan
+  // 7. Fallback Fan = Cyan
   return createInfo(
     'fan',
     'Fan Supporter',
-    '#00e5ff',
-    '0, 229, 255',
+    '#06b6d4',
+    '6, 182, 212',
     'pulse-glow-blue',
     'bg-cyan-950/40',
     'text-cyan-400',
-    'border-cyan-500/50'
+    'border-cyan-500/40'
   );
 };

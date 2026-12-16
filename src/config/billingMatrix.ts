@@ -42,5 +42,24 @@ export const BAND_PORTAL_BILLING = {
       tokenCost: 2,
       cashPrice: 7.99
     }
-  }
+  },
+  trial: {
+    durationDays: 14,
+    grantedTier: 'touring_pro' as const,
+    reminderThresholdDays: 3,
+  },
+  freeTierLimits: {
+    bandProfileLimit: 1,
+    teamSeatLimit: 1,
+    monthlyBoostTokens: 0,
+  },
 };
+
+export {
+  getAccountBillingStatus,
+  persistTrialStartIfMissing,
+  TRIAL_DURATION_DAYS,
+  type AccountBillingState,
+  type AccountBillingStatus,
+} from '../utils/trialUtils';
+

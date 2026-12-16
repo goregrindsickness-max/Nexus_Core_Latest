@@ -680,23 +680,55 @@ export async function batchResolveBandsAndProfilesByName(
     });
   }
 
-  const stillUnresolvedForProfiles = remainingForProfiles.filter(
-    (n) => !bandsByName.has(n.toLowerCase())
-  );
+  const stillUnresolvedForProfiles = remainingForProfiles;
 
   if (stillUnresolvedForProfiles.length > 0) {
     const profileVariants = expandNameVariants(stillUnresolvedForProfiles);
-    const cacheKey = `profiles:batch:${stillUnresolvedForProfiles.map((n) => n.toLowerCase()).sort().join('|')}`;
+    const handleVariants = Array.from(
+      new Set(
+        stillUnresolvedForProfiles.flatMap((raw) => {
+          const clean = raw.trim().replace(/^@+/, '');
+          if (!clean) return [];
+          return [clean, `@${clean}`, clean.toLowerCase(), `@${clean.toLowerCase()}`];
+        })
+      )
+    );
+    const cacheKey = `profiles:batch:v2:${stillUnresolvedForProfiles.map((n) => n.toLowerCase()).sort().join('|')}`;
     const fetchedProfiles = await cachedSupabaseQuery(
       cacheKey,
       async () => {
-        const { data, error } = await client
-          .from('profiles')
-          .select(PROFILE_CARD_COLUMNS)
-          .in('band_name', profileVariants)
-          .limit(Math.max(20, stillUnresolvedForProfiles.length * 2));
-        if (error || !Array.isArray(data)) return [];
-        return data;
+        const limitCount = Math.max(20, stillUnresolvedForProfiles.length * 2);
+        const [byFullNameRes, byBandNameRes, byHandleRes] = await Promise.all([
+          client
+            .from('profiles')
+            .select(PROFILE_CARD_COLUMNS)
+            .in('full_name', profileVariants)
+            .limit(limitCount),
+          client
+            .from('profiles')
+            .select(PROFILE_CARD_COLUMNS)
+            .in('band_name', profileVariants)
+            .limit(limitCount),
+          handleVariants.length > 0
+            ? client
+                .from('profiles')
+                .select(PROFILE_CARD_COLUMNS)
+                .in('console_handle', handleVariants)
+                .limit(limitCount)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+        const merged = new Map<string, any>();
+        [
+          ...(Array.isArray(byFullNameRes?.data) ? byFullNameRes.data : []),
+          ...(Array.isArray(byBandNameRes?.data) ? byBandNameRes.data : []),
+          ...(Array.isArray(byHandleRes?.data) ? byHandleRes.data : []),
+        ].forEach((row: any) => {
+          if (row?.id && !merged.has(String(row.id))) {
+            merged.set(String(row.id), row);
+          }
+        });
+        return Array.from(merged.values());
       },
       DEFAULT_QUERY_TTL_MS
     );
@@ -704,8 +736,10 @@ export async function batchResolveBandsAndProfilesByName(
     fetchedProfiles.forEach((p: any) => {
       const bandKey = String(p?.band_name || '').trim().toLowerCase();
       const nameKey = String(p?.full_name || '').trim().toLowerCase();
-      if (bandKey && !profilesByName.has(bandKey)) profilesByName.set(bandKey, p);
+      const handleKey = String(p?.console_handle || '').replace(/^@+/, '').trim().toLowerCase();
       if (nameKey && !profilesByName.has(nameKey)) profilesByName.set(nameKey, p);
+      if (handleKey && !profilesByName.has(handleKey)) profilesByName.set(handleKey, p);
+      if (bandKey && !profilesByName.has(bandKey)) profilesByName.set(bandKey, p);
     });
   }
 

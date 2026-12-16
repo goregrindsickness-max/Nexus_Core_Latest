@@ -159,12 +159,21 @@ export function isClientAdmin(userProfile?: any): boolean {
   if (uid === '5403162d-1947-43aa-b5f6-38a1bd2a1b80') return true;
   if (
     email === 'goregrindsickness@gmail.com' ||
+    email === 'm3dina99@gmail.com' ||
+    email === 'miguel@thenexuscoreapp.com' ||
+    email === 'admin@thenexuscoreapp.com' ||
     email === 'admin@nexus.com' ||
     email === 'admin@nexuscore.fm'
   ) {
     return true;
   }
-  if (userProfile.is_admin === true || role === 'admin') return true;
+  if (
+    userProfile.is_internal_admin === true ||
+    userProfile.is_admin === true ||
+    role === 'admin'
+  ) {
+    return true;
+  }
   return false;
 }
 

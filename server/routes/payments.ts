@@ -375,6 +375,75 @@ interface BillingCatalogEntry {
   envPriceOneTime?: string;
 }
 
+const normalizeAppSubTier = (rawTier?: string | null): string | undefined => {
+  if (!rawTier || typeof rawTier !== 'string') return undefined;
+  const cleaned = rawTier.trim().toLowerCase().replace(/-/g, '_');
+  if (!cleaned) return undefined;
+  if (cleaned === 'band_pro' || cleaned === 'touring_pro') return 'touring_pro';
+  if (cleaned === 'band_pro_plus' || cleaned === 'touring_pro_plus') return 'touring_pro_plus';
+  if (cleaned === 'free' || cleaned === 'free_for_life' || cleaned === 'canceled') return 'free_for_life';
+  if (cleaned === 'regional_talent_buyer' || cleaned === 'promoter_power') return 'promoter_power';
+  if (cleaned === 'enterprise_network' || cleaned === 'promoter_enterprise') return 'promoter_enterprise';
+  return cleaned;
+};
+
+const syncProfileBillingColumns = async (
+  supabase: any,
+  matchColumn: 'id' | 'stripe_customer_id',
+  matchValue: string,
+  fields: {
+    subscriptionTier?: string;
+    subTier?: string;
+    stripeCustomerId?: string;
+    stripeSubscriptionId?: string | null;
+    subscriptionStatus?: string;
+  }
+) => {
+  if (!supabase || !matchValue) return { error: null };
+
+  const basePayload: Record<string, any> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (fields.subscriptionStatus !== undefined) {
+    basePayload.subscription_status = fields.subscriptionStatus;
+  }
+  if (fields.stripeCustomerId) {
+    basePayload.stripe_customer_id = fields.stripeCustomerId;
+  }
+  if (fields.stripeSubscriptionId !== undefined) {
+    basePayload.stripe_subscription_id = fields.stripeSubscriptionId;
+  }
+  if (fields.subscriptionTier !== undefined) {
+    basePayload.subscription_tier = fields.subscriptionTier;
+  }
+  if (fields.subTier !== undefined) {
+    basePayload.sub_tier = fields.subTier;
+  }
+
+  let payload = { ...basePayload };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const result = await supabase
+      .from('profiles')
+      .update(payload)
+      .eq(matchColumn, matchValue);
+    const err = result?.error;
+    if (!err) return { error: null };
+
+    const msg = String(err.message || err.details || '');
+    const missingColMatch =
+      msg.match(/column ["']?([a-zA-Z0-9_]+)["']? of relation/i) ||
+      msg.match(/Could not find the ['"]([a-zA-Z0-9_]+)['"] column/i);
+    const missingCol = missingColMatch?.[1];
+    if (missingCol && missingCol in payload) {
+      delete payload[missingCol];
+      if (Object.keys(payload).length <= 1) return { error: err };
+      continue;
+    }
+    return { error: err };
+  }
+  return { error: null };
+};
+
 const BILLING_PLAN_CATALOG: Record<string, BillingCatalogEntry> = {
   touring_pro: {
     canonicalTier: 'touring_pro',
@@ -970,16 +1039,12 @@ paymentsRouter.post(
           console.log(`[STRIPE WEBHOOK] Checkout completed for user: ${userId}, Tier: ${tier || 'n/a'}`);
 
           if (supabase && userId && (tier || subscriptionId)) {
-            await supabase
-              .from('profiles')
-              .update({
-                ...(tier ? { subscription_tier: tier } : {}),
-                ...(customerId ? { stripe_customer_id: customerId } : {}),
-                ...(subscriptionId ? { stripe_subscription_id: subscriptionId } : {}),
-                subscription_status: 'active',
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', userId);
+            await syncProfileBillingColumns(supabase, 'id', userId, {
+              ...(tier ? { subscriptionTier: tier, subTier: normalizeAppSubTier(tier) } : {}),
+              ...(customerId ? { stripeCustomerId: customerId } : {}),
+              ...(subscriptionId ? { stripeSubscriptionId: subscriptionId } : {}),
+              subscriptionStatus: 'active',
+            });
           }
 
           if (supabase && orderId) {
@@ -1545,14 +1610,12 @@ paymentsRouter.post(
               }
             }
 
-            await supabase
-              .from('profiles')
-              .update({
-                subscription_status: 'active',
-                ...(targetTier ? { subscription_tier: targetTier } : {}),
-                updated_at: new Date().toISOString(),
-              })
-              .eq('stripe_customer_id', customerId);
+            await syncProfileBillingColumns(supabase, 'stripe_customer_id', customerId, {
+              subscriptionStatus: 'active',
+              ...(targetTier
+                ? { subscriptionTier: targetTier, subTier: normalizeAppSubTier(targetTier) }
+                : {}),
+            });
           }
           break;
         }
@@ -1566,15 +1629,16 @@ paymentsRouter.post(
           console.log(`[STRIPE WEBHOOK] Subscription ${subscription.id} updated to status: ${status}`);
 
           if (supabase && customerId) {
-            await supabase
-              .from('profiles')
-              .update({
-                subscription_status: status,
-                subscription_tier:
-                  status === 'active' || status === 'trialing' ? undefined : 'free',
-                updated_at: new Date().toISOString(),
-              })
-              .eq('stripe_customer_id', customerId);
+            const isActiveSub = status === 'active' || status === 'trialing';
+            const metaTier = subscription.metadata?.tier || subscription.metadata?.canonicalTier;
+            await syncProfileBillingColumns(supabase, 'stripe_customer_id', customerId, {
+              subscriptionStatus: status,
+              ...(isActiveSub
+                ? metaTier
+                  ? { subscriptionTier: metaTier, subTier: normalizeAppSubTier(metaTier) }
+                  : {}
+                : { subscriptionTier: 'free', subTier: 'free_for_life' }),
+            });
           }
           break;
         }
@@ -3859,6 +3923,227 @@ paymentsRouter.post(
     } catch (e: any) {
       console.error('[STRIPE BILLING CHECKOUT ERROR]:', e);
       res.status(500).json({ error: e.message || 'Failed to create billing checkout session.' });
+    }
+  }
+);
+
+// 2b. Stripe Billing Customer Portal Session (Manage payment method, invoices, upgrades & cancellation)
+paymentsRouter.post(
+  '/api/stripe/customer-portal',
+  requireAuth,
+  paymentLimiter,
+  async (req, res) => {
+    try {
+      const userId = req.authUser!.id;
+      const userEmail = req.authUser!.email;
+      const stripe = await getStripeAsync();
+      const supabase = getSupabaseService();
+      const safeOrigin = resolveSafeAppOrigin(req);
+
+      if (!stripe) {
+        return res.status(503).json({
+          code: 'stripe_unconfigured',
+          error: 'Stripe billing portal is not configured on the server.',
+        });
+      }
+
+      let customerId: string | null = null;
+      if (supabase) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('id, email, stripe_customer_id, creative_metadata, promoter_metadata')
+          .eq('id', userId)
+          .maybeSingle();
+
+        const rawDbCustomer =
+          profileRow?.stripe_customer_id ||
+          profileRow?.creative_metadata?.stripe_customer_id ||
+          profileRow?.promoter_metadata?.stripe_customer_id ||
+          null;
+        if (typeof rawDbCustomer === 'string' && rawDbCustomer.startsWith('cus_')) {
+          customerId = rawDbCustomer;
+        }
+      }
+
+      // Fallback: look up Stripe customer by verified auth email only (never trust arbitrary client customer IDs)
+      if (!customerId && userEmail && stripe.customers?.list) {
+        try {
+          const existing = await stripe.customers.list({ email: userEmail, limit: 1 });
+          const matched = existing?.data?.[0];
+          if (matched?.id && matched.id.startsWith('cus_')) {
+            customerId = matched.id;
+            if (supabase) {
+              await syncProfileBillingColumns(supabase, 'id', userId, {
+                stripeCustomerId: customerId,
+              });
+            }
+          }
+        } catch (lookupErr) {
+          console.warn('[STRIPE PORTAL CUSTOMER LOOKUP WARN]:', lookupErr);
+        }
+      }
+
+      if (!customerId) {
+        return res.status(404).json({
+          code: 'no_stripe_customer',
+          error: 'No Stripe billing customer is linked to this account yet.',
+        });
+      }
+
+      const returnUrl = resolveSafeRedirectUrl(
+        req.body?.returnUrl,
+        safeOrigin,
+        `${safeOrigin}/`
+      );
+
+      const portalSession = await stripe.billingPortal.sessions.create({
+        customer: customerId,
+        return_url: returnUrl,
+      });
+
+      return res.json({
+        url: portalSession.url,
+        customerId,
+      });
+    } catch (e: any) {
+      console.error('[STRIPE CUSTOMER PORTAL ERROR]:', e);
+      return res.status(500).json({
+        error: e.message || 'Failed to open Stripe billing portal.',
+      });
+    }
+  }
+);
+
+// 2c. Direct Authenticated Subscription Cancellation (used when Billing Portal is unavailable or unlinked)
+paymentsRouter.post(
+  '/api/stripe/cancel-subscription',
+  requireAuth,
+  paymentLimiter,
+  async (req, res) => {
+    try {
+      const userId = req.authUser!.id;
+      const stripe = await getStripeAsync();
+      const supabase = getSupabaseService();
+
+      let stripeSubscriptionId: string | null = null;
+      if (supabase) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('id, stripe_subscription_id, stripe_customer_id')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (
+          typeof profileRow?.stripe_subscription_id === 'string' &&
+          profileRow.stripe_subscription_id.startsWith('sub_')
+        ) {
+          stripeSubscriptionId = profileRow.stripe_subscription_id;
+        }
+      }
+
+      let stripeCanceled = false;
+      if (stripe && stripeSubscriptionId) {
+        try {
+          await stripe.subscriptions.cancel(stripeSubscriptionId);
+          stripeCanceled = true;
+        } catch (cancelErr: any) {
+          // If already canceled in Stripe, proceed to sync local DB state cleanly
+          const msg = String(cancelErr?.message || '').toLowerCase();
+          if (!msg.includes('no such subscription') && !msg.includes('already canceled')) {
+            throw cancelErr;
+          }
+        }
+      }
+
+      if (supabase) {
+        await syncProfileBillingColumns(supabase, 'id', userId, {
+          subscriptionTier: 'free',
+          subTier: 'free_for_life',
+          subscriptionStatus: 'canceled',
+          stripeSubscriptionId: null,
+        });
+      }
+
+      return res.json({
+        canceled: true,
+        stripeCanceled,
+        sub_tier: 'free_for_life',
+        subscription_tier: 'free',
+        subscription_status: 'canceled',
+      });
+    } catch (e: any) {
+      console.error('[STRIPE CANCEL SUBSCRIPTION ERROR]:', e);
+      return res.status(500).json({
+        error: e.message || 'Failed to cancel subscription.',
+      });
+    }
+  }
+);
+
+// 2d. Verify & Sync Completed Billing Checkout Session on Return (prevents URL spoofing & unlocks immediately)
+paymentsRouter.post(
+  '/api/stripe/sync-billing-session',
+  requireAuth,
+  paymentLimiter,
+  async (req, res) => {
+    try {
+      const userId = req.authUser!.id;
+      const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      if (!sessionId || !sessionId.startsWith('cs_')) {
+        return res.status(400).json({ error: 'Valid Stripe checkout sessionId is required.' });
+      }
+
+      const stripe = await getStripeAsync();
+      const supabase = getSupabaseService();
+      if (!stripe) {
+        return res.status(503).json({ error: 'Stripe billing is not configured on the server.' });
+      }
+
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      const sessionOwner = session.client_reference_id || session.metadata?.userId;
+      if (sessionOwner && String(sessionOwner) !== String(userId)) {
+        return res.status(403).json({ error: 'Checkout session does not belong to the authenticated user.' });
+      }
+
+      const isPaidOrComplete =
+        session.payment_status === 'paid' ||
+        session.payment_status === 'no_payment_required' ||
+        session.status === 'complete';
+      if (!isPaidOrComplete) {
+        return res.status(409).json({ error: 'Checkout session is not completed yet.' });
+      }
+
+      const rawTier =
+        session.metadata?.canonicalTier ||
+        session.metadata?.tier ||
+        (typeof req.body?.tier === 'string' ? req.body.tier : '');
+      const canonicalSubTier = normalizeAppSubTier(rawTier);
+      const customerId = typeof session.customer === 'string' ? session.customer : undefined;
+      const subscriptionId = typeof session.subscription === 'string' ? session.subscription : undefined;
+
+      if (supabase && canonicalSubTier) {
+        await syncProfileBillingColumns(supabase, 'id', userId, {
+          subscriptionTier: canonicalSubTier,
+          subTier: canonicalSubTier,
+          ...(customerId ? { stripeCustomerId: customerId } : {}),
+          ...(subscriptionId ? { stripeSubscriptionId: subscriptionId } : {}),
+          subscriptionStatus: 'active',
+        });
+      }
+
+      return res.json({
+        synced: true,
+        sub_tier: canonicalSubTier || null,
+        subscription_tier: canonicalSubTier || null,
+        subscription_status: 'active',
+        stripe_customer_id: customerId || null,
+        stripe_subscription_id: subscriptionId || null,
+      });
+    } catch (e: any) {
+      console.error('[STRIPE SYNC BILLING SESSION ERROR]:', e);
+      return res.status(500).json({
+        error: e.message || 'Failed to verify billing checkout session.',
+      });
     }
   }
 );

@@ -334,63 +334,79 @@ export const playPttSound = (type: 'beep-on' | 'beep-off' | 'static'): void => {
     const ctx = getAudioContext();
     if (!ctx) return;
 
-    if (type === 'beep-on') {
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const gain = ctx.createGain();
+    const triggerCue = () => {
+      const now = ctx.currentTime;
+      if (type === 'beep-on') {
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain = ctx.createGain();
 
-      osc1.frequency.value = 880;
-      osc2.frequency.value = 1109;
-      osc1.type = 'sine';
-      osc2.type = 'sine';
+        osc1.frequency.value = 880;
+        osc2.frequency.value = 1109;
+        osc1.type = 'sine';
+        osc2.type = 'sine';
 
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
 
-      osc1.connect(gain);
-      osc2.connect(gain);
-      gain.connect(ctx.destination);
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(ctx.destination);
 
-      osc1.start();
-      osc2.start();
-      osc1.stop(ctx.currentTime + 0.15);
-      osc2.stop(ctx.currentTime + 0.15);
-    } else if (type === 'beep-off') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.15);
+        osc2.stop(now + 0.15);
+      } else if (type === 'beep-off') {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
 
-      osc.frequency.value = 440;
-      osc.type = 'sine';
+        osc.frequency.setValueAtTime(554, now);
+        osc.frequency.exponentialRampToValueAtTime(370, now + 0.2);
+        osc.type = 'triangle';
 
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
 
-      osc.start();
-      osc.stop(ctx.currentTime + 0.1);
-    } else if (type === 'static') {
-      const bufferSize = ctx.sampleRate * 0.2;
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const output = buffer.getChannelData(0);
+        osc.start(now);
+        osc.stop(now + 0.22);
+      } else if (type === 'static') {
+        const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * 0.2));
+        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const output = buffer.getChannelData(0);
 
-      for (let i = 0; i < bufferSize; i++) {
-        output[i] = Math.random() * 2 - 1;
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+
+        const noise = ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 1000;
+        filter.Q.value = 1.2;
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.025, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        noise.start(now);
+        noise.stop(now + 0.2);
       }
+    };
 
-      const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.02, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
-
-      noise.connect(gain);
-      gain.connect(ctx.destination);
-
-      noise.start();
-      noise.stop(ctx.currentTime + 0.2);
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(triggerCue).catch(() => {});
+    } else {
+      triggerCue();
     }
   } catch (e) {
     console.warn("PTT AudioContext warning:", e);

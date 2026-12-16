@@ -647,13 +647,17 @@ export interface UserProfile {
   allowed_workspaces?: string[]; // Entitlement / Paywall capabilities flag
   registered_workspaces?: (string | RegisteredWorkspaceRef)[]; // Entity Registry with type & id references
   sub_tier?: SubscriptionTier;
+  subscription_tier?: string | null;
+  trial_started_at?: string | null;
+  trial_ends_at?: string | null;
   stripe_customer_id?: string | null;
+  stripe_subscription_id?: string | null;
   stripe_merchant_id?: string | null;
   stripe_account_id?: string | null;
   payout_method?: string | null;
   paypal_email?: string | null;
   cashapp_tag?: string | null;
-  subscription_status?: 'active' | 'trailing_trial' | 'past_due' | 'inactive';
+  subscription_status?: 'active' | 'trailing_trial' | 'past_due' | 'inactive' | 'canceled';
   current_period_end?: string | null;
   billing?: ProfileBillingMetadata;
   is_internal_admin?: boolean;
@@ -850,8 +854,15 @@ export interface Band {
   lineup?: string;
   payment_routing?: string;
   creator_id?: string;
+  owner_id?: string | null;
   user_id?: string;
   is_verified?: boolean;
+  verification_status?: string;
+  is_seeded?: boolean;
+  claimed_by_user_id?: string | null;
+  claim_token?: string | null;
+  claim_submitted_at?: string | null;
+  claim_metadata?: Record<string, any> | null;
   verification_platform?: string | null;
   metal_archives_url?: string;
   user_role_in_band?: string;

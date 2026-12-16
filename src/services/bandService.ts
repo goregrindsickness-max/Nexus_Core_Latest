@@ -1,6 +1,6 @@
 import { getSupabase } from './clientService';
 import { ensureUUID, generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
-import { isCommunityBandRecord } from '../lib/communityBands';
+import { INITIAL_COMMUNITY_BANDS } from '../lib/communityBands';
 import {
   BAND_DETAIL_COLUMNS,
   DEFAULT_QUERY_TTL_MS,
@@ -228,9 +228,18 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   clean.website = webUrl ? String(webUrl).trim() : null;
   delete clean.website_url;
 
-  const isVerifiedVal = clean.is_verified !== undefined ? Boolean(clean.is_verified) : (clean.verification_status === 'verified_official' || false);
+  const rawVerif = String(clean.verification_status || '').trim().toLowerCase();
+  const isVerifiedVal =
+    clean.is_verified !== undefined
+      ? Boolean(clean.is_verified)
+      : rawVerif === 'verified_official' || rawVerif === 'verified';
   clean.is_verified = isVerifiedVal;
   delete clean.verification_status;
+  delete clean.claimed_by_user_id;
+  delete clean.claim_token;
+  delete clean.claim_submitted_at;
+  delete clean.claim_metadata;
+  delete clean.is_seeded;
   delete clean.curated_by;
   delete clean.curator_name;
   delete clean.followers_count;
@@ -896,7 +905,196 @@ export const mapBandData = (rows: any[] | null) => {
   });
 };
 
-export const fetchUserBands = async (userId: string) => {
+const MIGUEL_USER_ID = '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
+const MIGUEL_BAND_ID = 'cbddb810-259b-4230-9968-3d402dfdb872';
+
+const PLACEHOLDER_BAND_IDS = new Set([
+  '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda',
+  'band-1',
+]);
+
+const PLACEHOLDER_BAND_NAMES = new Set([
+  'artist',
+  'nexus artist',
+  'unnamed band',
+  'underground label',
+  'band / artist',
+]);
+
+let cachedSeededBandIndex: { ids: Set<string>; slugs: Set<string>; names: Set<string> } | null = null;
+
+function getSeededCommunityBandIndex(): { ids: Set<string>; slugs: Set<string>; names: Set<string> } {
+  if (cachedSeededBandIndex) return cachedSeededBandIndex;
+  const ids = new Set<string>();
+  const slugs = new Set<string>();
+  const names = new Set<string>();
+  try {
+    if (Array.isArray(INITIAL_COMMUNITY_BANDS)) {
+      for (const b of INITIAL_COMMUNITY_BANDS as any[]) {
+        if (!b) continue;
+        const id = String(b.id || '').trim().toLowerCase();
+        const name = String(b.band_name || b.name || '').trim().toLowerCase();
+        const slug = String(b.custom_slug || b.slug || '').trim().toLowerCase();
+        if (id && id !== MIGUEL_BAND_ID) ids.add(id);
+        if (name && name !== 'virulent excision') names.add(name);
+        if (slug && slug !== 'virulent-excision') slugs.add(slug);
+      }
+    }
+  } catch {
+    // Ignore lazy initialization errors during early module bootstrap
+  }
+  cachedSeededBandIndex = { ids, slugs, names };
+  return cachedSeededBandIndex;
+}
+
+function isMiguelOwnerProfile(userProfile?: any, userId?: string): boolean {
+  const id = String(userProfile?.id || userId || '').trim().toLowerCase();
+  if (id === MIGUEL_USER_ID) return true;
+  if (!userProfile || typeof userProfile !== 'object') return false;
+  const email = String(userProfile.email || '').trim().toLowerCase();
+  if (email === 'goregrindsickness@gmail.com') return true;
+  const handle = String(userProfile.console_handle || userProfile.handle || '')
+    .replace(/^@+/, '')
+    .trim()
+    .toLowerCase();
+  if (handle === 'bdmceo') return true;
+  const name = String(userProfile.full_name || userProfile.name || '').trim().toLowerCase();
+  return name.includes('miguel') && (name.includes('goregrinder') || name.includes('medina'));
+}
+
+function getRegisteredBandRefs(userProfile?: any): { ids: Set<string>; names: Set<string> } {
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  if (!userProfile || typeof userProfile !== 'object') return { ids, names };
+
+  const profileBandId = String(userProfile.band_id || '').trim().toLowerCase();
+  if (profileBandId && !PLACEHOLDER_BAND_IDS.has(profileBandId)) {
+    ids.add(profileBandId);
+  }
+  const profileBandName = String(userProfile.band_name || userProfile.bandName || '').trim().toLowerCase();
+  if (profileBandName && !PLACEHOLDER_BAND_NAMES.has(profileBandName)) {
+    names.add(profileBandName);
+  }
+
+  const regs = userProfile.registered_workspaces;
+  if (Array.isArray(regs)) {
+    for (const entry of regs) {
+      if (entry && typeof entry === 'object' && String(entry.type || '').trim().toLowerCase() === 'band') {
+        const refId = String(entry.id || '').trim().toLowerCase();
+        const refName = String(entry.name || '').trim().toLowerCase();
+        if (refId && !PLACEHOLDER_BAND_IDS.has(refId)) ids.add(refId);
+        if (refName && !PLACEHOLDER_BAND_NAMES.has(refName)) names.add(refName);
+      }
+    }
+  }
+  return { ids, names };
+}
+
+/**
+ * Determines whether a band record represents a workspace the user genuinely owns,
+ * runs, claimed, or manages — excluding seeded or curated community archive bands
+ * that happen to share the curator's `creator_id`.
+ */
+export function isOwnedManagedBand(band: any, userProfile?: any, userId?: string): boolean {
+  if (!band || typeof band !== 'object') return false;
+
+  const bId = String(band.id || '').trim().toLowerCase();
+  const bName = String(band.band_name || band.name || '').trim().toLowerCase();
+  const bSlug = String(band.custom_slug || band.slug || '').trim().toLowerCase();
+
+  if (!bId && !bName) return false;
+  if (bId && PLACEHOLDER_BAND_IDS.has(bId)) return false;
+  if (bName && PLACEHOLDER_BAND_NAMES.has(bName)) return false;
+
+  const isVirulent = bId === MIGUEL_BAND_ID || bName === 'virulent excision';
+  if (isVirulent) {
+    if (userProfile || userId) {
+      return isMiguelOwnerProfile(userProfile, userId);
+    }
+    const creatorId = String(band.creator_id || band.owner_id || band.user_id || '').trim().toLowerCase();
+    return !creatorId || creatorId === MIGUEL_USER_ID;
+  }
+
+  const verificationStatus = String(band.verification_status || '').trim().toLowerCase();
+  const isVerifiedOfficial =
+    band.is_verified === true ||
+    verificationStatus === 'verified_official' ||
+    verificationStatus === 'verified';
+  const isManagedClient = band.is_managed_client === true;
+  const hasVerificationPlatform =
+    typeof band.verification_platform === 'string' && band.verification_platform.trim().length > 0;
+
+  const isExplicitCommunityArchive =
+    band.is_community_archive === true ||
+    band.is_community === true ||
+    band.is_seeded === true ||
+    verificationStatus === 'community_archive' ||
+    verificationStatus === 'unclaimed' ||
+    verificationStatus === 'claim_pending' ||
+    verificationStatus === 'pending_verification' ||
+    verificationStatus === 'rejected' ||
+    String(band.source || '').trim().toLowerCase() === 'community' ||
+    String(band.source || '').trim().toLowerCase() === 'seed';
+
+  if (isExplicitCommunityArchive && !isVerifiedOfficial && !isManagedClient) {
+    return false;
+  }
+
+  const seededIndex = getSeededCommunityBandIndex();
+  const matchesSeededCatalog = Boolean(
+    (bId && seededIndex.ids.has(bId)) ||
+      (bSlug && seededIndex.slugs.has(bSlug)) ||
+      (bName && seededIndex.names.has(bName))
+  );
+
+  // Seeded community archive bands are never user-run workspaces unless explicitly claimed/verified or added as a managed TM client
+  if (matchesSeededCatalog) {
+    return isVerifiedOfficial || isManagedClient;
+  }
+
+  // Positive ownership / management signals
+  if (isVerifiedOfficial || isManagedClient || hasVerificationPlatform) {
+    return true;
+  }
+
+  // Matches an explicitly registered band workspace on the user's profile (and not a community archive)
+  const registeredRefs = getRegisteredBandRefs(userProfile);
+  const matchesRegisteredProfileBand = Boolean(
+    (bId && registeredRefs.ids.has(bId)) ||
+      (bName && registeredRefs.names.has(bName))
+  );
+  if (matchesRegisteredProfileBand && !band.curated_by) {
+    return true;
+  }
+
+  // Curated community archive records or unverified DB rows (is_verified === false / null) are excluded
+  if (band.curated_by) {
+    return false;
+  }
+  if (band.is_verified === false || band.is_verified === null) {
+    return false;
+  }
+
+  return true;
+}
+
+export function filterOwnedManagedBands<T = any>(bands: T[], userProfile?: any, userId?: string): T[] {
+  if (!Array.isArray(bands)) return [];
+  const seenIds = new Set<string>();
+  const out: T[] = [];
+  for (const b of bands) {
+    if (!isOwnedManagedBand(b, userProfile, userId)) continue;
+    const rawId = String((b as any)?.id || '').trim().toLowerCase();
+    if (rawId) {
+      if (seenIds.has(rawId)) continue;
+      seenIds.add(rawId);
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+export const fetchUserBands = async (userId: string, userProfile?: any) => {
   if (!userId) return [];
   const supabase = getSupabase();
   if (!supabase) return [];
@@ -919,7 +1117,7 @@ export const fetchUserBands = async (userId: string) => {
         }
 
         querySucceeded = true;
-        return mapBandData(data || []);
+        return filterOwnedManagedBands(mapBandData(data || []), userProfile, userId);
       } catch (err: any) {
         console.warn('Notice fetching bands exception:', err?.message || err);
         return [];

@@ -35,6 +35,7 @@ import {
 } from '../../../utils/bandProfileUtils';
 import { loadProfileLocalStorageCache } from '../utils/feedCacheUtils';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
+import { isOwnedManagedBand } from '../../../services/bandService';
 
 export type WorkspaceCardType =
   | 'industry_pro'
@@ -645,6 +646,7 @@ export function buildWorkspaceEntityItems(
             logo_url: e.avatar_url,
             bio: e.bio,
             homebase: e.location,
+            is_verified: true,
           });
         });
     }
@@ -652,7 +654,11 @@ export function buildWorkspaceEntityItems(
       rawCandidates.push(activeBand);
     }
 
-    rawCandidates.forEach((b, idx) => {
+    const ownedCandidates = rawCandidates.filter((b) =>
+      isOwnedManagedBand(b, userProfile, userProfile?.id)
+    );
+
+    ownedCandidates.forEach((b, idx) => {
       const resolvedName = resolveBandName(b, userProfile);
       if (resolvedName && resolvedName !== 'Band / Artist') {
         pushUnique({
@@ -666,13 +672,17 @@ export function buildWorkspaceEntityItems(
     });
 
     if (items.length === 0) {
-      const fallbackName = resolveBandName(activeBand, userProfile);
+      const safeFallbackBand =
+        activeBand && isOwnedManagedBand(activeBand, userProfile, userProfile?.id)
+          ? activeBand
+          : null;
+      const fallbackName = resolveBandName(safeFallbackBand, userProfile);
       pushUnique({
-        id: String(activeBand?.id || userProfile?.band_id || 'band:active'),
+        id: String(safeFallbackBand?.id || userProfile?.band_id || 'band:active'),
         name: fallbackName,
-        handle: resolveBandHandle(activeBand, userProfile),
-        logoUrl: resolveBandLogo(activeBand, userProfile),
-        rawEntity: activeBand || { id: userProfile?.band_id || 'band:active', name: fallbackName },
+        handle: resolveBandHandle(safeFallbackBand, userProfile),
+        logoUrl: resolveBandLogo(safeFallbackBand, userProfile),
+        rawEntity: safeFallbackBand || { id: userProfile?.band_id || 'band:active', name: fallbackName },
       });
     }
 
@@ -850,6 +860,8 @@ export interface SwipableWorkspaceEntityCardProps {
   lockedBadge?: string;
   /** Allows clicking a locked card (for example, to trigger a notification or registration). */
   onLockedClick?: () => void;
+  /** Optional compact inline action strip docked to the bottom of the card. */
+  footerSlot?: React.ReactNode;
 }
 
 export const WORKSPACE_STYLE_META: Record<
@@ -944,6 +956,7 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
   lockedSublabel = 'downgrade not possible',
   lockedBadge = 'LOCKED',
   onLockedClick,
+  footerSlot,
 }) => {
   const meta = WORKSPACE_STYLE_META[workspaceType];
   const TypeIcon = meta.Icon;
@@ -1293,6 +1306,20 @@ export const SwipableWorkspaceEntityCard: React.FC<SwipableWorkspaceEntityCardPr
               }`}
             />
           ))}
+        </div>
+      )}
+      {/* Optional docked inline controls (e.g. Band Member / Tour Manager toggle & Add Band) */}
+      {footerSlot && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          className={`mt-2.5 pt-2 border-t ${
+            isWorkspaceActive && workspaceType === 'band'
+              ? 'border-emerald-500/20'
+              : 'border-zinc-800/70'
+          }`}
+        >
+          {footerSlot}
         </div>
       )}
     </div>

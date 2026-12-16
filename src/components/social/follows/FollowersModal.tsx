@@ -1,7 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Users, Search, Music, Briefcase, Sparkles, Building2, Ticket, Layers, ArrowUpRight, UserCheck } from 'lucide-react';
+import { X, Users, Search, Music, Briefcase, Sparkles, Building2, Ticket, Layers, ArrowUpRight, UserCheck, UserPlus } from 'lucide-react';
 import { normalizeLoadedProfile as defaultNormalizeLoadedProfile } from '../../../supabase';
+import { isPersonalProfileTarget, normalizeUuid } from '../../../utils/profileTimelineAndFollows';
+import { isProfileFollowedGlobally, FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
 
 export interface FollowersModalProps {
   viewingFollowersOrFollowing: 'followers' | 'following' | null;
@@ -42,8 +44,21 @@ export const FollowersModal: React.FC<FollowersModalProps> = ({
 }) => {
   const [activeCategory, setActiveCategory] = useState<CategoryType>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [followTick, setFollowTick] = useState(0);
+
+  useEffect(() => {
+    setActiveCategory('all');
+    setSearchQuery('');
+  }, [viewingFollowersOrFollowing, selectedUserProfile?.id]);
+
+  useEffect(() => {
+    const onFollowChange = () => setFollowTick((t) => t + 1);
+    window.addEventListener(FOLLOW_EVENT_NAME, onFollowChange);
+    return () => window.removeEventListener(FOLLOW_EVENT_NAME, onFollowChange);
+  }, []);
 
   const effTarget = selectedUserProfile || targetProfile;
+  const isPersonalTarget = isPersonalProfileTarget(effTarget);
   const rawTargetRole = (
     effTarget?.role ||
     effTarget?.portalRole ||
@@ -53,12 +68,12 @@ export const FollowersModal: React.FC<FollowersModalProps> = ({
     ''
   ).toLowerCase();
 
-  const isPromoterEntity = Boolean(
+  const isPromoterEntity = !isPersonalTarget && Boolean(
     effTarget?.type === 'promoter' ||
     effTarget?.account_type === 'promoter' ||
     effTarget?.portalRole === 'promoter' ||
     effTarget?.isPromoterProfile ||
-    portalRole === 'promoter' ||
+    (portalRole === 'promoter' && effTarget?.isYou) ||
     rawTargetRole.includes('promoter') ||
     rawTargetRole.includes('venue') ||
     rawTargetRole.includes('booking') ||
@@ -277,18 +292,42 @@ export const FollowersModal: React.FC<FollowersModalProps> = ({
 
   const handleNavigateToProfile = (user: any) => {
     setViewingFollowersOrFollowing(null);
-    
-    const dbProfile = allProfiles.find(ap => ap.id === user.id || ap.console_handle === user.handle);
+
+    const normUserUuid = normalizeUuid(user.id);
+    const dbProfile = allProfiles.find(
+      (ap) =>
+        (normUserUuid && normalizeUuid(ap.id) === normUserUuid) ||
+        ap.id === user.id ||
+        (user.handle && ap.console_handle && String(ap.console_handle).replace(/^@+/, '').toLowerCase() === String(user.handle).replace(/^@+/, '').toLowerCase())
+    );
     const normFn = typeof normalizeLoadedProfile === 'function' ? normalizeLoadedProfile : defaultNormalizeLoadedProfile;
-    
-    let profileData;
-    if (dbProfile) {
-      profileData = normFn(dbProfile);
-    } else if (user.raw && typeof user.raw === 'object') {
-      profileData = normFn(user.raw);
-    } else {
-      profileData = getProfileForUser({ id: user.id, name: user.display_name, avatar: user?.avatar_url, role: user?.role });
-    }
+
+    const isPeople = user.category === 'people';
+    const baseSource = dbProfile
+      ? normFn(dbProfile)
+      : (user.raw && typeof user.raw === 'object' ? normFn(user.raw) : {});
+
+    const candidatePayload = {
+      ...baseSource,
+      id: user.id || baseSource?.id,
+      name: user.display_name || baseSource?.name || baseSource?.full_name,
+      full_name: isPeople ? (user.display_name || baseSource?.full_name) : baseSource?.full_name,
+      avatar: user.avatar_url || baseSource?.avatar || baseSource?.avatar_url,
+      avatar_url: user.avatar_url || baseSource?.avatar_url || baseSource?.avatar,
+      handle: user.handle ? `@${String(user.handle).replace(/^@+/, '')}` : baseSource?.console_handle,
+      console_handle: user.handle ? `@${String(user.handle).replace(/^@+/, '')}` : baseSource?.console_handle,
+      role: user.role || baseSource?.role,
+      isPersonal: isPeople,
+      type: isPeople ? 'user' : user.category,
+      isBandProfile: user.category === 'band',
+      isCreativeProfile: user.category === 'creative',
+      isLabelProfile: user.category === 'label',
+      isPromoterProfile: user.category === 'promoter',
+    };
+
+    const profileData = typeof getProfileForUser === 'function'
+      ? { ...candidatePayload, ...getProfileForUser(candidatePayload), isPersonal: isPeople, type: isPeople ? 'user' : user.category }
+      : candidatePayload;
 
     setSelectedUserProfile(profileData);
   };
@@ -338,55 +377,106 @@ export const FollowersModal: React.FC<FollowersModalProps> = ({
     { key: 'promoter', label: 'Promoters', icon: Ticket, count: counts.promoter },
   ];
 
-  const renderUserRow = (user: any, index: number, groupKey: string = 'general') => (
-    <div 
-      key={`follower-row-${groupKey}-${index}-${user.id || ''}-${user.band_id || ''}-${user.raw_id || ''}-${user.handle || ''}-${user.name || ''}`} 
-      onClick={() => handleNavigateToProfile(user)}
-      className={`flex items-center justify-between p-2.5 bg-zinc-900/90 border border-zinc-800/80 rounded-xl ${rowHoverClass} hover:bg-zinc-800/60 transition-all text-left cursor-pointer group`}
-    >
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 border border-zinc-700/60 group-hover:border-zinc-500 transition-colors">
-          {user?.avatar_url ? (
-            <img 
-              src={user?.avatar_url} 
-              alt={user.display_name || user.handle} 
-              className="w-full h-full object-cover"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className={`w-full h-full ${isPromoterEntity ? 'bg-yellow-950/60 text-yellow-300' : 'bg-violet-950/60 text-violet-300'} flex items-center justify-center text-xs font-bold font-mono`}>
-              {(user.display_name || user.handle || '?').charAt(0).toUpperCase()}
-            </div>
-          )}
-        </div>
-        
-        <div className="flex flex-col min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className={`font-bold text-white truncate text-xs ${isPromoterEntity ? 'group-hover:text-yellow-300' : 'group-hover:text-violet-300'} transition-colors`}>
-              {user.display_name}
-            </span>
-            {getCategoryBadge(user.category)}
-            {user.is_pro && (
-              <span className="text-[8px] px-1 py-0.5 bg-purple-900/60 text-purple-300 border border-purple-500/30 rounded font-mono uppercase font-black">
-                PRO
-              </span>
+  const currentViewerUuid = normalizeUuid(userProfile?.id || userProfile?.user_id);
+
+  const renderUserRow = (user: any, index: number, groupKey: string = 'general') => {
+    void followTick;
+    const rowUuid = normalizeUuid(user.id);
+    const isRowSelf = Boolean(
+      user?.raw?.isYou ||
+      (currentViewerUuid && rowUuid && currentViewerUuid === rowUuid)
+    );
+    const rowFollowPayload = {
+      ...(user.raw && typeof user.raw === 'object' ? user.raw : {}),
+      id: user.id,
+      name: user.display_name,
+      full_name: user.category === 'people' ? user.display_name : user?.raw?.full_name,
+      console_handle: user.handle,
+      isPersonal: user.category === 'people',
+      type: user.category === 'people' ? 'user' : user.category,
+      isBandProfile: user.category === 'band',
+      isCreativeProfile: user.category === 'creative',
+      isLabelProfile: user.category === 'label',
+      isPromoterProfile: user.category === 'promoter',
+    };
+    const isRowFollowed = !isRowSelf && isProfileFollowedGlobally(rowFollowPayload, undefined, userProfile?.id);
+
+    return (
+      <div
+        key={`follower-row-${groupKey}-${index}-${user.id || ''}-${user.band_id || ''}-${user.raw_id || ''}-${user.handle || ''}-${user.name || ''}`}
+        onClick={() => handleNavigateToProfile(user)}
+        className={`flex items-center justify-between gap-2 p-2.5 bg-zinc-900/90 border border-zinc-800/80 rounded-xl ${rowHoverClass} hover:bg-zinc-800/60 transition-all text-left cursor-pointer group`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 border border-zinc-700/60 group-hover:border-zinc-500 transition-colors">
+            {user?.avatar_url ? (
+              <img
+                src={user?.avatar_url}
+                alt={user.display_name || user.handle}
+                className="w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className={`w-full h-full ${isPromoterEntity ? 'bg-yellow-950/60 text-yellow-300' : 'bg-violet-950/60 text-violet-300'} flex items-center justify-center text-xs font-bold font-mono`}>
+                {(user.display_name || user.handle || '?').charAt(0).toUpperCase()}
+              </div>
             )}
           </div>
-          <span className="text-[10px] text-zinc-400 truncate font-mono">@{user.handle}</span>
+
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={`font-bold text-white truncate text-xs ${isPromoterEntity ? 'group-hover:text-yellow-300' : 'group-hover:text-violet-300'} transition-colors`}>
+                {user.display_name}
+              </span>
+              {getCategoryBadge(user.category)}
+              {user.is_pro && (
+                <span className="text-[8px] px-1 py-0.5 bg-purple-900/60 text-purple-300 border border-purple-500/30 rounded font-mono uppercase font-black">
+                  PRO
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] text-zinc-400 truncate font-mono">@{user.handle}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {handleFollowProfile && !isRowSelf && (
+            <button
+              onClick={async (e) => {
+                e.stopPropagation();
+                await handleFollowProfile(rowFollowPayload);
+                setFollowTick((t) => t + 1);
+              }}
+              className={`px-2 py-1 text-[10px] rounded-lg font-mono font-bold transition-all border flex items-center gap-1 ${
+                isRowFollowed
+                  ? 'bg-emerald-950/70 hover:bg-red-950/70 border-emerald-500/40 hover:border-red-500/40 text-emerald-300 hover:text-red-300'
+                  : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-700 text-zinc-200 hover:text-white'
+              }`}
+            >
+              {isRowFollowed ? (
+                <>
+                  <UserCheck className="w-3 h-3" /> Following
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3 h-3" /> Follow
+                </>
+              )}
+            </button>
+          )}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleNavigateToProfile(user);
+            }}
+            className={`px-2.5 py-1 ${actionButtonClass} text-[10px] rounded-lg font-mono font-bold transition-all shrink-0 flex items-center gap-1`}
+          >
+            View <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+          </button>
         </div>
       </div>
-
-      <button 
-        onClick={(e) => {
-          e.stopPropagation();
-          handleNavigateToProfile(user);
-        }}
-        className={`px-2.5 py-1 ${actionButtonClass} text-[10px] rounded-lg font-mono font-bold transition-all shrink-0 flex items-center gap-1`}
-      >
-        View <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-      </button>
-    </div>
-  );
+    );
+  };
 
   return (
     <AnimatePresence>
@@ -421,7 +511,10 @@ export const FollowersModal: React.FC<FollowersModalProps> = ({
                 <span className="flex items-center gap-2 truncate max-w-[320px]">
                   <Users className={`w-4 h-4 shrink-0 ${modalAccentClass}`} />
                   <span className="truncate">
-                    {(selectedUserProfile?.agency_name || selectedUserProfile?.promoter_name || selectedUserProfile?.promoterName || selectedUserProfile?.business_name || selectedUserProfile?.creative_name || selectedUserProfile?.band_name || selectedUserProfile?.bandName || selectedUserProfile?.name || selectedUserProfile?.full_name || 'Profile')}'s {viewingFollowersOrFollowing === 'followers' ? 'Followers' : 'Following'}
+                    {(isPersonalTarget
+                      ? (selectedUserProfile?.name || selectedUserProfile?.full_name || selectedUserProfile?.display_name || selectedUserProfile?.console_handle || 'Profile')
+                      : (selectedUserProfile?.agency_name || selectedUserProfile?.promoter_name || selectedUserProfile?.promoterName || selectedUserProfile?.business_name || selectedUserProfile?.creative_name || selectedUserProfile?.band_name || selectedUserProfile?.bandName || selectedUserProfile?.name || selectedUserProfile?.full_name || 'Profile')
+                    )}'s {viewingFollowersOrFollowing === 'followers' ? 'Followers' : 'Following'}
                   </span>
                 </span>
                 {!liveFollowsLoading && (

@@ -320,6 +320,30 @@ export function normalizeLoadedProfile(data: any): any {
     }
   }
 
+  // Keep sub_tier and subscription_tier in sync regardless of which column was updated
+  const rawSubTier = normalized.sub_tier || normalized.subscription_tier;
+  if (typeof rawSubTier === 'string' && rawSubTier.trim()) {
+    const cleanedTier = rawSubTier.trim().toLowerCase().replace(/-/g, '_');
+    const canonicalSubTier =
+      cleanedTier === 'band_pro' || cleanedTier === 'touring_pro'
+        ? 'touring_pro'
+        : cleanedTier === 'band_pro_plus' || cleanedTier === 'touring_pro_plus'
+          ? 'touring_pro_plus'
+          : cleanedTier === 'free' || cleanedTier === 'free_for_life'
+            ? 'free_for_life'
+            : cleanedTier;
+    normalized.sub_tier = canonicalSubTier;
+    normalized.subscription_tier = normalized.subscription_tier || canonicalSubTier;
+  }
+
+  // Mirror trial timestamps from band_metadata when not present at top-level
+  if (!normalized.trial_started_at && normalized.band_metadata?.trial_started_at) {
+    normalized.trial_started_at = normalized.band_metadata.trial_started_at;
+  }
+  if (!normalized.trial_ends_at && normalized.band_metadata?.trial_ends_at) {
+    normalized.trial_ends_at = normalized.band_metadata.trial_ends_at;
+  }
+
   // Re-verify birthday fields now that console_handle and metadata fields are populated
   if (normalized.birthday_month === null || normalized.birthday_day === null) {
     const postHandleStoredBday = loadBirthdayPrefsFromStorage(normalized);

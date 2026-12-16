@@ -634,6 +634,10 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             userReviews={userReviews}
             setUserReviews={setUserReviews}
             activePlan={activePlan}
+            userProfile={userProfile}
+            setUserProfile={setUserProfile}
+            activeBand={activeBand}
+            activeClearanceLevel={activeClearanceLevel}
             onSelectPlan={(plan) => {
               setActivePlan(plan);
               try {
@@ -871,7 +875,38 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
     }
   };
 
-  return <Suspense fallback={null}>{renderActiveTab()}</Suspense>;
+  const isSecondaryDockTab = [
+    'shows',
+    'sales',
+    'new-sale',
+    'inventory',
+    'add-item',
+    'studio',
+    'finance',
+    'reports',
+    'flights',
+    'checklist',
+    'notes',
+    'guestlist',
+    'setlists',
+    'merchandise-printers',
+    'black-book',
+    'promo-hub',
+    'distro-deck',
+    'on-route-essentials',
+  ].includes(activeTab as string);
+
+  return (
+    <Suspense fallback={null}>
+      {isSecondaryDockTab ? (
+        <div className="flex-1 w-full pb-24 flex flex-col">
+          {renderActiveTab()}
+        </div>
+      ) : (
+        renderActiveTab()
+      )}
+    </Suspense>
+  );
 };
 
 export default MainTabRouter;

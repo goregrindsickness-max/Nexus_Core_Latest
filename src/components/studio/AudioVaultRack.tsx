@@ -206,8 +206,18 @@ export const AudioVaultRack: React.FC<AudioVaultRackProps> = ({
         setPlayingTrackId(null);
       }
     };
+    const handleStudioQuickAction = (e: Event) => {
+      const action = (e as CustomEvent)?.detail?.action;
+      if (action === 'upload-master') {
+        setUploaderOpen(true);
+      }
+    };
     window.addEventListener(STUDIO_EXCLUSIVE_AUDIO_EVENT, handleExclusive);
-    return () => window.removeEventListener(STUDIO_EXCLUSIVE_AUDIO_EVENT, handleExclusive);
+    window.addEventListener('nexus_studio_quick_action', handleStudioQuickAction);
+    return () => {
+      window.removeEventListener(STUDIO_EXCLUSIVE_AUDIO_EVENT, handleExclusive);
+      window.removeEventListener('nexus_studio_quick_action', handleStudioQuickAction);
+    };
   }, []);
 
   const togglePlayTrack = (track: AudioVaultTrack) => {

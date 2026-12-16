@@ -55,6 +55,15 @@ import { InlineReactionsModal } from '../social/modals/InlineReactionsModal';
 import { resolveReactionActor } from '../social/utils/personaResolution';
 import { CommentMediaPicker } from '../social/timeline/CommentMediaPicker';
 import { pushManager } from '../../lib/pushNotifications';
+import {
+  resolveProfileEntityCategory,
+  resolvePostCategoryFromFields,
+  mergePostDataSafely,
+  normalizeAuthorField,
+  normalizeUuid,
+  doesPostBelongOnProfileTimeline,
+  sortPostsNewestFirst,
+} from '../../utils/profileTimelineAndFollows';
 
 export interface TimelinePost {
   id: string;
@@ -308,103 +317,15 @@ const resolveTargetEntityCategory = (
   selectedUserProfile?: any,
   targetProfile?: any
 ): TimelineEntityCategory => {
-  const prof = selectedUserProfile || targetProfile || {};
-  if (
-    prof.isPersonal === true ||
-    prof.isIndustryProPersonal === true ||
-    prof.type === 'user' ||
-    prof.account_type === 'fan_only' ||
-    prof.account_type === 'industry_pro'
-  ) {
-    return 'personal';
-  }
-
-  const candidates = [
-    prof.workspace_type,
-    prof.type,
-    prof.account_type,
-    prof.portalRole,
-    workspaceType,
-    portalRole,
-    prof.role,
-  ]
-    .map((v) => String(v || '').toLowerCase().trim())
-    .filter(Boolean);
-
-  if (prof.isLabelProfile === true || candidates.some((v) => v === 'label' || v.includes('record label'))) {
-    return 'label';
-  }
-  if (prof.isBandProfile === true || prof.isBand === true || candidates.some((v) => v === 'band' || v === 'band / artist')) {
-    return 'band';
-  }
-  if (prof.isCreativeProfile === true || candidates.some((v) => v === 'creative' || v === 'creative pro')) {
-    return 'creative';
-  }
-  if (
-    prof.isPromoterProfile === true ||
-    prof.is_promoter === true ||
-    candidates.some((v) => v === 'promoter' || v === 'promoter / venue' || v === 'venue promoter' || v === 'event promoter')
-  ) {
-    return 'promoter';
-  }
-  return 'personal';
+  const mergedProfile = {
+    ...(targetProfile || {}),
+    ...(selectedUserProfile || {}),
+  };
+  return resolveProfileEntityCategory(mergedProfile, workspaceType, portalRole);
 };
 
 const resolvePostWorkspaceCategory = (item: any, postObj: any): TimelineEntityCategory | '' => {
-  const rawWorkspace = String(
-    postObj?.workspace_type ||
-    postObj?.workspaceType ||
-    postObj?.author?.workspace_type ||
-    postObj?.author?.workspaceType ||
-    item?.workspace_type ||
-    item?.workspaceType ||
-    ''
-  ).toLowerCase().trim();
-
-  const personaId = String(postObj?.persona_id || postObj?.author?.personaId || item?.persona_id || '').toLowerCase().trim();
-  const rawRole = String(
-    postObj?.authorRole ||
-    postObj?.author?.role ||
-    postObj?.role ||
-    item?.authorRole ||
-    item?.role ||
-    ''
-  ).toLowerCase().trim();
-
-  if (rawWorkspace === 'label' || personaId.startsWith('label') || personaId.includes(':label')) return 'label';
-  if (rawWorkspace === 'band' || personaId.startsWith('band') || personaId.includes(':band')) return 'band';
-  if (rawWorkspace === 'creative' || personaId.startsWith('creative') || personaId.includes(':creative')) return 'creative';
-  if (rawWorkspace === 'promoter' || personaId.startsWith('promoter') || personaId.includes(':promoter')) return 'promoter';
-  if (
-    rawWorkspace === 'industry_pro' ||
-    rawWorkspace === 'pro' ||
-    rawWorkspace === 'fan' ||
-    rawWorkspace === 'fan_only' ||
-    rawWorkspace === 'personal' ||
-    rawWorkspace === 'user' ||
-    personaId === 'industry_pro' ||
-    personaId === 'fan' ||
-    personaId === 'personal'
-  ) {
-    return 'personal';
-  }
-
-  if (postObj?.isBandProfile || postObj?.author?.isBand) return 'band';
-  if (rawRole === 'record label' || rawRole === 'label') return 'label';
-  if (rawRole === 'band / artist' || rawRole === 'band' || rawRole === 'artist') return 'band';
-  if (rawRole === 'creative pro' || rawRole === 'creative') return 'creative';
-  if (rawRole === 'promoter / venue' || rawRole === 'venue promoter' || rawRole === 'event promoter' || rawRole === 'promoter') return 'promoter';
-  if (
-    rawRole === 'industry pro' ||
-    rawRole === 'fan' ||
-    rawRole === 'fan supporter' ||
-    rawRole === 'member' ||
-    rawRole === 'community member'
-  ) {
-    return 'personal';
-  }
-
-  return '';
+  return resolvePostCategoryFromFields(item, postObj);
 };
 
 const safeParsePostData = (raw: any): Record<string, any> => {
@@ -483,10 +404,11 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
   const [replyingTo, setReplyingTo] = useState<Record<string, { commentId: string; username: string } | null>>({});
   const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
 
-  // Comment edit & Reaction popover states
+  // Comment edit, delete confirm & Reaction popover states
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentText, setEditingCommentText] = useState<string>('');
   const [viewingReactionsPost, setViewingReactionsPost] = useState<any | null>(null);
+  const [pendingDeletePostId, setPendingDeletePostId] = useState<string | null>(null);
 
   const [commentReactionsState, setCommentReactionsState] = useState<Record<string, { counts: { flame: number; horns: number; like: number }; user: { flame: boolean; horns: boolean; like: boolean } }>>(() => {
     try {
@@ -1399,10 +1321,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
   };
 
   const handleDeleteTimelinePost = async (postId: string) => {
-    if (typeof window !== 'undefined' && !window.confirm('Are you sure you want to remove this transmission from the timeline?')) {
-      return;
-    }
-
+    setPendingDeletePostId(null);
     setPosts(prev => prev.filter(p => p.id !== postId && p.id !== `nexus_post_${postId}`));
 
     try {
@@ -1479,34 +1398,53 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         globalInteractions = await fetchGlobalInteractions();
       } catch (_) {}
 
-      const isEffYou = Boolean(isYou || selectedUserProfile?.isYou);
+      const mergedViewedProfile = {
+        ...(targetProfile || {}),
+        ...(selectedUserProfile || {}),
+      };
+      const isEffYou = Boolean(isYou || selectedUserProfile?.isYou || targetProfile?.isYou);
       const currentViewedCategory = resolveTargetEntityCategory(workspaceType, portalRole, selectedUserProfile, targetProfile);
       const currentIsEntityProfile = currentViewedCategory !== 'personal';
-      let targetId = profileId || userId || selectedProfileId || selectedUserProfile?.id || (isEffYou ? activeUserId : undefined);
-      const ownerUserId = selectedUserProfile?.owner_user_id || targetProfile?.owner_user_id || (isEffYou ? activeUserId : undefined);
-      const targetName = (profileName || selectedProfileName || selectedUserProfile?.name || '').toLowerCase().trim();
-      const targetHandle = (selectedUserProfile?.console_handle || selectedUserProfile?.handle || selectedUserProfile?.username || '').replace(/^@/, '').toLowerCase().trim();
-      const targetFullName = (selectedUserProfile?.full_name || selectedUserProfile?.legal_name || '').toLowerCase().trim();
-      const targetBandName = (selectedUserProfile?.band_name || (selectedUserProfile?.role === 'Band' ? selectedUserProfile?.name : '') || '').toLowerCase().trim();
-      const targetEmail = (selectedUserProfile?.email || '').toLowerCase().trim();
+      const targetId = profileId || userId || selectedProfileId || mergedViewedProfile?.id || (isEffYou ? activeUserId : undefined);
+      const ownerUserId = mergedViewedProfile?.owner_user_id || (isEffYou ? activeUserId : undefined);
+      const targetName = (profileName || selectedProfileName || mergedViewedProfile?.name || mergedViewedProfile?.full_name || '').toLowerCase().trim();
+      const targetHandle = (mergedViewedProfile?.console_handle || mergedViewedProfile?.handle || mergedViewedProfile?.username || '').replace(/^@/, '').toLowerCase().trim();
+      const targetFullName = (mergedViewedProfile?.full_name || mergedViewedProfile?.legal_name || mergedViewedProfile?.legalName || '').toLowerCase().trim();
+      const targetBandName = (mergedViewedProfile?.band_name || mergedViewedProfile?.bandName || (mergedViewedProfile?.role === 'Band' ? mergedViewedProfile?.name : '') || '').toLowerCase().trim();
+      const targetEmail = (mergedViewedProfile?.email || '').toLowerCase().trim();
 
-      const isUUID = (val?: string) => Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
+      // Extract bare UUID even from prefixed IDs like `real-p-<uuid>` / `db-p-<uuid>`
+      let resolvedTargetUUID =
+        normalizeUuid(targetId) ||
+        normalizeUuid(mergedViewedProfile?.raw_id) ||
+        normalizeUuid(mergedViewedProfile?.id) ||
+        (!currentIsEntityProfile ? normalizeUuid(mergedViewedProfile?.user_id || mergedViewedProfile?.userId) : null);
 
       // Only look up personal profiles.id when viewing a personal user timeline (never conflate an entity with its owner's personal profile)
-      let resolvedTargetUUID = isUUID(targetId) ? targetId : null;
       if (!currentIsEntityProfile && !resolvedTargetUUID && (targetFullName || targetName || targetHandle || targetEmail)) {
         try {
           let pQuery = supabase.from('profiles').select('id, full_name, console_handle, email');
           if (targetEmail) {
-            pQuery = pQuery.eq('email', targetEmail);
-          } else if (targetHandle) {
+            pQuery = pQuery.ilike('email', targetEmail);
+          } else if (targetHandle && (targetFullName || targetName)) {
             pQuery = pQuery.or(`console_handle.ilike.%${targetHandle}%,full_name.ilike.%${targetFullName || targetName}%`);
+          } else if (targetHandle) {
+            pQuery = pQuery.ilike('console_handle', `%${targetHandle}%`);
           } else {
             pQuery = pQuery.ilike('full_name', `%${targetFullName || targetName}%`);
           }
-          const { data: matchedProfs } = await pQuery.limit(3);
+          const { data: matchedProfs } = await pQuery.limit(5);
           if (matchedProfs && matchedProfs.length > 0) {
-            resolvedTargetUUID = matchedProfs[0].id;
+            const exact = matchedProfs.find((p: any) => {
+              const pName = String(p?.full_name || '').toLowerCase().trim();
+              const pHandle = String(p?.console_handle || '').replace(/^@/, '').toLowerCase().trim();
+              return (
+                (targetFullName && pName === targetFullName) ||
+                (targetName && pName === targetName) ||
+                (targetHandle && pHandle === targetHandle)
+              );
+            });
+            resolvedTargetUUID = normalizeUuid((exact || matchedProfs[0])?.id);
           }
         } catch (_) {}
       }
@@ -1514,8 +1452,16 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       const activeTargetId = resolvedTargetUUID || targetId;
       const dbCandidateIds = Array.from(
         new Set(
-          [resolvedTargetUUID, isUUID(activeTargetId) ? activeTargetId : null, isUUID(ownerUserId) ? ownerUserId : null]
-            .filter((val): val is string => Boolean(val && val !== 'current'))
+          [
+            resolvedTargetUUID,
+            normalizeUuid(activeTargetId),
+            normalizeUuid(profileId),
+            normalizeUuid(userId),
+            normalizeUuid(selectedUserProfile?.id),
+            normalizeUuid(selectedUserProfile?.raw_id),
+            normalizeUuid(targetProfile?.id),
+            normalizeUuid(ownerUserId),
+          ].filter((val): val is string => Boolean(val && val !== 'current'))
         )
       );
 
@@ -1535,7 +1481,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
       const primaryQueryRes = await query
         .order('created_at', { ascending: false })
-        .limit(50);
+        .limit(100);
 
       let data: any[] | null = primaryQueryRes.data as any[] | null;
       let selectErr = primaryQueryRes.error;
@@ -1552,32 +1498,35 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         }
         const retryQuery = await fallbackQuery
           .order('created_at', { ascending: false })
-          .limit(50);
+          .limit(100);
 
         if (!retryQuery.error && retryQuery.data) {
           data = retryQuery.data as any[];
           selectErr = null;
         }
-      } else if (
-        (!data || data.length === 0 || currentIsEntityProfile || !isEffYou) &&
-        (activeTargetId || targetName || targetHandle || targetFullName)
-      ) {
-        // Also inspect recent network posts so directed wall posts authored by other users appear on entity/profile timelines
-        const recentQuery = await supabase
-          .from('nexus_posts')
-          .select(postColumnsWithData)
-          .order('created_at', { ascending: false })
-          .limit(40);
+      }
 
-        if (!recentQuery.error && Array.isArray(recentQuery.data)) {
-          const baseList = Array.isArray(data) ? [...data] : [];
-          recentQuery.data.forEach((row: any) => {
-            if (row && !baseList.some((existing) => existing?.id === row.id)) {
-              baseList.push(row);
-            }
-          });
-          data = baseList;
-        }
+      // Also inspect recent network posts so directed wall posts and any posts stored under a legacy/alternate profile_id still appear
+      if (!selectErr && (activeTargetId || targetName || targetHandle || targetFullName)) {
+        try {
+          const recentQuery = await supabase
+            .from('nexus_posts')
+            .select(postColumnsWithData)
+            .order('created_at', { ascending: false })
+            .limit(80);
+
+          if (!recentQuery.error && Array.isArray(recentQuery.data)) {
+            const baseList = Array.isArray(data) ? [...data] : [];
+            const existingIds = new Set(baseList.map((row) => String(row?.id || '')));
+            recentQuery.data.forEach((row: any) => {
+              if (row && !existingIds.has(String(row.id || ''))) {
+                baseList.push(row);
+                existingIds.add(String(row.id || ''));
+              }
+            });
+            data = baseList;
+          }
+        } catch (_) {}
       }
 
       // Collect local feed posts from localStorage and feed prop BEFORE filtering so DB rows recover any missing data
@@ -1607,24 +1556,18 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       const resolveMergedPostObj = (item: any): Record<string, any> => {
         const parsedData = safeParsePostData(item?.data);
         const cachedFp = item?.id ? cachedPostById.get(String(item.id)) : undefined;
-        if (!cachedFp) return parsedData;
-        return {
-          ...cachedFp,
-          ...parsedData,
-          author: {
-            ...(cachedFp.author || {}),
-            ...(parsedData.author || {}),
-          },
-        };
+        return mergePostDataSafely(parsedData, cachedFp);
       };
 
       // Combine database data and local feed items with de-duplication
       const combinedRaw: any[] = [...(data || [])];
+      const combinedIdSet = new Set(combinedRaw.map((item) => String(item?.id || '')));
       localFeedItems.forEach((localItem) => {
         if (!localItem) return;
-        const localId = localItem.id;
-        if (!combinedRaw.some((item) => item.id === localId)) {
+        const localId = String(localItem.id || '');
+        if (!localId || !combinedIdSet.has(localId)) {
           combinedRaw.push(localItem);
+          if (localId) combinedIdSet.add(localId);
         }
       });
       data = combinedRaw;
@@ -1641,16 +1584,16 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       );
       const explicitEntityIdSet = new Set(
         [
-          selectedUserProfile?.label_id,
-          selectedUserProfile?.band_id,
-          selectedUserProfile?.creative_id,
-          selectedUserProfile?.promoter_id,
-          selectedUserProfile?.slug,
-          selectedUserProfile?.label_url_slug,
+          mergedViewedProfile?.label_id,
+          mergedViewedProfile?.band_id,
+          mergedViewedProfile?.creative_id,
+          mergedViewedProfile?.promoter_id,
+          mergedViewedProfile?.slug,
+          mergedViewedProfile?.label_url_slug,
           profileId,
           userId,
           selectedProfileId,
-          selectedUserProfile?.id,
+          mergedViewedProfile?.id,
           activeTargetId,
           targetId,
         ]
@@ -1661,178 +1604,52 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         Array.from(explicitEntityIdSet).filter(
           (id) =>
             !ownerIdSet.has(id) ||
-            id === String(selectedUserProfile?.label_id || '').toLowerCase().trim() ||
-            id === String(selectedUserProfile?.band_id || '').toLowerCase().trim() ||
-            id === String(selectedUserProfile?.creative_id || '').toLowerCase().trim() ||
-            id === String(selectedUserProfile?.promoter_id || '').toLowerCase().trim()
+            id === String(mergedViewedProfile?.label_id || '').toLowerCase().trim() ||
+            id === String(mergedViewedProfile?.band_id || '').toLowerCase().trim() ||
+            id === String(mergedViewedProfile?.creative_id || '').toLowerCase().trim() ||
+            id === String(mergedViewedProfile?.promoter_id || '').toLowerCase().trim()
         )
       );
 
+      const timelineTargetDescriptor = {
+        viewedCategory: currentViewedCategory,
+        isEffYou,
+        targetIds: [
+          resolvedTargetUUID,
+          activeTargetId,
+          targetId,
+          profileId,
+          userId,
+          selectedProfileId,
+          mergedViewedProfile?.id,
+          mergedViewedProfile?.raw_id,
+          !currentIsEntityProfile ? mergedViewedProfile?.user_id : null,
+          !currentIsEntityProfile ? mergedViewedProfile?.userId : null,
+          isEffYou ? loggedInUserInfo.id : null,
+        ].filter(Boolean) as string[],
+        ownerIds: Array.from(ownerIdSet),
+        strictEntityOnlyIds: Array.from(strictEntityOnlyIds),
+        targetNames: [
+          targetName,
+          targetFullName,
+          currentIsEntityProfile ? targetBandName : '',
+          mergedViewedProfile?.display_name || '',
+          mergedViewedProfile?.business_name || '',
+          mergedViewedProfile?.creative_name || '',
+          mergedViewedProfile?.label_company_name || '',
+          mergedViewedProfile?.label_name || '',
+          mergedViewedProfile?.agency_name || '',
+          mergedViewedProfile?.promoter_name || '',
+        ].filter(Boolean) as string[],
+        targetHandles: [targetHandle].filter(Boolean) as string[],
+        targetEmail,
+        loggedInIds: [loggedInUserInfo.id].filter(Boolean) as string[],
+        loggedInNames: [loggedInUserInfo.name, loggedInUserInfo.fullName].filter(Boolean) as string[],
+        loggedInHandles: [loggedInUserInfo.handle].filter(Boolean) as string[],
+      };
+
       const isMatchingProfilePost = (item: any, postObj: any) => {
-        const itemProfileId = item.profile_id || item.author_id || item.user_id || postObj.profile_id || postObj.postedBy || postObj.author?.id || postObj.author_id || postObj.userId || postObj.authorId;
-        const authorName = String(
-          postObj.author?.name ||
-          postObj.authorName ||
-          postObj.author?.username ||
-          item.author_name ||
-          item.author_handle ||
-          ''
-        ).replace(/^@/, '').toLowerCase().trim();
-
-        const authorHandle = String(
-          postObj.author?.console_handle ||
-          postObj.author?.handle ||
-          postObj.author?.username ||
-          ''
-        ).replace(/^@/, '').toLowerCase().trim();
-
-        const authorFullName = String(
-          postObj.author?.full_name ||
-          postObj.author?.legal_name ||
-          postObj.author?.realName ||
-          postObj.authorFullName ||
-          ''
-        ).toLowerCase().trim();
-
-        const loggedInId = loggedInUserInfo.id;
-        const loggedInName = (loggedInUserInfo.name || '').toLowerCase().trim();
-        const loggedInHandle = (loggedInUserInfo.handle || '').toLowerCase().trim();
-        const loggedInFullName = (loggedInUserInfo.fullName || '').toLowerCase().trim();
-
-        const postCategory = resolvePostWorkspaceCategory(item, postObj);
-        const postAuthorEntityId = String(
-          postObj.author?.entityId ||
-          postObj.entityId ||
-          postObj.label_id ||
-          postObj.band_id ||
-          postObj.creative_id ||
-          postObj.promoter_id ||
-          ''
-        ).toLowerCase().trim();
-        const postAuthorEntitySlug = String(postObj.author?.entitySlug || postObj.entitySlug || '').toLowerCase().trim();
-
-        const isDirectedPost = Boolean(
-          postObj.is_timeline_post ||
-          postObj.target_profile_id ||
-          postObj.recipient ||
-          item.is_timeline_post
-        );
-        const directedTargetId = String(postObj.target_profile_id || postObj.recipient?.id || '').toLowerCase().trim();
-        const directedTargetName = String(postObj.target_profile_name || postObj.recipient?.name || '').toLowerCase().trim();
-        const directedTargetHandle = String(postObj.recipient?.handle || '').replace(/^@/, '').toLowerCase().trim();
-        const directedTargetWorkspace = String(postObj.target_workspace_type || postObj.recipient?.workspace_type || '').toLowerCase().trim();
-
-        // Check if this post is an intentional directed timeline post to the active profile/entity
-        const isDirectedToTargetProfile = Boolean(
-          isDirectedPost && (
-            (currentIsEntityProfile
-              ? (
-                  (directedTargetId && strictEntityOnlyIds.has(directedTargetId)) ||
-                  (directedTargetName && targetName && directedTargetName === targetName) ||
-                  (directedTargetHandle && targetHandle && directedTargetHandle === targetHandle) ||
-                  (directedTargetId && ownerIdSet.has(directedTargetId) && directedTargetWorkspace === currentViewedCategory)
-                )
-              : (
-                  (activeTargetId && (directedTargetId === String(activeTargetId).toLowerCase() || (postObj.is_timeline_post && String(item.profile_id || '').toLowerCase() === String(activeTargetId).toLowerCase()))) ||
-                  (targetName && directedTargetName && directedTargetName === targetName) ||
-                  (targetHandle && directedTargetHandle && directedTargetHandle === targetHandle)
-                )
-            )
-          )
-        );
-
-        // ENTITY TIMELINE ISOLATION (Record Label, Band, Creative Pro, Venue Promoter)
-        if (currentIsEntityProfile) {
-          if (isDirectedToTargetProfile) return true;
-          if (isDirectedPost) return false;
-
-          // Strictly reject posts belonging to any other workspace/category (e.g., personal Industry Pro, Fan, Band, etc.)
-          if (postCategory && postCategory !== currentViewedCategory) {
-            return false;
-          }
-
-          const matchesEntityId = Boolean(
-            (postAuthorEntityId && strictEntityOnlyIds.has(postAuthorEntityId)) ||
-            (postAuthorEntitySlug && strictEntityOnlyIds.has(postAuthorEntitySlug)) ||
-            (postObj.author?.id && strictEntityOnlyIds.has(String(postObj.author.id).toLowerCase().trim()))
-          );
-          const matchesEntityName = Boolean(
-            (targetName && targetName.length > 1 && authorName && authorName === targetName) ||
-            (targetBandName && targetBandName.length > 1 && authorName && authorName === targetBandName) ||
-            (targetHandle && targetHandle.length > 0 && ((authorHandle && authorHandle === targetHandle) || (authorName && authorName === targetHandle)))
-          );
-
-          // If post has no workspace/role tag at all, require an explicit entity ID or entity name match
-          if (!postCategory) {
-            return matchesEntityId || matchesEntityName;
-          }
-
-          // Post has matching category (e.g., both 'label' or both 'band'): verify it belongs to THIS specific entity
-          if (matchesEntityId || matchesEntityName) {
-            return true;
-          }
-          // Reject if it clearly carries a different entity's ID or distinct entity author name
-          if (postAuthorEntityId && !ownerIdSet.has(postAuthorEntityId)) {
-            return false;
-          }
-          if (authorName && authorName.length > 1 && authorName !== 'user' && authorName !== 'nexus user') {
-            return false;
-          }
-          return Boolean(
-            (itemProfileId && strictEntityOnlyIds.has(String(itemProfileId).toLowerCase().trim())) ||
-            (itemProfileId && ownerIdSet.has(String(itemProfileId).toLowerCase().trim()))
-          );
-        }
-
-        // PERSONAL PROFILE TIMELINE ISOLATION (Industry Pro / Fan)
-        // Reject entity posts so Label / Band / Creative / Promoter posts do not pollute personal timelines
-        if (!isDirectedToTargetProfile && postCategory && postCategory !== 'personal') {
-          return false;
-        }
-        if (isDirectedPost && !isDirectedToTargetProfile) {
-          return false;
-        }
-
-        const isAuthoredByLoggedInUser = Boolean(
-          (loggedInId && (
-            item.author_id === loggedInId ||
-            postObj.author_id === loggedInId ||
-            postObj.author?.id === loggedInId ||
-            (!postObj.is_timeline_post && item.profile_id === loggedInId && (!activeTargetId || activeTargetId === loggedInId))
-          )) ||
-          (loggedInHandle && loggedInHandle.length > 1 && loggedInHandle !== 'user' && (authorHandle === loggedInHandle || authorName === loggedInHandle)) ||
-          (loggedInFullName && loggedInFullName.length > 1 && loggedInFullName !== 'user' && (authorFullName === loggedInFullName || authorName === loggedInFullName)) ||
-          (loggedInName && loggedInName.length > 1 && loggedInName !== 'you' && loggedInName !== 'user' && authorName === loggedInName)
-        );
-
-        // CASE 1: Viewing someone else's personal profile
-        if (!isEffYou) {
-          if (isDirectedToTargetProfile) return true;
-          if (isAuthoredByLoggedInUser) return false;
-
-          if (activeTargetId && itemProfileId && itemProfileId === activeTargetId) return true;
-          if (activeTargetId && (item.profile_id === activeTargetId || postObj.profile_id === activeTargetId || postObj.author?.id === activeTargetId || postObj.author_id === activeTargetId)) {
-            return true;
-          }
-          if (targetHandle && targetHandle.length > 0 && authorHandle && authorHandle === targetHandle) return true;
-          if (targetName && targetName.length > 1 && authorName && authorName === targetName) return true;
-          if (targetFullName && targetFullName.length > 1) {
-            if ((authorFullName && authorFullName === targetFullName) || (authorName && authorName === targetFullName) || (postObj.author?.realName && String(postObj.author.realName).toLowerCase().trim() === targetFullName)) {
-              return true;
-            }
-          }
-          return false;
-        }
-
-        // CASE 2: Viewing logged-in user's own personal profile
-        if (isDirectedToTargetProfile) return true;
-        if (isAuthoredByLoggedInUser) return true;
-        if (activeTargetId && itemProfileId && (itemProfileId === activeTargetId || (loggedInId && itemProfileId === loggedInId))) return true;
-        if (targetHandle && targetHandle.length > 0 && ((authorHandle && authorHandle === targetHandle) || (authorName && authorName === targetHandle))) return true;
-        if (targetName && targetName.length > 1 && authorName && authorName === targetName) return true;
-        if (targetFullName && targetFullName.length > 1 && ((authorFullName && authorFullName === targetFullName) || (authorName && authorName === targetFullName))) return true;
-
-        return false;
+        return doesPostBelongOnProfileTimeline(item, postObj, timelineTargetDescriptor);
       };
 
       const formattedPosts: TimelinePost[] = (data || []).filter((item: any) => {
@@ -2133,6 +1950,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
               const feedUserReactions = { ...(fp.user_reactions || {}), ...serverUserReacts };
               const fpWorkspace = fp.workspace_type || fp.workspaceType || fp.author?.workspace_type || (isFeedTargetPost ? (currentIsEntityProfile ? currentViewedCategory : selectedUserProfile?.active_workspace || '') : '') || '';
 
+              const fpAuthorObj = normalizeAuthorField(fp.author);
               const formatted = mergePostWithReactions({
                 id: fp.id,
                 profile_id: fp.profile_id || (isEffYou ? targetId : fp.authorId || fp.author_id || fp.userId),
@@ -2147,12 +1965,12 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                 target_profile_name: fp.target_profile_name,
                 is_timeline_post: fpDirected,
                 author: {
-                  id: fp.author?.id || fp.authorId || undefined,
-                  entityId: fp.author?.entityId || fp.entityId || undefined,
-                  name: fp.author?.name || fp.authorName || (isFeedTargetPost ? (selectedProfileName || targetDisplayName) : 'User'),
-                  avatar: fp.author?.avatar || fp.authorAvatar || (isFeedTargetPost ? (selectedUserProfile?.avatar_url || selectedUserProfile?.avatar) : null) || null,
-                  role: fp.author?.role || fp.authorRole || (isFeedTargetPost ? selectedUserProfile?.role : 'Member'),
-                  full_name: fp.author?.full_name || fp.authorFullName || (isFeedTargetPost && !currentIsEntityProfile ? selectedUserProfile?.full_name : undefined),
+                  id: fpAuthorObj.id || fp.authorId || undefined,
+                  entityId: fpAuthorObj.entityId || fp.entityId || undefined,
+                  name: fpAuthorObj.name || fp.authorName || (isFeedTargetPost ? (selectedProfileName || targetDisplayName) : 'User'),
+                  avatar: fpAuthorObj.avatar || fp.authorAvatar || (isFeedTargetPost ? (selectedUserProfile?.avatar_url || selectedUserProfile?.avatar) : null) || null,
+                  role: fpAuthorObj.role || fp.authorRole || (isFeedTargetPost ? selectedUserProfile?.role : 'Member'),
+                  full_name: fpAuthorObj.full_name || fp.authorFullName || (isFeedTargetPost && !currentIsEntityProfile ? selectedUserProfile?.full_name : undefined),
                   workspace_type: fpWorkspace
                 },
                 workspace_type: fpWorkspace,
@@ -2173,18 +1991,19 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                 bandcampData: fp.bandcampData || fp.bandcamp_data
               }, activeUserId);
 
-              formattedPosts.unshift(formatted);
+              formattedPosts.push(formatted);
             } else {
               if (fp.pollData && !existing.pollData) {
                 existing.pollData = fp.pollData;
               }
-              if ((!existing.author?.name || existing.author.name === 'Nexus User') && (fp.author?.name || fp.authorName)) {
+              const fpAuthorObj = normalizeAuthorField(fp.author);
+              if ((!existing.author?.name || existing.author.name === 'Nexus User') && (fpAuthorObj.name || fp.authorName)) {
                 existing.author = {
                   ...(existing.author || {}),
-                  name: fp.author?.name || fp.authorName,
-                  avatar: fp.author?.avatar || fp.authorAvatar || existing.author?.avatar,
-                  role: fp.author?.role || fp.authorRole || existing.author?.role,
-                  workspace_type: fp.workspace_type || fp.author?.workspace_type || existing.author?.workspace_type
+                  name: fpAuthorObj.name || fp.authorName,
+                  avatar: fpAuthorObj.avatar || fp.authorAvatar || existing.author?.avatar,
+                  role: fpAuthorObj.role || fp.authorRole || existing.author?.role,
+                  workspace_type: fp.workspace_type || fpAuthorObj.workspace_type || existing.author?.workspace_type
                 };
               }
             }
@@ -2217,7 +2036,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         return true;
       });
 
-      setPosts(deduplicatedPosts);
+      setPosts(sortPostsNewestFirst(deduplicatedPosts));
     } catch (err: any) {
       console.error('Error loading timeline posts:', err);
       setError(err.message || 'Failed to fetch posts');
@@ -2236,6 +2055,8 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     selectedUserProfile?.id,
     selectedUserProfile?.name,
     selectedUserProfile?.full_name,
+    selectedUserProfile?.email,
+    selectedUserProfile?.console_handle,
     selectedUserProfile?.avatar_url,
     selectedUserProfile?.avatar,
     selectedUserProfile?.role,
@@ -2247,6 +2068,11 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     selectedUserProfile?.creative_id,
     selectedUserProfile?.promoter_id,
     selectedUserProfile?.isPersonal,
+    targetProfile?.id,
+    targetProfile?.full_name,
+    targetProfile?.console_handle,
+    targetProfile?.account_type,
+    feed?.length,
   ]);
 
   const timelineProfileKey = [
@@ -2327,10 +2153,34 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           }} 
         />
 
-        <div className="flex items-center justify-between mb-2.5">
-          <div className="flex items-center gap-2.5">
-            {/* Active persona avatar */}
-            <div className="w-8 h-8 rounded-full bg-zinc-900 border border-zinc-700 overflow-hidden flex items-center justify-center shrink-0">
+        <div className="flex flex-col items-center text-center gap-2 mb-3">
+          <div className="text-xs font-mono font-bold text-zinc-100 tracking-wide flex items-center justify-center gap-1.5 flex-wrap">
+            {isEffYou ? (
+              <>
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>POST TO YOUR TIMELINE</span>
+              </>
+            ) : (
+              <>
+                <MessageSquarePlus className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span>
+                  TRANSMIT TO <span className="text-rose-400">@{targetHandle || targetDisplayName}</span>'S TIMELINE
+                </span>
+              </>
+            )}
+          </div>
+
+          <p className="text-[11px] font-mono text-zinc-400 leading-snug max-w-md px-1">
+            {isEffYou
+              ? (isEntityProfile
+                  ? `Share an update or announcement directly to ${targetDisplayName}'s timeline`
+                  : 'Share an update or announcement directly to your personal timeline')
+              : `Leave a message, transmission, or review for ${targetDisplayName}`}
+          </p>
+
+          {/* Active persona avatar + selector centered cleanly */}
+          <div className="flex items-center justify-center gap-2 w-full pt-0.5">
+            <div className="w-7 h-7 rounded-full bg-zinc-900 border border-zinc-700 overflow-hidden flex items-center justify-center shrink-0">
               {activePersona.avatar && isValidStorageOrImageUrl(activePersona.avatar) ? (
                 <img src={activePersona.avatar} alt="" className="w-full h-full object-cover" />
               ) : (
@@ -2340,49 +2190,27 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
               )}
             </div>
 
-            <div>
-              <div className="text-xs font-mono font-bold text-zinc-200 flex items-center gap-1.5 flex-wrap">
-                {isEffYou ? (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>POST TO YOUR TIMELINE</span>
-                  </>
-                ) : (
-                  <>
-                    <MessageSquarePlus className="w-3.5 h-3.5 text-rose-400" />
-                    <span>
-                      TRANSMIT TO <span className="text-rose-400">@{targetHandle || targetDisplayName}</span>'S TIMELINE
-                    </span>
-                  </>
-                )}
+            {availableIdentities.length > 1 ? (
+              <div className="relative max-w-[calc(100%-2.5rem)]">
+                <select
+                  value={posterPersonaId}
+                  onChange={(e) => setPosterPersonaId(e.target.value)}
+                  className="w-full max-w-[260px] sm:max-w-[320px] truncate bg-zinc-900/90 border border-zinc-700/80 text-zinc-200 text-[10px] font-mono font-bold rounded-lg pl-2.5 pr-6 py-1.5 focus:outline-none focus:border-cyan-500/70 cursor-pointer appearance-none"
+                >
+                  {availableIdentities.map(persona => (
+                    <option key={persona.id} value={persona.id}>
+                      As: {persona.name} ({persona.role})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-3 h-3 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
-              <p className="text-[10px] font-mono text-zinc-500">
-                {isEffYou
-                  ? (isEntityProfile
-                      ? `Share an update or announcement directly to ${targetDisplayName}'s timeline`
-                      : 'Share an update or announcement directly to your personal timeline')
-                  : `Leave a message, transmission, or review for ${targetDisplayName}`}
-              </p>
-            </div>
+            ) : (
+              <span className="text-[10px] font-mono font-semibold text-zinc-400 truncate max-w-[240px]">
+                Posting as <span className="text-zinc-200">{activePersona.name}</span>
+              </span>
+            )}
           </div>
-
-          {/* Persona selector if multiple identities exist */}
-          {availableIdentities.length > 1 && (
-            <div className="relative">
-              <select
-                value={posterPersonaId}
-                onChange={(e) => setPosterPersonaId(e.target.value)}
-                className="bg-zinc-900 border border-zinc-700 text-zinc-300 text-[10px] font-mono font-bold rounded-lg px-2 py-1 focus:outline-none focus:border-rose-500 cursor-pointer appearance-none pr-6"
-              >
-                {availableIdentities.map(persona => (
-                  <option key={persona.id} value={persona.id}>
-                    As: {persona.name} ({persona.role})
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3 h-3 text-zinc-500 absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          )}
         </div>
 
         {/* Composer Form */}
@@ -2740,14 +2568,33 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                     </span>
 
                     {canDeleteThisPost && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTimelinePost(post.id)}
-                        className="p-1 text-zinc-600 hover:text-rose-400 hover:bg-zinc-900/80 rounded transition-colors cursor-pointer"
-                        title="Delete transmission"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      pendingDeletePostId === post.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTimelinePost(post.id)}
+                            className="px-2 py-0.5 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[9px] font-mono font-bold uppercase cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeletePostId(null)}
+                            className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[9px] font-mono uppercase cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeletePostId(post.id)}
+                          className="p-1 text-zinc-600 hover:text-rose-400 hover:bg-zinc-900/80 rounded transition-colors cursor-pointer"
+                          title="Delete transmission"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>

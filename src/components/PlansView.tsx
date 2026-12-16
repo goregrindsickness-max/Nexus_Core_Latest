@@ -1,27 +1,24 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Shield, 
-  Clock, 
-  ChevronDown, 
-  ChevronUp, 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
   ChevronLeft,
-  Check, 
-  Star, 
-  Gift, 
-  RefreshCw, 
-  ArrowRight,
-  TrendingUp,
+  ChevronDown,
+  ChevronUp,
+  Check,
+  Shield,
+  RefreshCw,
+  CreditCard,
   Sliders,
-  DollarSign,
-  Award
+  Layers,
+  X,
+  AlertTriangle,
+  ExternalLink,
 } from 'lucide-react';
-import { UserReview } from '../types';
-import { BAND_PORTAL_BILLING } from '../config/billingMatrix';
+import { Band, UserProfile, UserReview } from '../types';
+import { BAND_PORTAL_BILLING, getAccountBillingStatus } from '../config/billingMatrix';
 import { safeSetLocalStorageItem } from '../utils/safeStorage';
 import { authFetch } from '../utils/apiConfig';
 
-interface PlansViewProps {
+export interface PlansViewProps {
   onBack: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
@@ -29,1108 +26,1131 @@ interface PlansViewProps {
   setUserReviews?: React.Dispatch<React.SetStateAction<UserReview[]>>;
   activePlan?: string;
   onSelectPlan?: (planCode: string) => void;
+  userProfile?: UserProfile | null;
+  setUserProfile?: React.Dispatch<React.SetStateAction<UserProfile | null>>;
+  activeBand?: Band | null;
+  activeClearanceLevel?: number;
 }
+
+type CanonicalBandTier =
+  | 'free_for_life'
+  | 'touring_pro'
+  | 'touring_pro_plus'
+  | 'per_tour'
+  | 'per_show';
+
+const normalizeBandTier = (raw?: string | null): CanonicalBandTier => {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if (cleaned === 'touring_pro_plus' || cleaned === 'band_pro_plus') return 'touring_pro_plus';
+  if (cleaned === 'touring_pro' || cleaned === 'band_pro') return 'touring_pro';
+  if (cleaned === 'per_tour') return 'per_tour';
+  if (cleaned === 'per_show') return 'per_show';
+  return 'free_for_life';
+};
+
+const TIER_DISPLAY_NAMES: Record<CanonicalBandTier, string> = {
+  free_for_life: 'Free Plan',
+  touring_pro: BAND_PORTAL_BILLING.tiers.touring_pro.name,
+  touring_pro_plus: BAND_PORTAL_BILLING.tiers.touring_pro_plus.name,
+  per_tour: BAND_PORTAL_BILLING.singleUsePasses.per_tour.name,
+  per_show: BAND_PORTAL_BILLING.singleUsePasses.per_show.name,
+};
+
+const FAQ_ITEMS = [
+  {
+    id: 'trial',
+    question: 'What happens when my 14-day trial ends?',
+    answer:
+      'Your workspace moves to the Free tier with standard limits. None of your shows, merch inventory, audio files, or rosters are deleted—you can upgrade at any time to unlock full capacity.',
+  },
+  {
+    id: 'manage',
+    question: 'How do I manage or cancel my subscription?',
+    answer:
+      'Click "Manage Subscription" at the top of this page to open the Stripe Billing Portal. You can update payment methods, download invoices, switch plans, or cancel anytime with no cancellation fees.',
+  },
+  {
+    id: 'passes',
+    question: 'How do Per Show and Per Tour passes work?',
+    answer: `Per Show ($${BAND_PORTAL_BILLING.singleUsePasses.per_show.price.toFixed(2)}) unlocks full POS, live tally, and settlement exports for ${BAND_PORTAL_BILLING.singleUsePasses.per_show.showLimit} show. Per Tour ($${BAND_PORTAL_BILLING.singleUsePasses.per_tour.price.toFixed(2)}) covers up to ${BAND_PORTAL_BILLING.singleUsePasses.per_tour.dateLimit} dates as a one-time payment with no recurring billing.`,
+  },
+  {
+    id: 'switching',
+    question: 'Can I switch between Touring Pro, Touring Pro+, or billing cycles?',
+    answer:
+      'Yes. Upgrades, downgrades, and monthly-to-annual switches are prorated automatically through Stripe so you only pay the difference.',
+  },
+  {
+    id: 'payments',
+    question: 'What payment methods are accepted?',
+    answer:
+      'We accept Visa, Mastercard, American Express, Apple Pay, and Google Pay processed securely through Stripe Checkout.',
+  },
+] as const;
 
 export default function PlansView({
   onBack,
   triggerNotification,
   addLog,
   activePlan,
-  onSelectPlan
+  onSelectPlan,
+  userProfile: userProfileProp,
+  setUserProfile: setUserProfileProp,
+  activeBand,
+  activeClearanceLevel,
 }: PlansViewProps) {
-  const [userProfile, setUserProfile] = useState<any>(null);
-  
-  const isRosterOwner = React.useMemo(() => {
-    const roleLower = (userProfile?.role || '').toLowerCase();
-    if (!userProfile?.role || roleLower === 'manager') return true;
-    return roleLower.includes('owner');
-  }, [userProfile]);
-
-  // Billing cycle state
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
-  const [isProcessing, setIsProcessing] = useState<string | null>(null);
-  const [cancelLoading, setCancelLoading] = useState<boolean>(false);
-
-  // Countdown clock state (05 days, 04 hours, 55 mins, 51 secs)
-  const [countdown, setCountdown] = useState({
-    days: 5,
-    hours: 4,
-    minutes: 55,
-    seconds: 51
-  });
-
-  // Calculator expansion state
-  const [showCalculator, setShowCalculator] = useState<boolean>(false);
-  const [showsPerMonth, setShowsPerMonth] = useState<number>(12);
-
-  // Feature comparison toggle state
-  const [showComparison, setShowComparison] = useState<boolean>(false);
-
-  // Single use options panel nested toggle state
-  const [perShowExpanded, setPerShowExpanded] = useState<boolean>(false);
-  const [perTourExpanded, setPerTourExpanded] = useState<boolean>(false);
-
-  // Dynamic FAQs accordion state
-  const [faqOpen, setFaqOpen] = useState<{ [key: string]: boolean }>({
-    trial: false,
-    cancel: false,
-    refunds: false,
-    pertour: false,
-    payment: false,
-    upgrade: false,
-    secure: false
-  });
-
-  // Countdown ticker logic
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev.seconds > 0) {
-          return { ...prev, seconds: prev.seconds - 1 };
-        } else if (prev.minutes > 0) {
-          return { ...prev, minutes: prev.minutes - 1, seconds: 59 };
-        } else if (prev.hours > 0) {
-          return { ...prev, hours: prev.hours - 1, minutes: 59, seconds: 59 };
-        } else if (prev.days > 0) {
-          return { days: prev.days - 1, hours: 23, minutes: 59, seconds: 59 };
-        }
-        return prev;
-      });
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, []);
-
-  // Hydrate user profile from localStorage
-  useEffect(() => {
+  const [localProfile, setLocalProfile] = useState<any>(() => {
+    if (userProfileProp) return userProfileProp;
     try {
       const stored = localStorage.getItem('nexus_core_user_profile');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        queueMicrotask(() => {
-          setUserProfile(parsed);
-        });
-      }
-    } catch (e) {
-      console.error('[PLANS HYDRATION ERROR]', e);
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
     }
+  });
+
+  useEffect(() => {
+    if (userProfileProp) {
+      setLocalProfile(userProfileProp);
+    }
+  }, [userProfileProp]);
+
+  useEffect(() => {
+    const handleProfileSync = (e: Event) => {
+      const detail = (e as CustomEvent<any>).detail;
+      if (detail && typeof detail === 'object') {
+        setLocalProfile(detail);
+      }
+    };
+    window.addEventListener('nexus_core_user_profile_updated', handleProfileSync);
+    return () => window.removeEventListener('nexus_core_user_profile_updated', handleProfileSync);
   }, []);
 
-  // Format single values to two digit strings
-  const padZero = (n: number) => n.toString().padStart(2, '0');
+  const effectiveProfile = userProfileProp || localProfile;
 
-  // Trigger Stripe licensing checkout handshake payload injection
+  // True Band Ownership Check — verifies IDs / ownership metadata / clearance, NEVER role string matching
+  const canManageBilling = useMemo(() => {
+    if (!effectiveProfile) return true;
+
+    const userId = effectiveProfile.id || effectiveProfile.uid;
+    const workspace = String(
+      effectiveProfile.active_workspace || effectiveProfile.account_type || ''
+    )
+      .trim()
+      .toLowerCase();
+
+    // Personal / Promoter / Label / Creative account owners manage their own billing directly
+    if (!activeBand || (workspace && workspace !== 'band' && workspace !== 'artist')) {
+      return true;
+    }
+
+    const bandAny = activeBand as any;
+    const ownerId =
+      bandAny.owner_id || bandAny.creator_id || bandAny.created_by || bandAny.user_id || null;
+
+    if (ownerId && userId && String(ownerId) === String(userId)) {
+      return true;
+    }
+
+    if (typeof activeClearanceLevel === 'number' && activeClearanceLevel >= 5) {
+      return true;
+    }
+
+    // Legacy/local band without an explicit remote owner_id belongs to the current account
+    if (!ownerId) {
+      return true;
+    }
+
+    if (
+      effectiveProfile.band_id &&
+      activeBand.id &&
+      String(effectiveProfile.band_id) === String(activeBand.id) &&
+      (typeof activeClearanceLevel !== 'number' || activeClearanceLevel >= 4)
+    ) {
+      return true;
+    }
+
+    return false;
+  }, [effectiveProfile, activeBand, activeClearanceLevel]);
+
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
+  const [isProcessing, setIsProcessing] = useState<string | null>(null);
+  const [portalLoading, setPortalLoading] = useState<boolean>(false);
+  const [cancelLoading, setCancelLoading] = useState<boolean>(false);
+  const [showCancelModal, setShowCancelModal] = useState<boolean>(false);
+  const [showCalculator, setShowCalculator] = useState<boolean>(false);
+  const [showsPerMonth, setShowsPerMonth] = useState<number>(8);
+  const [openFaqId, setOpenFaqId] = useState<string | null>(null);
+
+  const touringPro = BAND_PORTAL_BILLING.tiers.touring_pro;
+  const touringProPlus = BAND_PORTAL_BILLING.tiers.touring_pro_plus;
+  const perShow = BAND_PORTAL_BILLING.singleUsePasses.per_show;
+  const perTour = BAND_PORTAL_BILLING.singleUsePasses.per_tour;
+
+  const isAnnual = billingCycle === 'yearly';
+
+  const billingStatus = useMemo(
+    () => getAccountBillingStatus(effectiveProfile, activePlan),
+    [effectiveProfile, activePlan]
+  );
+
+  const currentTier: CanonicalBandTier = useMemo(() => {
+    const profileTier = normalizeBandTier(
+      effectiveProfile?.sub_tier || effectiveProfile?.subscription_tier
+    );
+    if (profileTier !== 'free_for_life') return profileTier;
+    return normalizeBandTier(activePlan);
+  }, [effectiveProfile, activePlan]);
+
+  const hasPaidPlan = billingStatus.state === 'subscribed';
+  const hasRecurringPlan =
+    currentTier === 'touring_pro' || currentTier === 'touring_pro_plus';
+
+  const trialInfo = useMemo(
+    () => ({
+      inTrial: billingStatus.state === 'trial_active',
+      expired: billingStatus.state === 'trial_expired_free',
+      daysLeft: billingStatus.daysRemaining,
+      endDateLabel: billingStatus.formattedTrialEndDate,
+    }),
+    [billingStatus]
+  );
+
+  useEffect(() => {
+    if (!showCancelModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !cancelLoading) {
+        setShowCancelModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCancelModal, cancelLoading]);
+
   const handleSelectPlan = async (tierId: string) => {
-    if (!isRosterOwner) {
-      triggerNotification("RESTRICTED: Only the primary account owner is authorized to execute subscription contract upgrades.");
+    if (!canManageBilling) {
+      triggerNotification(
+        'Only the band owner can modify subscription plans for this workspace.'
+      );
       return;
     }
 
     setIsProcessing(tierId);
-    let selectedProductName = '';
-    if (tierId === 'touring_pro') selectedProductName = 'Touring Pro';
-    else if (tierId === 'touring_pro_plus') selectedProductName = 'Touring Pro +';
-    else if (tierId === 'per_tour') selectedProductName = 'Per Tour';
-    else selectedProductName = 'Per Show';
-
-    addLog(`[STRI_CONN] Handshaking Stripe billing session for plan "${tierId}"...`);
+    addLog(`[BILLING] Initializing Stripe checkout session for "${tierId}" (${billingCycle})...`);
 
     try {
-      const stripeCustomerId = userProfile?.creative_metadata?.stripe_customer_id || userProfile?.stripe_customer_id || null;
-      const stripeAccountId = userProfile?.creative_metadata?.stripe_account_id || userProfile?.stripe_connect_id || null;
+      const stripeCustomerId =
+        effectiveProfile?.stripe_customer_id ||
+        effectiveProfile?.creative_metadata?.stripe_customer_id ||
+        null;
 
       const response = await authFetch('/api/payments/create-billing-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tierId: tierId,
-          billingCycle: (tierId === 'touring_pro' || tierId === 'touring_pro_plus') ? billingCycle : 'monthly',
-          role: 'band', // Keep page strictly for Band subscriptions
+          tierId,
+          billingCycle:
+            tierId === 'touring_pro' || tierId === 'touring_pro_plus'
+              ? billingCycle
+              : 'monthly',
+          role: 'band',
           stripeCustomerId,
-          stripeAccountId,
-          email: userProfile?.email
-        })
+          customerEmail: effectiveProfile?.email,
+        }),
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Gateway rejected initialization parameters.');
+        throw new Error(data.error || 'Checkout session could not be initialized.');
       }
 
-      const data = await response.json();
       if (data.url) {
-        addLog(`[SYSTEM] Redirecting to secure Stripe billing checkout.`);
-        window.location.href = data.url;
+        addLog('[BILLING] Redirecting to Stripe Checkout.');
+        window.location.assign(data.url);
       } else {
-        throw new Error('Endpoint returned successful response, but stripe URL token was empty.');
+        throw new Error('Stripe Checkout did not return a redirect URL.');
       }
     } catch (err: any) {
-      console.error(err);
-      addLog(`[ERROR] Stripe checkout redirection handshake failed: ${err.message}`);
-      triggerNotification(`Gateway Connection Refused: ${err.message}`);
+      console.error('[PLANS CHECKOUT ERROR]', err);
+      addLog(`[BILLING ERROR] ${err.message}`);
+      triggerNotification(err.message || 'Unable to start checkout. Please try again.');
     } finally {
       setIsProcessing(null);
     }
   };
 
-  const handleCancelSubscription = async () => {
-    if (!window.confirm("WARNING: ARE YOU SURE YOU WANT TO DE-AUTHORIZE YOUR ACTIVE CONTRACT TIER? ALL GATES REVERT TO GUEST TIERS IMMEDIATELY.")) {
+  const handleManageSubscription = async () => {
+    if (!canManageBilling) {
+      triggerNotification('Only the band owner can manage billing for this workspace.');
       return;
     }
 
-    setCancelLoading(true);
-    addLog(`[SYSTEM] INITIALIZING CONTRACT REVERT PROTOCOL FOR DISMANTLING TIERS...`);
+    setPortalLoading(true);
+    addLog('[BILLING] Requesting Stripe Customer Portal session...');
 
     try {
+      const response = await authFetch('/api/stripe/customer-portal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          returnUrl: window.location.origin,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.url) {
+        addLog('[BILLING] Redirecting to Stripe Billing Portal.');
+        window.location.assign(data.url);
+        return;
+      }
+
+      // If no Stripe customer is linked yet (e.g. promo/local plan), show in-app confirmation modal fallback
+      if (
+        response.status === 404 ||
+        response.status === 503 ||
+        data.code === 'no_stripe_customer' ||
+        data.code === 'stripe_unconfigured'
+      ) {
+        setShowCancelModal(true);
+        return;
+      }
+
+      throw new Error(data.error || 'Unable to open Stripe Billing Portal.');
+    } catch (err: any) {
+      console.error('[BILLING PORTAL ERROR]', err);
+      addLog(`[BILLING PORTAL WARN] ${err.message}`);
+      setShowCancelModal(true);
+    } finally {
+      setPortalLoading(false);
+    }
+  };
+
+  const handleConfirmCancelSubscription = async () => {
+    setCancelLoading(true);
+    addLog('[BILLING] Submitting subscription cancellation...');
+
+    try {
+      const response = await authFetch('/api/stripe/cancel-subscription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Subscription cancellation failed.');
+      }
+
       if (onSelectPlan) {
         onSelectPlan('');
       }
-      
-      const stored = localStorage.getItem('nexus_core_user_profile');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        parsed.subscription_status = 'canceled';
-        parsed.sub_tier = 'free_for_life';
-        safeSetLocalStorageItem('nexus_core_user_profile', parsed);
-        
-        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: parsed }));
+      try {
+        localStorage.setItem('nexus_core_active_plan', '');
+        window.dispatchEvent(new CustomEvent('nexus_core_active_plan_updated', { detail: '' }));
+      } catch {
+        // Ignore storage errors
       }
 
-      addLog(`[SUCCESS] CONTRACT DE-ACTIVATED. PROFILE TIER SET TO DEFAULT 'FREE_FOR_LIFE'.`);
-      triggerNotification(`Contract terminated successfully. Status: DEGRADED.`);
+      const nextProfile = effectiveProfile
+        ? {
+            ...effectiveProfile,
+            sub_tier: 'free_for_life' as any,
+            subscription_tier: 'free',
+            subscription_status: 'canceled' as any,
+            stripe_subscription_id: null,
+          }
+        : null;
+
+      if (nextProfile) {
+        setLocalProfile(nextProfile);
+        if (setUserProfileProp) {
+          setUserProfileProp(nextProfile);
+        }
+        safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
+        window.dispatchEvent(
+          new CustomEvent('nexus_core_user_profile_updated', { detail: nextProfile })
+        );
+      }
+
+      setShowCancelModal(false);
+      addLog('[BILLING] Subscription canceled and account synced to Free Plan.');
+      triggerNotification('Subscription canceled. Your account is now on the Free Plan.');
     } catch (err: any) {
-      console.error(err);
-      addLog(`[ERROR] Teardown script failed: ${err.message}`);
-      triggerNotification(`Cancellation Error: ${err.message}`);
+      console.error('[CANCEL SUBSCRIPTION ERROR]', err);
+      addLog(`[BILLING ERROR] ${err.message}`);
+      triggerNotification(err.message || 'Unable to cancel subscription right now.');
     } finally {
       setCancelLoading(false);
     }
   };
 
-  const toggleFaq = (key: string) => {
-    setFaqOpen((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  // Accurate Savings Calculator math driven directly by BAND_PORTAL_BILLING
+  const calc = useMemo(() => {
+    const perShowMonthlyCost = showsPerMonth * perShow.price;
+    const perTourMonthlyEquivalent = (showsPerMonth / perTour.dateLimit) * perTour.price;
+    const proMonthly = isAnnual ? touringPro.annualMonthlyPrice : touringPro.monthlyPrice;
+    const proPlusMonthly = isAnnual
+      ? touringProPlus.annualMonthlyPrice
+      : touringProPlus.monthlyPrice;
 
-  // Helper to build custom ASCII progress indicators for countdown
-  const getLoaderString = (days: number) => {
-    const totalBlocks = 14;
-    const filledBlocks = Math.max(0, Math.min(14, days));
-    const emptyBlocks = 14 - filledBlocks;
-    return `[${'█'.repeat(filledBlocks)}${'░'.repeat(emptyBlocks)}]`;
-  };
+    let recommendedKey: 'per_show' | 'per_tour' | 'touring_pro' | 'touring_pro_plus' =
+      'touring_pro';
+    if (showsPerMonth <= 2) {
+      recommendedKey = 'per_show';
+    } else if (showsPerMonth <= 9) {
+      recommendedKey = 'per_tour';
+    } else if (showsPerMonth >= 22) {
+      recommendedKey = 'touring_pro_plus';
+    } else {
+      recommendedKey = 'touring_pro';
+    }
 
-  const isAnnual = billingCycle === 'yearly';
-  
-  // Dynamic recommendations logic output
-  const recommendedPlan = showsPerMonth >= 22 ? 'Touring Pro +' : showsPerMonth >= 10 ? 'Touring Pro' : showsPerMonth >= 3 ? 'Per Tour' : 'Per Show';
+    const recommendedName =
+      recommendedKey === 'per_show'
+        ? perShow.name
+        : recommendedKey === 'per_tour'
+          ? perTour.name
+          : recommendedKey === 'touring_pro_plus'
+            ? touringProPlus.name
+            : touringPro.name;
+
+    const savingsVsPerShow = Math.max(0, perShowMonthlyCost - proMonthly);
+
+    return {
+      perShowMonthlyCost,
+      perTourMonthlyEquivalent,
+      proMonthly,
+      proPlusMonthly,
+      recommendedKey,
+      recommendedName,
+      savingsVsPerShow,
+    };
+  }, [showsPerMonth, isAnnual, perShow, perTour, touringPro, touringProPlus]);
+
+  const touringProPrice = isAnnual ? touringPro.annualMonthlyPrice : touringPro.monthlyPrice;
+  const touringProAnnualTotal = touringPro.annualMonthlyPrice * 12;
+  const touringProPlusPrice = isAnnual
+    ? touringProPlus.annualMonthlyPrice
+    : touringProPlus.monthlyPrice;
+  const touringProPlusAnnualTotal = touringProPlus.annualMonthlyPrice * 12;
+
+  const comparisonRows = [
+    {
+      label: 'Band Profiles',
+      free: '1',
+      pro: String(touringPro.bandProfileLimit),
+      proPlus: String(touringProPlus.bandProfileLimit),
+    },
+    {
+      label: 'Team Members & Crew Seats',
+      free: '1',
+      pro: String(touringPro.teamSeatLimit),
+      proPlus: String(touringProPlus.teamSeatLimit),
+    },
+    {
+      label: 'Priority Feed Boost Tokens / mo',
+      free: '0',
+      pro: String(touringPro.monthlyBoostTokens),
+      proPlus: String(touringProPlus.monthlyBoostTokens),
+    },
+    {
+      label: 'Shows, Merch POS & Live Tally',
+      free: '14-Day Trial',
+      pro: 'Unlimited',
+      proPlus: 'Unlimited',
+    },
+    {
+      label: 'Offline Sync & Day-Sheet Exports',
+      free: '—',
+      pro: 'Included',
+      proPlus: 'Included',
+    },
+    {
+      label: 'Cloud Studio & Audio Vault',
+      free: 'Basic',
+      pro: 'Full Access',
+      proPlus: 'Full Access',
+    },
+    {
+      label: 'Multi-Band Roster & P&L Analytics',
+      free: '—',
+      pro: 'Standard',
+      proPlus: 'Advanced',
+    },
+  ];
 
   return (
-    <div 
-      id="plans-view-container" 
-      className="bg-[#0A0A0C] text-zinc-100 font-sans tracking-normal min-h-screen selection:bg-[#00F2FE]/20 selection:text-[#00F2FE] relative"
+    <div
+      id="plans-view-container"
+      className="min-h-screen bg-[#090a0f] text-zinc-100 font-sans selection:bg-emerald-400/20 selection:text-emerald-300 pb-20"
     >
-      {/* Floating Back Button (Scrolling Back Button like other pages) */}
-      <div className="fixed top-4 left-4 md:top-6 md:left-6 z-[100]">
-        <button 
-          onClick={onBack}
-          className="w-10 h-10 rounded-full border border-red-500/20 hover:border-red-500/50 bg-black/85 flex items-center justify-center transition-all hover:bg-zinc-900 text-red-500 hover:shadow-[0_0_15px_rgba(239,68,68,0.3)] cursor-pointer group"
-          title="Go Back"
-          aria-label="Go Back"
-        >
-          <ChevronLeft className="w-6 h-6 text-red-500 group-hover:scale-110 transition-transform stroke-[2.5]" />
-        </button>
-      </div>
-
-      <div className="max-w-[580px] mx-auto px-4 py-8 md:py-12 flex flex-col gap-6">
-
-        {!isRosterOwner && (
-          <div className="p-4 bg-[#0a231c]/50 border border-emerald-500/20 rounded-2xl flex items-start gap-3.5 shadow-md">
-            <Shield className="w-5 h-5 text-[#00ffcc] shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-xs font-mono font-bold text-[#00ffcc] uppercase tracking-wider">Dynamic Roster Operator Profile</h3>
-              <p className="text-[11px] text-zinc-300 font-sans mt-0.5 leading-relaxed">
-                You are currently connected as a <strong className="text-white">{userProfile?.role || 'Staff Operator'}</strong>. 
-                Your active seat is fully funded and sponsored by the roster billing owner. 
-                Pricing tiers below remain display-only.
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6">
+        {/* Top Navigation Row */}
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Go Back"
+              className="w-10 h-10 rounded-xl border border-white/10 bg-[#11131b] hover:bg-[#171a25] hover:border-white/20 flex items-center justify-center text-zinc-200 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+                Plans &amp; Billing
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-400 truncate">
+                Scale your band operations, multi-band rosters, and tour tools.
               </p>
+            </div>
+          </div>
+
+          {hasPaidPlan && canManageBilling && (
+            <button
+              type="button"
+              onClick={handleManageSubscription}
+              disabled={portalLoading}
+              className="px-3.5 py-2 rounded-lg border border-white/15 bg-[#121520] hover:bg-[#191d2b] text-xs font-semibold text-zinc-100 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            >
+              {portalLoading ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+              ) : (
+                <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+              <span>Manage Subscription</span>
+            </button>
+          )}
+        </div>
+
+        {/* Non-Owner Operator Notice (Only when true band owner_id / creator_id differs) */}
+        {!canManageBilling && (
+          <div className="rounded-xl border border-emerald-500/25 bg-[#0d1615] px-4 py-3.5 flex items-start gap-3">
+            <Shield className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="text-xs text-zinc-300 leading-relaxed">
+              <span className="font-semibold text-white">Roster-sponsored seat.</span>{' '}
+              Billing for <span className="text-white font-medium">{activeBand?.name || 'this band'}</span> is managed by the primary band owner. Plan options below are view-only for your seat.
             </div>
           </div>
         )}
 
-        {/* 1. HEADER SECTION (CYBER GLOW / CHOSEN BLUE SHADOW PULSE) */}
-        <div id="plans-top-header" className="flex flex-col items-center justify-center pt-2 pb-5 border-b border-zinc-900 relative">
-          {/* Pulsing Cyber Blue Title */}
-          <h1 
-            id="plans-main-title" 
-            className="text-4xl sm:text-5xl font-black tracking-widest text-center text-white uppercase drop-shadow-[0_0_25px_rgba(0,242,254,0.95)] animate-pulse font-mono leading-tight py-2"
-          >
-            Subscription Picker
-          </h1>
-          
-          <p id="plans-main-description" className="text-[12px] text-zinc-400 text-center font-sans mt-3 px-4 leading-normal">
-            Here is where you manage your application access, choose your subscription tier, and toggle optional road tools like venue-cut splitting.
-          </p>
-        </div>
-
-        {/* 2. 14-DAY COMPLIMENTARY TRIAL ACTIVE MODULE */}
-        <div 
-          id="trial-banner" 
-          className="flex flex-col items-center bg-[#0d1416]/90 border border-[#144245]/30 rounded-2xl py-6 px-4 relative overflow-hidden"
-        >
-          {/* Static Clock Backdrop behind the timer */}
-          <div className="absolute inset-0 z-0 flex items-center justify-center opacity-10 pointer-events-none select-none">
-            <svg 
-              className="w-80 h-80 text-[#00F2FE]" 
-              viewBox="0 0 100 100" 
-              fill="none" 
-              stroke="currentColor"
-            >
-              {/* Outer clock ring */}
-              <circle cx="50" cy="50" r="48" strokeWidth="0.5" strokeDasharray="3,3" />
-              <circle cx="50" cy="50" r="45" strokeWidth="1" />
-              <circle cx="50" cy="50" r="42" strokeWidth="0.75" strokeDasharray="1,2" />
-              {/* Inner detail rings */}
-              <circle cx="50" cy="50" r="30" strokeWidth="0.5" strokeDasharray="1,5" />
-              <circle cx="50" cy="50" r="15" strokeWidth="0.5" />
-              {/* Ticks around the clock */}
-              {Array.from({ length: 12 }).map((_, i) => {
-                const angle = (i * 30 * Math.PI) / 180;
-                const x1 = 50 + 38 * Math.cos(angle);
-                const y1 = 50 + 38 * Math.sin(angle);
-                const x2 = 50 + 44 * Math.cos(angle);
-                const y2 = 50 + 44 * Math.sin(angle);
-                return <line key={`plan-grid-line-${i}`} x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth="0.8" />;
-              })}
-              {/* Hands */}
-              <line x1="50" y1="50" x2="50" y2="22" strokeWidth="1.2" strokeLinecap="round" />
-              <line x1="50" y1="50" x2="70" y2="50" strokeWidth="0.8" strokeLinecap="round" />
-              {/* Center point */}
-              <circle cx="50" cy="50" r="2" fill="currentColor" />
-            </svg>
-          </div>
-
-          <div className="relative z-10 flex flex-col items-center">
-            {/* Animated Circle Clock Indicator */}
-            <div className="relative w-16 h-16 flex items-center justify-center mb-4">
-              <div className="absolute inset-0 rounded-full border-4 border-zinc-900"></div>
-              <div className="absolute inset-0 rounded-full border-4 border-t-[#00F2FE] border-r-[#00F2FE] animate-spin" style={{ animationDuration: '6s' }}></div>
-              <Clock className="w-6 h-6 text-[#00F2FE]" />
-            </div>
-
-            <h2 id="trial-active-title" className="text-[#00F2FE] text-lg font-bold tracking-wide text-center">
-              14-Day Free Trial Active
-            </h2>
-            <p className="text-xs text-zinc-400 text-center mt-1">
-              Full access • No credit card required
-            </p>
-            <p className="text-[11px] text-zinc-500 text-center mt-0.5">
-              After trial: Choose a plan or continue with limited features
-            </p>
-
-            {/* Liquid Countdown Timers */}
-            <div id="countdown-blocks-grid" className="flex justify-center items-center gap-3 mt-6">
-              <div className="flex flex-col items-center">
-                <div className="bg-[#121E20] border border-[#144245] text-[#00F2FE] px-3 py-2 rounded-lg text-lg font-bold font-mono tracking-wider min-w-[50px] text-center shadow-[0_0_12px_rgba(0,242,254,0.15)]">
-                  {padZero(countdown.days)}
-                </div>
-                <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider mt-1.5 font-mono">Days</span>
-              </div>
-              
-              <div className="text-[#00F2FE] font-bold text-lg -mt-4">:</div>
-
-              <div className="flex flex-col items-center">
-                <div className="bg-[#121E20] border border-[#144245] text-[#00F2FE] px-3 py-2 rounded-lg text-lg font-bold font-mono tracking-wider min-w-[50px] text-center shadow-[0_0_12px_rgba(0,242,254,0.15)]">
-                  {padZero(countdown.hours)}
-                </div>
-                <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider mt-1.5 font-mono">Hours</span>
-              </div>
-
-              <div className="text-[#00F2FE] font-bold text-lg -mt-4">:</div>
-
-              <div className="flex flex-col items-center">
-                <div className="bg-[#121E20] border border-[#144245] text-[#00F2FE] px-3 py-2 rounded-lg text-lg font-bold font-mono tracking-wider min-w-[50px] text-center shadow-[0_0_12px_rgba(0,242,254,0.15)]">
-                  {padZero(countdown.minutes)}
-                </div>
-                <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider mt-1.5 font-mono">Mins</span>
-              </div>
-
-              <div className="text-[#00F2FE] font-bold text-lg -mt-4">:</div>
-
-              <div className="flex flex-col items-center">
-                <div className="bg-[#121E20] border border-[#144245] text-[#00F2FE] px-3 py-2 rounded-lg text-lg font-bold font-mono tracking-wider min-w-[50px] text-center shadow-[0_0_12px_rgba(0,242,254,0.15)]">
-                  {padZero(countdown.seconds)}
-                </div>
-                <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider mt-1.5 font-mono">Secs</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. BILLING INTERVAL CHANGER */}
-        <div id="interval-panel-container" className="flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-zinc-500 uppercase tracking-widest font-black font-mono">
-              Currency config:
+        {/* Slim Account Status + Monthly/Annual Toggle Bar (Above the Fold) */}
+        <div className="rounded-xl border border-white/10 bg-[#10121a] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+            <span className="text-zinc-400">Account status</span>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span className="font-semibold text-white">
+              {TIER_DISPLAY_NAMES[currentTier]}
             </span>
-            <div className="flex items-center gap-1.5 text-xs text-zinc-400 bg-zinc-900 px-2 py-1 rounded">
-              <span>🌐 USD ($)</span>
-            </div>
+            {hasPaidPlan ? (
+              <>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="text-emerald-400 font-medium">
+                  {effectiveProfile?.subscription_status === 'past_due'
+                    ? 'Payment past due'
+                    : 'Active'}
+                </span>
+              </>
+            ) : trialInfo.inTrial ? (
+              <>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="text-emerald-400 font-medium tabular-nums">
+                  Touring Pro Trial ({trialInfo.daysLeft} {trialInfo.daysLeft === 1 ? 'day' : 'days'} left
+                  {trialInfo.endDateLabel ? ` · ends ${trialInfo.endDateLabel}` : ''})
+                </span>
+              </>
+            ) : (
+              <>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="text-zinc-400">
+                  {trialInfo.expired ? 'Trial ended · View-Only / Free Tier' : 'Standard limits'}
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 bg-[#111113] p-1 rounded-xl border border-zinc-900">
+          <div
+            role="group"
+            aria-label="Billing cycle"
+            className="inline-grid grid-cols-2 p-1 rounded-lg bg-[#090a0f] border border-white/10 self-start sm:self-auto shrink-0"
+          >
             <button
-              id="cycle-monthly-btn"
+              type="button"
               onClick={() => setBillingCycle('monthly')}
-              style={{ fontSize: '11.5px' }}
-              className={`py-2 px-4 rounded-lg font-bold transition-all text-center cursor-pointer ${
-                billingCycle === 'monthly'
-                  ? 'bg-emerald-500 text-black shadow-[0_0_15px_rgba(16,185,129,0.3)] font-extrabold'
-                  : 'text-zinc-500 hover:text-zinc-300'
+              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                !isAnnual
+                  ? 'bg-emerald-400 text-[#090a0f] font-bold'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
               Monthly
             </button>
             <button
-              id="cycle-yearly-btn"
+              type="button"
               onClick={() => setBillingCycle('yearly')}
-              style={{ fontSize: '11.5px', color: '#8787f3' }}
-              className={`py-2 px-4 rounded-lg font-bold transition-all text-center flex items-center justify-center gap-2 cursor-pointer ${
-                billingCycle === 'yearly'
-                  ? 'bg-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.3)] font-extrabold'
-                  : 'hover:text-white'
+              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                isAnnual
+                  ? 'bg-emerald-400 text-[#090a0f] font-bold'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
-              Annual <span className={`text-[9px] px-1.5 py-0.5 rounded uppercase font-black tracking-wider font-mono ${billingCycle === 'yearly' ? 'bg-black/20 text-black' : 'bg-black/40 text-[#10B981]'}`}>SAVE 20%</span>
+              <span>Annual</span>
+              <span
+                className={`text-[10px] font-bold ${
+                  isAnnual ? 'text-[#090a0f]/80' : 'text-emerald-400'
+                }`}
+              >
+                Save 20%
+              </span>
             </button>
           </div>
-
-          {billingCycle === 'yearly' && (
-            <div className="text-[11px] text-[#00F2FE] text-center font-bold font-sans">
-              💰 Save on annual plans instantly! Billed yearly with a 20% savings margin.
-            </div>
-          )}
         </div>
 
-        {/* 4. NOT SURE WHICH PLAN COLLAPSIBLE CALCULATOR */}
-        <div className="border border-zinc-900 rounded-xl overflow-hidden bg-[#111113]">
-          <button
-            id="expand-plan-calculator"
-            onClick={() => setShowCalculator(!showCalculator)}
-            className="w-full flex items-center justify-between p-4 text-xs font-bold text-zinc-300 hover:text-white transition-all text-left"
+        {/* 1. ABOVE-THE-FOLD 2-COLUMN SUBSCRIPTION TIER DECK */}
+        <div
+          id="tiers-deck-wrapper"
+          className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch"
+        >
+          {/* TOURING PRO (Emerald Accent) */}
+          <div
+            className={`rounded-2xl border bg-[#10131b] p-6 flex flex-col justify-between transition-colors ${
+              currentTier === 'touring_pro'
+                ? 'border-emerald-400/70'
+                : 'border-emerald-500/35 hover:border-emerald-400/60'
+            }`}
           >
-            <div className="flex items-center gap-2">
-              <span>🧮</span>
-              <span>Not sure which plan? Calculate →</span>
-            </div>
-            {showCalculator ? <ChevronUp className="w-4 h-4 text-zinc-500" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-          </button>
-
-          {showCalculator && (
-            <div className="p-4 border-t border-zinc-900 space-y-4">
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-[11px] font-mono">
-                  <span className="text-zinc-400">ESTIMATED SHOWS / MONTH</span>
-                  <span className="text-white font-black">{showsPerMonth} Shows</span>
-                </div>
-                <input 
-                  type="range"
-                  min="1"
-                  max="40"
-                  value={showsPerMonth}
-                  onChange={(e) => setShowsPerMonth(Number(e.target.value))}
-                  className="w-full accent-[#00F2FE] bg-zinc-800 rounded"
-                />
-              </div>
-
-              <div className="bg-black/40 p-3 rounded-lg flex items-center justify-between text-xs border border-zinc-900">
-                <span className="text-zinc-500 uppercase tracking-widest text-[9px] font-mono">RECOMMENDED FIT:</span>
-                <span className="text-[#00F2FE] font-black tracking-wide text-xs font-mono">{recommendedPlan.toUpperCase()} TIER</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 5. FEATURE COMPARISON INTERFACE */}
-        <div className="border border-zinc-900 rounded-xl overflow-hidden bg-[#111113]">
-          <button
-            id="toggle-features-panel"
-            onClick={() => setShowComparison(!showComparison)}
-            className="w-full flex items-center justify-between p-4 text-xs font-bold text-zinc-300 hover:text-white transition-all text-left"
-          >
-            <div className="flex items-center gap-2">
-              <span>📈</span>
-              <span>Show Feature Comparison</span>
-            </div>
-            {showComparison ? <ChevronUp className="w-4 h-4 text-zinc-500" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-          </button>
-
-          {showComparison && (
-            <div className="p-4 border-t border-zinc-900 text-[11px] space-y-3 font-mono text-zinc-400">
-              <div className="grid grid-cols-4 border-b border-zinc-900 pb-1.5 text-white font-bold">
-                <span>FEATURES</span>
-                <span className="text-center text-zinc-500">SHOW</span>
-                <span className="text-center text-zinc-500">TOUR</span>
-                <span className="text-center text-[#00F2FE]">PRO</span>
-              </div>
-              <div className="grid grid-cols-4 border-b border-zinc-900/40 pb-1">
-                <span>Unlimited Shows</span>
-                <span className="text-center">❌</span>
-                <span className="text-center">❌</span>
-                <span className="text-center text-[#00F2FE]">✓</span>
-              </div>
-              <div className="grid grid-cols-4 border-b border-zinc-900/40 pb-1">
-                <span>Merch Inventory</span>
-                <span className="text-center">✓</span>
-                <span className="text-center">✓</span>
-                <span className="text-center text-[#00F2FE]">✓</span>
-              </div>
-              <div className="grid grid-cols-4 border-b border-zinc-900/40 pb-1">
-                <span>Tally Sheets</span>
-                <span className="text-center">✓</span>
-                <span className="text-center">✓</span>
-                <span className="text-center text-[#00F2FE]">✓</span>
-              </div>
-              <div className="grid grid-cols-4 border-b border-zinc-900/40 pb-1">
-                <span>CSV Exports</span>
-                <span className="text-center">❌</span>
-                <span className="text-center">✓</span>
-                <span className="text-center text-[#00F2FE]">✓</span>
-              </div>
-              <div className="grid grid-cols-4 border-b border-zinc-900/40 pb-1">
-                <span>Team Members</span>
-                <span className="text-center text-zinc-500">2</span>
-                <span className="text-center text-zinc-500">3</span>
-                <span className="text-center text-[#00F2FE]">5</span>
-              </div>
-              <div className="grid grid-cols-4 pb-1">
-                <span>Analytics Engine</span>
-                <span className="text-center">Basic</span>
-                <span className="text-center">Basic</span>
-                <span className="text-center text-[#00F2FE]">Advanced</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 6. SUBSCRIPTION TIERS FOR BANDS (TOURING PRO & TOURING PRO + CARDS) */}
-        <div id="tiers-deck-wrapper" className="space-y-6 pt-2">
-
-          {/* CARD A: TOURING PRO PLAN */}
-          <div 
-            id="tier-card-touring-pro" 
-            className="rounded-2xl border-2 border-[#00F2FE] bg-[#0E1517] p-6 relative flex flex-col justify-between shadow-[0_0_20px_rgba(0,242,254,0.12)] "
-          >
-            {/* MOST POPULAR BADGE */}
-            <div className="absolute -top-3.5 right-6 bg-[#00F2FE] text-black font-black uppercase text-[9px] tracking-widest px-3 py-1 rounded-full shadow-lg font-mono">
-              ✨ MOST POPULAR
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex flex-col items-center justify-center text-center pt-2">
-                <div className="text-3xl font-black text-white uppercase tracking-widest font-mono drop-shadow-[0_0_15px_rgba(0,242,254,0.85)] animate-pulse py-1">
-                  Touring Pro
-                </div>
-                <p className="text-[11px] text-zinc-300 tracking-wide mt-2 max-w-[340px] leading-relaxed">
-                  Our flagship command center with all features fully unlocked.
-                </p>
-              </div>
-
-              {/* Pricing numbers */}
-              <div className="flex items-baseline gap-1 justify-center pt-1">
-                <span className="text-3xl font-black text-white">$</span>
-                <span className="text-5xl font-extrabold text-white tracking-tighter">
-                  {isAnnual ? BAND_PORTAL_BILLING.tiers.touring_pro.annualMonthlyPrice.toFixed(2) : BAND_PORTAL_BILLING.tiers.touring_pro.monthlyPrice}
-                </span>
-                <span className="text-[#00F2FE] text-sm font-bold">/mo</span>
-              </div>
-
-              <div className="text-center pb-1">
-                {isAnnual ? (
-                  <div className="bg-[#153436] text-[11px] text-[#00F2FE] py-2.5 px-3.5 rounded-lg font-bold border border-[#144245] inline-block font-mono">
-                    💰 Billed ${(BAND_PORTAL_BILLING.tiers.touring_pro.annualMonthlyPrice * 12).toFixed(2)}/year - Save ~24% on Annual!
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-zinc-500 font-mono">
-                    Standard ${BAND_PORTAL_BILLING.tiers.touring_pro.monthlyPrice} monthly billing structure
-                  </div>
-                )}
-              </div>
-
-              {/* Tier action selector */}
-              <button
-                id="select-plan-btn-touring_pro"
-                onClick={() => handleSelectPlan('touring_pro')}
-                disabled={isProcessing !== null}
-                className="w-full bg-[#00F2FE] text-black font-black uppercase tracking-widest text-xs py-3.5 px-4 text-center rounded-xl shadow-[0_0_12px_rgba(0,242,254,0.25)] hover:bg-[#33f5ff] transition-all cursor-pointer flex items-center justify-center gap-2 font-mono"
-              >
-                {isProcessing === 'touring_pro' ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    SELECTING...
-                  </>
-                ) : (
-                  <>
-                    ✓ Select Touring Pro
-                  </>
-                )}
-              </button>
-
-              {/* Bullet proof features list */}
-              <div className="space-y-2.5 pt-3 border-t border-zinc-900 text-xs text-left">
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Manage up to ${BAND_PORTAL_BILLING.tiers.touring_pro.bandProfileLimit} separate band profiles with their own portals</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Infinite Shows & Multi-Run Tracking</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Live Booking Beacons</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>${BAND_PORTAL_BILLING.tiers.touring_pro.monthlyBoostTokens} Priority Feed Boost Tokens / month</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Full Inventory Management</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Complete Reports w/ Export</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Real-Time Merch Desk Inventory Ledger</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>On-Demand Venue-Cut Splitting Utility</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Team Collaboration (${BAND_PORTAL_BILLING.tiers.touring_pro.teamSeatLimit} members)</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300 font-bold text-[#00F2FE]">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Secure Database & Device Cloud Sync</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* CARD B: TOURING PRO + PLANS (NEW ADDITION) */}
-          <div 
-            id="tier-card-touring-pro-plus" 
-            className="rounded-2xl border border-zinc-800 bg-[#111113] p-6 relative flex flex-col justify-between"
-          >
-            <div className="space-y-4">
-              <div className="flex flex-col items-center justify-center text-center pt-2">
-                <div className="text-3xl font-black text-white uppercase tracking-widest font-mono drop-shadow-[0_0_15px_rgba(0,242,254,0.85)] animate-pulse py-1">
-                  Touring Pro +
-                </div>
-                <p className="text-[11px] text-zinc-300 tracking-wide mt-2 max-w-[340px] leading-relaxed">
-                  For the elite user or tour manager that manages 3-5 separate band/artist profiles.
-                </p>
-              </div>
-
-              {/* Pricing numbers */}
-              <div className="flex items-baseline gap-1 justify-center pt-1">
-                <span className="text-3xl font-black text-white">$</span>
-                <span className="text-5xl font-extrabold text-white tracking-tighter">
-                  {isAnnual ? BAND_PORTAL_BILLING.tiers.touring_pro_plus.annualMonthlyPrice.toFixed(2) : BAND_PORTAL_BILLING.tiers.touring_pro_plus.monthlyPrice}
-                </span>
-                <span className="text-[#00F2FE] text-sm font-bold">/mo</span>
-              </div>
-
-              <div className="text-center pb-1">
-                {isAnnual ? (
-                  <div className="bg-[#121E20] text-[11px] text-[#00F2FE] py-2 px-3 rounded-lg font-bold border border-[#144245] inline-block font-mono">
-                    💰 Billed ${(BAND_PORTAL_BILLING.tiers.touring_pro_plus.annualMonthlyPrice * 12).toFixed(2)}/year - Save 20% on Annual!
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-zinc-500 font-mono">
-                    Standard ${BAND_PORTAL_BILLING.tiers.touring_pro_plus.monthlyPrice} monthly billing structure
-                  </div>
-                )}
-              </div>
-
-              {/* Tier action selector */}
-              <button
-                id="select-plan-btn-touring_pro_plus"
-                onClick={() => handleSelectPlan('touring_pro_plus')}
-                disabled={isProcessing !== null}
-                className="w-full bg-[#1D4ED8] hover:bg-[#2563EB] text-white font-bold uppercase tracking-wider text-xs py-3.5 px-4 text-center rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 font-mono"
-              >
-                {isProcessing === 'touring_pro_plus' ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    SELECTING...
-                  </>
-                ) : (
-                  <>
-                    Select Touring Pro +
-                  </>
-                )}
-              </button>
-
-              {/* Bullet proof features list */}
-              <div className="space-y-2.5 pt-3 border-t border-zinc-900 text-xs text-left">
-                <div className="flex items-start gap-2.5 text-[#00F2FE] font-bold">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Manage up to ${BAND_PORTAL_BILLING.tiers.touring_pro_plus.bandProfileLimit} separate band profiles with their own portals</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Everything in the Touring Pro Contract</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>${BAND_PORTAL_BILLING.tiers.touring_pro_plus.monthlyBoostTokens} Priority Feed Boost Tokens / month</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Multi-User Crew & Member Access Keys</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Custom Merch & Print Vendor Calibration</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>White-Label Financial & Stock Auditing</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Priority Platform Support Routing</span>
-                </div>
-                <div className="flex items-start gap-2.5 text-zinc-300">
-                  <Check className="w-4 h-4 text-[#00F2FE] shrink-0 mt-0.5" />
-                  <span>Dedicated Representative Support</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 7. COLLAPSED SINGLE USE OPTIONS PANEL */}
-          <div 
-            id="single-use-options-wrapper" 
-            className="rounded-2xl border border-zinc-900 bg-black p-5 space-y-4"
-          >
-            <div className="border-b border-zinc-900 pb-2">
-              <h4 className="text-xs font-black uppercase text-zinc-400 tracking-wider">
-                Need single use access? Check out these options
-              </h4>
-              <p className="text-[10px] text-zinc-650 uppercase tracking-normal mt-0.5 font-mono">
-                Perfect for intermittent seasonal performers or ad-hoc events
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {/* Option 1: Per Show */}
-              <div className="bg-[#0D0D10] border border-zinc-900 rounded-xl overflow-hidden">
-                <button 
-                  onClick={() => setPerShowExpanded(!perShowExpanded)}
-                  className="w-full p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center text-left gap-3 hover:bg-zinc-900 transition-colors cursor-pointer text-zinc-100"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-white uppercase tracking-wider font-mono">Per Show Pass</span>
-                      <span className="bg-zinc-800 text-zinc-500 text-[8px] font-mono px-1.5 py-0.5 rounded tracking-wider">FLAT RATE</span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400">
-                      One-time pass / Per show
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 self-stretch sm:self-auto justify-between border-t sm:border-t-0 pt-2 sm:pt-0 border-zinc-900/60 mt-2 sm:mt-0 font-mono">
-                    <span className="text-sm font-bold text-[#10B981]">${BAND_PORTAL_BILLING.singleUsePasses.per_show.price}</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] text-[#00F2FE] uppercase font-bold tracking-wider hidden sm:inline">
-                        {perShowExpanded ? 'Collapse' : 'Expand'}
-                      </span>
-                      {perShowExpanded ? <ChevronUp className="w-4 h-4 text-zinc-500" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-                    </div>
-                  </div>
-                </button>
-
-                {perShowExpanded && (
-                  <div className="p-4 border-t border-zinc-900 bg-[#08080A] space-y-4">
-                    <div className="space-y-2 text-xs text-left">
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Single Show Inventory Ledger</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Basic Digital Sales Log</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Standard Cash Drawer Reconciliation</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Export Show Summary PDF</span>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => handleSelectPlan('per_show')}
-                      disabled={isProcessing !== null}
-                      className="w-full bg-[#10B981] text-black font-black text-xs uppercase tracking-widest py-3 px-4 rounded-xl hover:bg-[#34d399] transition-all cursor-pointer font-mono"
-                    >
-                      {isProcessing === 'per_show' ? 'Processing...' : '✓ Select Per Show Pass'}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Option 2: Per Tour */}
-              <div className="bg-[#0D0D10] border border-zinc-900 rounded-xl overflow-hidden">
-                <button 
-                  onClick={() => setPerTourExpanded(!perTourExpanded)}
-                  className="w-full p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center text-left gap-3 hover:bg-zinc-905 transition-colors cursor-pointer text-zinc-100"
-                >
-                  <div className="space-y-0.5 max-w-sm">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-white uppercase tracking-wider font-mono">Per Tour Pass</span>
-                      <span className="bg-zinc-800 text-zinc-500 text-[8px] font-mono px-1.5 py-0.5 rounded tracking-wider">VALUE</span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400 leading-snug">
-                      One-time pass for bands who don't want a monthly sub but need a complete tour run unlocked.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 self-stretch sm:self-auto justify-between border-t sm:border-t-0 pt-2 sm:pt-0 border-zinc-900/60 mt-2 sm:mt-0 font-mono">
-                    <span className="text-sm font-bold text-[#10B981]">${BAND_PORTAL_BILLING.singleUsePasses.per_tour.price}</span>
-                    <div className="flex items-center gap-1.5 font-mono">
-                      <span className="text-[10px] text-[#00F2FE] uppercase font-bold tracking-wider hidden sm:inline">
-                        {perTourExpanded ? 'Collapse' : 'Expand'}
-                      </span>
-                      {perTourExpanded ? <ChevronUp className="w-4 h-4 text-zinc-500" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-                    </div>
-                  </div>
-                </button>
-
-                {perTourExpanded && (
-                  <div className="p-4 border-t border-zinc-900 bg-[#08080A] space-y-4">
-                    <div className="space-y-2 text-xs text-left">
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Up to 35 Show Builds (Single Tour Run)</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Multi-City Inventory Tracking</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Unified Road Expense Logs</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-zinc-300">
-                        <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" />
-                        <span>Export Full Tour Settlement Spreadsheets</span>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => handleSelectPlan('per_tour')}
-                      disabled={isProcessing !== null}
-                      className="w-full bg-[#10B981] text-black font-black text-xs uppercase tracking-widest py-3 px-4 rounded-xl hover:bg-[#34d399] transition-all cursor-pointer font-mono"
-                    >
-                      {isProcessing === 'per_tour' ? 'Processing...' : '✓ Select Per Tour Pass'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 8. 30-DAY MONEY BACK ACCESSIBILITY CARD (RELEGATED UNDER SINGLE USE GATES) */}
-          <div 
-            id="guarantee-box" 
-            className="flex items-start gap-4 p-4 rounded-xl border border-[#162D30] bg-[#0A1213]"
-          >
-            <div className="p-2 bg-[#1A3D40] rounded-lg text-[#00F2FE] shrink-0">
-              <Shield className="w-5 h-5" />
-            </div>
             <div>
-              <h3 className="text-zinc-200 text-xs font-bold font-sans">
-                30-Day Money-Back Guarantee
-              </h3>
-              <p className="text-[11px] text-zinc-400 font-sans mt-0.5 leading-relaxed">
-                Not satisfied? Contact us for a complete, hassle-free refund within 30 days.
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-emerald-400">
+                    For active touring bands
+                  </p>
+                  <h2 className="text-xl font-bold text-white mt-1">
+                    {touringPro.name}
+                  </h2>
+                </div>
+                {currentTier === 'touring_pro' ? (
+                  <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                    Current Plan
+                  </span>
+                ) : (
+                  <span className="text-xs font-medium text-zinc-400 whitespace-nowrap shrink-0">
+                    Most popular
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-5 flex items-baseline gap-1.5 font-mono tabular-nums">
+                <span className="text-4xl font-bold text-white tracking-tight">
+                  ${touringProPrice.toFixed(2)}
+                </span>
+                <span className="text-xs text-zinc-400">/ month</span>
+              </div>
+
+              <p className="mt-1.5 text-xs text-zinc-400 font-mono tabular-nums">
+                {isAnnual
+                  ? `Billed $${touringProAnnualTotal.toFixed(2)}/year · Save 20% on Annual`
+                  : `Billed $${touringPro.monthlyPrice.toFixed(2)} monthly · Cancel anytime`}
               </p>
+
+              <div className="mt-5">
+                {currentTier === 'touring_pro' ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full py-2.5 px-4 rounded-xl border border-emerald-400/40 bg-emerald-400/10 text-emerald-300 text-xs font-bold cursor-default flex items-center justify-center gap-2"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Current Plan</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPlan('touring_pro')}
+                    disabled={isProcessing !== null || !canManageBilling}
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#090a0f] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                  >
+                    {isProcessing === 'touring_pro' ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Opening Checkout...</span>
+                      </>
+                    ) : (
+                      <span>
+                        {hasRecurringPlan
+                          ? `Switch to ${touringPro.name}`
+                          : `Upgrade to ${touringPro.name}`}
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-6 pt-5 border-t border-white/10 space-y-2.5 text-xs text-zinc-300">
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    Manage up to <strong className="text-white tabular-nums">{touringPro.bandProfileLimit}</strong> separate band profiles
+                  </span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    Team collaboration for up to <strong className="text-white tabular-nums">{touringPro.teamSeatLimit}</strong> members &amp; crew
+                  </span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white tabular-nums">{touringPro.monthlyBoostTokens}</strong> Priority Feed Boost tokens / month
+                  </span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>Unlimited shows, merch POS, inventory &amp; settlement exports</span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>Offline sync, Cloud Studio stems &amp; Audio Vault</span>
+                </div>
+              </div>
             </div>
           </div>
 
+          {/* TOURING PRO+ (Violet Accent) */}
+          <div
+            className={`rounded-2xl border bg-[#11111d] p-6 flex flex-col justify-between transition-colors ${
+              currentTier === 'touring_pro_plus'
+                ? 'border-violet-400/80'
+                : 'border-violet-500/35 hover:border-violet-400/60'
+            }`}
+          >
+            <div>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-violet-400">
+                    For multi-project rosters &amp; managers
+                  </p>
+                  <h2 className="text-xl font-bold text-white mt-1">
+                    {touringProPlus.name}
+                  </h2>
+                </div>
+                {currentTier === 'touring_pro_plus' ? (
+                  <span className="text-xs font-semibold text-violet-300 whitespace-nowrap shrink-0">
+                    Current Plan
+                  </span>
+                ) : (
+                  <span className="text-xs font-medium text-zinc-400 whitespace-nowrap shrink-0">
+                    Full roster suite
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-5 flex items-baseline gap-1.5 font-mono tabular-nums">
+                <span className="text-4xl font-bold text-white tracking-tight">
+                  ${touringProPlusPrice.toFixed(2)}
+                </span>
+                <span className="text-xs text-zinc-400">/ month</span>
+              </div>
+
+              <p className="mt-1.5 text-xs text-zinc-400 font-mono tabular-nums">
+                {isAnnual
+                  ? `Billed $${touringProPlusAnnualTotal.toFixed(2)}/year · Save 20% on Annual`
+                  : `Billed $${touringProPlus.monthlyPrice.toFixed(2)} monthly · Cancel anytime`}
+              </p>
+
+              <div className="mt-5">
+                {currentTier === 'touring_pro_plus' ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full py-2.5 px-4 rounded-xl border border-violet-400/40 bg-violet-500/15 text-violet-200 text-xs font-bold cursor-default flex items-center justify-center gap-2"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Current Plan</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPlan('touring_pro_plus')}
+                    disabled={isProcessing !== null || !canManageBilling}
+                    className="w-full py-2.5 px-4 rounded-xl bg-violet-500 hover:bg-violet-400 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+                  >
+                    {isProcessing === 'touring_pro_plus' ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Opening Checkout...</span>
+                      </>
+                    ) : (
+                      <span>Upgrade to {touringProPlus.name}</span>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-6 pt-5 border-t border-white/10 space-y-2.5 text-xs text-zinc-300">
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  <span>
+                    Manage up to <strong className="text-white tabular-nums">{touringProPlus.bandProfileLimit}</strong> separate band profiles
+                  </span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  <span>
+                    Team collaboration for up to <strong className="text-white tabular-nums">{touringProPlus.teamSeatLimit}</strong> members &amp; crew
+                  </span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white tabular-nums">{touringProPlus.monthlyBoostTokens}</strong> Priority Feed Boost tokens / month
+                  </span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  <span>Everything in {touringPro.name}, plus multi-band roster controls</span>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  <span>Advanced tour P&amp;L reporting &amp; priority booking routing</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* 9. LOVED BY ARTISTS LIKE YOU */}
-        <div id="artist-reviews-deck" className="space-y-4 pt-4 border-t border-zinc-900">
-          <div className="flex items-center gap-1.5 justify-center py-2 text-[#00F2FE]">
-            <Star className="w-5 h-5 fill-current" />
-            <span className="text-sm font-bold tracking-widest uppercase font-mono">
-              Loved by Artists Like You
+        {/* 2. HORIZONTAL PAY-AS-YOU-GO PASSES STRIP */}
+        <section aria-labelledby="pay-as-you-go-heading" className="space-y-3">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2
+              id="pay-as-you-go-heading"
+              className="text-sm font-semibold text-white"
+            >
+              Touring Seasonally? Pay-As-You-Go Passes
+            </h2>
+            <span className="text-xs text-zinc-400 hidden sm:inline">
+              One-time payment · No recurring billing
             </span>
           </div>
 
-          <div className="space-y-3">
-            {/* Review 1 */}
-            <div className="bg-[#111113] border border-zinc-900 p-4 rounded-xl flex items-start gap-3">
-              <span className="text-2xl mt-1 shrink-0">🎸</span>
-              <div className="space-y-1">
-                <div className="flex gap-1 text-[#00F2FE]">
-                  {[...Array(5)].map((_, i) => (
-                    <Star key={`rev1-star-${i}`} className="w-3 h-3 fill-current" />
-                  ))}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Per Show Pass */}
+            <div className="rounded-xl border border-white/10 bg-[#10121a] p-4 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-sm font-semibold text-white">
+                    {perShow.name}
+                  </h3>
+                  <span className="text-sm font-bold text-emerald-400 font-mono tabular-nums">
+                    ${perShow.price.toFixed(2)}
+                  </span>
                 </div>
-                <p className="text-[11px] text-zinc-300 tracking-wide font-medium leading-relaxed italic">
-                  "Merch Tally saved us thousands in lost inventory. The tour reports are incredible!"
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  {perShow.showLimit} show credit · Full POS, live tally &amp; settlement export.
                 </p>
-                <div className="text-[10px] text-zinc-500 pt-0.5 font-mono">
-                  <span className="text-zinc-300 font-bold">Alex Rivera</span> // Crimson Void
-                </div>
               </div>
-            </div>
-
-            {/* Review 2 */}
-            <div className="bg-[#111113] border border-zinc-900 p-4 rounded-xl flex items-start gap-3">
-              <span className="text-2xl mt-1 shrink-0">🐷</span>
-              <div className="space-y-1">
-                <div className="flex gap-1 text-[#00F2FE]">
-                  {[...Array(5)].map((_, i) => (
-                    <Star key={`rev2-star-${i}`} className="w-3 h-3 fill-current" />
-                  ))}
-                </div>
-                <p className="text-[11px] text-zinc-300 tracking-wide font-medium leading-relaxed italic">
-                  "Finally, a merch system that actually works on the road. Game changer."
-                </p>
-                <div className="text-[10px] text-zinc-500 pt-0.5 font-mono">
-                  <span className="text-zinc-300 font-bold">Sarah Chen</span> // The Echoes
-                </div>
-              </div>
-            </div>
-
-            {/* Review 3 */}
-            <div className="bg-[#111113] border border-zinc-900 p-4 rounded-xl flex items-start gap-3">
-              <span className="text-2xl mt-1 shrink-0">🎤</span>
-              <div className="space-y-1">
-                <div className="flex gap-1 text-[#00F2FE]">
-                  {[...Array(5)].map((_, i) => (
-                    <Star key={`rev3-star-${i}`} className="w-3 h-3 fill-current" />
-                  ))}
-                </div>
-                <p className="text-[11px] text-zinc-300 tracking-wide font-medium leading-relaxed italic">
-                  "Paid for itself in the first weekend. The analytics help us stock smarter."
-                </p>
-                <div className="text-[10px] text-zinc-500 pt-0.5 font-mono">
-                  <span className="text-zinc-300 font-bold">Marcus Stone</span> // Iron Legacy
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 10. REFERRAL INCENTIVE SECTION */}
-        <div 
-          id="referral-box" 
-          className="rounded-2xl border border-[#162D30] bg-[#0A1213] p-5 relative overflow-hidden"
-        >
-          <div className="flex items-start gap-4">
-            <div className="p-3 bg-[#133033] rounded-xl text-[#00F2FE] shrink-0">
-              <Gift className="w-6 h-6" />
-            </div>
-            <div className="space-y-3 block">
-              <div>
-                <h4 className="text-white text-xs font-bold font-sans">
-                  Invite Bands, Get Free Months
-                </h4>
-                <p className="text-[#00F2FE] text-[10px] uppercase tracking-wider font-extrabold font-mono mt-0.5">
-                  Tied directly to your account!
-                </p>
-                <div className="text-[11px] text-zinc-400 mt-1.5 leading-relaxed space-y-1.5">
-                  <p>
-                    Get a unique referral link tied directly to your active account (ID: <span className="text-white font-mono">{userProfile?.id || userProfile?.creative_metadata?.band_name?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'nexus_partner'}</span>).
-                  </p>
-                  <p>
-                    When a band you refer signs up and upgrades to any paid subscription tier, our billing ledger automatically flags the link token to credit your account with a <span className="text-[#00F2FE] font-bold">100% discount on your next billing cycle</span>, while they also receive a free month! Cumulative rewards are completely unlimited.
-                  </p>
-                </div>
-              </div>
-
               <button
-                id="referral-button"
-                onClick={() => {
-                  const uniqueId = userProfile?.id || userProfile?.uid || userProfile?.email?.split('@')[0] || userProfile?.creative_metadata?.band_name?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'partner';
-                  const referralLink = `https://nexusmerch.com/refer?ref=${encodeURIComponent(String(uniqueId).toLowerCase())}`;
-                  navigator.clipboard.writeText(referralLink);
-                  addLog(`[REFERRAL] Copied unique referral link: ${referralLink}`);
-                }}
-                className="bg-[#00F2FE] text-black font-extrabold text-[10px] tracking-wider uppercase py-2.5 px-4 rounded-lg hover:bg-[#3bf5ff] transition-all cursor-pointer flex items-center gap-1.5 font-mono"
+                type="button"
+                onClick={() => handleSelectPlan('per_show')}
+                disabled={isProcessing !== null || !canManageBilling}
+                className="px-3.5 py-2 rounded-lg border border-white/15 bg-[#171a26] hover:bg-[#202434] text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
               >
-                👥 Get Your Referral Link
+                {isProcessing === 'per_show' ? 'Opening...' : 'Buy Pass'}
+              </button>
+            </div>
+
+            {/* Per Tour Pass */}
+            <div className="rounded-xl border border-white/10 bg-[#10121a] p-4 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-sm font-semibold text-white">
+                    {perTour.name}
+                  </h3>
+                  <span className="text-sm font-bold text-violet-400 font-mono tabular-nums">
+                    ${perTour.price.toFixed(2)}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  Up to <span className="tabular-nums">{perTour.dateLimit}</span> shows · Full tour routing, inventory &amp; analytics.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleSelectPlan('per_tour')}
+                disabled={isProcessing !== null || !canManageBilling}
+                className="px-3.5 py-2 rounded-lg border border-white/15 bg-[#171a26] hover:bg-[#202434] text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+              >
+                {isProcessing === 'per_tour' ? 'Opening...' : 'Buy Pass'}
               </button>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* 11. FREQUENTLY ASKED QUESTIONS */}
-        <div id="faq-section" className="space-y-3 pt-4 border-t border-zinc-900">
-          <h3 className="text-zinc-200 text-xs font-bold uppercase tracking-widest text-[#00F2FE] text-center py-2 font-mono">
+        {/* 3. SAVINGS CALCULATOR (Collapsible, Below the Cards) */}
+        <section className="rounded-xl border border-white/10 bg-[#10121a] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowCalculator((prev) => !prev)}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Sliders className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-sm font-semibold text-white">
+                Plan Savings Calculator
+              </span>
+              <span className="text-xs text-zinc-400 hidden sm:inline">
+                Estimate the lowest-cost option for your show schedule
+              </span>
+            </div>
+            {showCalculator ? (
+              <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+            )}
+          </button>
+
+          {showCalculator && (
+            <div className="px-4 pb-5 pt-3 border-t border-white/10 space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <label
+                  htmlFor="shows-per-month-slider"
+                  className="text-xs font-medium text-zinc-300"
+                >
+                  Shows played per month
+                </label>
+                <span className="text-sm font-bold text-emerald-400 font-mono tabular-nums">
+                  {showsPerMonth} {showsPerMonth === 1 ? 'show' : 'shows'} / mo
+                </span>
+              </div>
+
+              <input
+                id="shows-per-month-slider"
+                type="range"
+                min={1}
+                max={40}
+                value={showsPerMonth}
+                onChange={(e) => setShowsPerMonth(Number(e.target.value))}
+                className="w-full accent-emerald-400 cursor-pointer"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono tabular-nums">
+                <div className="rounded-lg border border-white/10 bg-[#090a0f] p-3">
+                  <div className="text-zinc-400 font-sans">Per Show total</div>
+                  <div className="text-base font-bold text-white mt-1">
+                    ${calc.perShowMonthlyCost.toFixed(2)}/mo
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#090a0f] p-3">
+                  <div className="text-zinc-400 font-sans">
+                    {touringPro.name} ({isAnnual ? 'Annual' : 'Monthly'})
+                  </div>
+                  <div className="text-base font-bold text-emerald-400 mt-1">
+                    ${calc.proMonthly.toFixed(2)}/mo
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#090a0f] p-3">
+                  <div className="text-zinc-400 font-sans">Est. monthly savings</div>
+                  <div className="text-base font-bold text-violet-300 mt-1">
+                    ${calc.savingsVsPerShow.toFixed(2)}/mo
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-white/10">
+                <div className="text-xs text-zinc-300">
+                  Best value for {showsPerMonth} shows/month:{' '}
+                  <strong className="text-white">{calc.recommendedName}</strong>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectPlan(calc.recommendedKey)}
+                  disabled={
+                    isProcessing !== null ||
+                    !canManageBilling ||
+                    currentTier === calc.recommendedKey
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#090a0f] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {currentTier === calc.recommendedKey
+                    ? 'Current Plan'
+                    : `Select ${calc.recommendedName}`}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* 4. 3-COLUMN FEATURE COMPARISON MATRIX (Single Source of Truth from billingMatrix.ts) */}
+        <section className="rounded-xl border border-white/10 bg-[#10121a] overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-white/10 flex items-center gap-2.5">
+            <Layers className="w-4 h-4 text-violet-400 shrink-0" />
+            <h2 className="text-sm font-semibold text-white">
+              Plan Comparison
+            </h2>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-white/10 text-zinc-400">
+                  <th className="py-3 px-4 font-medium">Feature</th>
+                  <th className="py-3 px-4 font-medium text-right">Free</th>
+                  <th className="py-3 px-4 font-semibold text-right text-emerald-400">
+                    {touringPro.name}
+                  </th>
+                  <th className="py-3 px-4 font-semibold text-right text-violet-400">
+                    {touringProPlus.name}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {comparisonRows.map((row) => (
+                  <tr key={row.label} className="hover:bg-white/[0.02]">
+                    <td className="py-3 px-4 text-zinc-200 font-medium">
+                      {row.label}
+                    </td>
+                    <td className="py-3 px-4 text-right text-zinc-400 font-mono tabular-nums">
+                      {row.free}
+                    </td>
+                    <td className="py-3 px-4 text-right text-white font-mono tabular-nums font-medium">
+                      {row.pro}
+                    </td>
+                    <td className="py-3 px-4 text-right text-white font-mono tabular-nums font-semibold">
+                      {row.proPlus}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* 5. CRISP 5-ITEM FAQ ACCORDION */}
+        <section aria-labelledby="billing-faq-heading" className="space-y-3">
+          <h2 id="billing-faq-heading" className="text-sm font-semibold text-white">
             Frequently Asked Questions
-          </h3>
+          </h2>
 
-          <div className="space-y-2 font-mono">
-            {/* FAQ 1 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('trial')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>What happens when my trial ends?</span>
-                {faqOpen.trial ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.trial && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  Your workspace will transition to limited guest capabilities. Absolutely none of your show tallies, active counts, or rosters are deleted. You can unlock fully unlimited capabilities via any tier package.
-                </p>
-              )}
-            </div>
-
-            {/* FAQ 2 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('cancel')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>Can I cancel anytime?</span>
-                {faqOpen.cancel ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.cancel && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  Yes, you can cancel your secure subscription immediately in one click inside your portal. Your workspace features revert instantly at the end of the current billing cycle.
-                </p>
-              )}
-            </div>
-
-            {/* FAQ 3 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('refunds')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>Do you offer refunds?</span>
-                {faqOpen.refunds ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.refunds && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  Absolutely! We pledge an honest, 30-day money-back guarantee. If you are not satisfied with the platform, simply prompt support and we will process a complete refund.
-                </p>
-              )}
-            </div>
-
-            {/* FAQ 4 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('pertour')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>How does the Per Tour plan work?</span>
-                {faqOpen.pertour ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.pertour && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  The Per Tour plan charges a flat, one-time fee of $49.99 for a block of up to 35 shows. No monthly subscription is created, making it perfect for intermittent seasonal touring.
-                </p>
-              )}
-            </div>
-
-            {/* FAQ 5 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('payment')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>What payment methods do you accept?</span>
-                {faqOpen.payment ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.payment && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  We accept secure payments through Visa, Mastercard, American Express, Apple Pay, Google Pay, and PayPal via standard SSL-256 Stripe channels.
-                </p>
-              )}
-            </div>
-
-            {/* FAQ 6 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('upgrade')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>Can I upgrade or downgrade my plan?</span>
-                {faqOpen.upgrade ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.upgrade && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  Yes, we support dynamic adjustments. Any upgrade or downgrade calculates prorated credit differences instantly so you never double-pay.
-                </p>
-              )}
-            </div>
-
-            {/* FAQ 7 */}
-            <div className="border border-zinc-900 rounded-lg overflow-hidden bg-[#111113]">
-              <button
-                onClick={() => toggleFaq('secure')}
-                className="w-full flex justify-between items-center p-3 text-left hover:bg-zinc-800 transition-all text-[11px] text-white"
-              >
-                <span>Is my data secure?</span>
-                {faqOpen.secure ? <ChevronUp className="w-4 h-4 text-[#00F2FE]" /> : <ChevronDown className="w-4 h-4 text-zinc-500" />}
-              </button>
-              {faqOpen.secure && (
-                <p className="p-3 bg-black/40 border-t border-zinc-900 text-[10px] text-zinc-400 leading-relaxed uppercase">
-                  Your data security is paramount. We deploy state-of-the-art secure TLS standards and direct-to-destination encryption protocols. No keys or client-side telemetry trackers are leaked.
-                </p>
-              )}
-            </div>
+          <div className="rounded-xl border border-white/10 bg-[#10121a] divide-y divide-white/[0.07] overflow-hidden">
+            {FAQ_ITEMS.map((item) => {
+              const isOpen = openFaqId === item.id;
+              return (
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenFaqId(isOpen ? null : item.id)}
+                    aria-expanded={isOpen}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.02] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"
+                  >
+                    <span className="text-xs sm:text-sm font-medium text-zinc-100">
+                      {item.question}
+                    </span>
+                    {isOpen ? (
+                      <ChevronUp className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
+                    )}
+                  </button>
+                  {isOpen && (
+                    <div className="px-4 pb-4 text-xs text-zinc-400 leading-relaxed">
+                      {item.answer}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        </div>
+        </section>
 
-        {/* 12. PAYMENT BADGES & STRIPE TRUST LABELS */}
-        <div id="trust-footer-metrics" className="pt-6 border-t border-zinc-900 space-y-4 text-center">
-          <p className="text-[10px] text-zinc-500 uppercase font-bold tracking-wider font-mono">
-            Secure Payment Methods Accepted
-          </p>
-          
-          <div className="flex flex-wrap items-center justify-center gap-2 text-[10px] font-mono text-zinc-400">
-            <span className="bg-zinc-900 px-3 py-1.5 rounded border border-zinc-800">Visa</span>
-            <span className="bg-zinc-900 px-3 py-1.5 rounded border border-zinc-800">Mastercard</span>
-            <span className="bg-zinc-900 px-3 py-1.5 rounded border border-zinc-800">Amex</span>
-            <span className="bg-zinc-900 px-3 py-1.5 rounded border border-zinc-800">Apple Pay</span>
-            <span className="bg-zinc-900 px-3 py-1.5 rounded border border-zinc-800">Google Pay</span>
-            <span className="bg-zinc-900 px-3 py-1.5 rounded border border-zinc-800">PayPal</span>
+        {/* 6. HONEST STRIPE PAYMENT FOOTER & SUBSCRIPTION MANAGEMENT */}
+        <footer className="pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-zinc-300 font-medium">Secured by Stripe</span>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span>Visa</span>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span>Mastercard</span>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span>Amex</span>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span>Apple Pay</span>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span>Google Pay</span>
           </div>
 
-          <div className="space-y-1 text-zinc-600 text-[9px] font-mono">
-            <div>🔒 Bank-level encryption • Used by 5,000+ bands worldwide</div>
-            <div>🗺️ $2.5M+ in merch tracked • ⭐ 4.9/5 average rating</div>
-          </div>
-
-          {/* TERMINATE CONTRACT CONTROLLER */}
-          <div className="pt-4 flex justify-center">
+          {hasPaidPlan && canManageBilling && (
             <button
-              id="cancel-subscription-tier-btn"
-              onClick={handleCancelSubscription}
-              disabled={cancelLoading}
-              className="text-[10px] text-zinc-500 hover:text-red-400 underline underline-offset-4 uppercase tracking-widest cursor-pointer font-bold font-mono disabled:opacity-50 text-center"
+              type="button"
+              onClick={handleManageSubscription}
+              disabled={portalLoading}
+              className="text-xs text-zinc-300 hover:text-white underline underline-offset-4 transition-colors cursor-pointer inline-flex items-center gap-1.5 self-start sm:self-auto disabled:opacity-50"
             >
-              {cancelLoading ? '[ Terminating Contract... ]' : '[ Terminate Current Licensed Contract ]'}
+              <span>Manage or cancel subscription</span>
+              <ExternalLink className="w-3.5 h-3.5" />
             </button>
+          )}
+        </footer>
+      </div>
+
+      {/* IN-APP CONFIRMATION MODAL FALLBACK (Never uses window.confirm) */}
+      {showCancelModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-sub-modal-title"
+          className="fixed inset-0 z-[200] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#10121a] p-6 space-y-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                <h3
+                  id="cancel-sub-modal-title"
+                  className="text-base font-bold text-white"
+                >
+                  Cancel Subscription?
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => !cancelLoading && setShowCancelModal(false)}
+                aria-label="Close dialog"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+              Your workspace is currently on{' '}
+              <strong className="text-white">{TIER_DISPLAY_NAMES[currentTier]}</strong>.
+              Canceling will end any active Stripe recurring billing and revert your
+              account to the Free Plan. None of your shows, inventory, or audio files will
+              be deleted.
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                disabled={cancelLoading}
+                className="px-4 py-2 rounded-lg border border-white/15 bg-[#171a26] hover:bg-[#202434] text-xs font-semibold text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Keep Plan
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCancelSubscription}
+                disabled={cancelLoading}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50"
+              >
+                {cancelLoading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>{cancelLoading ? 'Canceling...' : 'Confirm Cancellation'}</span>
+              </button>
+            </div>
           </div>
         </div>
-
-      </div>
+      )}
     </div>
   );
 }

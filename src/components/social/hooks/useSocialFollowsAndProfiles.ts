@@ -14,6 +14,12 @@ import {
   isEntityTargetObject
 } from '../../../utils/followSyncService';
 import {
+  resolveFollowTargetUuid,
+  resolveProfileEntityCategory,
+  isPersonalProfileTarget,
+  normalizeUuid,
+} from '../../../utils/profileTimelineAndFollows';
+import {
   cachedSupabaseQuery,
   fetchCachedProfilesDirectory,
   fetchCachedBandsDirectory,
@@ -703,52 +709,42 @@ export function useSocialFollowsAndProfiles({
       const extracted = extractUUID(target);
       if (extracted && isValidUUID(extracted)) return extracted;
     } else if (typeof target === 'object') {
-      const isEntity = isEntityTargetObject(target);
-      const candidateFields = isEntity
-        ? [
-            target.raw_id,
-            target.band_id,
-            target.label_id,
-            target.promoter_id,
-            target.creative_id,
-            target.id
-          ]
-        : [
-            target.raw_id,
-            target.band_id,
-            target.user_id,
-            target.profile_id,
-            target.id
-          ];
-      for (const field of candidateFields) {
-        if (field) {
-          const extracted = extractUUID(String(field));
-          if (extracted && isValidUUID(extracted)) return extracted;
-        }
-      }
+      const authoritativeUuid = resolveFollowTargetUuid(target);
+      if (authoritativeUuid && isValidUUID(authoritativeUuid)) return authoritativeUuid;
     }
 
-    const targetName = (typeof target === 'string' ? target : target.band_name || target.bandName || target.name || target.full_name || target.display_name || target.label_company_name || target.agency_name || target.business_name || target.console_handle || target.email || '').toLowerCase().trim();
+    const targetIsPersonal = typeof target === 'object' ? isPersonalProfileTarget(target) : false;
+    const targetName = (
+      typeof target === 'string'
+        ? target
+        : targetIsPersonal
+          ? (target.name || target.full_name || target.display_name || target.console_handle || target.email || '')
+          : (target.band_name || target.bandName || target.name || target.full_name || target.display_name || target.label_company_name || target.agency_name || target.business_name || target.console_handle || target.email || '')
+    ).toLowerCase().trim();
     const targetEmail = (typeof target === 'object' && target?.email ? target.email : '').toLowerCase().trim();
     const targetHandle = (typeof target === 'object' && (target?.console_handle || target?.handle) ? target.console_handle || target.handle : '').toLowerCase().trim().replace('@', '');
 
     const combinedPool = [...(profilesList || []), ...(realProfiles || []), ...(discoverProfiles || [])];
     const match = combinedPool.find((p: any) => {
-      const pExtractedId = extractUUID(p.raw_id) || extractUUID(p.band_id) || extractUUID(p.id) || extractUUID(p.user_id) || extractUUID(p.email);
-      if (pExtractedId && (target === pExtractedId || (typeof target === 'object' && extractUUID(target?.id) === pExtractedId))) return true;
+      if (targetIsPersonal && isEntityTargetObject(p)) return false;
+      const pExtractedId = resolveFollowTargetUuid(p);
+      const targetExtractedId = typeof target === 'object' ? resolveFollowTargetUuid(target) : normalizeUuid(target);
+      if (pExtractedId && targetExtractedId && pExtractedId.toLowerCase() === targetExtractedId.toLowerCase()) return true;
       if (targetEmail && p.email && p.email.toLowerCase() === targetEmail) return true;
       if (targetHandle && p.console_handle && p.console_handle.toLowerCase().replace('@', '') === targetHandle) return true;
       if (targetName && p.name && p.name.toLowerCase() === targetName) return true;
       if (targetName && p.full_name && p.full_name.toLowerCase() === targetName) return true;
-      if (targetName && (p.band_name || p.bandName) && (p.band_name || p.bandName).toLowerCase() === targetName) return true;
-      if (targetName && p.label_company_name && p.label_company_name.toLowerCase() === targetName) return true;
-      if (targetName && (p.agency_name || p.promoter_name) && (p.agency_name || p.promoter_name).toLowerCase() === targetName) return true;
-      if (targetName && (p.business_name || p.creative_name) && (p.business_name || p.creative_name).toLowerCase() === targetName) return true;
+      if (!targetIsPersonal) {
+        if (targetName && (p.band_name || p.bandName) && (p.band_name || p.bandName).toLowerCase() === targetName) return true;
+        if (targetName && p.label_company_name && p.label_company_name.toLowerCase() === targetName) return true;
+        if (targetName && (p.agency_name || p.promoter_name) && (p.agency_name || p.promoter_name).toLowerCase() === targetName) return true;
+        if (targetName && (p.business_name || p.creative_name) && (p.business_name || p.creative_name).toLowerCase() === targetName) return true;
+      }
       return false;
     });
 
     if (match) {
-      const matchedUuid = extractUUID(match.raw_id) || extractUUID(match.band_id) || extractUUID(match.id) || extractUUID(match.user_id) || extractUUID(match.profile_id);
+      const matchedUuid = resolveFollowTargetUuid(match);
       if (matchedUuid && isValidUUID(matchedUuid)) return matchedUuid;
     }
 
@@ -796,40 +792,40 @@ export function useSocialFollowsAndProfiles({
       followerId = generateDeterministicUUID(`user-${userSeed}`);
     }
 
-    // 2. Identify if target is a Band (Guard against fan/personal accounts being misidentified)
-    const isTargetFan = typeof targetInput === 'object' && (
-      targetInput?.account_type === 'fan' ||
-      targetInput?.account_type === 'fan_only' ||
-      targetInput?.role === 'Fan Listener' ||
-      targetInput?.role === 'FAN' ||
-      targetInput?.isPersonal === true
-    ) && !targetInput?.isBandProfile && targetInput?.account_type !== 'band';
+    // 2. Authoritatively classify entity vs personal target (prevents personal profiles with band_id from being treated as bands)
+    const targetCategory = typeof targetInput === 'object' ? resolveProfileEntityCategory(targetInput) : null;
+    const isTargetPersonal = typeof targetInput === 'object' && targetCategory === 'personal';
 
-    const isBand = !isTargetFan && ((
-      typeof targetInput === 'object' && (
-        targetInput?.isBandProfile === true ||
-        targetInput?.type === 'band' ||
-        targetInput?.role === 'Band' ||
-        targetInput?.role === 'band' ||
-        targetInput?.portalRole === 'band' ||
-        targetInput?.account_type === 'band' ||
-        (!!targetInput?.band_name && targetInput?.account_type === 'band') ||
-        (!!targetInput?.bandName && targetInput?.account_type === 'band')
-      )
-    ) || (typeof targetInput === 'string' && targetInput.startsWith('real-b-')));
+    const isBand = !isTargetPersonal && (
+      targetCategory === 'band' ||
+      (typeof targetInput === 'string' && targetInput.startsWith('real-b-'))
+    );
 
-    // 3. Resolve Target ID and Name (never use creator_id / owner_id / user_id on band/entity objects)
-    const isEntity = isBand || isEntityTargetObject(targetInput);
-    let targetUserId = extractUUID(
+    // 3. Resolve Target ID and Name (strictly isolate personal vs entity identifiers)
+    const isEntity = !isTargetPersonal && (isBand || (targetCategory !== null && targetCategory !== 'personal') || isEntityTargetObject(targetInput));
+    let targetUserId = (
       typeof targetInput === 'object'
-        ? (isEntity
-            ? (targetInput?.band_id || targetInput?.raw_id || targetInput?.id)
-            : (targetInput?.band_id || targetInput?.raw_id || targetInput?.id || targetInput?.user_id || targetInput?.profile_id))
-        : targetInput
+        ? resolveFollowTargetUuid(targetInput)
+        : normalizeUuid(targetInput)
     ) || resolveProfileUUID(targetInput, allProfiles);
+
     const targetName = typeof targetInput === 'string'
       ? targetInput.replace(/^real-[pb]-/, '').replace('real-', '')
-      : targetInput?.band_name || targetInput?.bandName || targetInput?.name || targetInput?.full_name || targetInput?.console_handle || 'User';
+      : isTargetPersonal
+        ? (targetInput?.name || targetInput?.full_name || targetInput?.display_name || targetInput?.console_handle || 'User')
+        : (
+            targetInput?.band_name ||
+            targetInput?.bandName ||
+            targetInput?.agency_name ||
+            targetInput?.promoter_name ||
+            targetInput?.business_name ||
+            targetInput?.creative_name ||
+            targetInput?.label_company_name ||
+            targetInput?.name ||
+            targetInput?.full_name ||
+            targetInput?.console_handle ||
+            'User'
+          );
 
     const cleanSearch = (targetName || '').trim();
 
@@ -920,6 +916,18 @@ export function useSocialFollowsAndProfiles({
             const resolvedProfile = profilesByName.get(cleanSearch.toLowerCase());
             if (resolvedProfile?.id && isValidUUID(resolvedProfile.id)) {
               targetUserId = resolvedProfile.id;
+            }
+          } catch (e) {}
+        }
+        if (!targetUserId || !isValidUUID(targetUserId)) {
+          try {
+            const { data: ilikeMatch } = await supabaseClient
+              .from('profiles')
+              .select('id')
+              .ilike('full_name', cleanSearch)
+              .limit(1);
+            if (Array.isArray(ilikeMatch) && ilikeMatch[0]?.id && isValidUUID(ilikeMatch[0].id)) {
+              targetUserId = ilikeMatch[0].id;
             }
           } catch (e) {}
         }
@@ -1021,10 +1029,30 @@ export function useSocialFollowsAndProfiles({
       }
     });
 
+    const selectedTargetMatchesFollow = (() => {
+      if (!selectedUserProfile) return false;
+      const selUuid = resolveFollowTargetUuid(selectedUserProfile) || resolveProfileUUID(selectedUserProfile, allProfiles) || selectedUserProfile.id;
+      if (selUuid && String(selUuid).toLowerCase() === String(finalTargetId).toLowerCase()) return true;
+      const selName = (
+        isPersonalProfileTarget(selectedUserProfile)
+          ? (selectedUserProfile.name || selectedUserProfile.full_name || '')
+          : (selectedUserProfile.band_name || selectedUserProfile.bandName || selectedUserProfile.name || '')
+      ).toLowerCase().trim();
+      return Boolean(selName && selName === targetNameLower);
+    })();
+
     setSelectedUserProfile(prev => {
       if (!prev) return null;
-      const prevId = resolveProfileUUID(prev, allProfiles) || prev.id;
-      if (prevId === finalTargetId || prev.name?.toLowerCase().trim() === targetNameLower) {
+      const prevId = resolveFollowTargetUuid(prev) || resolveProfileUUID(prev, allProfiles) || prev.id;
+      const prevName = (
+        isPersonalProfileTarget(prev)
+          ? (prev.name || prev.full_name || '')
+          : (prev.band_name || prev.bandName || prev.name || '')
+      ).toLowerCase().trim();
+      if (
+        (prevId && String(prevId).toLowerCase() === String(finalTargetId).toLowerCase()) ||
+        (prevName && prevName === targetNameLower)
+      ) {
         const currentFollowers = prev.followersCount ?? prev.followers ?? 0;
         const diff = isNowFollowed ? 1 : -1;
         const newCount = prev.isFollowed === isNowFollowed ? currentFollowers : Math.max(0, currentFollowers + diff);
@@ -1038,14 +1066,15 @@ export function useSocialFollowsAndProfiles({
       return prev;
     });
 
-    if (setLiveProfileStats) {
+    if (setLiveProfileStats && selectedTargetMatchesFollow) {
       setLiveProfileStats(prev => {
         if (!prev) return null;
         const currentFollowers = prev.followers || 0;
         const diff = isNowFollowed ? 1 : -1;
+        const alreadyInTargetState = prev.isFollowedByMe === isNowFollowed;
         return {
           ...prev,
-          followers: Math.max(0, currentFollowers + diff),
+          followers: alreadyInTargetState ? currentFollowers : Math.max(0, currentFollowers + diff),
           isFollowedByMe: isNowFollowed
         };
       });

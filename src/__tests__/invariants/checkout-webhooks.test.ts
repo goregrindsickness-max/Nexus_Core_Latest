@@ -575,4 +575,118 @@ describe('Invariant 5: Checkout Webhooks Signature Verification, Idempotency & O
     );
     expect(getSupabaseTableRows('creative_contracts_v1')[0].status).toBe('released');
   });
+
+  it('writes both sub_tier and subscription_tier on webhook upgrade/cancellation and serves authenticated Stripe Customer Portal, cancel, and session sync routes', async () => {
+    const authApp = express();
+    authApp.use(express.json());
+    authApp.use(paymentsRouter);
+
+    const AUTH_USER_ID = '00000000-0000-4000-8000-000000000001';
+    seedSupabaseTable('profiles', [
+      {
+        id: AUTH_USER_ID,
+        email: 'owner@nexuscore.app',
+        sub_tier: 'free_for_life',
+        subscription_tier: 'free',
+        subscription_status: 'inactive',
+        stripe_customer_id: 'cus_portal_owner_001',
+        stripe_subscription_id: 'sub_portal_owner_001',
+      },
+    ]);
+
+    // 1. Webhook checkout.session.completed writes BOTH sub_tier and subscription_tier
+    const upgradePayload = JSON.stringify({
+      id: 'evt_dual_col_upgrade_001',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_dual_001',
+          customer: 'cus_portal_owner_001',
+          subscription: 'sub_portal_owner_001',
+          metadata: {
+            userId: AUTH_USER_ID,
+            tier: 'touring_pro_plus',
+          },
+        },
+      },
+    });
+    await request(app)
+      .post('/api/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .set('stripe-signature', createMockStripeSignature(upgradePayload, TEST_STRIPE_WEBHOOK_SECRET))
+      .send(upgradePayload)
+      .expect(200);
+
+    expect(getSupabaseTableRows('profiles')[0]).toMatchObject({
+      id: AUTH_USER_ID,
+      sub_tier: 'touring_pro_plus',
+      subscription_tier: 'touring_pro_plus',
+      subscription_status: 'active',
+    });
+
+    // 2. Customer portal creates a session using DB stripe_customer_id (never trusts arbitrary client IDs)
+    const portalRes = await request(authApp)
+      .post('/api/stripe/customer-portal')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({ returnUrl: 'http://localhost:3000/' });
+
+    expect(portalRes.status).toBe(200);
+    expect(portalRes.body.url).toContain('cus_portal_owner_001');
+    expect(mockStripeClient.billingPortal.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer: 'cus_portal_owner_001',
+      })
+    );
+
+    // 3. Direct subscription cancellation cancels Stripe sub and resets both columns
+    const cancelRes = await request(authApp)
+      .post('/api/stripe/cancel-subscription')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({});
+
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body).toMatchObject({
+      canceled: true,
+      stripeCanceled: true,
+      sub_tier: 'free_for_life',
+      subscription_tier: 'free',
+    });
+    expect(mockStripeClient.subscriptions.cancel).toHaveBeenCalledWith('sub_portal_owner_001');
+    expect(getSupabaseTableRows('profiles')[0]).toMatchObject({
+      sub_tier: 'free_for_life',
+      subscription_tier: 'free',
+      subscription_status: 'canceled',
+    });
+
+    // 4. Verified session sync endpoint unlocks both columns immediately on return
+    vi.mocked(mockStripeClient.checkout.sessions.retrieve).mockResolvedValueOnce({
+      id: 'cs_return_sync_001',
+      payment_status: 'paid',
+      status: 'complete',
+      client_reference_id: AUTH_USER_ID,
+      customer: 'cus_portal_owner_001',
+      subscription: 'sub_return_sync_001',
+      metadata: {
+        userId: AUTH_USER_ID,
+        canonicalTier: 'touring_pro',
+      },
+    });
+
+    const syncRes = await request(authApp)
+      .post('/api/stripe/sync-billing-session')
+      .set('Authorization', 'Bearer mock-access-token')
+      .send({ sessionId: 'cs_return_sync_001' });
+
+    expect(syncRes.status).toBe(200);
+    expect(syncRes.body).toMatchObject({
+      synced: true,
+      sub_tier: 'touring_pro',
+      subscription_tier: 'touring_pro',
+    });
+    expect(getSupabaseTableRows('profiles')[0]).toMatchObject({
+      sub_tier: 'touring_pro',
+      subscription_tier: 'touring_pro',
+      subscription_status: 'active',
+    });
+  });
 });

@@ -1666,9 +1666,11 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
             isOpen={Boolean(claimingBandRecord)}
             onClose={() => setClaimingBandRecord(null)}
             bandRecord={claimingBandRecord}
-            currentUserId={userProfile?.id || promoterProfile?.id || 'guest'}
+            currentUserId={userProfile?.id || ''}
+            userProfile={userProfile}
+            triggerNotification={triggerNotification}
             onClaimSuccess={(claimedBand) => {
-              triggerNotification?.(`🎉 Successfully claimed official profile for "${claimedBand.name}"!`);
+              triggerNotification?.(`Verification claim submitted for "${claimedBand.name}". Status is now Verification Pending.`);
               setClaimingBandRecord(null);
             }}
           />

@@ -18,6 +18,7 @@ import { SonicFootprint } from '../../profile/SonicFootprint';
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { isPromoterAvatarUrl } from '../../../utils/bandProfileUtils';
+import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
 
 // Keep ListenerMetric exports
 export type { ListenerMetric } from '../../profile/SonicFootprint';
@@ -39,77 +40,29 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ profile, onActionClick
   const isOnline = profile?.isYou || userPresence?.isOnline || userPresence?.formatted?.statusType === 'online';
   const isRecentlyActive = userPresence?.formatted?.isRecentlyActive || userPresence?.formatted?.statusType === 'recent';
 
-  const r = (profile?.role || profile?.account_type || profile?.portalRole || profile?.type || '').toLowerCase();
-  const rawRole = (profile?.role || profile?.account_type || profile?.portalRole || profile?.type || '').toUpperCase();
-  const authorName = (profile?.name || profile?.band_name || '').toLowerCase();
-  
-  const isBand = profile?.isBandProfile === true ||
-    r === 'band' ||
-    r === 'artist' ||
-    r.includes('band') ||
-    r.includes('brutal') ||
-    r.includes('slam') ||
-    r.includes('deathcore') ||
-    r.includes('metal') ||
-    authorName.includes('virulent excision');
-
-  const isLabel = !isBand && (
-    profile?.isLabelProfile === true ||
-    r === 'label' ||
-    r.includes('label') ||
-    r.includes('records')
-  );
-
-  const isCreative = !isBand && !isLabel && (
-    profile?.isCreativeProfile === true ||
-    r.includes('creative') ||
-    r.includes('graphic') ||
-    r.includes('design') ||
-    r.includes('photographer') ||
-    r.includes('videographer')
-  );
-
-  const isPromoter = !isBand && !isLabel && !isCreative && (
-    profile?.isPromoterProfile === true ||
-    r.includes('promoter') ||
-    r.includes('venue') ||
-    r.includes('booking')
-  );
-
-  const isIndustry = !isBand && !isLabel && !isCreative && !isPromoter && (
-    r.includes('industry') ||
-    r === 'pro' ||
-    r === 'manager' ||
-    r === 'executive'
-  );
-
-  const roleColorHex = isBand ? '#39ff14' : isLabel ? '#ff6b00' : isCreative ? '#ff00aa' : isPromoter ? '#ffff00' : isIndustry ? '#8b5cf6' : '#00f0ff';
-
-  const isPersonal = profile?.isPersonal === false ? false : (
-    profile?.isIndustryProPersonal === true || 
-    profile?.isPersonal === true || 
-    (profile?.isYou === true && !isBand && !isLabel && !isCreative && !isPromoter) || 
-    ((profile?.email && String(profile.email).includes('goregrindsickness')) && !isBand && !isLabel && !isCreative && !isPromoter) || 
-    ((profile?.name && String(profile.name).toLowerCase().includes('miguel')) && !isBand && !isLabel && !isCreative && !isPromoter)
-  );
-
-  const isWorkspace = !isPersonal && (isBand || isLabel || isCreative || isPromoter);
+  const cardTheme = resolveProfileCardTheme(profile);
+  const roleColorHex = cardTheme.hex;
+  const isWorkspace = ['band', 'label', 'creative', 'promoter'].includes(cardTheme.roleKey);
 
   return (
-    <div className={`bg-zinc-950 border border-zinc-900 rounded-3xl p-4 sm:p-5 space-y-5 shadow-2xl ${className}`}>
+    <div
+      className={`bg-[#090a0f] border rounded-2xl p-4 sm:p-5 space-y-5 relative overflow-hidden ${className}`}
+      style={cardTheme.cardStyle}
+    >
+      <div
+        className="pointer-events-none absolute -top-12 inset-x-0 h-32 opacity-75"
+        style={cardTheme.ambientGlowStyle}
+      />
+
       {/* Profile Header */}
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-4 relative z-10">
         <div className="relative shrink-0 group/avatar">
-          {/* Micro glow border ring - static stroke + atmospheric glow */}
-          <div 
-            className="relative p-[2.5px] rounded-full transition-transform duration-200 group-hover/avatar:scale-105"
-            style={{
-              backgroundColor: roleColorHex,
-              boxShadow: `0 0 16px ${roleColorHex}88, 0 0 28px ${roleColorHex}33`
-            }}
+          <div
+            className="relative p-[2.5px] rounded-full transition-transform duration-200 group-hover/avatar:scale-[1.03]"
+            style={cardTheme.avatarOuterRingStyle}
           >
-            <div className="w-20 h-20 rounded-full bg-zinc-950 overflow-hidden flex items-center justify-center border border-zinc-950">
-              {typeof avatar === 'string' && (avatar.startsWith('http') || avatar.startsWith('data:')) ? (
+            <div className="w-20 h-20 rounded-full bg-[#090a0f] overflow-hidden flex items-center justify-center border-2 border-[#090a0f]">
+              {typeof avatar === 'string' && (avatar.startsWith('http') || avatar.startsWith('data:') || avatar.startsWith('/')) ? (
                 <img
                   src={avatar}
                   alt={name}
@@ -120,14 +73,14 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ profile, onActionClick
                   }}
                 />
               ) : (
-                <div className="w-full h-full bg-zinc-900 flex items-center justify-center font-mono font-black text-xl" style={{ color: roleColorHex }}>
+                <div className="w-full h-full bg-[#0e1017] flex items-center justify-center font-mono font-black text-xl" style={{ color: roleColorHex }}>
                   {avatar || (name ? name.slice(0, 2).toUpperCase() : 'U')}
                 </div>
               )}
             </div>
 
             {/* Live Online Status Indicator */}
-            <div 
+            <div
               className="absolute bottom-0 right-0 z-30 flex items-center justify-center pointer-events-none"
               title={profile?.isYou ? "Online (You)" : isOnline ? "Online Now" : isRecentlyActive ? "Recently Active" : "Offline"}
             >
@@ -135,7 +88,7 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ profile, onActionClick
                 {isOnline && (
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                 )}
-                <span className={`relative inline-flex rounded-full h-3.5 w-3.5 border-2 border-zinc-950 ${
+                <span className={`relative inline-flex rounded-full h-3.5 w-3.5 border-2 border-[#090a0f] ${
                   isOnline
                     ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.95)] ring-1 ring-emerald-400/60'
                     : isRecentlyActive
@@ -149,22 +102,16 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ profile, onActionClick
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <h2 className="text-base font-black text-white tracking-tight font-display truncate">{name}</h2>
+            <h2 className="text-lg font-black text-white tracking-tight font-display truncate">{name}</h2>
             <CheckCircle className="w-4 h-4 shrink-0" style={{ color: roleColorHex }} />
           </div>
-          <div className="flex items-center gap-2 mt-0.5 text-xs font-mono text-zinc-400 flex-wrap">
-            <span 
-              className="px-2 py-0.5 rounded-full font-bold text-[10px] uppercase border"
-              style={{
-                backgroundColor: `${roleColorHex}15`,
-                borderColor: `${roleColorHex}40`,
-                color: roleColorHex
-              }}
-            >
-              {role}
+          <div className="flex items-center gap-1.5 mt-1 text-xs font-mono text-zinc-400 flex-wrap">
+            <span className={`font-semibold uppercase tracking-wide text-[11px] ${cardTheme.accentTextClass}`}>
+              {cardTheme.roleLabel || role}
             </span>
-            <span className="flex items-center gap-1 text-zinc-400 text-[11px]">
-              <MapPin className="w-3 h-3 text-rose-400" />
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span className="inline-flex items-center gap-1 text-zinc-400 text-[11px] truncate">
+              <MapPin className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />
               {location}
             </span>
           </div>

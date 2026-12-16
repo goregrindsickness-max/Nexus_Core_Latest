@@ -12,6 +12,14 @@ import {
   cacheProfileImage,
   handleImageErrorWithCache,
 } from '../services/profileImageCacheService';
+import {
+  fetchUserBands,
+  filterOwnedManagedBands,
+  isOwnedManagedBand,
+} from '../services/bandService';
+import { INITIAL_COMMUNITY_BANDS } from '../../server/seeds/seedBandsData';
+import { seedSupabaseTable } from './mocks';
+import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 
 describe('Portal Switcher personal profile avatar resolution', () => {
   const userId = '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
@@ -186,4 +194,147 @@ describe('Portal Switcher personal profile avatar resolution', () => {
     expect(imgTarget2.src).toBe(inlineDataUri);
   });
 });
+
+describe('Portal Switcher owned band filtering (excludes seeded community archives)', () => {
+  const miguelId = '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
+  const virulentId = 'cbddb810-259b-4230-9968-3d402dfdb872';
+  const miguelProfile = {
+    id: miguelId,
+    email: 'goregrindsickness@gmail.com',
+    full_name: 'Miguel Goregrinder Medina',
+    console_handle: '@bdmCEO',
+    band_id: virulentId,
+    band_name: 'Virulent Excision',
+    registered_workspaces: ['band', 'promoter', 'creative', 'label'],
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invalidateSupabaseQueryCache('user_bands:');
+  });
+
+  it('excludes all seeded and unverified community archive bands even when creator_id matches the logged-in user', async () => {
+    const seededRowsWithMiguelCreator = INITIAL_COMMUNITY_BANDS.filter(
+      (seed) => seed.id !== virulentId
+    ).map((seed) => ({
+      id: seed.id,
+      band_name: seed.name,
+      custom_slug: seed.custom_slug,
+      creator_id: miguelId,
+      is_verified: false,
+      verification_platform: null,
+      logo_url: seed.logo_url,
+    }));
+
+    const extraCuratedArchive = {
+      id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0001',
+      band_name: 'Unclaimed Underground Archive Band',
+      custom_slug: 'unclaimed-underground-archive-band',
+      creator_id: miguelId,
+      is_verified: false,
+      verification_platform: null,
+    };
+
+    const virulentRow = {
+      id: virulentId,
+      band_name: 'Virulent Excision',
+      custom_slug: 'virulent-excision',
+      creator_id: miguelId,
+      is_verified: true,
+      verification_platform: 'Official Band Direct Registration',
+      logo_url: 'https://example.com/ve-logo.jpg',
+    };
+
+    seedSupabaseTable('bands', [
+      virulentRow,
+      extraCuratedArchive,
+      ...seededRowsWithMiguelCreator,
+    ]);
+
+    const fetched = await fetchUserBands(miguelId, miguelProfile);
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0].id).toBe(virulentId);
+    expect(fetched[0].band_name).toBe('Virulent Excision');
+
+    // Even if an unfiltered 58-band cache is passed directly to buildWorkspaceEntityItems,
+    // only the user's owned band appears (so swipe controls do not render).
+    const switcherItems = buildWorkspaceEntityItems('band', {
+      userProfile: miguelProfile,
+      activeBand: extraCuratedArchive,
+      bands: [virulentRow, extraCuratedArchive, ...seededRowsWithMiguelCreator],
+    });
+    expect(switcherItems).toHaveLength(1);
+    expect(switcherItems[0].id).toBe(virulentId);
+    expect(switcherItems[0].name).toBe('Virulent Excision');
+  });
+
+  it('preserves multi-band swipe switching for genuinely owned, claimed, or managed bands while excluding community archives', () => {
+    const otherUserId = '33333333-4444-4555-8666-777777777777';
+    const ownedBand1 = {
+      id: '11111111-1111-4111-8111-111111111111',
+      band_name: 'Cryptic Rot',
+      custom_slug: 'cryptic-rot',
+      creator_id: otherUserId,
+      is_verified: true,
+      verification_platform: 'Official Band Direct Registration',
+    };
+    const managedBand2 = {
+      id: '22222222-2222-4222-8222-222222222222',
+      band_name: 'Vile Necrosis',
+      custom_slug: 'vile-necrosis',
+      creator_id: otherUserId,
+      is_verified: true,
+      is_managed_client: true,
+    };
+    const claimedArchive = {
+      id: INITIAL_COMMUNITY_BANDS[0].id,
+      band_name: INITIAL_COMMUNITY_BANDS[0].name,
+      custom_slug: INITIAL_COMMUNITY_BANDS[0].custom_slug,
+      creator_id: otherUserId,
+      is_verified: true,
+      verification_status: 'verified_official',
+      claimed_by_user_id: otherUserId,
+    };
+    const unclaimedArchive = {
+      id: INITIAL_COMMUNITY_BANDS[1].id,
+      band_name: INITIAL_COMMUNITY_BANDS[1].name,
+      custom_slug: INITIAL_COMMUNITY_BANDS[1].custom_slug,
+      creator_id: otherUserId,
+      is_verified: false,
+      verification_status: 'community_archive',
+    };
+
+    const userProfile = {
+      id: otherUserId,
+      email: 'artist@scene.org',
+      full_name: 'Jordan Steel',
+      band_id: ownedBand1.id,
+      band_name: ownedBand1.band_name,
+      registered_workspaces: [{ type: 'band', id: ownedBand1.id, name: ownedBand1.band_name }],
+    };
+
+    expect(isOwnedManagedBand(ownedBand1, userProfile)).toBe(true);
+    expect(isOwnedManagedBand(managedBand2, userProfile)).toBe(true);
+    expect(isOwnedManagedBand(claimedArchive, userProfile)).toBe(true);
+    expect(isOwnedManagedBand(unclaimedArchive, userProfile)).toBe(false);
+
+    const filtered = filterOwnedManagedBands(
+      [ownedBand1, managedBand2, claimedArchive, unclaimedArchive],
+      userProfile
+    );
+    expect(filtered.map((b) => b.band_name)).toEqual([
+      ownedBand1.band_name,
+      managedBand2.band_name,
+      claimedArchive.band_name,
+    ]);
+
+    const switcherItems = buildWorkspaceEntityItems('band', {
+      userProfile,
+      activeBand: ownedBand1,
+      bands: [ownedBand1, managedBand2, unclaimedArchive],
+    });
+    expect(switcherItems.map((i) => i.name)).toEqual(['Cryptic Rot', 'Vile Necrosis']);
+  });
+});
+
 

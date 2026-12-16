@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { RefreshCw, Plus, X, ShieldCheck, CheckCircle2, Upload, FileText, Truck, Shirt, AlertCircle, Sparkles, Layers, Users } from 'lucide-react';
+import { RefreshCw, Plus, X, ShieldCheck, CheckCircle2, Upload, FileText, Truck, Shirt, AlertCircle, Sparkles, Layers, Users, Clock, Lock } from 'lucide-react';
 import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../constants/location';
 import { MASTER_GENRES } from '../../constants/genres';
 import { uploadBase64ToStorage } from '../../supabase';
 import { authFetch } from '../../utils/apiConfig';
 import { communityBandManager, CommunityBandRecord } from '../../lib/communityBands';
+import { isBandClaimPending, isBandUnclaimedSeeded } from '../../utils/bandClaimUtils';
+import BandClaimHandoverModal from '../social/modals/BandClaimHandoverModal';
 
 export interface BandRegistrationSectionProps {
   bandSectionAOpen: boolean;
@@ -159,6 +161,16 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
   const [matchedArchive, setMatchedArchive] = useState<CommunityBandRecord | null>(null);
   const [claimModeChoice, setClaimModeChoice] = useState<'adopt' | 'clean' | 'none'>('none');
   const [claimedNotice, setClaimedNotice] = useState<string | null>(null);
+  const [showInlineClaimModal, setShowInlineClaimModal] = useState(false);
+
+  const currentRegUserProfile = React.useMemo(() => {
+    try {
+      const raw = localStorage.getItem('nexus_core_user_profile');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!bandName || bandName.trim().length < 2) {
@@ -166,7 +178,7 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
       return;
     }
     const found = communityBandManager.findByName(bandName);
-    if (found && found.verification_status === 'community_archive') {
+    if (found && (isBandUnclaimedSeeded(found) || isBandClaimPending(found))) {
       setMatchedArchive(found);
     } else {
       setMatchedArchive(null);
@@ -270,9 +282,16 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
                 <div className="flex items-center justify-between">
                   <label className="text-[8px] font-mono tracking-wider text-zinc-500 uppercase">Artist / Band Name</label>
                   {matchedArchive && (
-                    <span className="text-[9px] font-mono font-bold text-amber-400 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-500/30 animate-pulse">
-                      COMMUNITY ARCHIVE FOUND
-                    </span>
+                    isBandClaimPending(matchedArchive) ? (
+                      <span className="text-[9px] font-mono font-bold text-violet-300 bg-violet-950/60 px-2 py-0.5 rounded border border-violet-500/35 flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        VERIFICATION PENDING
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-mono font-bold text-amber-400 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-500/30">
+                        SEEDED ARCHIVE FOUND
+                      </span>
+                    )
                   )}
                 </div>
                 <input 
@@ -289,61 +308,104 @@ export const BandRegistrationSection: React.FC<BandRegistrationSectionProps> = (
 
                 {/* REAL-TIME COLLISION / COMMUNITY ARCHIVE ALERT */}
                 {matchedArchive && (
-                  <div className="p-3 rounded-xl border border-amber-500/40 bg-gradient-to-r from-amber-950/40 via-zinc-900 to-amber-950/30 space-y-2.5 animate-in fade-in slide-in-from-top-1">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Users className="w-4 h-4 text-amber-400 shrink-0" />
-                        <div>
-                          <span className="text-xs font-bold text-white font-mono block">
-                            Fan Archive Detected: "{matchedArchive.name}"
-                          </span>
-                          <span className="text-[10px] text-zinc-400 font-sans">
-                            {matchedArchive.followers_count || 120} followers • {matchedArchive.discography?.length || 0} catalog releases • Curated by {matchedArchive.curated_by || 'Fan Community'}
-                          </span>
+                  isBandClaimPending(matchedArchive) ? (
+                    <div className="p-3 rounded-xl border border-violet-500/40 bg-[#090a0f] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-violet-300 text-xs font-mono font-bold">
+                          <Lock className="w-4 h-4 text-violet-400 shrink-0" />
+                          <span>Verification Pending for "{matchedArchive.name}"</span>
                         </div>
-                      </div>
-                    </div>
-
-                    {claimedNotice ? (
-                      <div className="p-2 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-[10px] font-mono text-emerald-300 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        {claimedNotice}
-                      </div>
-                    ) : (
-                      <div className="space-y-2 pt-1 border-t border-zinc-800">
-                        <span className="text-[9px] font-mono font-bold text-zinc-300 uppercase block">
-                          Are you an official band member or manager? Claim this page:
+                        <span className="text-[9px] font-mono uppercase px-2 py-0.5 rounded bg-violet-950/60 border border-violet-500/30 text-violet-300">
+                          Locked
                         </span>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleAdoptArchive(matchedArchive)}
-                            className="p-2 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-500/50 text-emerald-300 font-mono text-[10px] font-bold text-left flex items-center justify-between cursor-pointer transition-all"
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <Layers className="w-3 h-3 text-emerald-400" />
-                              Adopt & Keep Fan Data
-                            </span>
-                            <span className="text-[8px] bg-emerald-800/60 px-1 py-0.2 rounded uppercase">Fast</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCleanSlate(matchedArchive)}
-                            className="p-2 rounded-lg bg-purple-950/60 hover:bg-purple-900/80 border border-purple-500/50 text-purple-300 font-mono text-[10px] font-bold text-left flex items-center justify-between cursor-pointer transition-all"
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <Sparkles className="w-3 h-3 text-purple-400" />
-                              Clean Slate (Fresh Start)
-                            </span>
-                            <span className="text-[8px] bg-purple-800/60 px-1 py-0.2 rounded uppercase">Fresh</span>
-                          </button>
-                        </div>
-                        <p className="text-[9px] text-zinc-500 italic">
-                          * Both options preserve all existing followers, subscribers, and community tags for your official launch.
-                        </p>
                       </div>
-                    )}
-                  </div>
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        An official ownership claim is currently under review by platform moderators. Duplicate claims and archive adoption are locked until verification completes.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl border border-amber-500/40 bg-gradient-to-r from-amber-950/35 via-[#090a0f] to-amber-950/25 space-y-2.5 animate-in fade-in slide-in-from-top-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <Users className="w-4 h-4 text-amber-400 shrink-0" />
+                          <div>
+                            <span className="text-xs font-bold text-white font-mono block">
+                              Seeded Archive Detected: "{matchedArchive.name}"
+                            </span>
+                            <span className="text-[10px] text-zinc-400 font-sans">
+                              {matchedArchive.followers_count || 120} followers • {matchedArchive.discography?.length || 0} catalog releases • Curated by {matchedArchive.curated_by || 'Fan Community'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {claimedNotice ? (
+                        <div className="p-2 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-[10px] font-mono text-emerald-300 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          {claimedNotice}
+                        </div>
+                      ) : (
+                        <div className="space-y-2 pt-1 border-t border-zinc-800">
+                          <span className="text-[9px] font-mono font-bold text-zinc-300 uppercase block">
+                            Are you an official band member or manager? Verify ownership or prefill data:
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowInlineClaimModal(true)}
+                              className="p-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/50 text-emerald-300 font-mono text-[10px] font-bold text-left flex items-center justify-between cursor-pointer transition-all"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                                Claim Band Page
+                              </span>
+                              <span className="text-[8px] bg-emerald-500/20 px-1 py-0.2 rounded uppercase">Verify</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAdoptArchive(matchedArchive)}
+                              className="p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-mono text-[10px] font-bold text-left flex items-center justify-between cursor-pointer transition-all"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Layers className="w-3 h-3 text-emerald-400" />
+                                Prefill Archive
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCleanSlate(matchedArchive)}
+                              className="p-2 rounded-lg bg-violet-950/50 hover:bg-violet-900/70 border border-violet-500/40 text-violet-300 font-mono text-[10px] font-bold text-left flex items-center justify-between cursor-pointer transition-all"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Sparkles className="w-3 h-3 text-violet-400" />
+                                Clean Slate
+                              </span>
+                            </button>
+                          </div>
+                          <p className="text-[9px] text-zinc-500">
+                            Submitting a verification claim keeps followers and discography intact without granting edit rights until admin approval.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
+
+                {matchedArchive && showInlineClaimModal && (
+                  <BandClaimHandoverModal
+                    isOpen={showInlineClaimModal}
+                    onClose={() => setShowInlineClaimModal(false)}
+                    bandRecord={matchedArchive}
+                    currentUserId={currentRegUserProfile?.id || ''}
+                    userProfile={currentRegUserProfile}
+                    triggerNotification={triggerNotification}
+                    onClaimSuccess={(updated) => {
+                      setMatchedArchive(updated);
+                      setClaimedNotice(
+                        `Verification claim submitted for ${updated.name}. Admin review will unlock workspace ownership and your 14-day Touring Pro trial.`
+                      );
+                    }}
+                  />
                 )}
               </div>
 

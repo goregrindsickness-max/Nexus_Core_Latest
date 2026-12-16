@@ -1008,6 +1008,79 @@ export async function uploadChatAudioToStorage(
 }
 
 /**
+ * Uploads a band-scoped Push-To-Talk audio clip to Supabase Storage (`audio-vault` bucket under `bands/<bandId>/ptt/`).
+ */
+export async function uploadPttAudioClip(
+  audioBlob: Blob,
+  bandId: string,
+  extHint: string = 'webm'
+): Promise<string> {
+  if (!audioBlob) {
+    throw new Error('No PTT audio clip provided.');
+  }
+
+  const client = supabase || getSupabase() || getRawSupabase() || rawClient;
+  if (!client) {
+    throw new Error('Storage upload unavailable: Supabase client is not initialized.');
+  }
+
+  const cleanBandId = sanitizeStorageSegment(bandId || 'unscoped') || 'unscoped';
+  const cleanExt = String(extHint || 'webm')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '') || 'webm';
+  const filenameHint = `ptt_${Date.now()}.${cleanExt}`;
+
+  const guard = await guardAndPrepareUpload(audioBlob, {
+    bucketName: 'audio-vault',
+    pathOrToken: filenameHint,
+    maxSizeBytes: 10 * 1024 * 1024,
+  });
+  if (!guard.ok) {
+    throw new UploadSizeLimitError(
+      guard.errorMessage || 'PTT audio clip exceeds upload limit.',
+      guard.byteSize,
+      10 * 1024 * 1024
+    );
+  }
+
+  const uploadPayload: Blob = guard.payload instanceof Blob ? guard.payload : audioBlob;
+  const contentType = guard.contentType || uploadPayload.type || (cleanExt === 'm4a' ? 'audio/mp4' : 'audio/webm');
+  const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const bandScopedPath = `bands/${cleanBandId}/ptt/${uniqueSuffix}.${cleanExt}`;
+  const targetBuckets = ['audio-vault', 'audio', 'feed_media', 'public-assets'];
+
+  let lastErrorMessage = '';
+  for (const bucketName of targetBuckets) {
+    try {
+      const { data, error } = await client.storage
+        .from(bucketName)
+        .upload(bandScopedPath, uploadPayload, {
+          cacheControl: '31536000',
+          upsert: true,
+          contentType,
+        });
+      if (isUploadSizeLimitError(error)) {
+        throw error;
+      }
+      if (!error && data) {
+        const finalPath = data.path || bandScopedPath;
+        const { data: urlData } = client.storage.from(bucketName).getPublicUrl(finalPath);
+        if (urlData?.publicUrl && !urlData.publicUrl.startsWith('data:')) {
+          return urlData.publicUrl;
+        }
+      } else if (error) {
+        lastErrorMessage = error.message;
+      }
+    } catch (innerErr: any) {
+      if (isUploadSizeLimitError(innerErr)) throw innerErr;
+      lastErrorMessage = innerErr?.message || String(innerErr);
+    }
+  }
+
+  throw new Error(`PTT audio upload failed (${lastErrorMessage || 'no writable storage bucket'}).`);
+}
+
+/**
  * Uploads chat documents (PDF riders, stage plots, contracts, etc.) to Supabase Storage via guardAndPrepareUpload.
  */
 export async function uploadChatDocumentToStorage(

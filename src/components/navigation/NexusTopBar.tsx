@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  Shield, Sparkles, ChevronDown, ChevronUp, ChevronRight, CheckCircle2, CloudOff, 
+  Shield, Sparkles, ChevronRight, CheckCircle2, CloudOff, 
   Bell, Repeat, User, Plus, ArrowRight, Settings, X, Lock, Home, Radio,
   Volume2, Layers, Wifi, Zap, Activity, Compass, Music, Briefcase
 } from 'lucide-react';
@@ -122,8 +122,6 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   const roleMenuOpen = externalV2RoleMenuOpen !== undefined ? externalV2RoleMenuOpen : internalRoleMenuOpen;
   const setRoleMenuOpen = externalSetV2RoleMenuOpen || setInternalRoleMenuOpen;
 
-  // Collapsible state for Active Managed Client / Band switcher card (collapsed by default to shrink vertical footprint)
-  const [isBandClientSectionExpanded, setIsBandClientSectionExpanded] = useState(false);
   const [managedEntities, setManagedEntities] = useState<NetworkEntity[]>([]);
   const [showCreateEntityModal, setShowCreateEntityModal] = useState(false);
   const [lineupEditorEntity, setLineupEditorEntity] = useState<NetworkEntity | null>(null);
@@ -289,7 +287,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                   : activePlan === 'touring-pro'
                     ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-white border border-emerald-500/30 shadow-emerald-500/5'
                     : getTrialCountdownStr() === 'Expired'
-                      ? 'bg-rose-500/10 hover:bg-rose-500/20 text-white border border-rose-500/30 shadow-rose-500/5 animate-pulse'
+                      ? 'bg-rose-500/10 hover:bg-rose-500/20 text-white border border-rose-500/30 shadow-rose-500/5'
                       : 'bg-amber-500/10 hover:bg-amber-500/20 text-white border border-amber-500/30 shadow-amber-500/5'
             }`}
           >
@@ -405,227 +403,41 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                   <div className="fixed top-[92px] right-3 sm:right-6 w-84 max-w-[calc(100vw-24px)] bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
                     <button onClick={() => setRoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-rose-900/40 border border-zinc-800 hover:border-rose-500/50 text-zinc-500 hover:text-rose-400 rounded-full transition-all cursor-pointer"><X className="w-3.5 h-3.5" /></button>
                     
-                    {/* Active Profile Header */}
-                    <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
-                      <div className="w-10 h-10 rounded-full bg-rose-950/40 border border-rose-500/40 flex items-center justify-center font-black text-rose-400 shrink-0 overflow-hidden">
-                        {(() => {
-                          const r = userProfile?.active_workspace || userProfile?.account_type || 'industry_pro';
-                          const avatar = resolveEffectiveAvatar(r, activeBand, userProfile);
-                          if (avatar) {
-                            return (
-                              <img 
-                                src={avatar} 
-                                className="w-full h-full object-cover" 
-                                alt="" 
-                                referrerPolicy="no-referrer" 
-                                onError={(e) => {
-                                  e.currentTarget.onerror = null;
-                                  e.currentTarget.src = r === 'creative' 
-                                    ? 'https://images.unsplash.com/photo-1626544827763-d516dce335e2?w=150' 
-                                    : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100';
-                                }}
-                              />
-                            );
-                          }
-                          const name = r === 'band' 
-                            ? resolveBandName(activeBand, userProfile) 
-                            : r === 'creative' 
-                            ? resolveCreativeName(userProfile) 
-                            : r === 'promoter' 
-                            ? resolvePromoterName(userProfile) 
-                            : (userProfile?.name || 'U');
-                          return (
-                            <div className="font-mono text-sm">
-                              {name?.charAt(0).toUpperCase() || 'U'}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                      <div className="overflow-hidden flex-1">
-                        <h4 className="text-sm font-black text-white truncate flex items-center gap-1.5">
-                          {(() => {
-                            const r = userProfile?.active_workspace || userProfile?.account_type || 'industry_pro';
-                            if (r === 'industry_pro') return 'Industry Pro';
-                            if (r === 'fan_only') return 'Fan Only';
-                            if (r === 'promoter') return resolvePromoterName(userProfile);
-                            if (r === 'creative') return resolveCreativeName(userProfile);
-                            if (r === 'label') return userProfile?.label_company_name || 'Pro Label';
-                            if (userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager') {
-                              return userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'Miguel Goregrinder Medina';
-                            }
-                            return resolveBandName(activeBand, userProfile);
-                          })()}
-                          <span className="text-[7px] font-black tracking-widest uppercase bg-emerald-500/25 border border-emerald-500/45 text-emerald-400 px-1 py-0.5 rounded">
-                            {activeClearanceLevel === 5 ? 'OWNER' : `LVL ${activeClearanceLevel}`}
-                          </span>
-                        </h4>
-                        <p className="text-[9px] text-zinc-400 font-mono uppercase truncate mt-0.5">
-                          {userProfile?.account_type === 'industry_pro' ? 'Professional' : userProfile?.account_type === 'fan_only' ? 'Fan' : (userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager' ? 'Tour Manager & Production Director' : (activeSimulatedMember?.role || userProfile?.role || 'Vocals'))} • LEVEL {activeClearanceLevel} CLEARANCE
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Default Band/Artist Tab Section - Only if band is registered (Collapsed by default to shrink vertical footprint) */}
-                    {hasRegisteredWorkspace(userProfile, 'band') && activeBand && (
-                      <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-2.5 mb-3 transition-all">
-                        {/* Compact Header Toggle Button */}
-                        <button
-                          type="button"
-                          onClick={() => setIsBandClientSectionExpanded(!isBandClientSectionExpanded)}
-                          className="w-full flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-zinc-800/40 p-1 rounded-lg transition-colors"
-                          title={isBandClientSectionExpanded ? "Collapse client options" : "Expand client options"}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-7 h-7 rounded-full overflow-hidden border border-[#00ffcc]/30 bg-zinc-950 shrink-0">
-                              {activeBand?.logo_url ? (
-                                <img
-                                  src={activeBand.logo_url}
-                                  className="w-full h-full object-cover"
-                                  alt=""
-                                  referrerPolicy="no-referrer"
-                                  onError={(e) => {
-                                    e.currentTarget.onerror = null;
-                                    e.currentTarget.style.display = 'none';
-                                  }}
-                                />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center text-[#00ffcc] font-mono text-xs font-bold">
-                                  {activeBand?.name?.charAt(0).toUpperCase() || 'B'}
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex-grow min-w-0">
-                              <span className="block text-[7px] font-mono font-bold text-zinc-500 uppercase tracking-widest leading-none mb-0.5">
-                                {userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager' ? 'ACTIVE MANAGED CLIENT' : 'ACTIVE BAND / ARTIST'}
-                              </span>
-                              <h4 className="text-[11px] font-bold text-white truncate uppercase tracking-tight leading-tight">
-                                {activeBand?.name || 'No Band Name'}
-                              </h4>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[8px] font-mono font-bold px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700 uppercase">
-                              {isBandClientSectionExpanded ? 'Hide' : 'Expand'}
+                    {/* Compact Portal Switcher Header */}
+                    {(() => {
+                      const isTourManagerMode =
+                        userProfile?.band_role_mode === 'tour_manager' ||
+                        userProfile?.role?.toLowerCase() === 'tour manager';
+                      const activeRoleLabel = isTourManagerMode
+                        ? 'Tour Manager'
+                        : activeSimulatedMember?.role || userProfile?.role || 'Band Member';
+                      return (
+                        <div className="pb-3 mb-3 border-b border-zinc-800/80 pr-8">
+                          <h4 className="text-xs font-bold text-white tracking-tight truncate">
+                            Portal Switcher
+                          </h4>
+                          <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 mt-0.5 truncate">
+                            <span className="text-emerald-400 font-semibold whitespace-nowrap shrink-0">
+                              {activeClearanceLevel === 5 ? 'Owner' : `Level ${activeClearanceLevel}`}
                             </span>
-                            {isBandClientSectionExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5 text-zinc-400" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                            )}
+                            <span aria-hidden="true" className="text-zinc-600">·</span>
+                            <span className="text-zinc-400 font-mono tabular-nums whitespace-nowrap shrink-0">
+                              Lvl {activeClearanceLevel}
+                            </span>
+                            <span aria-hidden="true" className="text-zinc-600">·</span>
+                            <span
+                              className={`truncate ${
+                                isTourManagerMode ? 'text-amber-300 font-medium' : 'text-zinc-400'
+                              }`}
+                            >
+                              {activeRoleLabel}
+                            </span>
                           </div>
-                        </button>
-                        
-                        {/* Expandable Inner Controls */}
-                        {isBandClientSectionExpanded && (
-                          <div className="mt-2 pt-2 border-t border-zinc-800/80 animate-in fade-in duration-150">
-                            {/* Switch to Tour Manager Mode / Switch to Band Member Mode Button */}
-                            {(() => {
-                              const isTourManagerMode = userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager';
-                              
-                              if (isTourManagerMode) {
-                                return (
-                                  <div className="space-y-1.5">
-                                    <div className="flex items-center justify-between px-0.5">
-                                      <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                                        <Compass className="w-3 h-3 text-amber-400 animate-spin" style={{ animationDuration: '10s' }} />
-                                        Identity: Tour Manager
-                                      </span>
-                                      <span className="text-[7.5px] font-mono px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded font-bold uppercase tracking-wider">
-                                        TM MODE ACTIVE
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const prevRole = userProfile?.previous_band_role || 'Vocals';
-                                        const updated: UserProfile = {
-                                          ...userProfile!,
-                                          band_role_mode: 'musician',
-                                          role: prevRole,
-                                        };
-                                        if (setUserProfile) setUserProfile(updated);
-                                        try {
-                                          localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                          window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                                        } catch {}
-                                      }}
-                                      className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-zinc-800/80 hover:bg-zinc-700/80 border border-zinc-700 hover:border-zinc-500 text-zinc-200 hover:text-white rounded-lg text-[9px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer shadow-sm active:scale-95"
-                                      title="Switch identity back to Artist / Band Member mode"
-                                    >
-                                      <Music className="w-3 h-3 text-emerald-400" />
-                                      <span>Switch to Artist / Member Mode</span>
-                                    </button>
-                                  </div>
-                                );
-                              }
+                        </div>
+                      );
+                    })()}
 
-                              return (
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center justify-between px-0.5">
-                                    <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                                      <Music className="w-3 h-3 text-emerald-400" />
-                                      Identity: {userProfile?.role || 'Vocals'}
-                                    </span>
-                                    <span className="text-[7.5px] font-mono px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded font-bold uppercase tracking-wider">
-                                      BAND MEMBER
-                                    </span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const currentRole = userProfile?.role || 'Vocals';
-                                      const updated: UserProfile = {
-                                        ...userProfile!,
-                                        band_role_mode: 'tour_manager',
-                                        previous_band_role: currentRole !== 'Tour Manager' ? currentRole : (userProfile?.previous_band_role || 'Vocals'),
-                                        role: 'Tour Manager',
-                                      };
-                                      if (setUserProfile) setUserProfile(updated);
-                                      try {
-                                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                                      } catch {}
-                                      setActiveTab('home-v2');
-                                      if (setDashboardV2ActiveNav) setDashboardV2ActiveNav('EVENTS');
-                                    }}
-                                    className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-gradient-to-r from-amber-500/20 via-amber-500/15 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 border border-amber-500/40 hover:border-amber-400 text-amber-300 hover:text-white rounded-lg text-[9px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer shadow-sm active:scale-95"
-                                    title="Switch to Tour Manager & Booking Agent executive identity"
-                                  >
-                                    <Compass className="w-3 h-3 text-amber-400" />
-                                    <span>Switch to Tour Manager Mode</span>
-                                  </button>
-                                </div>
-                              );
-                            })()}
-
-                            {/* Add Another Band/Artist Button */}
-                            {(() => {
-                              const currentLimit = 
-                                userProfile?.sub_tier === 'touring_pro_plus' || activePlan === 'touring-pro-plus' ? 5 :
-                                userProfile?.sub_tier === 'touring_pro' || activePlan === 'touring-pro' ? 2 :
-                                userProfile?.sub_tier === 'enterprise_circuit' ? 999 :
-                                userProfile?.sub_tier === 'power_user_pro' ? 2 : 1;
-                              
-                              return (
-                                <button
-                                  onClick={() => {
-                                    setRoleMenuOpen(false);
-                                    setActiveTab('plans');
-                                  }}
-                                  className="w-full mt-2 flex items-center justify-center gap-1.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 hover:border-emerald-500/50 text-[#00ffcc] hover:text-white rounded-lg text-[9px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer"
-                                >
-                                  <Plus className="w-3 h-3 text-[#00ffcc]" />
-                                  <span>Add Another Band/Artist ({bands.length}/{currentLimit})</span>
-                                </button>
-                              );
-                            })()}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Switch Portal Roster */}
+                    {/* Switch Portal Roster (Band Member/Tour Manager toggle & Add Band docked cleanly inside Band card) */}
                     <UnifiedPortalSwitcher
                       userProfile={userProfile}
                       setUserProfile={setUserProfile}
@@ -636,6 +448,121 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                       activeBandId={activeBand?.id}
                       bands={bands}
                       managedEntities={managedEntities}
+                      showSectionLabel={false}
+                      bandFooterSlot={
+                        hasRegisteredWorkspace(userProfile, 'band') && activeBand
+                          ? (() => {
+                              const isTourManagerMode =
+                                userProfile?.band_role_mode === 'tour_manager' ||
+                                userProfile?.role?.toLowerCase() === 'tour manager';
+                              const currentLimit =
+                                userProfile?.sub_tier === 'touring_pro_plus' || activePlan === 'touring-pro-plus'
+                                  ? 5
+                                  : userProfile?.sub_tier === 'touring_pro' || activePlan === 'touring-pro'
+                                  ? 2
+                                  : userProfile?.sub_tier === 'enterprise_circuit'
+                                  ? 999
+                                  : userProfile?.sub_tier === 'power_user_pro'
+                                  ? 2
+                                  : 1;
+
+                              const switchToMemberMode = () => {
+                                if (!isTourManagerMode) return;
+                                const prevRole = userProfile?.previous_band_role || 'Vocals';
+                                const updated: UserProfile = {
+                                  ...userProfile!,
+                                  band_role_mode: 'musician',
+                                  role: prevRole,
+                                };
+                                if (setUserProfile) setUserProfile(updated);
+                                try {
+                                  localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
+                                  window.dispatchEvent(
+                                    new CustomEvent('nexus_core_user_profile_updated', { detail: updated })
+                                  );
+                                } catch {}
+                              };
+
+                              const switchToTourManagerMode = () => {
+                                if (isTourManagerMode) return;
+                                const currentRole = userProfile?.role || 'Vocals';
+                                const updated: UserProfile = {
+                                  ...userProfile!,
+                                  band_role_mode: 'tour_manager',
+                                  previous_band_role:
+                                    currentRole !== 'Tour Manager'
+                                      ? currentRole
+                                      : userProfile?.previous_band_role || 'Vocals',
+                                  role: 'Tour Manager',
+                                };
+                                if (setUserProfile) setUserProfile(updated);
+                                try {
+                                  localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
+                                  window.dispatchEvent(
+                                    new CustomEvent('nexus_core_user_profile_updated', { detail: updated })
+                                  );
+                                } catch {}
+                                setActiveTab('home-v2');
+                                if (setDashboardV2ActiveNav) setDashboardV2ActiveNav('EVENTS');
+                              };
+
+                              return (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div
+                                    role="group"
+                                    aria-label="Band identity mode"
+                                    className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/90 border border-zinc-800/90 shrink-0"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={switchToMemberMode}
+                                      aria-pressed={!isTourManagerMode}
+                                      title="Artist / Band Member mode"
+                                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                        !isTourManagerMode
+                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                                      }`}
+                                    >
+                                      <Music className="w-3 h-3 shrink-0" />
+                                      <span>Member</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={switchToTourManagerMode}
+                                      aria-pressed={isTourManagerMode}
+                                      title="Tour Manager & Booking Agent executive mode"
+                                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                        isTourManagerMode
+                                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                                      }`}
+                                    >
+                                      <Compass className="w-3 h-3 shrink-0" />
+                                      <span>Tour Mgr</span>
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRoleMenuOpen(false);
+                                      setActiveTab('plans');
+                                    }}
+                                    title={`Add Another Band/Artist (${bands.length}/${currentLimit})`}
+                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-950/80 hover:bg-emerald-500/15 border border-emerald-500/30 hover:border-emerald-400/60 text-emerald-300 hover:text-white text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3 shrink-0" />
+                                    <span>Band</span>
+                                    <span className="font-mono tabular-nums text-[9.5px] text-emerald-400/80">
+                                      {bands.length}/{currentLimit}
+                                    </span>
+                                  </button>
+                                </div>
+                              );
+                            })()
+                          : undefined
+                      }
                       onClose={() => setRoleMenuOpen(false)}
                       onTriggerNotification={triggerNotification}
                       onUpgradeToPro={onUpgradeToPro}

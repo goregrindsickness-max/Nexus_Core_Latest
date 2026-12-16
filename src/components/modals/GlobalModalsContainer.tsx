@@ -114,6 +114,10 @@ export interface GlobalModalsContainerProps {
   isQuickActionPanelOpen?: boolean;
   setIsQuickActionPanelOpen?: (open: boolean) => void;
   setActiveTab?: (tab: string) => void;
+  dashboardV2ActiveNav?: string;
+  setDashboardV2ActiveNav?: (nav: any) => void;
+  expenses?: any[];
+  setAutoOpenSettlementShowId?: (id: string | null) => void;
   setEditingItem?: (item: any) => void;
   setPendingOpenShowsForm?: (val: boolean) => void;
   setPendingFlightIsAdding?: (val: boolean) => void;
@@ -476,12 +480,20 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
       <QuickShortcutsModal
         isOpen={isQuickActionPanelOpen}
         onClose={() => setIsQuickActionPanelOpen(false)}
+        activeTab={activeTab as string}
+        dashboardV2ActiveNav={props.dashboardV2ActiveNav}
+        setDashboardV2ActiveNav={props.setDashboardV2ActiveNav}
+        activeBand={activeBand}
+        shows={shows}
+        sales={props.sales || []}
+        expenses={props.expenses || []}
         setActiveTab={setActiveTab}
         setEditingItem={setEditingItem}
         setPendingOpenShowsForm={setPendingOpenShowsForm}
         setModalType={setModalType as any}
         setIsModalOpen={setIsModalOpen}
         setPendingFlightIsAdding={setPendingFlightIsAdding}
+        setAutoOpenSettlementShowId={props.setAutoOpenSettlementShowId}
         triggerNotification={triggerNotification}
       />
 
@@ -490,6 +502,8 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
         isOpen={isPttOpen}
         onClose={() => setIsPttOpen(false)}
         userProfile={userProfile}
+        activeBand={activeBand}
+        activeBandId={activeBandId || activeBand?.id}
         triggerNotification={triggerNotification}
         playPttSound={playPttSound}
       />

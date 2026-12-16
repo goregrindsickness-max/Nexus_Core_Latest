@@ -28,6 +28,13 @@ import {
 } from '../middleware/security';
 import { searchYouTubeVideos } from '../lib/youtubeSearch';
 import { INITIAL_COMMUNITY_BANDS } from '../seeds/seedBandsData';
+import {
+  approveBandClaimRequest,
+  isServerBandClaimAdmin,
+  loadBandClaimsStore,
+  rejectBandClaimRequest,
+  submitBandClaimRequest,
+} from '../services/bandClaimService';
 
 export const bandsRouter = express.Router();
 
@@ -2657,4 +2664,135 @@ export async function loadKnownBandDirectory(
     return [];
   }
 }
+
+// ============================================================
+// SEEDED BAND PAGE CLAIM & VERIFICATION WORKFLOW
+// ============================================================
+bandsRouter.get('/api/bands/claims/summary', async (_req: express.Request, res: express.Response) => {
+  try {
+    const claims = await loadBandClaimsStore();
+    const summary: Record<
+      string,
+      {
+        band_id: string;
+        verification_status: string;
+        is_verified: boolean;
+        has_pending_claim: boolean;
+        claim_submitted_at: string | null;
+        owner_id: string | null;
+      }
+    > = {};
+
+    for (const c of claims) {
+      if (!c?.band_id) continue;
+      summary[c.band_id] = {
+        band_id: c.band_id,
+        verification_status: c.verification_status,
+        is_verified: c.verification_status === 'verified',
+        has_pending_claim: c.verification_status === 'pending_verification',
+        claim_submitted_at: c.claim_submitted_at || null,
+        owner_id: c.owner_id || null,
+      };
+    }
+
+    return res.json({ success: true, summary });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load band claim summary.' });
+  }
+});
+
+bandsRouter.get(
+  '/api/bands/claims/pending',
+  requireAuth,
+  async (req: express.Request, res: express.Response) => {
+    try {
+      const supabase = getSupabaseService();
+      const isAdmin = await isServerBandClaimAdmin(supabase, req.authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: Admin privileges required.' });
+      }
+      const claims = await loadBandClaimsStore();
+      const pending = claims.filter((c) => c.verification_status === 'pending_verification');
+      return res.json({ success: true, claims: pending });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to load pending claims.' });
+    }
+  }
+);
+
+bandsRouter.post(
+  '/api/bands/:bandId/claim',
+  requireAuth,
+  apiMutationLimiter,
+  express.json(),
+  async (req: express.Request, res: express.Response) => {
+    try {
+      const supabase = getSupabaseService();
+      const result = await submitBandClaimRequest({
+        supabase,
+        bandId: req.params.bandId,
+        user: req.authUser!,
+        bandName: req.body?.band_name || req.body?.bandName,
+        bandRole: req.body?.band_role || req.body?.bandRole || '',
+        contactEmail: req.body?.contact_email || req.body?.contactEmail || '',
+        bandcampUrl: req.body?.bandcamp_url || req.body?.bandcampUrl || '',
+        instagramUrl: req.body?.instagram_url || req.body?.instagramUrl || '',
+        facebookUrl: req.body?.facebook_url || req.body?.facebookUrl || '',
+        metalArchivesUrl: req.body?.metal_archives_url || req.body?.metalArchivesUrl || '',
+        websiteUrl: req.body?.website_url || req.body?.websiteUrl || '',
+        proofNotes: req.body?.proof_notes || req.body?.proofNotes || '',
+        claimToken: req.body?.claim_token || req.body?.claimToken,
+      });
+      return res.status(result.statusCode).json(result.body);
+    } catch (err: any) {
+      console.error('[BAND CLAIM SUBMIT ERROR]:', err);
+      return res.status(500).json({ error: err?.message || 'Failed to submit band claim.' });
+    }
+  }
+);
+
+bandsRouter.post(
+  '/api/bands/:bandId/claim/approve',
+  requireAuth,
+  apiMutationLimiter,
+  express.json(),
+  async (req: express.Request, res: express.Response) => {
+    try {
+      const supabase = getSupabaseService();
+      const result = await approveBandClaimRequest({
+        supabase,
+        bandId: req.params.bandId,
+        adminUser: req.authUser!,
+        verificationCode: req.body?.verification_code || req.body?.verificationCode,
+      });
+      return res.status(result.statusCode).json(result.body);
+    } catch (err: any) {
+      console.error('[BAND CLAIM APPROVE ERROR]:', err);
+      return res.status(500).json({ error: err?.message || 'Failed to approve band claim.' });
+    }
+  }
+);
+
+bandsRouter.post(
+  '/api/bands/:bandId/claim/reject',
+  requireAuth,
+  apiMutationLimiter,
+  express.json(),
+  async (req: express.Request, res: express.Response) => {
+    try {
+      const supabase = getSupabaseService();
+      const result = await rejectBandClaimRequest({
+        supabase,
+        bandId: req.params.bandId,
+        adminUser: req.authUser!,
+        reason: req.body?.reason,
+      });
+      return res.status(result.statusCode).json(result.body);
+    } catch (err: any) {
+      console.error('[BAND CLAIM REJECT ERROR]:', err);
+      return res.status(500).json({ error: err?.message || 'Failed to reject band claim.' });
+    }
+  }
+);
+
 

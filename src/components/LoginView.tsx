@@ -1048,6 +1048,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         : (accountTypeToggle === 'Industry Pro' ? 'pro' : 'fan'),
       active_workspace: (accountTypeToggle === 'Industry Pro' || isWorkspaceRegistration) ? 'industry_pro' : 'fan_only',
       sub_tier: existingBaseProfile ? (existingBaseProfile.sub_tier || 'free_for_life') : 'free_for_life',
+      trial_started_at:
+        (existingBaseProfile as any)?.trial_started_at ||
+        (existingBaseProfile?.band_metadata as any)?.trial_started_at ||
+        new Date().toISOString(),
+      trial_ends_at:
+        (existingBaseProfile as any)?.trial_ends_at ||
+        (existingBaseProfile?.band_metadata as any)?.trial_ends_at ||
+        new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
       console_handle: existingBaseProfile ? (existingBaseProfile.console_handle || consoleHandle.trim() || handle.trim() || finalScreenName.trim() || 'user') : (
         hasLabel ? labelUrlSlug.trim()
         : hasCreative ? creativeHandle.trim()
@@ -1086,7 +1094,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
       // JSONB Metadata Objects to guarantee zero data loss and clean column isolation
       label_metadata: labelMetadata,
       promoter_metadata: promoterMetadata,
-      band_metadata: hasBand ? bandMetadata : (existingBaseProfile?.band_metadata || undefined),
+      band_metadata: hasBand
+        ? {
+            ...bandMetadata,
+            trial_started_at:
+              (existingBaseProfile as any)?.trial_started_at ||
+              (existingBaseProfile?.band_metadata as any)?.trial_started_at ||
+              new Date().toISOString(),
+            trial_ends_at:
+              (existingBaseProfile as any)?.trial_ends_at ||
+              (existingBaseProfile?.band_metadata as any)?.trial_ends_at ||
+              new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+          }
+        : (existingBaseProfile?.band_metadata || undefined),
       creative_metadata: creativeMetadata,
       label_id: hasLabel ? (registeredLabelId || existingBaseProfile?.label_id) : (existingBaseProfile?.label_id || undefined),
       promoter_id: hasPromoter ? (registeredPromoterId || existingBaseProfile?.promoter_id) : (existingBaseProfile?.promoter_id || undefined),

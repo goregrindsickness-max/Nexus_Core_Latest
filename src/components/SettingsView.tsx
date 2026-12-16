@@ -54,7 +54,8 @@ import {
   Eye,
   EyeOff,
   Printer,
-  Settings
+  Settings,
+  ShieldCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Show, InventoryItem, Sale, UserProfile, Band } from '../types';
@@ -64,6 +65,7 @@ import RoutingBeaconForm from './portals/Promoter/RoutingBeaconForm';
 import { ReceiptByteBuilder, serializeSaleToReceiptBytes } from '../ReceiptByteBuilder';
 import DevSandboxFanDeck from './DevSandboxFanDeck';
 import StripeConnectPayoutSection from './StripeConnectPayoutSection';
+import CommunityBandCuratorModal from './social/modals/CommunityBandCuratorModal';
 import { pushManager } from '../lib/pushNotifications';
 import { normalizeCountryCode } from '../constants/location';
 import {
@@ -197,6 +199,7 @@ export default function SettingsView({
   const [pinError, setPinError] = useState('');
   const [isMigratingBase64, setIsMigratingBase64] = useState(false);
   const [base64MigrationProgress, setBase64MigrationProgress] = useState<Base64MigrationProgress | null>(null);
+  const [showClaimsCuratorModal, setShowClaimsCuratorModal] = useState(false);
   
   React.useEffect(() => {
     try {
@@ -548,6 +551,8 @@ export default function SettingsView({
           founded_year: activeBand?.founded_year || null,
           bio: activeBand?.bio || '',
           logo_url: bandLogo,
+          is_verified: activeBand?.is_verified ?? true,
+          verification_platform: activeBand?.verification_platform || 'Official Band Direct Registration',
           creator_id: userProfile?.id || null,
           user_id: userProfile?.id || null
         });
@@ -2952,33 +2957,54 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                   </div>
 
                   {isClientAdmin(userProfile) && (
-                    <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/10 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="space-y-3">
+                      <div className="p-4 rounded-xl border border-emerald-500/30 bg-[#090a0f] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div className="space-y-0.5">
-                          <span className="block text-xs font-mono font-bold tracking-wider text-amber-300 uppercase">
-                            Owner Storage & Egress Cleanup
+                          <span className="text-xs font-mono font-bold tracking-wider text-emerald-300 uppercase flex items-center gap-1.5">
+                            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                            <span>Band Ownership Claims Queue</span>
                           </span>
                           <span className="block text-[11px] text-zinc-400">
-                            Scans shows, nexus_chats, and legacy rows for inline data:image/ base64 payloads, deduplicates shared flyers, uploads to Supabase Storage, and rewrites rows to public URLs.
+                            Review pending seeded band claims, verify NX-CLAIM tokens, and approve ownership handover + 14-day trial activation.
                           </span>
                         </div>
                         <button
                           type="button"
-                          onClick={handleMigrateBase64ToStorage}
-                          disabled={isMigratingBase64}
-                          className="px-4 py-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-mono font-bold text-xs tracking-wider uppercase transition disabled:opacity-50 shrink-0 cursor-pointer"
+                          onClick={() => setShowClaimsCuratorModal(true)}
+                          className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-black text-xs tracking-wider uppercase transition shrink-0 cursor-pointer"
                         >
-                          {isMigratingBase64 ? 'MIGRATING BASE64...' : 'MIGRATE INLINE BASE64 TO STORAGE'}
+                          Open Claims Queue
                         </button>
                       </div>
-                      {base64MigrationProgress && (
-                        <div className="p-3 rounded-lg bg-black/60 border border-zinc-800 text-[11px] font-mono text-zinc-200 space-y-1">
-                          <div className="text-emerald-300 font-bold">{base64MigrationProgress.statusMessage}</div>
-                          <div className="text-zinc-400">
-                            Shows: {base64MigrationProgress.showsMigrated}/{base64MigrationProgress.showsFound} · Chats: {base64MigrationProgress.chatsMigrated}/{base64MigrationProgress.chatsFound} · Unique uploads: {base64MigrationProgress.uniqueImagesUploaded}{base64MigrationProgress.errors > 0 ? ` · Errors: ${base64MigrationProgress.errors}` : ''}
+
+                      <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/10 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div className="space-y-0.5">
+                            <span className="block text-xs font-mono font-bold tracking-wider text-amber-300 uppercase">
+                              Owner Storage & Egress Cleanup
+                            </span>
+                            <span className="block text-[11px] text-zinc-400">
+                              Scans shows, nexus_chats, and legacy rows for inline data:image/ base64 payloads, deduplicates shared flyers, uploads to Supabase Storage, and rewrites rows to public URLs.
+                            </span>
                           </div>
+                          <button
+                            type="button"
+                            onClick={handleMigrateBase64ToStorage}
+                            disabled={isMigratingBase64}
+                            className="px-4 py-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-mono font-bold text-xs tracking-wider uppercase transition disabled:opacity-50 shrink-0 cursor-pointer"
+                          >
+                            {isMigratingBase64 ? 'MIGRATING BASE64...' : 'MIGRATE INLINE BASE64 TO STORAGE'}
+                          </button>
                         </div>
-                      )}
+                        {base64MigrationProgress && (
+                          <div className="p-3 rounded-lg bg-black/60 border border-zinc-800 text-[11px] font-mono text-zinc-200 space-y-1">
+                            <div className="text-emerald-300 font-bold">{base64MigrationProgress.statusMessage}</div>
+                            <div className="text-zinc-400">
+                              Shows: {base64MigrationProgress.showsMigrated}/{base64MigrationProgress.showsFound} · Chats: {base64MigrationProgress.chatsMigrated}/{base64MigrationProgress.chatsFound} · Unique uploads: {base64MigrationProgress.uniqueImagesUploaded}{base64MigrationProgress.errors > 0 ? ` · Errors: ${base64MigrationProgress.errors}` : ''}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3471,6 +3497,16 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
           </motion.div>
         )}
       </AnimatePresence>
+
+      {showClaimsCuratorModal && (
+        <CommunityBandCuratorModal
+          isOpen={showClaimsCuratorModal}
+          onClose={() => setShowClaimsCuratorModal(false)}
+          initialPage="claims"
+          userProfile={userProfile}
+          triggerNotification={triggerNotification}
+        />
+      )}
 
     </div>
   );

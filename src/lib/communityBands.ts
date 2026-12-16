@@ -15,7 +15,14 @@ import {
   invalidateSupabaseQueryCache,
 } from './supabaseQueryCache';
 
-export type BandVerificationStatus = 'community_archive' | 'claim_pending' | 'verified_official';
+export type BandVerificationStatus =
+  | 'unclaimed'
+  | 'pending_verification'
+  | 'verified'
+  | 'rejected'
+  | 'community_archive'
+  | 'claim_pending'
+  | 'verified_official';
 
 export interface LineupMember {
   id?: string;
@@ -102,13 +109,20 @@ export interface CommunityBandRecord {
   lineup?: LineupMember[];
   discography?: DiscographyRelease[];
   creator_id?: string;
+  owner_id?: string | null;
   curated_by?: string; // Fan curator handle or user ID
   curator_name?: string;
   created_at: string;
   updated_at?: string;
   verification_status: BandVerificationStatus;
-  claimed_by_user_id?: string;
+  is_verified?: boolean;
+  is_seeded?: boolean;
+  is_community_archive?: boolean;
+  claimed_by_user_id?: string | null;
   claimed_at?: string;
+  claim_token?: string | null;
+  claim_submitted_at?: string | null;
+  claim_metadata?: Record<string, any> | null;
   followers_count?: number;
   custom_slug?: string;
   slug?: string;
@@ -3128,9 +3142,14 @@ export class CommunityBandManager {
           : deduplicateLineup(seedMatch?.lineup || []);
 
         const isOfficialVE = (b.id === 'cbddb810-259b-4230-9968-3d402dfdb872' || cleanBandName === 'virulent excision');
+        const rawVerif = String(b.verification_status || existingItem?.verification_status || '').toLowerCase().trim();
         const resolvedVerification: BandVerificationStatus = isOfficialVE
           ? 'verified_official'
-          : (b.verification_status === 'verified_official' || b.is_verified ? 'verified_official' : 'community_archive');
+          : (b.is_verified === true || rawVerif === 'verified' || rawVerif === 'verified_official')
+            ? (rawVerif === 'verified' ? 'verified' : 'verified_official')
+            : (rawVerif === 'pending_verification' || rawVerif === 'claim_pending')
+              ? (rawVerif as BandVerificationStatus)
+              : (rawVerif === 'unclaimed' ? 'unclaimed' : 'community_archive');
 
         // Prioritize Supabase cloud data with absolute precedence
         const record: CommunityBandRecord = {
@@ -3149,6 +3168,13 @@ export class CommunityBandManager {
           record_label: b.record_label ?? b.label_name ?? b.label ?? seedMatch?.record_label ?? seedMatch?.label ?? '',
           label: b.label ?? b.record_label ?? b.label_name ?? seedMatch?.label ?? seedMatch?.record_label ?? '',
           creator_id: b.creator_id || existingItem?.creator_id,
+          owner_id: (b as any).owner_id ?? (existingItem as any)?.owner_id ?? null,
+          is_verified: isOfficialVE || b.is_verified === true || resolvedVerification === 'verified' || resolvedVerification === 'verified_official',
+          is_seeded: Boolean((b as any).is_seeded || (existingItem as any)?.is_seeded || seedMatch),
+          claimed_by_user_id: (b as any).claimed_by_user_id ?? (existingItem as any)?.claimed_by_user_id ?? null,
+          claim_token: (b as any).claim_token ?? (existingItem as any)?.claim_token ?? null,
+          claim_submitted_at: (b as any).claim_submitted_at ?? (existingItem as any)?.claim_submitted_at ?? null,
+          claim_metadata: (b as any).claim_metadata ?? (existingItem as any)?.claim_metadata ?? null,
           bio: (b.bio !== null && b.bio !== undefined && String(b.bio).trim() !== '') ? String(b.bio).trim() : (seedMatch?.bio || 'Not written yet.'),
           avatar_url: resolvedAvatar,
           logo_url: resolvedAvatar,
@@ -3331,6 +3357,8 @@ export class CommunityBandManager {
     const updated: CommunityBandRecord = {
       ...current,
       verification_status: 'verified_official',
+      is_verified: true,
+      owner_id: claimingUserId,
       creator_id: claimingUserId,
       claimed_by_user_id: claimingUserId,
       claimed_at: new Date().toISOString()
@@ -3347,6 +3375,141 @@ export class CommunityBandManager {
     syncBandDiscographyToPhysicalAndDigital(updated).catch(console.warn);
 
     return { success: true, bandRecord: updated };
+  }
+
+  // Pending claim submission: records claim metadata & token WITHOUT granting owner_id or edit permissions
+  public submitBandClaim(
+    bandIdOrName: string,
+    claimingUserId: string,
+    payload: {
+      claim_token: string;
+      claim_submitted_at?: string;
+      band_role?: string;
+      contact_email?: string;
+      bandcamp_url?: string;
+      instagram_url?: string;
+      facebook_url?: string;
+      metal_archives_url?: string;
+      proof_notes?: string;
+      claimant_name?: string;
+    }
+  ): CommunityBandRecord {
+    const all = this.getAll();
+    const cleanSearch = bandIdOrName.toLowerCase().trim();
+    const index = all.findIndex(
+      (b) =>
+        b.id === bandIdOrName ||
+        ensureUUID(b.id) === ensureUUID(bandIdOrName) ||
+        b.name.toLowerCase().trim() === cleanSearch
+    );
+
+    if (index === -1) {
+      throw new Error(`Band ${bandIdOrName} not found in community archives.`);
+    }
+
+    const current = all[index];
+    const currentStatus = String(current.verification_status || '').toLowerCase();
+    if (current.is_verified || currentStatus === 'verified' || currentStatus === 'verified_official') {
+      throw new Error('This band page is already verified.');
+    }
+    if (currentStatus === 'pending_verification' || currentStatus === 'claim_pending') {
+      throw new Error('Verification is already pending for this band page.');
+    }
+
+    const updated: CommunityBandRecord = {
+      ...current,
+      verification_status: 'pending_verification',
+      is_verified: false,
+      claimed_by_user_id: claimingUserId,
+      claim_token: payload.claim_token,
+      claim_submitted_at: payload.claim_submitted_at || new Date().toISOString(),
+      claim_metadata: {
+        band_role: payload.band_role || '',
+        contact_email: payload.contact_email || '',
+        bandcamp_url: payload.bandcamp_url || '',
+        instagram_url: payload.instagram_url || '',
+        facebook_url: payload.facebook_url || '',
+        metal_archives_url: payload.metal_archives_url || '',
+        proof_notes: payload.proof_notes || '',
+        claimant_name: payload.claimant_name || '',
+      },
+    };
+
+    all[index] = updated;
+    this.saveToStorage(all);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+      window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
+    }
+    return updated;
+  }
+
+  public approveBandClaim(
+    bandIdOrName: string,
+    claimingUserId?: string
+  ): CommunityBandRecord | null {
+    const all = this.getAll();
+    const cleanSearch = bandIdOrName.toLowerCase().trim();
+    const index = all.findIndex(
+      (b) =>
+        b.id === bandIdOrName ||
+        ensureUUID(b.id) === ensureUUID(bandIdOrName) ||
+        b.name.toLowerCase().trim() === cleanSearch
+    );
+    if (index === -1) return null;
+
+    const current = all[index];
+    const resolvedOwner = claimingUserId || current.claimed_by_user_id || current.creator_id || '';
+    const updated: CommunityBandRecord = {
+      ...current,
+      owner_id: resolvedOwner || null,
+      creator_id: resolvedOwner || current.creator_id,
+      claimed_by_user_id: resolvedOwner || current.claimed_by_user_id,
+      verification_status: 'verified',
+      is_verified: true,
+      claimed_at: new Date().toISOString(),
+    };
+
+    all[index] = updated;
+    this.saveToStorage(all);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+      window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
+    }
+    syncBandDiscographyToPhysicalAndDigital(updated).catch(console.warn);
+    return updated;
+  }
+
+  public rejectBandClaim(bandIdOrName: string): CommunityBandRecord | null {
+    const all = this.getAll();
+    const cleanSearch = bandIdOrName.toLowerCase().trim();
+    const index = all.findIndex(
+      (b) =>
+        b.id === bandIdOrName ||
+        ensureUUID(b.id) === ensureUUID(bandIdOrName) ||
+        b.name.toLowerCase().trim() === cleanSearch
+    );
+    if (index === -1) return null;
+
+    const current = all[index];
+    const updated: CommunityBandRecord = {
+      ...current,
+      verification_status: 'unclaimed',
+      is_verified: false,
+      owner_id: null,
+      claimed_by_user_id: null,
+      claim_token: null,
+      claim_submitted_at: null,
+      claim_metadata: null,
+    };
+
+    all[index] = updated;
+    this.saveToStorage(all);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+      window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
+    }
+    return updated;
   }
 
   // Update specific fields of a band profile (e.g. cover art, bio, links) with guaranteed band_name

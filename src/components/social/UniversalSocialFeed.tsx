@@ -104,7 +104,9 @@ import {
   BAND_CARD_COLUMNS,
   BAND_DETAIL_COLUMNS,
   CREATIVE_CARD_COLUMNS,
+  LABEL_CARD_COLUMNS,
   PROFILE_CARD_COLUMNS,
+  PROMOTER_CARD_COLUMNS,
   VENUE_BASE_COLUMNS,
   VENUE_CARD_COLUMNS,
   fetchCachedShowsList,
@@ -119,6 +121,12 @@ import { fetchReleasesFromDatabase } from '../../services/releasesService';
 import { uploadFeedMedia } from '../../lib/storage';
 import { communityBandManager, pickBestBandImage, isGorgasmBand, GORGASM_OFFICIAL_LOGO } from '../../lib/communityBands';
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME, getScopedFollowsMap, isEntityTargetObject } from '../../utils/followSyncService';
+import {
+  resolveFollowTargetUuid,
+  resolveProfileEntityCategory,
+  isPersonalProfileTarget,
+  normalizeUuid,
+} from '../../utils/profileTimelineAndFollows';
 import { hasRegisteredWorkspace } from '../../types';
 import { tourPackageManager } from '../../lib/tourPackageManager';
 import { ensureBlackBookVenueStub, isPlaceholderVenueNameClient } from '../../services/venueStubService';
@@ -3082,7 +3090,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
   }, [handleSelectUserProfile]);
 
   const [liveProfileData, setLiveProfileData] = useState<any>(null);
-  const [liveProfileStats, setLiveProfileStats] = useState<{ followers: number; following: number; shares: number } | null>(null);
+  const [liveProfileStats, setLiveProfileStats] = useState<{ followers: number; following: number; shares: number; isFollowedByMe?: boolean } | null>(null);
   const [currentUserStats, setCurrentUserStats] = useState<{ followers: number; following: number; shares: number } | null>(null);
   const [liveProfileLoading, setLiveProfileLoading] = useState<boolean>(false);
 
@@ -3121,26 +3129,22 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     async function loadProfileData() {
       try {
         setLiveProfileLoading(true);
-        const isValidUUID = (str: string | null | undefined): boolean => 
+        const isValidUUID = (str: string | null | undefined): boolean =>
           typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
 
-        let profileData = null;
-        let targetId = resolveProfileUUID(selectedUserProfile, allProfiles);
+        let profileData: any = null;
         const selProfAny = selectedUserProfile as any;
+        const targetCategory = resolveProfileEntityCategory(selProfAny);
+        const isPersonalTarget = targetCategory === 'personal';
 
-        if (!targetId && selProfAny) {
-          if (isValidUUID(selProfAny.raw_id)) targetId = selProfAny.raw_id;
-          else if (isValidUUID(selProfAny.band_id)) targetId = selProfAny.band_id;
-          else if (isValidUUID(selProfAny.id)) targetId = selProfAny.id;
-          else if (!isEntityTargetObject(selProfAny) && isValidUUID(selProfAny.user_id)) targetId = selProfAny.user_id;
-        }
+        let targetId =
+          resolveFollowTargetUuid(selProfAny) ||
+          resolveProfileUUID(selectedUserProfile, allProfiles);
 
         const targetName = (
-          selProfAny?.band_name || 
-          selProfAny?.bandName || 
-          selProfAny?.name || 
-          selProfAny?.full_name || 
-          ''
+          isPersonalTarget
+            ? (selProfAny?.name || selProfAny?.full_name || selProfAny?.display_name || selProfAny?.console_handle || '')
+            : (selProfAny?.band_name || selProfAny?.bandName || selProfAny?.agency_name || selProfAny?.promoter_name || selProfAny?.business_name || selProfAny?.creative_name || selProfAny?.name || selProfAny?.full_name || '')
         ).trim();
 
         if (!targetId && targetName) {
@@ -3148,7 +3152,20 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
             const { bandsByName, profilesByName } = await batchResolveBandsAndProfilesByName(supabase, [targetName]);
             const resolvedBand = bandsByName.get(targetName.toLowerCase());
             const resolvedProfile = profilesByName.get(targetName.toLowerCase());
-            if (resolvedBand?.id && isValidUUID(resolvedBand.id)) {
+            if (isPersonalTarget) {
+              if (resolvedProfile?.id && isValidUUID(resolvedProfile.id)) {
+                targetId = resolvedProfile.id;
+              } else {
+                const { data: ilikeMatch } = await supabase
+                  .from('profiles')
+                  .select('id')
+                  .ilike('full_name', targetName)
+                  .limit(1);
+                if (Array.isArray(ilikeMatch) && ilikeMatch[0]?.id && isValidUUID(ilikeMatch[0].id)) {
+                  targetId = ilikeMatch[0].id;
+                }
+              }
+            } else if (resolvedBand?.id && isValidUUID(resolvedBand.id)) {
               targetId = resolvedBand.id;
             } else if (resolvedProfile?.id && isValidUUID(resolvedProfile.id)) {
               targetId = resolvedProfile.id;
@@ -3157,14 +3174,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         }
 
         if (targetId && isValidUUID(targetId)) {
-          const { data } = await supabase
-            .from('profiles')
-            .select(PROFILE_CARD_COLUMNS)
-            .eq('id', targetId)
-            .maybeSingle();
-          if (data) {
-            profileData = normalizeLoadedProfile(data);
-          } else {
+          if (targetCategory === 'band') {
             const { data: bData } = await supabase
               .from('bands')
               .select(BAND_DETAIL_COLUMNS)
@@ -3174,12 +3184,51 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
               profileData = {
                 ...bData,
                 id: bData.id,
+                raw_id: bData.id,
+                band_id: bData.id,
                 name: bData.band_name || 'Band',
                 band_name: bData.band_name || 'Band',
                 role: 'Band',
                 category: 'bands',
-                isBandProfile: true
+                type: 'band',
+                isBandProfile: true,
+                isPersonal: false,
               };
+            }
+          }
+
+          if (!profileData) {
+            const { data } = await supabase
+              .from('profiles')
+              .select(PROFILE_CARD_COLUMNS)
+              .eq('id', targetId)
+              .maybeSingle();
+            if (data) {
+              const norm = normalizeLoadedProfile(data);
+              profileData = isPersonalTarget
+                ? { ...norm, isPersonal: true, type: 'user', isBandProfile: false }
+                : norm;
+            } else if (!isPersonalTarget) {
+              const { data: bData } = await supabase
+                .from('bands')
+                .select(BAND_DETAIL_COLUMNS)
+                .eq('id', targetId)
+                .maybeSingle();
+              if (bData) {
+                profileData = {
+                  ...bData,
+                  id: bData.id,
+                  raw_id: bData.id,
+                  band_id: bData.id,
+                  name: bData.band_name || 'Band',
+                  band_name: bData.band_name || 'Band',
+                  role: 'Band',
+                  category: 'bands',
+                  type: 'band',
+                  isBandProfile: true,
+                  isPersonal: false,
+                };
+              }
             }
           }
         }
@@ -3197,7 +3246,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         let isFollowedByMe = false;
         let checkedFollowsInDb = false;
         if (targetId && isValidUUID(targetId)) {
-          let myId = resolveProfileUUID(userProfile, allProfiles) || userProfile?.id;
+          let myId = resolveFollowTargetUuid(userProfile) || resolveProfileUUID(userProfile, allProfiles) || normalizeUuid(userProfile?.id);
           if (!myId && supabase) {
             const { data: sessionData } = await supabase.auth.getSession();
             if (sessionData?.session?.user?.id) myId = sessionData.session.user.id;
@@ -3232,18 +3281,27 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           }
           setLiveProfileStats(prev => {
             const nextShares = profileData?.reputation || profileData?.sharesCount || selectedUserProfile?.sharesCount || 0;
-            if (prev && prev.followers === followerCount && prev.following === followingCount && prev.shares === nextShares) {
+            if (
+              prev &&
+              prev.followers === followerCount &&
+              prev.following === followingCount &&
+              prev.shares === nextShares &&
+              prev.isFollowedByMe === isFollowedByMe
+            ) {
               return prev;
             }
             return {
               followers: followerCount,
               following: followingCount,
-              shares: nextShares
+              shares: nextShares,
+              isFollowedByMe,
             };
           });
           setSelectedUserProfile(prev => {
             if (!prev) return null;
+            const resolvedNextId = (targetId && isValidUUID(targetId)) ? targetId : prev.id;
             if (
+              prev.id === resolvedNextId &&
               prev.isFollowed === isFollowedByMe &&
               prev.followersCount === followerCount &&
               prev.followingCount === followingCount &&
@@ -3254,6 +3312,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
             }
             return {
               ...prev,
+              raw_id: resolvedNextId || (prev as any).raw_id,
               isFollowed: isFollowedByMe,
               followersCount: followerCount,
               followingCount: followingCount,
@@ -3441,7 +3500,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     async function fetchFollows() {
       setLiveFollowsLoading(true);
       try {
-        const isValidUUID = (str: string | null | undefined): boolean => 
+        const isValidUUID = (str: string | null | undefined): boolean =>
           typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
 
         const activeTarget = selectedUserProfile || targetProfile;
@@ -3450,43 +3509,14 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           return;
         }
 
-        const isBandTarget = Boolean(
-          activeTarget?.isBandProfile ||
-          activeTarget?.type === 'band' ||
-          activeTarget?.role === 'band' ||
-          activeTarget?.role === 'Band' ||
-          activeTarget?.portalRole === 'band' ||
-          activeTarget?.account_type === 'band' ||
-          (portalRole === 'band' && (activeTarget?.isYou || activeTarget?.id === userProfile?.id || activeTarget?.band_name)) ||
-          activeTarget?.band_name ||
-          activeTarget?.bandName ||
-          activeTarget?.band_id
-        );
+        const targetCategory = resolveProfileEntityCategory(activeTarget);
+        const isPersonalTarget = targetCategory === 'personal';
+        const isBandTarget = targetCategory === 'band';
+        const isPromoterTarget = targetCategory === 'promoter';
 
-        const isPromoterTarget = Boolean(
-          activeTarget?.isPromoterProfile ||
-          activeTarget?.type === 'promoter' ||
-          activeTarget?.role === 'promoter' ||
-          activeTarget?.role === 'Promoter' ||
-          activeTarget?.portalRole === 'promoter' ||
-          activeTarget?.account_type === 'promoter' ||
-          (portalRole === 'promoter' && (activeTarget?.isYou || activeTarget?.id === userProfile?.id || activeTarget?.promoter_name || activeTarget?.agency_name)) ||
-          activeTarget?.agency_name ||
-          activeTarget?.promoter_name ||
-          activeTarget?.promoterName ||
-          activeTarget?.promoter_id ||
-          activeTarget?.registered_promoter_id
-        );
-
-        let activeId: string | null = null;
+        let activeId: string | null = resolveFollowTargetUuid(activeTarget);
 
         if (isPromoterTarget) {
-          // 1. Resolve Promoter-specific UUID (strictly separate from personal profile)
-          const candidatePromoterId = activeTarget.promoter_id || activeTarget.registered_promoter_id || (typeof activeTarget.promoter_metadata === 'object' ? activeTarget.promoter_metadata?.id : null) || (activeTarget.isPromoterProfile ? (activeTarget.raw_id || activeTarget.id) : null);
-          if (candidatePromoterId && isValidUUID(candidatePromoterId)) {
-            activeId = candidatePromoterId;
-          }
-
           const promoterSearchName = (activeTarget.agency_name || activeTarget.promoter_name || activeTarget.promoterName || activeTarget.name || '').trim();
           if ((!activeId || !isValidUUID(activeId)) && promoterSearchName) {
             try {
@@ -3513,12 +3543,6 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
             activeId = generateDeterministicUUID(seed);
           }
         } else if (isBandTarget) {
-          // 1. Resolve Band-specific UUID
-          const candidateBandId = activeTarget.band_id || (activeTarget.isBandProfile ? (activeTarget.raw_id || activeTarget.id) : null);
-          if (candidateBandId && isValidUUID(candidateBandId)) {
-            activeId = candidateBandId;
-          }
-
           const bandSearchName = (activeTarget.band_name || activeTarget.bandName || activeTarget.name || '').trim();
           if ((!activeId || !isValidUUID(activeId)) && bandSearchName) {
             try {
@@ -3533,31 +3557,17 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           if ((!activeId || !isValidUUID(activeId)) && (activeTarget.isYou || activeTarget.id === userProfile?.id) && userProfile?.band_id && isValidUUID(userProfile.band_id)) {
             activeId = userProfile.band_id;
           }
-        } else {
-          // Personal / Creative / Label resolution
-          if (activeTarget.creative_id && isValidUUID(activeTarget.creative_id)) activeId = activeTarget.creative_id;
-          else if (activeTarget.registered_creative_id && isValidUUID(activeTarget.registered_creative_id)) activeId = activeTarget.registered_creative_id;
-          else if (activeTarget.raw_id && isValidUUID(activeTarget.raw_id)) activeId = activeTarget.raw_id;
-          else if (activeTarget.id && isValidUUID(activeTarget.id)) activeId = activeTarget.id;
-          else if (activeTarget.creator_id && isValidUUID(activeTarget.creator_id)) activeId = activeTarget.creator_id;
-          else if (activeTarget.user_id && isValidUUID(activeTarget.user_id)) activeId = activeTarget.user_id;
-
-          if (!activeId) {
-            activeId = resolveProfileUUID(activeTarget, allProfiles);
-          }
+        } else if (!activeId) {
+          activeId = resolveProfileUUID(activeTarget, allProfiles);
         }
 
         const targetName = (
-          activeTarget.business_name ||
-          activeTarget.creative_name ||
-          activeTarget.band_name || 
-          activeTarget.bandName || 
-          activeTarget.name || 
-          activeTarget.full_name || 
-          ''
+          isPersonalTarget
+            ? (activeTarget.name || activeTarget.full_name || activeTarget.display_name || activeTarget.console_handle || '')
+            : (activeTarget.business_name || activeTarget.creative_name || activeTarget.band_name || activeTarget.bandName || activeTarget.agency_name || activeTarget.promoter_name || activeTarget.name || activeTarget.full_name || '')
         ).trim();
 
-        // If activeId is not yet resolved, query creatives, bands, and profiles in Supabase
+        // If activeId is not yet resolved, query the matching Supabase directory tables
         if (!activeId && targetName) {
           try {
             if (isBandTarget) {
@@ -3566,7 +3576,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
               if (resolvedBand?.id && isValidUUID(resolvedBand.id)) {
                 activeId = resolvedBand.id;
               }
-            } else {
+            } else if (targetCategory === 'creative') {
               const { data: cMatch } = await supabase
                 .from('creatives')
                 .select('id, creator_id, user_id')
@@ -3574,12 +3584,23 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
                 .limit(1);
               if (cMatch?.[0]?.id && isValidUUID(cMatch[0].id)) {
                 activeId = cMatch[0].id;
-              } else {
-                const { profilesByName } = await batchResolveBandsAndProfilesByName(supabase, [targetName]);
-                const resolvedProfile = profilesByName.get(targetName.toLowerCase());
-                if (resolvedProfile?.id && isValidUUID(resolvedProfile.id)) {
-                  activeId = resolvedProfile.id;
-                }
+              }
+            }
+            if (!activeId) {
+              const { profilesByName } = await batchResolveBandsAndProfilesByName(supabase, [targetName]);
+              const resolvedProfile = profilesByName.get(targetName.toLowerCase());
+              if (resolvedProfile?.id && isValidUUID(resolvedProfile.id)) {
+                activeId = resolvedProfile.id;
+              }
+            }
+            if (!activeId) {
+              const { data: ilikeMatch } = await supabase
+                .from('profiles')
+                .select('id')
+                .ilike('full_name', targetName)
+                .limit(1);
+              if (Array.isArray(ilikeMatch) && ilikeMatch[0]?.id && isValidUUID(ilikeMatch[0].id)) {
+                activeId = ilikeMatch[0].id;
               }
             }
           } catch (e) {}
@@ -3593,122 +3614,192 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           return;
         }
 
+        const hydrateFollowNodes = async (nodeIds: string[]): Promise<Map<string, any>> => {
+          const combinedMap = new Map<string, any>();
+          const uniqueIds = Array.from(new Set(nodeIds.map((id) => normalizeUuid(id)).filter((id): id is string => Boolean(id))));
+          if (uniqueIds.length === 0) return combinedMap;
+
+          const canQueryPromoters = await hasAuthenticatedSupabaseSession(supabase);
+
+          const [profilesRes, bandsRes, creativesRes, labelsRes, promotersRes] = await Promise.all([
+            supabase.from('profiles').select(PROFILE_CARD_COLUMNS).in('id', uniqueIds),
+            supabase.from('bands').select(BAND_CARD_COLUMNS).in('id', uniqueIds),
+            supabase.from('creatives').select(CREATIVE_CARD_COLUMNS).in('id', uniqueIds),
+            supabase.from('labels').select(LABEL_CARD_COLUMNS).in('id', uniqueIds),
+            canQueryPromoters
+              ? supabase.from('promoters').select(PROMOTER_CARD_COLUMNS).in('id', uniqueIds)
+              : Promise.resolve({ data: [] }),
+          ]);
+
+          const foundIds = new Set<string>();
+          const viewerUuid = normalizeUuid(userProfile?.id || userProfile?.user_id);
+
+          (profilesRes?.data || []).forEach((p: any) => {
+            const key = String(p.id).toLowerCase();
+            const norm = normalizeLoadedProfile(p);
+            const pName = p.full_name || p.console_handle || 'User';
+            combinedMap.set(key, {
+              ...norm,
+              id: p.id,
+              name: pName,
+              full_name: pName,
+              display_name: pName,
+              console_handle: p.console_handle || `@${pName.toLowerCase().replace(/\s+/g, '')}`,
+              avatar_url: norm?.avatar_url || p.avatar_url || '',
+              role: (p as any).role || p.role_badge || p.account_type || 'Member',
+              category: 'people',
+              isPersonal: true,
+              type: 'user',
+              isYou: (viewerUuid && key === viewerUuid) || (userProfile?.email && p.email?.toLowerCase() === userProfile.email.toLowerCase())
+            });
+            foundIds.add(key);
+          });
+
+          (bandsRes?.data || []).forEach((b: any) => {
+            const key = String(b.id).toLowerCase();
+            const bName = b.band_name || 'Band';
+            combinedMap.set(key, {
+              id: b.id,
+              band_id: b.id,
+              name: bName,
+              band_name: bName,
+              display_name: bName,
+              role: 'Band',
+              category: 'band',
+              type: 'band',
+              avatar_url: b.logo_url || b.avatar_url || b.cover_url || '',
+              banner_url: b.cover_url || b.banner_url || '',
+              console_handle: b.custom_slug ? `@${b.custom_slug}` : `@${bName.toLowerCase().replace(/\s+/g, '')}`,
+              isBandProfile: true,
+              isPersonal: false,
+            });
+            foundIds.add(key);
+          });
+
+          (creativesRes?.data || []).forEach((c: any) => {
+            const key = String(c.id).toLowerCase();
+            const cName = c.business_name || c.creative_handle || 'Creative Pro';
+            combinedMap.set(key, {
+              id: c.id,
+              creative_id: c.id,
+              name: cName,
+              business_name: cName,
+              display_name: cName,
+              role: c.primary_category || 'Creative Pro',
+              category: 'creative',
+              type: 'creative',
+              avatar_url: c.avatar_url || '',
+              banner_url: c.banner_url || '',
+              console_handle: c.creative_handle || `@${cName.toLowerCase().replace(/\s+/g, '')}`,
+              isCreativeProfile: true,
+              isPersonal: false,
+            });
+            foundIds.add(key);
+          });
+
+          (labelsRes?.data || []).forEach((l: any) => {
+            const key = String(l.id).toLowerCase();
+            const lName = l.name || 'Record Label';
+            combinedMap.set(key, {
+              id: l.id,
+              label_id: l.id,
+              name: lName,
+              label_company_name: lName,
+              display_name: lName,
+              role: 'Record Label',
+              category: 'label',
+              type: 'label',
+              avatar_url: '',
+              console_handle: `@${lName.toLowerCase().replace(/\s+/g, '')}`,
+              isLabelProfile: true,
+              isPersonal: false,
+            });
+            foundIds.add(key);
+          });
+
+          (promotersRes?.data || []).forEach((pr: any) => {
+            const key = String(pr.id).toLowerCase();
+            const prName = pr.entity_name || pr.name || 'Promoter / Venue';
+            combinedMap.set(key, {
+              id: pr.id,
+              promoter_id: pr.id,
+              name: prName,
+              agency_name: prName,
+              promoter_name: prName,
+              display_name: prName,
+              role: 'Promoter / Venue',
+              category: 'promoter',
+              type: 'promoter',
+              avatar_url: pr.promoter_logo || '',
+              banner_url: pr.promoter_cover_image || '',
+              console_handle: `@${prName.toLowerCase().replace(/\s+/g, '')}`,
+              isPromoterProfile: true,
+              isPersonal: false,
+            });
+            foundIds.add(key);
+          });
+
+          uniqueIds.forEach((key) => {
+            if (!foundIds.has(key)) {
+              const inMem = allProfiles.find((p) => normalizeUuid(p.id) === key || normalizeUuid(p.raw_id) === key);
+              if (inMem) {
+                const norm = normalizeLoadedProfile(inMem);
+                const pName = inMem.full_name || inMem.display_name || inMem.name || inMem.console_handle || 'User';
+                combinedMap.set(key, {
+                  ...norm,
+                  id: inMem.id || key,
+                  name: pName,
+                  full_name: pName,
+                  display_name: pName,
+                  category: inMem.category || 'people',
+                  isPersonal: !isEntityTargetObject(inMem),
+                });
+              } else {
+                combinedMap.set(key, {
+                  id: key,
+                  name: 'Scene Member',
+                  full_name: 'Scene Member',
+                  display_name: 'Scene Member',
+                  console_handle: '@member',
+                  role: 'Member',
+                  category: 'people',
+                  isPersonal: true,
+                  type: 'user',
+                });
+              }
+            }
+          });
+
+          return combinedMap;
+        };
+
         if (viewingFollowersOrFollowing === 'followers') {
           const localFollows: Record<string, boolean> = getScopedFollowsMap(userProfile?.id);
-          const isLocallyFollowed = (activeId && localFollows[String(activeId).toLowerCase()]) === true;
+          const localFollowFlag = localFollows[String(activeId).toLowerCase()];
 
           // Query official records in Supabase 'follows' table where followed_id = activeId
           let followsData: any[] = [];
-          if (activeId && isValidUUID(activeId)) {
-            try {
-              const { data, error: fErr } = await supabase
-                .from('follows')
-                .select('id, follower_id, followed_id, created_at')
-                .eq('followed_id', activeId)
-                .limit(100);
-              if (!fErr && data && data.length > 0) {
-                followsData = data;
-              }
-            } catch (e) {}
-          }
+          try {
+            const { data, error: fErr } = await supabase
+              .from('follows')
+              .select('id, follower_id, followed_id, created_at')
+              .eq('followed_id', activeId)
+              .limit(100);
+            if (!fErr && data && data.length > 0) {
+              followsData = data;
+            }
+          } catch (e) {}
 
-          const combinedMap = new Map<string, any>();
           const followerIds = (followsData || []).map((f: any) => f.follower_id || f.fan_profile_id).filter(isValidUUID);
+          const combinedMap = await hydrateFollowNodes(followerIds);
 
-          if (followerIds.length > 0) {
-            const { data: profilesData } = await supabase
-              .from('profiles')
-              .select(PROFILE_CARD_COLUMNS)
-              .in('id', followerIds);
-
-            const { data: bandsData } = await supabase
-              .from('bands')
-              .select(BAND_CARD_COLUMNS)
-              .in('id', followerIds);
-
-            const { data: creativesData } = await supabase
-              .from('creatives')
-              .select(CREATIVE_CARD_COLUMNS)
-              .in('id', followerIds);
-
-            const foundIds = new Set<string>();
-
-            (profilesData || []).forEach(p => {
-              const norm = normalizeLoadedProfile(p);
-              const pName = p.full_name || p.console_handle || 'User';
-              combinedMap.set(String(p.id), {
-                ...norm,
-                id: p.id,
-                name: pName,
-                full_name: pName,
-                display_name: pName,
-                console_handle: p.console_handle || `@${pName.toLowerCase().replace(/\s+/g, '')}`,
-                avatar_url: norm?.avatar_url || p.avatar_url || '',
-                role: (p as any).role || p.role_badge || p.account_type || 'Member',
-                category: 'people',
-                isYou: (userProfile?.id && p.id === userProfile.id) || (userProfile?.email && p.email?.toLowerCase() === userProfile.email.toLowerCase())
-              });
-              foundIds.add(String(p.id));
-            });
-
-            (bandsData || []).forEach(b => {
-              const bName = b.band_name || 'Band';
-              combinedMap.set(String(b.id), {
-                id: b.id,
-                name: bName,
-                band_name: bName,
-                display_name: bName,
-                role: 'Band',
-                category: 'band',
-                avatar_url: b.logo_url || b.avatar_url || b.cover_url || '',
-                banner_url: b.cover_url || b.banner_url || '',
-                console_handle: b.custom_slug ? `@${b.custom_slug}` : `@${bName.toLowerCase().replace(/\s+/g, '')}`,
-                isBandProfile: true
-              });
-              foundIds.add(String(b.id));
-            });
-
-            (creativesData || []).forEach(c => {
-              const cName = c.business_name || c.creative_handle || 'Creative Pro';
-              combinedMap.set(String(c.id), {
-                id: c.id,
-                name: cName,
-                business_name: cName,
-                display_name: cName,
-                role: c.primary_category || 'Creative Pro',
-                category: 'creative',
-                avatar_url: c.avatar_url || '',
-                banner_url: c.banner_url || '',
-                console_handle: c.creative_handle || `@${cName.toLowerCase().replace(/\s+/g, '')}`,
-                isCreativeProfile: true
-              });
-              foundIds.add(String(c.id));
-            });
-
-            followerIds.forEach(id => {
-              if (!foundIds.has(String(id))) {
-                const inMem = allProfiles.find(p => p.id === id);
-                if (inMem) {
-                  const norm = normalizeLoadedProfile(inMem);
-                  const pName = inMem.full_name || inMem.display_name || inMem.name || inMem.console_handle || 'User';
-                  combinedMap.set(String(id), {
-                    ...norm,
-                    id,
-                    name: pName,
-                    full_name: pName,
-                    display_name: pName,
-                    category: inMem.category || 'people'
-                  });
-                }
-              }
-            });
-          }
-
-          // If current logged-in user explicitly follows this specific band/entity, ensure current user is in the followers list
-          if (isLocallyFollowed && userProfile) {
-            const currentUserId = userProfile.id || userProfile.user_id || 'you-current-user';
+          const currentUserUuid = normalizeUuid(userProfile?.id || userProfile?.user_id);
+          if (localFollowFlag === false && currentUserUuid) {
+            combinedMap.delete(currentUserUuid);
+          } else if (localFollowFlag === true && userProfile) {
+            const currentUserId = currentUserUuid || userProfile.id || userProfile.user_id || 'you-current-user';
             const currentUserName = userProfile.full_name || userProfile.display_name || userProfile.name || 'You';
-            combinedMap.set(String(currentUserId), {
+            combinedMap.set(String(currentUserId).toLowerCase(), {
               ...normalizeLoadedProfile(userProfile),
               id: currentUserId,
               name: currentUserName,
@@ -3716,8 +3807,10 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
               display_name: currentUserName,
               console_handle: userProfile.console_handle || '@you',
               avatar_url: userProfile.avatar_url || userProfile.avatar,
-              role: userProfile.role || userProfile.account_type || 'Creative Pro',
+              role: userProfile.role || userProfile.account_type || 'Member',
               category: 'people',
+              isPersonal: true,
+              type: 'user',
               isYou: true
             });
           }
@@ -3730,112 +3823,21 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         } else {
           // Viewing FOLLOWING (accounts that activeId follows)
           let followsData: any[] = [];
-          if (activeId && isValidUUID(activeId)) {
-            try {
-              const { data, error: fErr } = await supabase
-                .from('follows')
-                .select('id, follower_id, followed_id, created_at')
-                .eq('follower_id', activeId)
-                .limit(100);
-              if (!fErr && data && data.length > 0) {
-                followsData = data;
-              }
-            } catch (e) {}
-          }
+          try {
+            const { data, error: fErr } = await supabase
+              .from('follows')
+              .select('id, follower_id, followed_id, created_at')
+              .eq('follower_id', activeId)
+              .limit(100);
+            if (!fErr && data && data.length > 0) {
+              followsData = data;
+            }
+          } catch (e) {}
 
-          const combinedMap = new Map<string, any>();
           const followedIds = (followsData || []).map((f: any) => f.followed_id || f.artist_id).filter(isValidUUID);
+          const combinedMap = await hydrateFollowNodes(followedIds);
 
-          if (followedIds.length > 0) {
-            const { data: profilesData } = await supabase
-              .from('profiles')
-              .select(PROFILE_CARD_COLUMNS)
-              .in('id', followedIds);
-
-            const { data: bandsData } = await supabase
-              .from('bands')
-              .select(BAND_CARD_COLUMNS)
-              .in('id', followedIds);
-
-            const { data: creativesData } = await supabase
-              .from('creatives')
-              .select(CREATIVE_CARD_COLUMNS)
-              .in('id', followedIds);
-
-            const foundIds = new Set<string>();
-
-            (profilesData || []).forEach(p => {
-              const norm = normalizeLoadedProfile(p);
-              const pName = p.full_name || p.console_handle || 'User';
-              combinedMap.set(String(p.id), {
-                ...norm,
-                id: p.id,
-                name: pName,
-                full_name: pName,
-                display_name: pName,
-                console_handle: p.console_handle || `@${pName.toLowerCase().replace(/\s+/g, '')}`,
-                avatar_url: norm?.avatar_url || p.avatar_url || '',
-                role: (p as any).role || p.role_badge || p.account_type || 'Member',
-                category: 'people',
-                isYou: (userProfile?.id && p.id === userProfile.id) || (userProfile?.email && p.email?.toLowerCase() === userProfile.email.toLowerCase())
-              });
-              foundIds.add(String(p.id));
-            });
-
-            (bandsData || []).forEach(b => {
-              const bName = b.band_name || 'Band';
-              combinedMap.set(String(b.id), {
-                id: b.id,
-                name: bName,
-                band_name: bName,
-                display_name: bName,
-                role: 'Band',
-                category: 'band',
-                avatar_url: b.logo_url || b.avatar_url || b.cover_url || '',
-                banner_url: b.cover_url || b.banner_url || '',
-                console_handle: b.custom_slug ? `@${b.custom_slug}` : `@${bName.toLowerCase().replace(/\s+/g, '')}`,
-                isBandProfile: true
-              });
-              foundIds.add(String(b.id));
-            });
-
-            (creativesData || []).forEach(c => {
-              const cName = c.business_name || c.creative_handle || 'Creative Pro';
-              combinedMap.set(String(c.id), {
-                id: c.id,
-                name: cName,
-                business_name: cName,
-                display_name: cName,
-                role: c.primary_category || 'Creative Pro',
-                category: 'creative',
-                avatar_url: c.avatar_url || '',
-                banner_url: c.banner_url || '',
-                console_handle: c.creative_handle || `@${cName.toLowerCase().replace(/\s+/g, '')}`,
-                isCreativeProfile: true
-              });
-              foundIds.add(String(c.id));
-            });
-
-            followedIds.forEach(id => {
-              if (!foundIds.has(String(id))) {
-                const inMem = allProfiles.find(p => p.id === id);
-                if (inMem) {
-                  const norm = normalizeLoadedProfile(inMem);
-                  const pName = inMem.full_name || inMem.display_name || inMem.name || inMem.console_handle || 'User';
-                  combinedMap.set(String(id), {
-                    ...norm,
-                    id,
-                    name: pName,
-                    full_name: pName,
-                    display_name: pName,
-                    category: inMem.category || 'people'
-                  });
-                }
-              }
-            });
-          }
-
-          let resultList = Array.from(combinedMap.values());
+          const resultList = Array.from(combinedMap.values());
           if (active) {
             setLiveFollowsList(resultList);
             setLiveProfileStats(prev => prev ? { ...prev, following: resultList.length } : prev);
@@ -3849,7 +3851,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     }
     fetchFollows();
     return () => { active = false; };
-  }, [viewingFollowersOrFollowing, selectedUserProfile?.id, selectedUserProfile?.email, (selectedUserProfile as any)?.console_handle, targetProfile?.id, userProfile?.id, userProfile?.email, allProfiles]);
+  }, [viewingFollowersOrFollowing, selectedUserProfile?.id, selectedUserProfile?.email, (selectedUserProfile as any)?.console_handle, targetProfile?.id, userProfile?.id, userProfile?.email, allProfiles, allFollows.length]);
 
   // EPK States
   const [epkSubmissions, setEpkSubmissions] = useState<any[]>(() => {
@@ -4562,19 +4564,26 @@ const getProfileForUser = (userParam: any) => {
     };
   }
 
-  // Explicit check for registered Fan accounts or Personal users to prevent misidentifying as a band
+  // Explicit check for registered Fan or Personal user accounts to prevent misidentifying as a band
   const isExplicitFanUser = Boolean(
     (dbProfile && (
       dbProfile.account_type === 'fan' ||
       dbProfile.account_type === 'fan_only' ||
+      dbProfile.account_type === 'industry_pro' ||
       dbProfile.account_type === 'user' ||
+      dbProfile.account_type === 'member' ||
       (Array.isArray(dbProfile.allowed_workspaces) && dbProfile.allowed_workspaces.length === 1 && dbProfile.allowed_workspaces[0] === 'fan')
     ) && !dbProfile.isBandProfile && dbProfile.account_type !== 'band') ||
     (typeof userParam === 'object' && (
       userParam?.account_type === 'fan' ||
       userParam?.account_type === 'fan_only' ||
+      userParam?.account_type === 'industry_pro' ||
+      userParam?.account_type === 'user' ||
+      userParam?.type === 'user' ||
       userParam?.role === 'Fan Listener' ||
       userParam?.role === 'FAN' ||
+      userParam?.role === 'Industry Pro' ||
+      userParam?.role === 'Member' ||
       userParam?.isPersonal === true
     ) && !userParam?.isBandProfile && userParam?.account_type !== 'band')
   );
@@ -5021,6 +5030,25 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       ? 'cbddb810-259b-4230-9968-3d402dfdb872'
       : (resolvedBandForTies?.id || dbProfile?.band_id || (userParam as any)?.band_id || null);
 
+    const resolvedEntityCategory = resolveProfileEntityCategory({
+      ...(dbProfile || {}),
+      ...(typeof userParam === 'object' ? userParam : {}),
+      role: user?.role || dbProfile?.role || dbProfile?.account_type || 'Member',
+    });
+    const isResolvedPersonal = resolvedEntityCategory === 'personal';
+
+    const selectedMatchesResolved = Boolean(
+      selectedUserProfile &&
+      resolvedProfileId &&
+      normalizeUuid(selectedUserProfile.id) === normalizeUuid(resolvedProfileId)
+    );
+    const safeFollowersCount = isYou
+      ? followersCount
+      : (selectedMatchesResolved ? followersCount : ((dbProfile as any)?.followersCount ?? (userParam as any)?.followersCount ?? 0));
+    const safeFollowingCount = isYou
+      ? followingCount
+      : (selectedMatchesResolved ? followingCount : ((dbProfile as any)?.followingCount ?? (userParam as any)?.followingCount ?? 0));
+
     return {
       ...(dbProfile || {}),
       ...(typeof userParam === 'object' ? userParam : {}),
@@ -5034,6 +5062,9 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       band_id: resolvedBandIdOutput,
       registered_workspaces: dbProfile?.registered_workspaces || (userParam as any)?.registered_workspaces || [],
       account_type: dbProfile?.account_type || (userParam as any)?.account_type || user?.role || 'industry_pro',
+      isPersonal: isResolvedPersonal,
+      isBandProfile: resolvedEntityCategory === 'band',
+      type: isResolvedPersonal ? 'user' : resolvedEntityCategory,
       avatar: user?.avatar || dbProfile?.avatar_url || dbProfile?.avatar,
       avatar_url: user?.avatar || dbProfile?.avatar_url || dbProfile?.avatar,
       email: isYou ? userProfile?.email : (userParam.email || dbProfile?.email || (realProfiles.find(p => (p?.name || "User").toLowerCase() === (user?.name || "User").toLowerCase()) as any)?.email),
@@ -5048,8 +5079,8 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       console_handle: dbProfile?.console_handle || dbProfile?.handle || resolvedHandle,
       ...registryData,
       bio: dbProfile?.bio || (isYou ? profileBlurb : (userParam?.bio || registryData?.bio || '')),
-      followersCount,
-      followingCount,
+      followersCount: safeFollowersCount,
+      followingCount: safeFollowingCount,
       genres: finalGenres,
       genre_tags: finalGenres,
       favoriteSong: finalFavoriteSong,

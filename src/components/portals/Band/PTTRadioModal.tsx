@@ -1,367 +1,326 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Mic, Radio, Play, Send } from 'lucide-react';
-import { getSupabase } from '../../../supabase';
+import { X, Mic, Radio, Play, Send, Volume2, Loader2 } from 'lucide-react';
 import { UserProfile } from '../../../types';
+import { usePttStore } from '../../../store/usePttStore';
+import { PTT_MAX_DURATION_MS, PttTransmissionLog } from '../../../services/pttRadioService';
 
 interface PTTRadioModalProps {
   isOpen: boolean;
   onClose: () => void;
-  userProfile: UserProfile;
-  triggerNotification: (msg: string) => void;
+  userProfile?: UserProfile | null;
+  triggerNotification?: (msg: string) => void;
+  activeBand?: any;
   activeBandId?: string;
-  playPttSound: (type: 'beep-on' | 'beep-off' | 'static') => void;
+  playPttSound?: (type: 'beep-on' | 'beep-off' | 'static') => void;
 }
 
-export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({ isOpen, onClose, userProfile, triggerNotification, activeBandId = 'global', playPttSound }) => {
-  const [isPttRecording, setIsPttRecording] = useState(false);
+const getDeterministicBarHeights = (seed: string, count: number = 6): number[] => {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  const heights: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const val = Math.abs((hash >> (i * 3)) % 70);
+    heights.push(28 + val);
+  }
+  return heights;
+};
+
+export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({
+  isOpen,
+  onClose,
+  activeBand,
+}) => {
   const [pttText, setPttText] = useState('');
-  const [pttLogs, setPttLogs] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_ptt_logs_v1');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const activePointerIdRef = useRef<number | null>(null);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const channelRef = useRef<any>(null);
-  const audioPlaybackCache = useRef<Record<string, string>>({});
+  const {
+    activeBandName,
+    isRecording,
+    isUploading,
+    recordingElapsedMs,
+    playingLogId,
+    channelConnected,
+    logs,
+    actions,
+  } = usePttStore();
+
+  const resolvedBandName = String(
+    activeBand?.name || activeBand?.band_name || activeBandName || 'Band Channel'
+  ).trim();
+
+  const remainingSec = Math.max(
+    0,
+    Math.ceil((PTT_MAX_DURATION_MS - recordingElapsedMs) / 1000)
+  );
+  const progressPct = Math.min(
+    100,
+    Math.max(0, (recordingElapsedMs / PTT_MAX_DURATION_MS) * 100)
+  );
 
   useEffect(() => {
-    if (pttLogs.length > 0) {
-      localStorage.setItem('nexus_ptt_logs_v1', JSON.stringify(pttLogs));
-    }
-  }, [pttLogs]);
+    if (!isOpen) return;
+    actions.resetUnread();
+  }, [isOpen, actions]);
 
   useEffect(() => {
-    const supabase = getSupabase();
-    if (!supabase) return;
-
-    // Create a realtime channel scoped to the active band
-    const channel = supabase.channel(`ptt-radio`);
-
-    channel.on('broadcast', { event: 'ptt_transmission' }, (payload) => {
-      const log = payload.payload;
-      
-      // Cache the audio data
-      if (log.audioData) {
-        audioPlaybackCache.current[log.id] = log.audioData;
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        actions.stopRecording();
+        onClose();
       }
-      
-      setPttLogs(prev => {
-        // Prevent duplicates
-        if ((prev || []).some(p => p.id === log.id)) return prev;
-        return [log, ...prev].slice(0, 50); // Keep last 50
-      });
-      
-      // If the log is from someone else, automatically play the audio like a real walkie talkie
-      if (log.sender !== userProfile?.name) {
-        if (log.audioData) {
-          const audio = new Audio(log.audioData);
-          playPttSound('static');
-          audio.play().catch(e => console.warn('Autoplay prevented:', e));
-        } else {
-          triggerNotification(`${log.sender}: ${log.text}`);
-        }
-      }
-    });
-
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        console.log('Connected to PTT Channel');
-      }
-    });
-
-    channelRef.current = channel;
-
-    return () => {
-      channel.unsubscribe();
     };
-  }, [activeBandId, userProfile?.name, playPttSound, triggerNotification]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose, actions]);
 
-  const startRecording = async () => {
-    setIsPttRecording(true);
-    playPttSound('beep-on');
-    triggerNotification('🔴 PTT Transmission Open. Speak now.');
-
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    activePointerIdRef.current = e.pointerId;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-      audioChunksRef.current = [];
-
-      recorder.ondataavailable = (e) => {
-        audioChunksRef.current.push(e.data);
-      };
-
-      recorder.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const reader = new FileReader();
-        reader.readAsDataURL(audioBlob);
-        reader.onloadend = () => {
-          const base64Audio = reader.result as string;
-          
-          const newLog = {
-            id: 'ptt-' + Date.now(),
-            sender: userProfile?.name || 'Crew Member',
-            role: userProfile?.role || 'Crew',
-            text: 'Live Voice Transmission',
-            timestamp: new Date().toISOString(),
-            type: 'voice',
-            duration: Math.max(1, Math.round(audioBlob.size / 10000)), // rough estimate
-            avatar_url: userProfile?.avatar_url || '',
-            audioData: base64Audio
-          };
-          
-          setPttLogs(prev => [newLog, ...prev].slice(0, 50));
-          triggerNotification('✓ Transmission sent to band channel.');
-          
-          if (channelRef.current) {
-            channelRef.current.send({
-              type: 'broadcast',
-              event: 'ptt_transmission',
-              payload: newLog
-            }).catch((err: any) => console.error('Failed to broadcast:', err));
-          }
-        };
-
-        // Stop all tracks to release microphone
-        stream.getTracks().forEach(track => track.stop());
-      };
-
-      recorder.start();
-    } catch (err) {
-      console.error('Mic access denied', err);
-      triggerNotification('Microphone access denied. Check permissions.');
-      setIsPttRecording(false);
-      playPttSound('beep-off');
-    }
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+    actions.startRecording();
   };
 
-  const stopRecording = () => {
-    if (isPttRecording) {
-      setIsPttRecording(false);
-      playPttSound('beep-off');
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-        mediaRecorderRef.current.stop();
+  const handlePointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (
+      activePointerIdRef.current !== null &&
+      e.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    }
+    } catch {}
+    actions.stopRecording();
   };
 
-  
-  const sendText = () => {
+  const handleSendText = async () => {
     if (!pttText.trim()) return;
-    
-    const newLog = {
-      id: 'ptt-' + Date.now(),
-      sender: userProfile?.name || 'Crew Member',
-      role: userProfile?.role || 'Crew',
-      text: pttText.trim(),
-      timestamp: new Date().toISOString(),
-      type: 'text',
-      avatar_url: userProfile?.avatar_url || '',
-    };
-    
-    setPttLogs(prev => [newLog, ...prev].slice(0, 50));
+    const msg = pttText.trim();
     setPttText('');
-    triggerNotification('✓ Text transmission broadcasted.');
-    
-    if (channelRef.current) {
-      channelRef.current.send({
-        type: 'broadcast',
-        event: 'ptt_transmission',
-        payload: newLog
-      }).catch((err: any) => console.error('Failed to broadcast:', err));
-    }
-  };
-
-  const playLogAudio = (log: any) => {
-    playPttSound('static');
-    const cachedData = audioPlaybackCache.current[log.id] || log.audioData;
-    if (cachedData) {
-      const audio = new Audio(cachedData);
-      audio.play().catch(e => triggerNotification('Audio playback failed.'));
-    } else {
-       triggerNotification(`Playing transmission from ${log.sender}...`);
-    }
+    await actions.sendText(msg);
   };
 
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <motion.div 
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ptt-radio-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 0.75 }}
+            animate={{ opacity: 0.78 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/85 backdrop-blur-[3px] cursor-pointer"
+            onClick={() => {
+              actions.stopRecording();
+              onClose();
+            }}
+            className="absolute inset-0 bg-black/85 backdrop-blur-sm cursor-pointer"
           />
 
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.9, y: 30 }}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94, y: 24 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.9, y: 30 }}
-            transition={{ type: 'spring', damping: 25, stiffness: 180 }}
-            className="relative w-full max-w-sm bg-[#0a0c10] border-2 border-amber-500/40 rounded-3xl p-5 shadow-2xl z-50 overflow-hidden text-left"
+            exit={{ opacity: 0, scale: 0.94, y: 24 }}
+            transition={{ type: 'spring', damping: 26, stiffness: 220 }}
+            className="relative w-full max-w-sm bg-[#090a0f] border border-emerald-400/25 rounded-3xl p-5 shadow-2xl z-50 overflow-hidden text-left"
           >
-            <div className="absolute top-0 inset-x-0 h-[4px] bg-gradient-to-r from-transparent via-amber-500 to-transparent" />
-            <div className="absolute -top-12 left-10 w-2.5 h-12 bg-zinc-850 rounded-t-lg border-t-4 border-zinc-700" />
+            <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-emerald-400/70 to-transparent" />
 
-            <div className="flex justify-between items-center pb-3 border-b border-zinc-900 mb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-[0_0_10px_#f59e0b] animate-pulse" />
-                <div>
-                  <h3 className="font-display font-black text-xs text-white uppercase tracking-widest flex items-center gap-1.5">
-                    Nexus PTT Radio
-                  </h3>
-                  <p className="text-[8.5px] font-mono text-[#00ffcc] uppercase tracking-wider">
-                    Band Channel [ 446.1 MHz ]
-                  </p>
-                </div>
+            <div className="flex justify-between items-center pb-3 border-b border-white/10 mb-3.5">
+              <div className="min-w-0">
+                <h3
+                  id="ptt-radio-title"
+                  className="font-bold text-sm text-white flex items-center gap-2 truncate"
+                >
+                  <Radio className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="truncate">Crew Radio · {resolvedBandName}</span>
+                </h3>
+                <p className="text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                  {channelConnected ? 'Band Channel Live' : 'Band Channel Standby'} · 15s Max Clip
+                </p>
               </div>
-              <button 
+              <button
+                type="button"
                 onClick={() => {
-                  stopRecording();
+                  actions.stopRecording();
                   onClose();
                 }}
-                className="p-1 hover:bg-zinc-900 rounded-lg text-zinc-500 hover:text-white transition-colors cursor-pointer"
-                title="Close Radio"
+                aria-label="Close Crew Radio"
+                className="p-2 hover:bg-white/5 rounded-xl text-zinc-400 hover:text-white transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-12 gap-1 px-3 py-1 bg-zinc-950/60 rounded-xl border border-zinc-900/60 opacity-60 mb-3">
-              {Array.from({ length: 24 }).map((_, i) => (
-                <div key={`ptt-bar-${i}`} className="h-1.5 bg-zinc-800 rounded-full" />
-              ))}
-            </div>
-
             <div className="space-y-2 mb-4">
               <div className="flex justify-between items-center">
-                <span className="text-[8.5px] font-mono font-bold text-zinc-500 uppercase tracking-widest">
-                  Live Channel Transmissions
+                <span className="text-[11px] font-medium text-zinc-400">
+                  Band Transmissions
                 </span>
-                <button 
-                  onClick={() => {
-                    setPttLogs([]);
-                    localStorage.setItem('nexus_ptt_logs_v1', JSON.stringify([]));
-                    audioPlaybackCache.current = {};
-                  }}
-                  className="text-[8.5px] font-mono text-zinc-600 hover:text-red-400 transition-colors cursor-pointer"
+                <button
+                  type="button"
+                  onClick={() => actions.clearLogs()}
+                  className="text-[11px] font-medium text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer px-1.5 py-0.5"
                 >
                   Clear Feed
                 </button>
               </div>
 
-              <div className="h-44 overflow-y-auto space-y-2.5 bg-zinc-950/75 p-3 rounded-2xl border border-zinc-900 scrollbar-thin pr-1 text-xs">
-                {pttLogs.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-4 space-y-1.5 text-zinc-600">
-                    <Radio className="w-6 h-6 stroke-[1.5] text-zinc-700 animate-pulse" />
-                    <span className="font-mono text-[9px] uppercase tracking-wider">Channel Static. No transmissions.</span>
+              <div className="h-48 overflow-y-auto space-y-2.5 bg-[#0c0e15] p-3 rounded-2xl border border-white/10 scrollbar-thin text-xs">
+                {logs.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center p-4 space-y-2 text-zinc-500">
+                    <Radio className="w-6 h-6 stroke-[1.5] text-zinc-600" />
+                    <span className="text-xs text-zinc-400">
+                      No transmissions yet for {resolvedBandName}.
+                    </span>
                   </div>
                 ) : (
-                  pttLogs.map((log, idx) => (
-                    <div key={`${log.id}-${idx}`} className="space-y-1 bg-zinc-900/35 border border-zinc-900 p-2.5 rounded-xl text-[11px] leading-relaxed relative">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {log.avatar_url ? (
-                            <img src={log.avatar_url} className="w-4 h-4 rounded-full object-cover border border-zinc-800 shrink-0" alt="" />
-                          ) : (
-                            <div className="w-4 h-4 rounded-full bg-zinc-800 flex items-center justify-center shrink-0 font-mono text-[8px] font-black uppercase text-zinc-300">
-                              {log.sender ? log.sender[0] : '?'}
-                            </div>
-                          )}
-                          <span className="font-sans font-bold text-zinc-200 truncate">{log.sender}</span>
-                          <span className="text-[8px] font-mono text-zinc-500">({log.role})</span>
-                        </div>
-                        <span className="text-[8px] font-mono text-zinc-500 shrink-0">
-                          {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </span>
-                      </div>
+                  logs.map((log: PttTransmissionLog, idx: number) => {
+                    const isPlaying = playingLogId === log.id;
+                    const barHeights = getDeterministicBarHeights(log.id);
+                    const durSec = Math.max(1, Math.round((log.duration_ms || 1000) / 1000));
 
-                      {log.type === 'voice' ? (
-                        <div className="flex items-center justify-between bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 hover:border-amber-500/35 p-1.5 rounded-lg transition-all">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <button 
-                              onClick={() => playLogAudio(log)}
-                              className="w-5 h-5 rounded-full bg-amber-500 hover:bg-amber-400 text-black flex items-center justify-center shrink-0 active:scale-90 transition-all cursor-pointer"
-                              title="Play Audio Note"
+                    return (
+                      <div
+                        key={`${log.id}-${idx}`}
+                        className="space-y-1.5 bg-[#111420] border border-white/10 p-2.5 rounded-xl text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {log.sender_avatar ? (
+                              <img
+                                src={log.sender_avatar}
+                                referrerPolicy="no-referrer"
+                                className="w-4 h-4 rounded-full object-cover border border-white/15 shrink-0"
+                                alt={log.sender_name}
+                              />
+                            ) : (
+                              <div className="w-4 h-4 rounded-full bg-zinc-800 flex items-center justify-center shrink-0 font-mono text-[9px] font-bold uppercase text-zinc-300">
+                                {log.sender_name ? log.sender_name[0] : '?'}
+                              </div>
+                            )}
+                            <span className="font-semibold text-zinc-100 truncate">
+                              {log.sender_name}
+                            </span>
+                            <span className="text-[11px] text-zinc-500 truncate">
+                              · {log.sender_role}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-500 shrink-0 tabular-nums">
+                            {new Date(log.created_at).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+
+                        {log.type === 'voice' ? (
+                          <div className="flex items-center justify-between gap-2 bg-emerald-400/10 border border-emerald-400/20 p-2 rounded-xl">
+                            <button
+                              type="button"
+                              onClick={() => actions.playLog(log)}
+                              className="flex items-center gap-2 min-w-0 text-left cursor-pointer group flex-1"
                             >
-                              <Play className="w-2.5 h-2.5 fill-black" />
+                              <div className="w-7 h-7 rounded-full bg-emerald-400 group-hover:bg-emerald-300 text-[#090a0f] flex items-center justify-center shrink-0 transition-colors">
+                                {isPlaying ? (
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <span className="font-mono text-[11px] text-emerald-300 font-semibold block tabular-nums">
+                                  {log.autoplayBlocked
+                                    ? 'Tap to Play'
+                                    : isPlaying
+                                      ? 'Playing Clip...'
+                                      : `Voice Clip · ${durSec}s`}
+                                </span>
+                                <span className="text-[11px] text-zinc-400 truncate block">
+                                  {log.audio_url ? 'Audio Vault PTT' : 'Clip unavailable'}
+                                </span>
+                              </div>
                             </button>
-                            <div className="text-left leading-tight min-w-0">
-                              <span className="font-mono text-[9px] text-amber-400 font-bold block leading-none">
-                                Voice Transmission • {log.duration}s
-                              </span>
-                              <span className="text-[9.5px] text-zinc-400 italic truncate block">
-                                "{log.text}"
-                              </span>
+
+                            <div className="flex items-end gap-0.5 h-4 shrink-0 opacity-70 pl-1">
+                              {barHeights.map((pct, i) => (
+                                <div
+                                  key={`${log.id}-bar-${i}`}
+                                  className="w-[3px] bg-emerald-400 rounded-full"
+                                  style={{ height: `${pct}%` }}
+                                />
+                              ))}
                             </div>
                           </div>
-                          
-                          <div className="flex items-end gap-0.5 h-3.5 shrink-0 opacity-55 pl-1.5">
-                            {Array.from({ length: 6 }).map((_, i) => (
-                              <div 
-                                key={`ptt-channel-${i}`} 
-                                className="w-[2.5px] bg-amber-400 rounded-full" 
-                                style={{ height: `${20 + Math.random() * 80}%` }} 
-                              />
-                            ))}
+                        ) : (
+                          <div className="text-zinc-200 leading-relaxed pl-1">
+                            {log.text}
                           </div>
-                        </div>
-                      ) : (
-                        <div className="pl-1.5 border-l-2 border-zinc-700 text-zinc-300">
-                          {log.text}
-                        </div>
-                      )}
-                    </div>
-                  ))
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>
 
-            <div className="bg-[#101216] border border-zinc-900 rounded-2xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden mb-3.5">
-              {isPttRecording && (
-                <div className="absolute inset-0 bg-red-950/20 animate-pulse pointer-events-none" />
+            <div className="bg-[#0d1018] border border-white/10 rounded-2xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden mb-3.5">
+              {isRecording && (
+                <div
+                  className="absolute bottom-0 left-0 h-1 bg-rose-500 transition-all duration-100"
+                  style={{ width: `${progressPct}%` }}
+                />
               )}
 
               <button
                 type="button"
-                onMouseDown={startRecording}
-                onMouseUp={stopRecording}
-                onMouseLeave={stopRecording}
-                onTouchStart={(e) => {
-                  e.preventDefault();
-                  startRecording();
-                }}
-                onTouchEnd={(e) => {
-                  e.preventDefault();
-                  stopRecording();
-                }}
-                className={`w-20 h-20 rounded-full flex flex-col items-center justify-center transition-all duration-200 shadow-xl select-none cursor-pointer border-4 ${
-                  isPttRecording 
-                    ? 'bg-red-500 border-zinc-900 text-white scale-95 shadow-red-500/20 ring-4 ring-red-500/20' 
-                    : 'bg-amber-500 hover:bg-amber-400 border-zinc-900 text-black active:scale-95 shadow-amber-500/20 hover:shadow-amber-500/30'
+                disabled={isUploading}
+                onPointerDown={handlePointerDown}
+                onPointerUp={handlePointerEnd}
+                onPointerCancel={handlePointerEnd}
+                style={{ touchAction: 'none' }}
+                className={`w-20 h-20 rounded-full flex flex-col items-center justify-center transition-transform duration-150 shadow-xl select-none cursor-pointer border-4 ${
+                  isRecording
+                    ? 'bg-rose-500 border-[#090a0f] text-white scale-95 ring-4 ring-rose-500/30'
+                    : isUploading
+                      ? 'bg-violet-500/80 border-[#090a0f] text-white cursor-wait'
+                      : 'bg-emerald-400 hover:bg-emerald-300 border-[#090a0f] text-[#090a0f] active:scale-95'
                 }`}
               >
-                <Mic className={`w-8 h-8 ${isPttRecording ? 'animate-pulse' : ''}`} />
+                {isUploading ? (
+                  <Loader2 className="w-7 h-7 animate-spin" />
+                ) : (
+                  <Mic className="w-7 h-7" />
+                )}
               </button>
+
               <div className="mt-3 space-y-0.5">
-                <span className="block text-[10px] font-mono text-zinc-400 font-bold tracking-widest uppercase">
-                  {isPttRecording ? 'Transmitting...' : 'Push to Talk'}
+                <span className="block text-xs font-mono font-bold tracking-wider uppercase text-white tabular-nums">
+                  {isRecording
+                    ? `LIVE TX · ${remainingSec}s`
+                    : isUploading
+                      ? 'Sending Clip...'
+                      : 'Hold to Talk'}
                 </span>
-                <span className="block text-[8px] font-mono text-zinc-600">
-                  Global Walkie-Talkie
+                <span className="block text-[11px] text-zinc-400">
+                  {resolvedBandName} Private Channel
                 </span>
               </div>
             </div>
 
-            {/* Text Fallback Row */}
             <div className="relative">
               <input
                 type="text"
@@ -369,20 +328,19 @@ export const PTTRadioModal: React.FC<PTTRadioModalProps> = ({ isOpen, onClose, u
                 onChange={(e) => setPttText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && pttText.trim()) {
-                    sendText();
+                    handleSendText();
                   }
                 }}
-                placeholder="Type fallback text backstage..."
-                className="w-full bg-zinc-950 border border-zinc-900 focus:border-amber-500/60 focus:outline-none rounded-xl py-2.5 pl-3 pr-10 text-[11px] text-zinc-100 placeholder-zinc-500 font-sans"
+                placeholder="Type backstage dispatch..."
+                className="w-full bg-[#0d1018] border border-white/10 focus:border-emerald-400/60 focus:outline-none rounded-xl py-2.5 pl-3.5 pr-11 text-xs text-zinc-100 placeholder-zinc-500"
               />
               <button
-                onClick={() => {
-                  if (pttText.trim()) sendText();
-                }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#00ffcc] hover:text-white transition-colors cursor-pointer"
-                title="Send Text Message"
+                type="button"
+                onClick={handleSendText}
+                aria-label="Send backstage dispatch"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-4 h-4" />
               </button>
             </div>
           </motion.div>

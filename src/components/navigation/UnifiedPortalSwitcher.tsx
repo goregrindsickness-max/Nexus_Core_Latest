@@ -11,6 +11,7 @@ import {
 } from '../../services/profileImageCacheService';
 import { saveWorkspacePreference } from '../../utils/workspacePreference';
 import { getUserManagedEntities } from '../../services/networkEntitiesService';
+import { filterOwnedManagedBands, isOwnedManagedBand } from '../../services/bandService';
 import { loadProfileIndexedDBCache } from '../social/utils/feedCacheUtils';
 import { MIGUEL_DEFAULT_AVATAR } from '../../utils/bandProfileUtils';
 import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
@@ -45,6 +46,7 @@ export interface UnifiedPortalSwitcherProps {
   onUpgradeToPro?: () => void;
   showSectionLabel?: boolean;
   className?: string;
+  bandFooterSlot?: React.ReactNode;
 }
 
 type RegisterableWorkspaceKey = 'band' | 'promoter' | 'creative' | 'label';
@@ -100,6 +102,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
   onUpgradeToPro,
   showSectionLabel = true,
   className = '',
+  bandFooterSlot,
 }) => {
   const rawRole = String(
     explicitPortalRole || userProfile?.active_workspace || userProfile?.account_type || 'industry_pro'
@@ -133,18 +136,26 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       (userProfile?.account_type === 'fan' || userProfile?.account_type === 'fan_only'));
 
   const resolvedBands = useMemo(() => {
-    if (Array.isArray(explicitBands) && explicitBands.length > 0) {
-      return explicitBands;
-    }
-    return readFallbackBands(userProfile);
+    const raw =
+      Array.isArray(explicitBands) && explicitBands.length > 0
+        ? explicitBands
+        : readFallbackBands(userProfile);
+    return filterOwnedManagedBands(raw, userProfile, userProfile?.id);
   }, [explicitBands, userProfile]);
+
+  const safeActiveBand = useMemo(() => {
+    if (activeBand && isOwnedManagedBand(activeBand, userProfile, userProfile?.id)) {
+      return activeBand;
+    }
+    return resolvedBands[0] || null;
+  }, [activeBand, resolvedBands, userProfile]);
 
   const resolvedManagedEntities = useMemo(() => {
     if (Array.isArray(explicitManagedEntities) && explicitManagedEntities.length > 0) {
       return explicitManagedEntities;
     }
     try {
-      return getUserManagedEntities(userProfile) || [];
+      return getUserManagedEntities(userProfile?.id) || [];
     } catch {
       return [];
     }
@@ -387,7 +398,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
   const entityBuildOptions = useMemo(
     () => ({
       userProfile,
-      activeBand,
+      activeBand: safeActiveBand,
       bands: resolvedBands,
       managedEntities: resolvedManagedEntities,
       personalAvatarUrl: effectivePersonalAvatarUrl,
@@ -395,7 +406,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     }),
     [
       userProfile,
-      activeBand,
+      safeActiveBand,
       resolvedBands,
       resolvedManagedEntities,
       effectivePersonalAvatarUrl,
@@ -598,7 +609,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       const entities = buildWorkspaceEntityItems(workspaceKey, entityBuildOptions);
       const activeEntityId =
         workspaceKey === 'band'
-          ? activeBandId || activeBand?.id || userProfile?.band_id
+          ? safeActiveBand?.id || userProfile?.band_id || activeBandId
           : workspaceKey === 'promoter'
           ? userProfile?.promoter_id
           : workspaceKey === 'creative'
@@ -612,6 +623,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
           entities={entities}
           activeEntityId={activeEntityId}
           isWorkspaceActive={isActive}
+          footerSlot={workspaceKey === 'band' ? bandFooterSlot : undefined}
           onSelectEntity={(selectedEntity) =>
             handleSelectWorkspaceEntity(workspaceKey, selectedEntity)
           }

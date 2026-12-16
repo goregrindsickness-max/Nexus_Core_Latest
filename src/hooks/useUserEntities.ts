@@ -11,6 +11,7 @@ import {
 import { profileStore } from '../utils/indexedDB';
 import { safeSetLocalStorageItem } from '../lib/storageManager';
 import { communityBandManager, isCommunityBandRecord } from '../lib/communityBands';
+import { filterOwnedManagedBands } from '../services/bandService';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
 import { BAND_PORTAL_BILLING } from '../config/billingMatrix';
 import {
@@ -194,7 +195,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
           let remoteBands: any[] | null = null;
           if (supabase && navigator.onLine && userProfile?.id) {
             try {
-              const userBandsData = await fetchUserBands(userProfile.id);
+              const userBandsData = await fetchUserBands(userProfile.id, userProfile);
               if (Array.isArray(userBandsData)) {
                 remoteBands = userBandsData;
               }
@@ -214,10 +215,12 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
             userBands = [];
           }
 
+          userBands = filterOwnedManagedBands(userBands, userProfile, userProfile?.id);
+
           const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
 
           if (isOwnerMiguel) {
-            userBands = userBands.filter((b: any) => {
+            const hasVirulent = userBands.some((b: any) => {
               const bId = String(b.id || '').trim();
               const bName = String(b.name || b.band_name || '')
                 .trim()
@@ -227,7 +230,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
                 bName.includes('virulent excision')
               );
             });
-            if (userBands.length === 0) {
+            if (!hasVirulent) {
               userBands = [
                 {
                   id: 'cbddb810-259b-4230-9968-3d402dfdb872',
@@ -239,7 +242,9 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
                   cover_url:
                     'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
                   owner_id: userProfile?.id,
+                  is_verified: true,
                 },
+                ...userBands,
               ];
             }
           } else {

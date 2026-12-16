@@ -7,10 +7,13 @@ import { useBandState } from "../../hooks/useBandState";
 import { useInventoryState } from "../../hooks/useInventoryState";
 import { useOffersManagement } from "../../hooks/useOffersManagement";
 import { LegacyMetricsCarousel } from "./LegacyMetricsCarousel";
-import { Calendar, ShoppingCart, Tag, TrendingUp, Globe, Sparkles, ChevronUp, ChevronDown, Lock, Mic, Compass } from "lucide-react";
+import { Calendar, ShoppingCart, Tag, TrendingUp, Globe, Sparkles, ChevronUp, ChevronDown, Lock, Mic, Compass, Clock, ShieldCheck } from "lucide-react";
 import { getSupabase } from "../../supabase";
 import CloudSyncBadge from "../CloudSyncBadge";
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { isBandClaimPending, isBandUnclaimedSeeded, canUserEditBand } from "../../utils/bandClaimUtils";
+import { communityBandManager, CommunityBandRecord } from "../../lib/communityBands";
+import BandClaimHandoverModal from "../social/modals/BandClaimHandoverModal";
 
 const DevBandDistroDeck = lazyWithRetry(() => import("../portals/Band/DevBandDistroDeck"));
 const MerchandisePrintersView = lazyWithRetry(() => import("../portals/Band/MerchandisePrintersView"));
@@ -807,6 +810,21 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
     }
   };
 
+  const [workspaceClaimBand, setWorkspaceClaimBand] = React.useState<CommunityBandRecord | null>(null);
+
+  const activeBandClaimPending = React.useMemo(
+    () => Boolean(activeBand && isBandClaimPending(activeBand)),
+    [activeBand]
+  );
+  const activeBandUnclaimed = React.useMemo(
+    () => Boolean(activeBand && isBandUnclaimedSeeded(activeBand)),
+    [activeBand]
+  );
+  const activeBandReadOnlyLock = React.useMemo(() => {
+    if (!activeBand) return false;
+    return (activeBandClaimPending || activeBandUnclaimed) && !canUserEditBand(activeBand, userProfile);
+  }, [activeBand, activeBandClaimPending, activeBandUnclaimed, userProfile]);
+
   const isTourManagerHeader = userProfile?.band_role_mode === 'tour_manager' || userProfile?.role?.toLowerCase() === 'tour manager';
   const headerDisplayTitle = isTourManagerHeader
     ? (userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'MIGUEL GOREGRINDER MEDINA')
@@ -1035,8 +1053,71 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
               </div>
             )}
 
+            {/* Band Claim / Anti-Hijack Lock Banner */}
+            {activeBand && (activeBandClaimPending || activeBandReadOnlyLock) && (
+              <div className="mx-3 sm:mx-5 mt-3 p-3.5 rounded-xl bg-[#090a0f] border border-violet-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {activeBandClaimPending ? (
+                    <Clock className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <span className="text-xs font-mono font-bold uppercase tracking-wider text-white block">
+                      {activeBandClaimPending
+                        ? 'Verification Pending — Workspace Locked'
+                        : 'Unclaimed Seeded Archive — Read-Only Until Verified'}
+                    </span>
+                    <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                      {activeBandClaimPending
+                        ? 'Your ownership claim is queued for admin review. Editing and deletion remain locked until verified.'
+                        : 'Verify your role in this band to unlock full workspace control and activate your 14-day Touring Pro Trial.'}
+                    </p>
+                  </div>
+                </div>
+                {!activeBandClaimPending && activeBandUnclaimed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bandId = String(activeBand.id || activeBand.name || '');
+                      const existing =
+                        communityBandManager.getById(bandId) ||
+                        communityBandManager.findByName(activeBand.name || '');
+                      const ensured =
+                        existing ||
+                        communityBandManager.upsertBand(
+                          {
+                            id: bandId,
+                            name: activeBand.name || activeBand.band_name || 'Band',
+                            band_name: activeBand.name || activeBand.band_name || 'Band',
+                            genre: activeBand.genre || 'Extreme Metal',
+                            bio: activeBand.bio || '',
+                            avatar_url: activeBand.logo_url || '',
+                            logo_url: activeBand.logo_url || '',
+                            cover_url: activeBand.cover_url || '',
+                            verification_status: 'unclaimed',
+                            is_verified: false,
+                            is_seeded: true,
+                            is_community_archive: true,
+                            followers_count: 150,
+                            discography: [],
+                            lineup: [],
+                          },
+                          { isNew: false, skipRemoteSync: true }
+                        );
+                      setWorkspaceClaimBand(ensured);
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-black text-[10px] uppercase tracking-wider flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Claim Band Page</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* V2 Viewport / Workspace */}
-            <div className={activeTab === 'studio' ? 'flex-grow w-full' : 'pb-24 flex-grow w-full'}>
+            <div className="pb-24 flex-grow w-full">
                {activeTab === 'studio' ? (
                  <Suspense fallback={null}>
                    <StudioView
@@ -1368,6 +1449,21 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                )}
 
                {dashboardV2ActiveNav === 'SETTINGS' && (
+                 activeBandReadOnlyLock ? (
+                   <div className="mx-5 my-6 p-8 bg-[#090a0f] border border-violet-500/35 rounded-2xl flex flex-col items-center justify-center text-center space-y-3">
+                     <div className="w-12 h-12 rounded-full bg-violet-950/30 border border-violet-500/30 flex items-center justify-center text-violet-400">
+                       <Lock className="w-6 h-6" />
+                     </div>
+                     <h3 className="text-sm font-black uppercase tracking-widest text-white">
+                       {activeBandClaimPending ? 'Verification Pending' : 'Claim Required to Edit'}
+                     </h3>
+                     <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
+                       {activeBandClaimPending
+                         ? 'Band settings, ownership transfers, and deletions are locked while moderators review the pending ownership claim.'
+                         : 'This seeded band page is read-only until your ownership claim is verified.'}
+                     </p>
+                   </div>
+                 ) : (
                  <SettingsWorkspace
                    bandCoverUrl={bandCoverUrl}
                    activeBand={activeBand}
@@ -1445,10 +1541,38 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                    supabaseUrl={supabaseUrl}
                    supabaseKey={supabaseKey}
                  />
+                 )
                )}
                  </Suspense>
                )}
             </div>
+
+            {workspaceClaimBand && (
+              <BandClaimHandoverModal
+                isOpen={Boolean(workspaceClaimBand)}
+                onClose={() => setWorkspaceClaimBand(null)}
+                bandRecord={workspaceClaimBand}
+                currentUserId={userProfile?.id || ''}
+                userProfile={userProfile}
+                triggerNotification={triggerNotification}
+                onClaimSuccess={(updated) => {
+                  setBands((prev: any[]) =>
+                    Array.isArray(prev)
+                      ? prev.map((b) =>
+                          String(b.id) === String(updated.id)
+                            ? {
+                                ...b,
+                                verification_status: updated.verification_status,
+                                claimed_by_user_id: updated.claimed_by_user_id,
+                                is_verified: false,
+                              }
+                            : b
+                        )
+                      : prev
+                  );
+                }}
+              />
+            )}
           </div>
   );
 }
