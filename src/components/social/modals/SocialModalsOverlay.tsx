@@ -33,6 +33,8 @@ import { profileStore } from '../../../utils/indexedDB';
 import { uploadBase64ToStorage, normalizeLoadedProfile as defaultNormalizeLoadedProfile, sanitizeCreativePayload, formatCreativePayload, extractGlobalProfilePayload, executeWithSchemaResilience, sanitizeBandPayload, executeSanitizedProfileUpsert } from '../../../supabase';
 import { FeedItem } from '../../../data/socialFeedMockData';
 
+const EMPTY_FEED_ARRAY: any[] = [];
+
 export interface SocialModalsOverlayProps {
   [key: string]: any;
 }
@@ -513,7 +515,7 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
 
       {/* PUBLIC PROFILE VIEW MODAL */}
       <PublicProfileModal
-        feed={props.feed || props.posts || []}
+        feed={props.feed || props.posts || EMPTY_FEED_ARRAY}
         selectedUserProfile={selectedUserProfile}
         setSelectedUserProfile={setSelectedUserProfile}
         onBackProfile={props.onBackProfile}

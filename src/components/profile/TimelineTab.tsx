@@ -31,12 +31,22 @@ import { uploadFeedMedia } from '../../lib/storage';
 import { YouTubeEmbedCard } from '../social/embeds/YouTubeEmbedCard';
 import { PollWidget } from '../social/embeds/PollWidget';
 import { TapeEmbedCard } from '../social/embeds/TapeEmbedCard';
+import { SongEmbedCard } from '../social/embeds/SongEmbedCard';
+import { AlbumEmbedCard } from '../social/embeds/AlbumEmbedCard';
+import { FullAlbumModal } from '../social/timeline/modals/FullAlbumModal';
 import { BandcampEmbedCard } from '../social/embeds/BandcampEmbedCard';
 import { TourEmbedCard } from '../social/embeds/TourEmbedCard';
 import { GigProximityPill } from '../social/timeline/GigProximityPill';
 import { resolveConnectedTourForPost } from '../../utils/showDisplayUtils';
-import { PollEmbedData, REACTION_PALETTE } from '../social/timeline/types';
+import {
+  PollEmbedData,
+  SongEmbedData,
+  AlbumEmbedData,
+  ANALEPSY_QUIESCENCE_TRACKS,
+  REACTION_PALETTE,
+} from '../social/timeline/types';
 import { tapeAudioEngine } from '../social/utils/tapeAudioEngine';
+import { requestPauseSceneRadio } from '../social/utils/mediaPlaybackCoordinator';
 import { awardSonicPoints } from '../../services/sonicFootprintService';
 import { formatPostTimestamp } from '../../utils/socialFeedUtils';
 import { savePostReaction, mergePostWithReactions, normalizeReactionCounts } from '../social/utils/reactionStore';
@@ -103,7 +113,12 @@ export interface TimelinePost {
   eventData?: any;
   merchData?: any;
   songData?: any;
+  song_data?: any;
+  attached_song?: any;
+  albumData?: any;
+  album_data?: any;
   tapeData?: any;
+  tape_data?: any;
   pollData?: any;
   workspace_type?: string;
   [key: string]: any;
@@ -374,22 +389,106 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     return {};
   });
 
-  // Tape playback state powered by tapeAudioEngine
-  const [playingTapeId, setPlayingTapeId] = useState<string | null>(tapeAudioEngine.getState().playingTapeId);
+  // Tape & Song playback state powered by unified tapeAudioEngine
+  const [playingTapeId, setPlayingTapeId] = useState<string | null>(() => {
+    const st = tapeAudioEngine.getState();
+    return st.isPlaying && st.playingTapeId && !st.playingTapeId.startsWith('song:') ? st.playingTapeId : null;
+  });
   const [tapeProgress, setTapeProgress] = useState<Record<string, number>>({});
+  const [playingSongId, setPlayingSongId] = useState<string | null>(() => {
+    const st = tapeAudioEngine.getState();
+    return st.isPlaying && st.playingTapeId?.startsWith('song:') ? st.playingTapeId.slice(5) : null;
+  });
+  const [songProgress, setSongProgress] = useState<Record<string, number>>({});
+  const [songVolumeMuted, setSongVolumeMuted] = useState<Record<string, boolean>>({});
+  const [activeAlbumModal, setActiveAlbumModal] = useState<AlbumEmbedData | null>(null);
 
   useEffect(() => {
     const unsubscribe = tapeAudioEngine.subscribe((state) => {
-      setPlayingTapeId(state.isPlaying ? state.playingTapeId : null);
-      if (state.playingTapeId) {
-        setTapeProgress((prev) => ({
+      const rawId = state.playingTapeId;
+      if (rawId && rawId.startsWith('song:')) {
+        const songPostId = rawId.slice(5);
+        setPlayingTapeId(null);
+        setPlayingSongId(state.isPlaying ? songPostId : null);
+        setSongProgress((prev) => ({
           ...prev,
-          [state.playingTapeId!]: state.progress,
+          [songPostId]: state.progress,
         }));
+      } else {
+        setPlayingSongId(null);
+        setPlayingTapeId(state.isPlaying ? rawId : null);
+        if (rawId) {
+          setTapeProgress((prev) => ({
+            ...prev,
+            [rawId]: state.progress,
+          }));
+        }
       }
     });
     return unsubscribe;
   }, []);
+
+  const openAlbumModalForSong = (song: SongEmbedData) => {
+    const isAnalepsyQuiescence =
+      (song.band && song.band.toLowerCase().includes('analepsy')) ||
+      (song.album && song.album.toLowerCase().includes('quiescence'));
+
+    const resolvedTracks =
+      Array.isArray(song.tracks) && song.tracks.length > 0
+        ? song.tracks.map((tr) => ({
+            title: tr.title,
+            duration: tr.duration || '3:30',
+          }))
+        : isAnalepsyQuiescence
+          ? ANALEPSY_QUIESCENCE_TRACKS
+          : [{ title: song.title, duration: song.duration || '3:45' }];
+
+    setActiveAlbumModal({
+      band: song.band || 'Independent Artist',
+      albumName: song.album || 'Release',
+      releaseYear: song.releaseYear || '2026',
+      coverUrl:
+        song.coverArt ||
+        (song as any).coverUrl ||
+        'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Analepsy%20-%20Quinscence.jpg',
+      tracks: resolvedTracks,
+      purchaseLinks: [
+        { format: 'Digital', price: '$9.99' },
+        { format: 'CD', price: '$14.99' },
+        { format: 'Vinyl', price: '$24.99' },
+      ],
+    });
+  };
+
+  const openAlbumModalForAlbum = (album: AlbumEmbedData) => {
+    const isAnalepsyQuiescence =
+      (album.band && album.band.toLowerCase().includes('analepsy')) ||
+      (album.albumName && album.albumName.toLowerCase().includes('quiescence'));
+
+    setActiveAlbumModal({
+      ...album,
+      tracks:
+        album.tracks && album.tracks.length > 0
+          ? album.tracks
+          : isAnalepsyQuiescence
+            ? ANALEPSY_QUIESCENCE_TRACKS
+            : [
+                { title: 'Locus of Dawning', duration: '3:45' },
+                { title: 'Impending Subversion', duration: '4:12' },
+                { title: 'Elapsing Permanence (feat. Wilson Ng)', duration: '3:58' },
+                { title: 'Quiescence', duration: '4:40' },
+              ],
+      purchaseLinks: [
+        { format: 'Digital', price: '$9.99' },
+        { format: 'CD', price: '$14.99' },
+        { format: 'Vinyl', price: '$24.99' },
+      ],
+    });
+  };
+
+  const handleBuyAlbumFormat = (format: string, _priceStr: string, bandName: string, albumName: string) => {
+    triggerNotification?.(`Added ${bandName} - ${albumName} [${format}] to cart!`);
+  };
 
   const feedRef = useRef(feed);
   useEffect(() => {
@@ -1674,6 +1773,13 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       }).map((item: any) => {
         const postObj = resolveMergedPostObj(item);
 
+        const resolvedSongData =
+          postObj.songData || postObj.song_data || postObj.attached_song || item.songData || item.song_data || item.attached_song;
+        const resolvedAlbumData =
+          postObj.albumData || postObj.album_data || item.albumData || item.album_data;
+        const resolvedTapeData =
+          postObj.tapeData || postObj.tape_data || item.tapeData || item.tape_data;
+
         const rawMediaUrl =
           getValidUrl(item.media_url) ||
           getValidUrl(postObj.media_url) ||
@@ -1684,8 +1790,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           (Array.isArray(postObj.images) && postObj.images.length > 0 ? getValidUrl(postObj.images[0]) : null) ||
           getValidUrl(postObj.eventData?.flyerUrl) ||
           getValidUrl(postObj.merchData?.imageUrl) ||
-          getValidUrl(postObj.songData?.coverUrl) ||
-          getValidUrl(postObj.tapeData?.audioUrl) ||
+          getValidUrl(resolvedSongData?.coverArt) ||
+          getValidUrl(resolvedSongData?.coverUrl) ||
+          getValidUrl(resolvedTapeData?.audioUrl) ||
           getValidUrl(postObj.youtubeUrl) ||
           getValidUrl(postObj.youtube_url) ||
           null;
@@ -1859,8 +1966,8 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
             workspace_type: resolvedWorkspaceType
           },
           workspace_type: resolvedWorkspaceType,
-          type: postObj.type || (resolvedPollData ? 'poll' : postObj.eventData ? 'event' : postObj.merchData ? 'merch' : postObj.songData ? 'track' : 'post'),
-          tag: postObj.tag || (resolvedPollData ? 'SLAM DISCUSSION' : postObj.eventData ? 'DIY EVENT' : postObj.merchData ? 'MERCH DROP' : postObj.songData ? 'AUDIO RELEASE' : 'TRANSMISSION'),
+          type: postObj.type || (resolvedPollData ? 'poll' : postObj.eventData ? 'event' : postObj.merchData ? 'merch' : resolvedSongData ? 'song' : resolvedAlbumData ? 'album' : 'post'),
+          tag: postObj.tag || (resolvedPollData ? 'SLAM DISCUSSION' : postObj.eventData ? 'DIY EVENT' : postObj.merchData ? 'MERCH DROP' : resolvedSongData ? 'SONG SHARE' : resolvedAlbumData ? 'ALBUM RELEASE' : 'TRANSMISSION'),
           reactions_count: postObj.reactions?.length || 0,
           reactions: baseReactions,
           user_reactions: baseUserReactions,
@@ -1869,8 +1976,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           comments: finalComments,
           eventData: postObj.eventData || item.event_data,
           merchData: postObj.merchData,
-          songData: postObj.songData,
-          tapeData: postObj.tapeData,
+          songData: resolvedSongData,
+          albumData: resolvedAlbumData,
+          tapeData: resolvedTapeData,
           pollData: resolvedPollData,
           bandcampUrl: postObj.bandcampUrl || postObj.bandcamp_url || item.bandcamp_url || item.bandcampUrl || (rawMediaUrl && typeof rawMediaUrl === 'string' && rawMediaUrl.includes('bandcamp.com') ? rawMediaUrl : null),
           bandcampData: postObj.bandcampData || postObj.bandcamp_data || item.bandcamp_data || item.bandcampData
@@ -1950,6 +2058,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
               const feedUserReactions = { ...(fp.user_reactions || {}), ...serverUserReacts };
               const fpWorkspace = fp.workspace_type || fp.workspaceType || fp.author?.workspace_type || (isFeedTargetPost ? (currentIsEntityProfile ? currentViewedCategory : selectedUserProfile?.active_workspace || '') : '') || '';
 
+              const fpSongData = fp.songData || fp.song_data || fp.attached_song;
+              const fpAlbumData = fp.albumData || fp.album_data;
+              const fpTapeData = fp.tapeData || fp.tape_data;
               const fpAuthorObj = normalizeAuthorField(fp.author);
               const formatted = mergePostWithReactions({
                 id: fp.id,
@@ -1974,8 +2085,8 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   workspace_type: fpWorkspace
                 },
                 workspace_type: fpWorkspace,
-                type: fp.type || (fp.pollData ? 'poll' : 'post'),
-                tag: fp.tag || (fp.pollData ? 'SLAM DISCUSSION' : 'TRANSMISSION'),
+                type: fp.type || (fp.pollData ? 'poll' : fpSongData ? 'song' : fpAlbumData ? 'album' : 'post'),
+                tag: fp.tag || (fp.pollData ? 'SLAM DISCUSSION' : fpSongData ? 'SONG SHARE' : fpAlbumData ? 'ALBUM RELEASE' : 'TRANSMISSION'),
                 reactions_count: fp.reactions?.length || 0,
                 reactions: feedReactions,
                 user_reactions: feedUserReactions,
@@ -1984,8 +2095,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                 comments: finalComments,
                 eventData: fp.eventData,
                 merchData: fp.merchData,
-                songData: fp.songData,
-                tapeData: fp.tapeData,
+                songData: fpSongData,
+                albumData: fpAlbumData,
+                tapeData: fpTapeData,
                 pollData: fp.pollData,
                 bandcampUrl: fp.bandcampUrl || fp.bandcamp_url || (fp.media_url && typeof fp.media_url === 'string' && fp.media_url.includes('bandcamp.com') ? fp.media_url : null) || (fp.imageUrl && typeof fp.imageUrl === 'string' && fp.imageUrl.includes('bandcamp.com') ? fp.imageUrl : null),
                 bandcampData: fp.bandcampData || fp.bandcamp_data
@@ -1993,8 +2105,20 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
               formattedPosts.push(formatted);
             } else {
+              const fpSongData = fp.songData || fp.song_data || fp.attached_song;
+              const fpAlbumData = fp.albumData || fp.album_data;
+              const fpTapeData = fp.tapeData || fp.tape_data;
               if (fp.pollData && !existing.pollData) {
                 existing.pollData = fp.pollData;
+              }
+              if (fpSongData && !existing.songData) {
+                existing.songData = fpSongData;
+              }
+              if (fpAlbumData && !existing.albumData) {
+                existing.albumData = fpAlbumData;
+              }
+              if (fpTapeData && !existing.tapeData) {
+                existing.tapeData = fpTapeData;
               }
               const fpAuthorObj = normalizeAuthorField(fp.author);
               if ((!existing.author?.name || existing.author.name === 'Nexus User') && (fpAuthorObj.name || fp.authorName)) {
@@ -2404,6 +2528,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       ) : posts.length > 0 ? (
         <div className="space-y-3">
           {posts.map((post, idx) => {
+            const resolvedSongData = post.songData || (post as any).song_data || (post as any).attached_song;
+            const resolvedAlbumData = post.albumData || (post as any).album_data;
+            const resolvedTapeData = post.tapeData || (post as any).tape_data;
             const ytId = extractYoutubeId(post.media_url);
             const isAudio = isAudioUrl(post.media_url);
             const isVideo = isVideoUrl(post.media_url);
@@ -2419,7 +2546,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
               (post.image && typeof post.image === 'string' && post.image.includes('bandcamp.com')) ||
               (post.content && typeof post.content === 'string' && post.content.includes('bandcamp.com'))
             );
-            const hasImage = post.media_url && !isAudio && !isVideo && !isYt && !isBandcamp && !failedImages[post.id];
+            const hasImage = post.media_url && !isAudio && !isVideo && !isYt && !isBandcamp && !resolvedSongData && !resolvedAlbumData && !resolvedTapeData && !failedImages[post.id];
             const postTheme = resolvePostRoleTheme(post, selectedUserProfile);
 
             const rx = post.reactions || {};
@@ -2691,22 +2818,83 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   </div>
                 )}
 
+                {/* Rich Song Embed Card */}
+                {resolvedSongData && (
+                  <SongEmbedCard
+                    post={{ ...(post as any), authorName: (post as any).authorName || post.author?.name || profileName, songData: resolvedSongData }}
+                    isPlaying={playingSongId === post.id}
+                    progress={songProgress[post.id] || 0}
+                    isMuted={Boolean(songVolumeMuted[post.id])}
+                    onTogglePlay={(song) => {
+                      const trackKey = `song:${post.id}`;
+                      const streamUrl =
+                        song?.audioUrl ||
+                        song?.previewUrl ||
+                        song?.streamUrl ||
+                        (post as any)?.audioUrl ||
+                        (post as any)?.audio_url ||
+                        (post.media_url && isAudioUrl(post.media_url) ? post.media_url : undefined) ||
+                        (post.mediaUrl && isAudioUrl(post.mediaUrl) ? post.mediaUrl : undefined);
+                      const isCurrentlyPlaying = playingSongId === post.id;
+                      if (!isCurrentlyPlaying) {
+                        requestPauseSceneRadio('song_embed_play');
+                        tapeAudioEngine.setMuted(Boolean(songVolumeMuted[post.id]));
+                      }
+                      tapeAudioEngine.togglePlay(trackKey, streamUrl);
+                    }}
+                    onSeek={(pct) => {
+                      const trackKey = `song:${post.id}`;
+                      const streamUrl =
+                        resolvedSongData?.audioUrl ||
+                        resolvedSongData?.previewUrl ||
+                        resolvedSongData?.streamUrl ||
+                        (post as any)?.audioUrl ||
+                        (post as any)?.audio_url ||
+                        (post.media_url && isAudioUrl(post.media_url) ? post.media_url : undefined);
+                      requestPauseSceneRadio('song_embed_seek');
+                      if (tapeAudioEngine.getState().playingTapeId !== trackKey) {
+                        tapeAudioEngine.setMuted(Boolean(songVolumeMuted[post.id]));
+                        tapeAudioEngine.play(trackKey, streamUrl);
+                      }
+                      tapeAudioEngine.seek(pct);
+                      setSongProgress((prev) => ({ ...prev, [post.id]: pct }));
+                    }}
+                    onToggleMute={() => {
+                      const nextMuted = !songVolumeMuted[post.id];
+                      setSongVolumeMuted((prev) => ({ ...prev, [post.id]: nextMuted }));
+                      if (tapeAudioEngine.getState().playingTapeId === `song:${post.id}`) {
+                        tapeAudioEngine.setMuted(nextMuted);
+                      }
+                    }}
+                    onOpenAlbumModal={(song) => openAlbumModalForSong(song)}
+                  />
+                )}
+
+                {/* Rich Album Release Card */}
+                {resolvedAlbumData && (
+                  <AlbumEmbedCard
+                    post={{ ...(post as any), albumData: resolvedAlbumData }}
+                    onOpenAlbumModal={(album) => openAlbumModalForAlbum(album)}
+                    onBuyFormat={handleBuyAlbumFormat}
+                  />
+                )}
+
                 {/* Tape / Bootleg Embed Card */}
-                {post.tapeData && (
+                {resolvedTapeData && (
                   <TapeEmbedCard
                     variant="profile"
-                    post={post as any}
+                    post={{ ...(post as any), tapeData: resolvedTapeData }}
                     isPlaying={playingTapeId === post.id}
                     progress={tapeProgress[post.id] || 0}
                     onTogglePlay={() => {
-                      const audioUrl = post.tapeData?.audioUrl || 
-                        post.tapeData?.audio_url || 
-                        post.tapeData?.audio ||
+                      const audioUrl = resolvedTapeData?.audioUrl || 
+                        resolvedTapeData?.audio_url || 
+                        resolvedTapeData?.audio ||
                         ((post as any)?.media_url && isAudioUrl((post as any).media_url) ? (post as any).media_url : undefined) ||
                         (post.mediaUrl && isAudioUrl(post.mediaUrl) ? post.mediaUrl : undefined);
                       tapeAudioEngine.togglePlay(post.id, audioUrl);
                       try {
-                        window.dispatchEvent(new CustomEvent('nexus_tape_played', { detail: { title: post.tapeData?.title || 'Bootleg Tape' } }));
+                        window.dispatchEvent(new CustomEvent('nexus_tape_played', { detail: { title: resolvedTapeData?.title || 'Bootleg Tape' } }));
                       } catch (_) {}
                     }}
                     onSeek={(progress) => {
@@ -2723,7 +2911,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                 )}
 
                 {/* Audio File Player */}
-                {isAudio && post.media_url && !post.tapeData && (
+                {isAudio && post.media_url && !resolvedTapeData && !resolvedSongData && !resolvedAlbumData && (
                   <div className="my-3 p-3 bg-zinc-900/90 rounded-xl border border-zinc-800/80 flex flex-col gap-2">
                     <div className="flex items-center gap-2 text-rose-400 text-[10px] font-mono font-bold tracking-wider uppercase">
                       <Volume2 className="w-3.5 h-3.5 animate-pulse" />
@@ -3465,6 +3653,15 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           viewingReactionsPost={viewingReactionsPost}
           setViewingReactionsPost={setViewingReactionsPost}
           userProfile={selectedUserProfile}
+        />
+      )}
+
+      {/* Full Album Tracklist & Formats Modal */}
+      {activeAlbumModal && (
+        <FullAlbumModal
+          album={activeAlbumModal}
+          onClose={() => setActiveAlbumModal(null)}
+          onBuyFormat={handleBuyAlbumFormat}
         />
       )}
     </div>

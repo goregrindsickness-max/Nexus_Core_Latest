@@ -21,7 +21,7 @@ import {
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert } from '../../../supabase';
-import { BAND_DETAIL_COLUMNS, CREATIVE_DETAIL_COLUMNS, PROFILE_CARD_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
+import { BAND_DETAIL_COLUMNS, CREATIVE_DETAIL_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
 import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, resolveCreativeLogo, VORTEX_GRAPHICS_DEFAULT_COVER, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
@@ -270,13 +270,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     const targetId = selectedUserProfile?.id || 'guest';
     const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
     const currentTicker = selectedUserProfile?.initial_broadcast_bulletin || selectedUserProfile?.inital_broadcast_bulletin || selectedUserProfile?.quick_broadcast || selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
+    let nextTicker = "No updates posted yet";
     if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") {
-      setTickerUpdateText(stored);
+      nextTicker = stored;
     } else if (currentTicker && !currentTicker.includes('NAVIGATING THE NEXUS MATRIX') && !currentTicker.includes('EXTREME SONIC') && !currentTicker.includes('SEWER GASKET')) {
-      setTickerUpdateText(currentTicker);
-    } else {
-      setTickerUpdateText("No updates posted yet");
+      nextTicker = currentTicker;
     }
+    setTickerUpdateText((prev) => (prev === nextTicker ? prev : nextTicker));
   }, [selectedUserProfile?.id, selectedUserProfile?.initial_broadcast_bulletin, selectedUserProfile?.inital_broadcast_bulletin, selectedUserProfile?.quick_broadcast, labelRosterTicker]);
 
   const handleSaveTickerUpdate = (newText: string) => {
@@ -577,20 +577,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             ? await cachedSupabaseQuery(`profile:detail:${profileCacheKey}`, async () => {
                 let found: any = null;
                 if (validUUID) {
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).eq('id', validUUID).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).eq('id', validUUID).maybeSingle());
                   if (data) found = data;
                 }
                 if (!found && targetEmail) {
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).ilike('email', targetEmail.trim()).limit(1).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).ilike('email', targetEmail.trim()).limit(1).maybeSingle());
                   if (data) found = data;
                 }
                 if (!found && targetHandle) {
                   const cleanHandle = targetHandle.replace('@', '').trim();
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).ilike('console_handle', cleanHandle).limit(1).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).ilike('console_handle', cleanHandle).limit(1).maybeSingle());
                   if (data) found = data;
                 }
                 if (!found && targetName) {
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).or(`full_name.ilike.%${targetName.trim()}%,console_handle.ilike.%${targetName.trim()}%`).limit(1).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).or(`full_name.ilike.%${targetName.trim()}%,console_handle.ilike.%${targetName.trim()}%`).limit(1).maybeSingle());
                   if (data) found = data;
                 }
                 return found;
@@ -1270,9 +1270,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {/* Identity: Display Name, Copyable Handle & Clean Inline Metadata */}
                 <div className="w-full mt-0.5">
-                  <h2 className="text-2xl font-black text-white uppercase tracking-tight font-display leading-tight flex items-center gap-2 flex-wrap">
+                  <h2 className="text-2xl font-black text-white uppercase tracking-tight font-display leading-tight">
                     <span>{cardDisplayName}</span>
-                    {selectedUserProfile.isYou && <Shield className={`w-4 h-4 ${cardTheme.accentIconClass}`} />}
+                    {selectedUserProfile.isYou && (
+                      <Shield className={`inline-block align-middle ml-2 -mt-0.5 w-4 h-4 shrink-0 ${cardTheme.accentIconClass}`} />
+                    )}
                   </h2>
 
                   <ProfileHandleAndMeta

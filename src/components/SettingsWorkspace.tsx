@@ -416,6 +416,7 @@ export default function SettingsWorkspace(props: any) {
   );
 
   const hasUserEditedRef = useRef(false);
+  const baselineSigRef = useRef<string | null>(null);
 
   // Establish / refresh baseline when switching activeBand or receiving background syncs before user edits
   useEffect(() => {
@@ -424,12 +425,14 @@ export default function SettingsWorkspace(props: any) {
       lastBandIdRef.current = bandId;
       hasUserEditedRef.current = false;
       baselineValuesRef.current = currentBandPayloadForDirty;
-      setBaselineSig(currentSig);
-    } else if (!hasUserEditedRef.current || baselineSig === null) {
+      baselineSigRef.current = currentSig;
+      setBaselineSig((prev) => (prev === currentSig ? prev : currentSig));
+    } else if (!hasUserEditedRef.current || baselineSigRef.current === null) {
       baselineValuesRef.current = currentBandPayloadForDirty;
-      setBaselineSig(currentSig);
+      baselineSigRef.current = currentSig;
+      setBaselineSig((prev) => (prev === currentSig ? prev : currentSig));
     }
-  }, [activeBand?.id, currentSig, currentBandPayloadForDirty, baselineSig]);
+  }, [activeBand?.id, currentSig]);
 
   const hasUnsavedChanges =
     hasUserEditedRef.current && baselineSig !== null && currentSig !== baselineSig;

@@ -32,24 +32,28 @@ const AutoScrollText: React.FC<{
       if (containerRef.current && contentRef.current) {
         const cWidth = containerRef.current.clientWidth;
         const sWidth = contentRef.current.scrollWidth;
-        if (sWidth > cWidth + 2) {
-          setIsOverflowing(true);
-          setOverflowAmount(sWidth - cWidth + 18);
-        } else {
-          setIsOverflowing(false);
-          setOverflowAmount(0);
-        }
+        const nextOverflow = sWidth > cWidth + 2;
+        const nextAmount = nextOverflow ? sWidth - cWidth + 18 : 0;
+        setIsOverflowing((prev) => (prev === nextOverflow ? prev : nextOverflow));
+        setOverflowAmount((prev) => (prev === nextAmount ? prev : nextAmount));
       }
     };
 
     checkOverflow();
     const timer = setTimeout(checkOverflow, 250);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(checkOverflow);
+      if (containerRef.current) ro.observe(containerRef.current);
+      if (contentRef.current) ro.observe(contentRef.current);
+    }
     window.addEventListener('resize', checkOverflow);
     return () => {
       clearTimeout(timer);
+      ro?.disconnect();
       window.removeEventListener('resize', checkOverflow);
     };
-  }, [children]);
+  }, []);
 
   return (
     <div

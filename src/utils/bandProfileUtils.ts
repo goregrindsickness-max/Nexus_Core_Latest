@@ -406,6 +406,16 @@ export const CREATIVE_GENERIC_DEFAULT_COVER = VORTEX_GRAPHICS_DEFAULT_COVER;
 export const DEFAULT_PERSONAL_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256' viewBox='0 0 256 256'><defs><linearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'><stop offset='0%25' stop-color='%2310b981'/><stop offset='100%25' stop-color='%238b5cf6'/></linearGradient></defs><rect width='256' height='256' fill='%23090a0f'/><circle cx='128' cy='128' r='118' fill='%2311131b' stroke='url(%23g)' stroke-width='4' stroke-opacity='0.65'/><circle cx='128' cy='98' r='38' fill='%2327272a' stroke='%2352525b' stroke-width='3'/><path d='M56 212c10-38 38-60 72-60s62 22 72 60' fill='%2327272a' stroke='%2352525b' stroke-width='3' stroke-linecap='round'/></svg>";
 export const DEFAULT_PERSONAL_COVER = 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=80';
 
+export const isFallbackPersonalCover = (url?: string | null): boolean => {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return (
+    trimmed === DEFAULT_PERSONAL_COVER ||
+    trimmed.includes('photo-1511671782779-c97d3d27a1d4')
+  );
+};
+
 export const isPromoterAvatarUrl = (url?: string | null, _userProfile?: any): boolean => {
   if (!url || typeof url !== 'string' || !url.trim()) return false;
   const clean = url.trim();
@@ -920,11 +930,12 @@ export const resolveEffectiveCover = (portalRole: string, activeBand: any, userP
     profileCoverUrl &&
     typeof profileCoverUrl === 'string' &&
     profileCoverUrl.trim() &&
+    !isFallbackPersonalCover(profileCoverUrl) &&
     !isPromoterCoverUrl(profileCoverUrl) &&
     !isCreativeCoverUrl(profileCoverUrl) &&
     !isLabelCoverUrl(profileCoverUrl, userProfile)
   ) {
-    return profileCoverUrl;
+    return profileCoverUrl.trim();
   }
 
   const rawCandidates = [
@@ -941,6 +952,7 @@ export const resolveEffectiveCover = (portalRole: string, activeBand: any, userP
       cand &&
       typeof cand === 'string' &&
       cand.trim() &&
+      !isFallbackPersonalCover(cand) &&
       !isPromoterCoverUrl(cand) &&
       !isCreativeCoverUrl(cand) &&
       !isLabelCoverUrl(cand, userProfile) &&

@@ -118,23 +118,56 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
   );
   const [dismissedHighlightIds, setDismissedHighlightIds] = useState<Set<string>>(() => new Set());
 
-  useEffect(() => {
-    // Initial sync with user context
-    setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole));
+  const forumContextRef = useRef({ userProfile, currentUserName, currentUserId, activeBand, portalRole });
+  forumContextRef.current = { userProfile, currentUserName, currentUserId, activeBand, portalRole };
 
-    // Also run asynchronous Supabase sync if connected
-    syncForumHighlightsFromSupabase(userProfile?.id || currentUserId).then(() => {
-      setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole));
+  const syncForumHighlightsState = React.useCallback(() => {
+    const ctx = forumContextRef.current;
+    const next = getCuratedForumHighlights(
+      3,
+      ctx.userProfile,
+      ctx.currentUserName,
+      ctx.currentUserId,
+      ctx.activeBand,
+      ctx.portalRole
+    );
+    setForumHighlights((prev) => {
+      if (prev.length === next.length) {
+        const same = prev.every(
+          (item, idx) =>
+            item.id === next[idx]?.id &&
+            item.votes === next[idx]?.votes &&
+            (item.comments?.length || 0) === (next[idx]?.comments?.length || 0) &&
+            item.userVote === next[idx]?.userVote
+        );
+        if (same) return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  const forumUserIdKey = String(userProfile?.id || currentUserId || '');
+  const forumUserNameKey = String(userProfile?.name || userProfile?.full_name || currentUserName || '');
+  const forumBandIdKey = String(activeBand?.id || '');
+  const forumBandNameKey = String(activeBand?.name || '');
+
+  useEffect(() => {
+    let active = true;
+    syncForumHighlightsState();
+
+    syncForumHighlightsFromSupabase(forumUserIdKey).then(() => {
+      if (active) syncForumHighlightsState();
     });
 
     const handleForumCacheUpdated = () => {
-      setForumHighlights(getCuratedForumHighlights(3, userProfile, currentUserName, currentUserId, activeBand, portalRole));
+      if (active) syncForumHighlightsState();
     };
     window.addEventListener('nexus_forum_cache_updated' as any, handleForumCacheUpdated);
     return () => {
+      active = false;
       window.removeEventListener('nexus_forum_cache_updated' as any, handleForumCacheUpdated);
     };
-  }, [userProfile, currentUserName, currentUserId, activeBand, portalRole]);
+  }, [forumUserIdKey, forumUserNameKey, forumBandIdKey, forumBandNameKey, portalRole, syncForumHighlightsState]);
   
   // Ticket purchase modal state
   const [selectedTicketShow, setSelectedTicketShow] = useState<{ post: FeedPost; date: any } | null>(null);
@@ -207,12 +240,26 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({
           next[p.id] = prev[p.id];
         }
       }
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(next);
+      if (
+        prevKeys.length === nextKeys.length &&
+        nextKeys.every(
+          (k) =>
+            prev[k] &&
+            prev[k].optionId === next[k].optionId &&
+            prev[k].totalVotes === next[k].totalVotes &&
+            prev[k].options === next[k].options
+        )
+      ) {
+        return prev;
+      }
       return next;
     });
   }, [posts]);
 
   useEffect(() => {
-    setPollVotes({});
+    setPollVotes((prev) => (Object.keys(prev).length === 0 ? prev : {}));
   }, [userScopeKey]);
 
   // Share feedback toast and modal

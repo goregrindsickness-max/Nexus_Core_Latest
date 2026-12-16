@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CheckSquare,
@@ -490,18 +490,23 @@ export default function DrivingDirectionsPanel(props: DrivingDirectionsPanelProp
     return names;
   }, [activeBand, activeBandId, userProfile, customDrivers]);
 
+  const rosterDriversKey = rosterDrivers.join('|');
+  const rosterDriversRef = useRef(rosterDrivers);
+  rosterDriversRef.current = rosterDrivers;
+
   // Ensure activeDriver stays hydrated to a valid roster driver (clear legacy placeholder)
   useEffect(() => {
+    const drivers = rosterDriversRef.current;
     const isLegacyPlaceholder =
       !activeDriver ||
       activeDriver === 'Driver A (Guitarist)' ||
       activeDriver === 'Driver B (Bassist)' ||
       activeDriver === 'Driver C (Vocalist)';
 
-    if ((isLegacyPlaceholder || !rosterDrivers.includes(activeDriver)) && rosterDrivers.length > 0) {
-      setActiveDriver(rosterDrivers[0]);
+    if ((isLegacyPlaceholder || !drivers.includes(activeDriver)) && drivers.length > 0) {
+      setActiveDriver(drivers[0]);
     }
-  }, [rosterDrivers, activeDriver, setActiveDriver]);
+  }, [rosterDriversKey, activeDriver, setActiveDriver]);
 
   const currentDriverDisplay = activeDriver || rosterDrivers[0] || 'Unassigned';
 

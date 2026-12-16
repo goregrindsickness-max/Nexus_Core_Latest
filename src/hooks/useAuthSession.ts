@@ -17,11 +17,12 @@ import {
   resolveCreativeCover,
   resolveCreativeBio,
   resolveCreativeLocation,
+  isFallbackPersonalCover,
 } from '../utils/bandProfileUtils';
 import {
-  PROFILE_CARD_COLUMNS,
   PROMOTER_CARD_COLUMNS,
   hasAuthenticatedSupabaseSession,
+  selectProfilesSafe,
 } from '../lib/supabaseQueryCache';
 import {
   resolvePreservedPersonalAvatarForHydration,
@@ -235,19 +236,23 @@ export function useAuthSession(options: UseAuthSessionOptions) {
 
         if (!profileId && !profileEmail && !profileHandle) return;
 
-        let query = supabase.from('profiles').select(PROFILE_CARD_COLUMNS);
-        if (profileId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(profileId)) {
-          query = query.eq('id', profileId);
-        } else if (profileEmail) {
-          query = query.ilike('email', profileEmail);
-        } else if (profileHandle) {
-          const cleanH = String(profileHandle).replace(/^@/, '');
-          query = query.ilike('console_handle', `%${cleanH}%`);
-        } else {
-          return;
-        }
+        const hasValidUuid = Boolean(
+          profileId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(profileId)
+        );
+        if (!hasValidUuid && !profileEmail && !profileHandle) return;
 
-        const { data, error } = await query.maybeSingle();
+        const { data, error } = await selectProfilesSafe((cols) => {
+          let query = supabase.from('profiles').select(cols);
+          if (hasValidUuid) {
+            query = query.eq('id', profileId);
+          } else if (profileEmail) {
+            query = query.ilike('email', profileEmail);
+          } else if (profileHandle) {
+            const cleanH = String(profileHandle).replace(/^@/, '');
+            query = query.ilike('console_handle', `%${cleanH}%`);
+          }
+          return query.maybeSingle();
+        });
         if (data && !error && isSubscribed) {
           let promoterRecord: any = null;
           try {
@@ -358,10 +363,19 @@ export function useAuthSession(options: UseAuthSessionOptions) {
                 localStorage.setItem('nexus_avatar', merged.avatar_url);
                 cacheProfileImage(merged.avatar_url, merged.avatar_url).catch(() => {});
               }
-              if (merged.banner_url) {
+              if (merged.banner_url && !isFallbackPersonalCover(merged.banner_url)) {
                 localStorage.setItem('nexus_user_banner', merged.banner_url);
                 localStorage.setItem('nexus_banner', merged.banner_url);
                 cacheProfileImage(merged.banner_url, merged.banner_url).catch(() => {});
+              } else {
+                const existingBanner = localStorage.getItem('nexus_user_banner');
+                if (existingBanner && isFallbackPersonalCover(existingBanner)) {
+                  localStorage.removeItem('nexus_user_banner');
+                }
+                const existingLegacyBanner = localStorage.getItem('nexus_banner');
+                if (existingLegacyBanner && isFallbackPersonalCover(existingLegacyBanner)) {
+                  localStorage.removeItem('nexus_banner');
+                }
               }
               if (merged.bio) {
                 localStorage.setItem('nexus_user_bio', merged.bio);

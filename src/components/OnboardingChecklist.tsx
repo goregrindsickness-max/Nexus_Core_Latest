@@ -995,6 +995,14 @@ export function saveChecklistPersistedState(
     ...current,
     ...nextState,
   };
+  const isUnchanged =
+    current.dismissed === merged.dismissed &&
+    current.minimized === merged.minimized &&
+    current.scenePioneerUnlocked === merged.scenePioneerUnlocked &&
+    current.autoCollapsedOnComplete === merged.autoCollapsedOnComplete;
+  if (isUnchanged) {
+    return current;
+  }
   if (storage) {
     try {
       storage.setItem(getChecklistStorageKey(userKey), JSON.stringify(merged));
@@ -1124,16 +1132,24 @@ export interface OnboardingChecklistProps {
   triggerNotification?: (msg: string) => void;
 }
 
+const EMPTY_CHECKLIST_ARRAY: any[] = [];
+
+const isSameChecklistState = (a: ChecklistPersistedState, b: ChecklistPersistedState): boolean =>
+  a.dismissed === b.dismissed &&
+  a.minimized === b.minimized &&
+  a.scenePioneerUnlocked === b.scenePioneerUnlocked &&
+  a.autoCollapsedOnComplete === b.autoCollapsedOnComplete;
+
 export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   userProfile,
   setUserProfile,
   portalRole,
   activeBand,
-  bands = [],
-  feed = [],
-  clips = [],
-  shopItems = [],
-  liveEvents = [],
+  bands = EMPTY_CHECKLIST_ARRAY,
+  feed = EMPTY_CHECKLIST_ARRAY,
+  clips = EMPTY_CHECKLIST_ARRAY,
+  shopItems = EMPTY_CHECKLIST_ARRAY,
+  liveEvents = EMPTY_CHECKLIST_ARRAY,
   profileAvatarUrl,
   profileCoverUrl,
   subscribedCircles: propSubscribedCircles,
@@ -1170,19 +1186,21 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
 
   // Sync persisted state when workspace/user key changes
   useEffect(() => {
-    setPersistedState(getChecklistPersistedState(checklistStorageKey));
+    const next = getChecklistPersistedState(checklistStorageKey);
+    setPersistedState((prev) => (isSameChecklistState(prev, next) ? prev : next));
     setLiveAvatarOverride(null);
     setLiveCoverOverride(null);
   }, [checklistStorageKey]);
 
   useEffect(() => {
     const refresh = () => {
-      setPersistedState(getChecklistPersistedState(checklistStorageKey));
+      const next = getChecklistPersistedState(checklistStorageKey);
+      setPersistedState((prev) => (isSameChecklistState(prev, next) ? prev : next));
       setLiveSignalTick((t) => t + 1);
     };
     const handleAvatar = (e: any) => {
       const url = e?.detail?.avatarUrl || e?.detail?.avatar_url || e?.detail?.avatar;
-      if (url) setLiveAvatarOverride(url);
+      if (url) setLiveAvatarOverride((prev) => (prev === url ? prev : url));
       setLiveSignalTick((t) => t + 1);
     };
     const handleCover = (e: any) => {
@@ -1739,12 +1757,33 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
   );
 
   const pioneerToastedKeysRef = React.useRef<Set<string>>(new Set());
+  const latestCompletionContextRef = React.useRef({
+    summary,
+    workspaceMeta,
+    userProfile,
+    setUserProfile,
+    triggerNotification,
+  });
+  latestCompletionContextRef.current = {
+    summary,
+    workspaceMeta,
+    userProfile,
+    setUserProfile,
+    triggerNotification,
+  };
 
   // Auto-collapse & reward handling on 100% completion
   useEffect(() => {
     if (!summary.isComplete) return;
+    const {
+      summary: latestSummary,
+      workspaceMeta: latestWorkspaceMeta,
+      userProfile: latestUserProfile,
+      setUserProfile: latestSetUserProfile,
+      triggerNotification: latestTriggerNotification,
+    } = latestCompletionContextRef.current;
 
-    if (workspaceRole && workspaceMeta) {
+    if (workspaceRole && latestWorkspaceMeta) {
       const authoritativeWsState = getChecklistPersistedState(checklistStorageKey);
       const alreadyCollapsedWs = authoritativeWsState.autoCollapsedOnComplete;
       const wsToastKey = `nexus_ws_setup_toasted_${checklistStorageKey}`;
@@ -1757,14 +1796,14 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
           autoCollapsedOnComplete: true,
           minimized: true,
         });
-        setPersistedState(updated);
+        setPersistedState((prev) => (isSameChecklistState(prev, updated) ? prev : updated));
       }
       if (!alreadyToastedWs && userKey && userKey !== 'guest') {
         pioneerToastedKeysRef.current.add(checklistStorageKey);
         try {
           localStorage.setItem(wsToastKey, 'true');
         } catch (_) {}
-        triggerNotification?.(`⚡ ${workspaceMeta.title} 100% complete!`);
+        latestTriggerNotification?.(`⚡ ${latestWorkspaceMeta.title} 100% complete!`);
       }
       return;
     }
@@ -1773,20 +1812,22 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     const authoritativeState = getChecklistPersistedState(checklistStorageKey);
     const alreadyHadBadge =
       authoritativeState.scenePioneerUnlocked ||
-      hasScenePioneerBadge(userProfile) ||
+      hasScenePioneerBadge(latestUserProfile) ||
       pioneerToastedKeysRef.current.has(userKey) ||
       (typeof window !== 'undefined' &&
         localStorage.getItem(`nexus_scene_pioneer_toasted_${userKey}`) === 'true');
 
     if (!authoritativeState.scenePioneerUnlocked || !authoritativeState.autoCollapsedOnComplete) {
-      const updated = syncCompletionAndPioneerBadge(checklistStorageKey, summary);
-      setPersistedState(updated);
+      const updated = syncCompletionAndPioneerBadge(checklistStorageKey, latestSummary);
+      setPersistedState((prev) => (isSameChecklistState(prev, updated) ? prev : updated));
     } else if (!persistedState.scenePioneerUnlocked || !persistedState.autoCollapsedOnComplete) {
-      setPersistedState(authoritativeState);
+      setPersistedState((prev) =>
+        isSameChecklistState(prev, authoritativeState) ? prev : authoritativeState
+      );
     }
 
-    if (setUserProfile) {
-      setUserProfile((prev: any) => {
+    if (latestSetUserProfile) {
+      latestSetUserProfile((prev: any) => {
         if (!prev) return prev;
         const existingBadges = Array.isArray(prev.badges) ? prev.badges : [];
         const hasBadge = existingBadges.some((b: string) =>
@@ -1807,19 +1848,15 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       try {
         localStorage.setItem(`nexus_scene_pioneer_toasted_${userKey}`, 'true');
       } catch (_) {}
-      triggerNotification?.('🏆 All 7 setup steps complete! Unlocked "Scene Pioneer" profile badge.');
+      latestTriggerNotification?.('🏆 All 7 setup steps complete! Unlocked "Scene Pioneer" profile badge.');
     }
   }, [
-    summary,
+    summary.isComplete,
     workspaceRole,
-    workspaceMeta,
     checklistStorageKey,
     persistedState.scenePioneerUnlocked,
     persistedState.autoCollapsedOnComplete,
     userKey,
-    userProfile,
-    setUserProfile,
-    triggerNotification,
   ]);
 
   const handleMinimizeToggle = useCallback(

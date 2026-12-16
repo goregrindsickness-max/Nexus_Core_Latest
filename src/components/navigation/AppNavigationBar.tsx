@@ -42,8 +42,13 @@ import {
   resolvePromoterHandle,
   resolvePromoterLogo,
   resolveBandName,
-  resolveBandHandle 
+  resolveBandHandle,
+  isFallbackPersonalCover,
+  isPromoterCoverUrl,
+  isCreativeCoverUrl,
+  isLabelCoverUrl,
 } from '../../utils/bandProfileUtils';
+import { formatLocationDisplay } from '../../constants/location';
 
 export interface AppNavigationBarProps {
   activeTab: string;
@@ -798,19 +803,77 @@ export function AppNavigationBar({
                               const personalHandle = updated?.console_handle && (!updated.console_handle.toLowerCase().includes('virulent') || isOwnerMiguel) && (!updated.console_handle.toLowerCase().includes('bdmceo') || isOwnerMiguel) && updated.console_handle !== '@user' && updated.console_handle !== 'user'
                                 ? (updated.console_handle.startsWith('@') ? updated.console_handle : `@${updated.console_handle}`) 
                                 : (userFallbackHandle.startsWith('@') ? userFallbackHandle : `@${userFallbackHandle}`);
+                              const rawPersonalBannerCandidates = [
+                                (updated as any)?.profile_cover,
+                                (updated as any)?.user_banner,
+                                updated?.banner_url,
+                                (updated as any)?.banner,
+                                (updated as any)?.cover_url,
+                                typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_banner') || localStorage.getItem('nexus_banner')) : null,
+                              ];
+                              const cleanPersonalBanner =
+                                rawPersonalBannerCandidates.find(
+                                  (cand) =>
+                                    typeof cand === 'string' &&
+                                    cand.trim() &&
+                                    !isFallbackPersonalCover(cand) &&
+                                    !isPromoterCoverUrl(cand, updated) &&
+                                    !isCreativeCoverUrl(cand, updated) &&
+                                    !isLabelCoverUrl(cand, updated)
+                                ) || null;
+                              const computedLoc = formatLocationDisplay(updated);
+                              const storedLoc = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_location') : null;
+                              const resolvedLoc =
+                                computedLoc && computedLoc !== 'Global'
+                                  ? computedLoc
+                                  : (storedLoc && storedLoc !== 'USA / Global' && storedLoc !== 'Global'
+                                      ? storedLoc
+                                      : ((updated as any)?.location && (updated as any).location !== 'USA / Global'
+                                          ? (updated as any).location
+                                          : 'Global'));
+                              const storedBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
+                              const resolvedBio = (updated as any)?.bio || (updated as any)?.blurb || storedBio || '';
+                              const authenticName = updated?.full_name || updated?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile');
                               return {
                                 id: updated?.id || null,
-                                name: updated?.name || updated?.full_name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile'),
-                                legalName: updated?.full_name || updated?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile'),
+                                email: updated?.email,
+                                created_at: (updated as any)?.created_at,
+                                name: authenticName,
+                                full_name: authenticName,
+                                legalName: authenticName,
                                 handle: personalHandle,
                                 console_handle: personalHandle,
                                 username: personalHandle,
                                 avatar: updated?.avatar_url || null,
                                 avatar_url: updated?.avatar_url || null,
-                                banner: updated?.banner_url || null,
-                                banner_url: updated?.banner_url || null,
-                                cover_url: updated?.banner_url || null,
-                                location: (updated as any)?.location || 'USA / Global',
+                                banner: cleanPersonalBanner,
+                                banner_url: cleanPersonalBanner,
+                                cover_url: cleanPersonalBanner,
+                                city: (updated as any)?.city,
+                                state_province: (updated as any)?.state_province,
+                                country: (updated as any)?.country,
+                                homebase: (updated as any)?.homebase,
+                                location: resolvedLoc,
+                                genres: (updated as any)?.genres || (updated as any)?.genre_tags,
+                                genre_tags: (updated as any)?.genre_tags || (updated as any)?.genres,
+                                fan_genres: (updated as any)?.fan_genres,
+                                top_song_title: (updated as any)?.top_song_title || (updated as any)?.favoriteSong,
+                                top_song_artist: (updated as any)?.top_song_artist,
+                                top_song_url: (updated as any)?.top_song_url,
+                                favoriteSong: (updated as any)?.favoriteSong || (updated as any)?.top_song_title,
+                                featured_youtube_url: (updated as any)?.featured_youtube_url,
+                                birthday_month: (updated as any)?.birthday_month ?? null,
+                                birthday_day: (updated as any)?.birthday_day ?? null,
+                                show_birthday_shoutout: (updated as any)?.show_birthday_shoutout,
+                                update_ticker: (updated as any)?.update_ticker || (updated as any)?.rosterTicker,
+                                registered_workspaces: (updated as any)?.registered_workspaces,
+                                allowed_workspaces: (updated as any)?.allowed_workspaces,
+                                band_id: (updated as any)?.band_id,
+                                band_name: (updated as any)?.band_name,
+                                promoter_id: (updated as any)?.promoter_id,
+                                creative_id: (updated as any)?.creative_id,
+                                label_id: (updated as any)?.label_id,
+                                is_pro: (updated as any)?.is_pro,
                                 role: isFanAcc ? 'Fan Listener' : (isProAcc ? 'Industry Pro' : (updated?.role || 'Member')),
                                 type: isFanAcc || isProAcc ? 'user' : (currentAcc || 'user'),
                                 account_type: currentAcc,
@@ -819,7 +882,7 @@ export function AppNavigationBar({
                                 isYou: true,
                                 badges: (updated as any)?.badges || (isFanAcc ? ['🤘 Fan'] : ['💼 Industry Pro']),
                                 customBadges: (updated as any)?.badges || (isFanAcc ? ['🤘 Fan'] : ['💼 Industry Pro']),
-                                bio: (updated as any)?.bio || (updated as any)?.blurb || 'User profile on the Nexus network.',
+                                bio: resolvedBio,
                                 followersCount: 0,
                                 followingCount: 0,
                                 hasProAccess: !isFanAcc

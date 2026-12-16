@@ -60,6 +60,7 @@ import {
   isPromoterCoverUrl,
   isCreativeAvatarUrl,
   isCreativeCoverUrl,
+  isFallbackPersonalCover,
   MIGUEL_DEFAULT_AVATAR
 } from '../../utils/bandProfileUtils';
 import {
@@ -105,7 +106,6 @@ import {
   BAND_DETAIL_COLUMNS,
   CREATIVE_CARD_COLUMNS,
   LABEL_CARD_COLUMNS,
-  PROFILE_CARD_COLUMNS,
   PROMOTER_CARD_COLUMNS,
   VENUE_BASE_COLUMNS,
   VENUE_CARD_COLUMNS,
@@ -116,6 +116,7 @@ import {
   fetchCachedNexusSetlists,
   hasAuthenticatedSupabaseSession,
   batchResolveBandsAndProfilesByName,
+  selectProfilesSafe,
 } from '../../lib/supabaseQueryCache';
 import { fetchReleasesFromDatabase } from '../../services/releasesService';
 import { uploadFeedMedia } from '../../lib/storage';
@@ -2894,6 +2895,9 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
 
   const latestSocialBackRef = useRef<any>(null);
 
+  const deepLinkShowsRef = useRef({ liveEvents, propShows });
+  deepLinkShowsRef.current = { liveEvents, propShows };
+
   // Deep-link listeners for push notification taps (DM -> INBOX, Show Reminder -> Event Companion)
   useEffect(() => {
     const openShowByPayload = async (payload: { showId?: string; targetId?: string; title?: string }) => {
@@ -2901,9 +2905,10 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
       const targetTitle = String(payload?.title || '').toLowerCase().trim();
       setActiveTab('feed');
 
+      const { liveEvents: curLiveEvents, propShows: curPropShows } = deepLinkShowsRef.current;
       const candidates = [
-        ...(Array.isArray(liveEvents) ? liveEvents : []),
-        ...(Array.isArray(propShows) ? propShows : []),
+        ...(Array.isArray(curLiveEvents) ? curLiveEvents : []),
+        ...(Array.isArray(curPropShows) ? curPropShows : []),
       ];
 
       let matched = candidates.find(
@@ -2987,7 +2992,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
       window.removeEventListener('nexus_navigate_feed_tab', handleNavigateFeedTab);
       window.removeEventListener('nexus_open_show_details', handleOpenShowDetails);
     };
-  }, [liveEvents, propShows]);
+  }, []);
 
   // Shop merchandise state & categories
   const [selectedShopItem, setSelectedShopItem] = useState<any | null>(null);
@@ -3198,11 +3203,13 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           }
 
           if (!profileData) {
-            const { data } = await supabase
-              .from('profiles')
-              .select(PROFILE_CARD_COLUMNS)
-              .eq('id', targetId)
-              .maybeSingle();
+            const { data } = await selectProfilesSafe((cols) =>
+              supabase
+                .from('profiles')
+                .select(cols)
+                .eq('id', targetId)
+                .maybeSingle()
+            );
             if (data) {
               const norm = normalizeLoadedProfile(data);
               profileData = isPersonalTarget
@@ -3275,9 +3282,13 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
 
         if (active) {
           if (profileData) {
-            setLiveProfileData(profileData);
+            setLiveProfileData((prev: any) => (prev === profileData ? prev : profileData));
           } else {
-            setLiveProfileData(selectedUserProfile);
+            setLiveProfileData((prev: any) =>
+              prev?.id === selectedUserProfile?.id && prev?.name === selectedUserProfile?.name
+                ? prev
+                : selectedUserProfile
+            );
           }
           setLiveProfileStats(prev => {
             const nextShares = profileData?.reputation || profileData?.sharesCount || selectedUserProfile?.sharesCount || 0;
@@ -3622,7 +3633,7 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
           const canQueryPromoters = await hasAuthenticatedSupabaseSession(supabase);
 
           const [profilesRes, bandsRes, creativesRes, labelsRes, promotersRes] = await Promise.all([
-            supabase.from('profiles').select(PROFILE_CARD_COLUMNS).in('id', uniqueIds),
+            selectProfilesSafe((cols) => supabase.from('profiles').select(cols).in('id', uniqueIds)),
             supabase.from('bands').select(BAND_CARD_COLUMNS).in('id', uniqueIds),
             supabase.from('creatives').select(CREATIVE_CARD_COLUMNS).in('id', uniqueIds),
             supabase.from('labels').select(LABEL_CARD_COLUMNS).in('id', uniqueIds),
@@ -4446,6 +4457,7 @@ const getProfileForUser = (userParam: any) => {
       );
       const cleanUserBanner =
         effectivePersonalCoverCandidate &&
+        !isFallbackPersonalCover(effectivePersonalCoverCandidate) &&
         !isLabelCoverUrl(effectivePersonalCoverCandidate, userProfile) &&
         !isPromoterCoverUrl(effectivePersonalCoverCandidate) &&
         !isCreativeCoverUrl(effectivePersonalCoverCandidate)
@@ -4465,17 +4477,48 @@ const getProfileForUser = (userParam: any) => {
         !isCreativeAvatarUrl(effectivePersonalAvatarCandidate)
           ? effectivePersonalAvatarCandidate
           : (isOwnerMiguel ? MIGUEL_DEFAULT_AVATAR : null);
+      const computedProLoc = formatLocationDisplay(userProfile);
 
       return {
         id: userProfile?.id || null,
+        email: userProfile?.email,
+        created_at: userProfile?.created_at,
         name: pName,
+        full_name: pName,
         legalName: pName,
         avatar: cleanAvatar,
         avatar_url: cleanAvatar,
         banner: cleanUserBanner,
         banner_url: cleanUserBanner,
         cover_url: cleanUserBanner,
-        location: userProfile?.location || 'USA / Global',
+        city: userProfile?.city,
+        state_province: userProfile?.state_province,
+        country: userProfile?.country,
+        homebase: userProfile?.homebase,
+        location:
+          computedProLoc && computedProLoc !== 'Global'
+            ? computedProLoc
+            : (userProfile?.location || 'USA / Global'),
+        genres: userProfile?.genres || userProfile?.genre_tags,
+        genre_tags: userProfile?.genre_tags || userProfile?.genres,
+        fan_genres: userProfile?.fan_genres,
+        top_song_title: userProfile?.top_song_title || userProfile?.favoriteSong,
+        top_song_artist: userProfile?.top_song_artist,
+        top_song_url: userProfile?.top_song_url,
+        favoriteSong: userProfile?.favoriteSong || userProfile?.top_song_title,
+        featured_youtube_url: userProfile?.featured_youtube_url,
+        birthday_month: userProfile?.birthday_month ?? null,
+        birthday_day: userProfile?.birthday_day ?? null,
+        show_birthday_shoutout: userProfile?.show_birthday_shoutout,
+        update_ticker: userProfile?.update_ticker || userProfile?.rosterTicker,
+        registered_workspaces: userProfile?.registered_workspaces,
+        allowed_workspaces: userProfile?.allowed_workspaces,
+        band_id: userProfile?.band_id,
+        band_name: userProfile?.band_name,
+        promoter_id: userProfile?.promoter_id,
+        creative_id: userProfile?.creative_id,
+        label_id: userProfile?.label_id,
+        is_pro: userProfile?.is_pro,
         role: 'Industry Pro',
         account_type: 'industry_pro',
         type: 'user',
@@ -4517,6 +4560,7 @@ const getProfileForUser = (userParam: any) => {
     );
     const cleanUserBannerF =
       fanCoverCandidate &&
+      !isFallbackPersonalCover(fanCoverCandidate) &&
       !isLabelCoverUrl(fanCoverCandidate, userProfile) &&
       !isPromoterCoverUrl(fanCoverCandidate) &&
       !isCreativeCoverUrl(fanCoverCandidate)
@@ -4536,17 +4580,48 @@ const getProfileForUser = (userParam: any) => {
       !isCreativeAvatarUrl(fanAvatarCandidate)
         ? fanAvatarCandidate
         : (isOwnerMiguel ? MIGUEL_DEFAULT_AVATAR : null);
+    const computedFanLoc = formatLocationDisplay(userProfile);
 
     return {
       id: userProfile?.id || null,
+      email: userProfile?.email,
+      created_at: userProfile?.created_at,
       name: fName,
+      full_name: fName,
       legalName: fName,
       avatar: cleanFanAvatar,
       avatar_url: cleanFanAvatar,
       banner: cleanUserBannerF,
       banner_url: cleanUserBannerF,
       cover_url: cleanUserBannerF,
-      location: userProfile?.location || 'USA / Global',
+      city: userProfile?.city,
+      state_province: userProfile?.state_province,
+      country: userProfile?.country,
+      homebase: userProfile?.homebase,
+      location:
+        computedFanLoc && computedFanLoc !== 'Global'
+          ? computedFanLoc
+          : (userProfile?.location || 'USA / Global'),
+      genres: userProfile?.genres || userProfile?.genre_tags,
+      genre_tags: userProfile?.genre_tags || userProfile?.genres,
+      fan_genres: userProfile?.fan_genres,
+      top_song_title: userProfile?.top_song_title || userProfile?.favoriteSong,
+      top_song_artist: userProfile?.top_song_artist,
+      top_song_url: userProfile?.top_song_url,
+      favoriteSong: userProfile?.favoriteSong || userProfile?.top_song_title,
+      featured_youtube_url: userProfile?.featured_youtube_url,
+      birthday_month: userProfile?.birthday_month ?? null,
+      birthday_day: userProfile?.birthday_day ?? null,
+      show_birthday_shoutout: userProfile?.show_birthday_shoutout,
+      update_ticker: userProfile?.update_ticker || userProfile?.rosterTicker,
+      registered_workspaces: userProfile?.registered_workspaces,
+      allowed_workspaces: userProfile?.allowed_workspaces,
+      band_id: userProfile?.band_id,
+      band_name: userProfile?.band_name,
+      promoter_id: userProfile?.promoter_id,
+      creative_id: userProfile?.creative_id,
+      label_id: userProfile?.label_id,
+      is_pro: userProfile?.is_pro,
       role: 'Fan Listener',
       account_type: 'fan_only',
       type: 'user',
@@ -6001,6 +6076,9 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     setPan
   });
 
+  const feedDeepLinkRef = useRef({ feed, setFeed, userId: userProfile?.id });
+  feedDeepLinkRef.current = { feed, setFeed, userId: userProfile?.id };
+
   // Deep-link handler for /post/:id URLs & notifications
   useEffect(() => {
     let highlightTimer: ReturnType<typeof setTimeout> | null = null;
@@ -6013,7 +6091,8 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       setHighlightedPostId(targetId);
 
       // Ensure post is in feed (fetch single post from Supabase if outside first page)
-      const existsInFeed = feed.some((p) => p.id === targetId || p.id === `nexus_post_${targetId}`);
+      const { feed: latestFeed, setFeed: latestSetFeed, userId: latestUserId } = feedDeepLinkRef.current;
+      const existsInFeed = latestFeed.some((p) => p.id === targetId || p.id === `nexus_post_${targetId}`);
       if (!existsInFeed) {
         const cleanId = targetId.replace(/^nexus_post_/, '');
         if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)) {
@@ -6049,9 +6128,9 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
                       avatar: (row as any).profiles?.avatar_url || postObj.author?.avatar || undefined,
                     },
                   },
-                  userProfile?.id
+                  latestUserId
                 );
-                setFeed((prev) => (prev.some((p) => p.id === hydrated.id) ? prev : [hydrated, ...prev]));
+                latestSetFeed((prev) => (prev.some((p) => p.id === hydrated.id) ? prev : [hydrated, ...prev]));
               }
             }
           } catch (_) {}
@@ -6096,7 +6175,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
       if (highlightTimer) clearTimeout(highlightTimer);
       window.removeEventListener('nexus_open_feed_post', handleOpenFeedPost as EventListener);
     };
-  }, [feed, setFeed, userProfile?.id]);
+  }, []);
 
   // Venue Pit Wall real-time sync is handled directly inside EventCompanionModal via /api/shows/:eventId/pitwall + Supabase Realtime
   useEffect(() => {
@@ -6134,12 +6213,14 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
 
         // 1. Query profiles table using schema-verified column projection
         const [{ data: profData }, { data: bandsData }, initialVenuesRes] = await Promise.all([
-          supabaseClient
-            .from('profiles')
-            .select(PROFILE_CARD_COLUMNS)
-            .or(`full_name.ilike.${queryTerm},console_handle.ilike.${queryTerm},email.ilike.${queryTerm}`)
-            .order('created_at', { ascending: false })
-            .range(0, 19),
+          selectProfilesSafe((cols) =>
+            supabaseClient
+              .from('profiles')
+              .select(cols)
+              .or(`full_name.ilike.${queryTerm},console_handle.ilike.${queryTerm},email.ilike.${queryTerm}`)
+              .order('created_at', { ascending: false })
+              .range(0, 19)
+          ),
           supabaseClient
             .from('bands')
             .select(BAND_CARD_COLUMNS)

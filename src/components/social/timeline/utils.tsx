@@ -187,21 +187,25 @@ export const HeaderMarqueeText: React.FC<{ children: React.ReactNode; className?
     const measure = () => {
       if (containerRef.current && contentRef.current) {
         const diff = contentRef.current.scrollWidth - containerRef.current.clientWidth;
-        if (diff > 4) {
-          setScrollDistance(-diff - 12);
-        } else {
-          setScrollDistance(0);
-        }
+        const nextDist = diff > 4 ? -diff - 12 : 0;
+        setScrollDistance((prev) => (prev === nextDist ? prev : nextDist));
       }
     };
     measure();
     const timer = setTimeout(measure, 100);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      if (containerRef.current) ro.observe(containerRef.current);
+      if (contentRef.current) ro.observe(contentRef.current);
+    }
     window.addEventListener('resize', measure);
     return () => {
       clearTimeout(timer);
+      ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [children]);
+  }, []);
 
   return (
     <div ref={containerRef} className={`overflow-hidden relative w-full ${className}`}>

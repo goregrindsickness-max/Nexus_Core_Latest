@@ -34,11 +34,11 @@ import { IndustryProPortal } from "./components/portals/IndustryProPortal";
 import { FanPortal } from "./components/portals/FanPortal";
 import { tourPackageManager } from './lib/tourPackageManager';
 import {
-  PROFILE_CARD_COLUMNS,
   PROMOTER_CARD_COLUMNS,
   cachedSupabaseQuery,
   fetchCachedShowsList,
   hasAuthenticatedSupabaseSession,
+  selectProfilesSafe,
 } from './lib/supabaseQueryCache';
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect, useCallback, Suspense } from 'react';
 import { inventoryStore, posSalesStore, itinerariesStore, socialFeedStore, reviewsStore, showsStore, registrationStagingStore, venuesStore, offersStore, routingBeaconsStore, creativeNodesStore, expensesStore, profileStore } from './utils/indexedDB';
@@ -191,8 +191,13 @@ import {
   resolvePromoterHandle,
   resolvePromoterLocation,
   resolveLabelLogo,
-  resolveLabelCover
+  resolveLabelCover,
+  isFallbackPersonalCover,
+  isPromoterCoverUrl,
+  isCreativeCoverUrl,
+  isLabelCoverUrl,
 } from './utils/bandProfileUtils';
+import { formatLocationDisplay } from './constants/location';
 import { initOfflineQueue, getSupabase, testSupabaseConnection, getSupabaseUrl, getSupabaseAnonKey, subscribeToTable, sanitizeInventoryItemForDb, executeWithSchemaResilience, getOfflineQueue, processOfflineQueue, isBypassRequiredError, handleDatabaseFailover, saveToFailoverCache, generateUUID, uploadBase64ToStorage, fetchUserBands, sanitizeBandPayload, ensureValidSupabaseAuthSession, autoSyncCreativeProfile, autoSyncPromoterProfile, normalizeLoadedProfile, fetchUserCreatives, resolveInventoryImageUrl, fetchInventoryItems } from './supabase';
 import { filterOwnedManagedBands } from './services/bandService';
 import {
@@ -2428,16 +2433,17 @@ export default function App() {
         const syncPayload = await cachedSupabaseQuery<{ data: any; promoterRecord: any } | null>(
           profileSyncKey,
           async () => {
-            let query = supabase.from('profiles').select(PROFILE_CARD_COLUMNS);
-            if (targetId && targetEmail) {
-              query = query.or(`id.eq.${targetId},email.ilike.${targetEmail}`);
-            } else if (targetId) {
-              query = query.eq('id', targetId);
-            } else if (targetEmail) {
-              query = query.ilike('email', targetEmail);
-            }
-
-            const { data, error } = await query.maybeSingle();
+            const { data, error } = await selectProfilesSafe((cols) => {
+              let query = supabase.from('profiles').select(cols);
+              if (targetId && targetEmail) {
+                query = query.or(`id.eq.${targetId},email.ilike.${targetEmail}`);
+              } else if (targetId) {
+                query = query.eq('id', targetId);
+              } else if (targetEmail) {
+                query = query.ilike('email', targetEmail);
+              }
+              return query.maybeSingle();
+            });
             if (error || !data) {
               return null;
             }
@@ -2565,10 +2571,19 @@ export default function App() {
                 localStorage.setItem('nexus_avatar', merged.avatar_url);
                 cacheProfileImage(merged.avatar_url, merged.avatar_url).catch(() => {});
               }
-              if (merged.banner_url) {
+              if (merged.banner_url && !isFallbackPersonalCover(merged.banner_url)) {
                 localStorage.setItem('nexus_user_banner', merged.banner_url);
                 localStorage.setItem('nexus_banner', merged.banner_url);
                 cacheProfileImage(merged.banner_url, merged.banner_url).catch(() => {});
+              } else {
+                const existingBanner = localStorage.getItem('nexus_user_banner');
+                if (existingBanner && isFallbackPersonalCover(existingBanner)) {
+                  localStorage.removeItem('nexus_user_banner');
+                }
+                const existingLegacyBanner = localStorage.getItem('nexus_banner');
+                if (existingLegacyBanner && isFallbackPersonalCover(existingLegacyBanner)) {
+                  localStorage.removeItem('nexus_banner');
+                }
               }
               if (merged.bio) {
                 localStorage.setItem('nexus_user_bio', merged.bio);
@@ -4174,21 +4189,71 @@ export default function App() {
       ? (userProfile.console_handle.startsWith('@') ? userProfile.console_handle : `@${userProfile.console_handle}`)
       : (userFallbackHandle.startsWith('@') ? userFallbackHandle : `@${userFallbackHandle}`);
 
+    const rawPersonalBanner =
+      [
+        userProfile?.profile_cover,
+        userProfile?.user_banner,
+        userProfile?.banner_url,
+        userProfile?.banner,
+        userProfile?.cover_url,
+        typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_banner') || localStorage.getItem('nexus_banner')) : null,
+      ].find(
+        (cand) =>
+          typeof cand === 'string' &&
+          cand.trim() &&
+          !isFallbackPersonalCover(cand) &&
+          !isPromoterCoverUrl(cand, userProfile) &&
+          !isCreativeCoverUrl(cand, userProfile) &&
+          !isLabelCoverUrl(cand, userProfile)
+      ) || null;
+    const computedPersonalLoc = formatLocationDisplay(userProfile);
+
     const detailPayload = {
       id: userProfile?.id,
+      email: userProfile?.email,
+      created_at: userProfile?.created_at,
       name: userProfile?.name || userProfile?.full_name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile'),
+      full_name: userProfile?.full_name || userProfile?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile'),
       legalName: userProfile?.full_name || userProfile?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile'),
       handle: personalHandle,
       console_handle: personalHandle,
       username: personalHandle,
       avatar: userProfile?.avatar_url || null,
       avatar_url: userProfile?.avatar_url || null,
-      banner: userProfile?.banner_url || null,
-      banner_url: userProfile?.banner_url || null,
-      cover_url: userProfile?.banner_url || null,
-      location: userProfile?.location || 'USA / Global',
+      banner: rawPersonalBanner,
+      banner_url: rawPersonalBanner,
+      cover_url: rawPersonalBanner,
+      city: userProfile?.city,
+      state_province: userProfile?.state_province,
+      country: userProfile?.country,
+      homebase: userProfile?.homebase,
+      location:
+        computedPersonalLoc && computedPersonalLoc !== 'Global'
+          ? computedPersonalLoc
+          : (userProfile?.location || 'USA / Global'),
+      genres: userProfile?.genres || userProfile?.genre_tags,
+      genre_tags: userProfile?.genre_tags || userProfile?.genres,
+      fan_genres: userProfile?.fan_genres,
+      top_song_title: userProfile?.top_song_title || userProfile?.favoriteSong,
+      top_song_artist: userProfile?.top_song_artist,
+      top_song_url: userProfile?.top_song_url,
+      favoriteSong: userProfile?.favoriteSong || userProfile?.top_song_title,
+      featured_youtube_url: userProfile?.featured_youtube_url,
+      birthday_month: userProfile?.birthday_month ?? null,
+      birthday_day: userProfile?.birthday_day ?? null,
+      show_birthday_shoutout: userProfile?.show_birthday_shoutout,
+      update_ticker: userProfile?.update_ticker || userProfile?.rosterTicker,
+      registered_workspaces: userProfile?.registered_workspaces,
+      allowed_workspaces: userProfile?.allowed_workspaces,
+      band_id: userProfile?.band_id,
+      band_name: userProfile?.band_name,
+      promoter_id: userProfile?.promoter_id,
+      creative_id: userProfile?.creative_id,
+      label_id: userProfile?.label_id,
+      is_pro: userProfile?.is_pro,
       role: userProfile?.account_type === 'industry_pro' ? 'Industry Pro' 
           : 'Fan Listener',
+      account_type: userProfile?.account_type || 'industry_pro',
       type: 'user',
       isPersonal: true,
       isBandProfile: false,

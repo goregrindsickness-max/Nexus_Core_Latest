@@ -20,7 +20,12 @@ import {
   resolveEffectiveCover,
   resolveLabelLogo,
   resolveLabelCover,
+  isFallbackPersonalCover,
+  isPromoterCoverUrl,
+  isCreativeCoverUrl,
+  isLabelCoverUrl,
 } from '../../utils/bandProfileUtils';
+import { formatLocationDisplay } from '../../constants/location';
 import { isMiguelNameOrProfile } from './utils/profileUtils';
 import { formatCaseSensitiveEntityName } from './navigation/SwipableWorkspaceEntityCard';
 import {
@@ -486,15 +491,41 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
         ? `@${userProfile.email.split('@')[0]}`
         : '@member';
 
-    const rawPersonalBanner =
-      userProfile?.banner_url ||
-      (typeof window !== 'undefined' ? localStorage.getItem('nexus_user_banner') : null) ||
-      profileCoverUrl ||
-      null;
+    const rawPersonalBannerCandidates = [
+      userProfile?.profile_cover,
+      userProfile?.user_banner,
+      userProfile?.banner_url,
+      userProfile?.banner,
+      userProfile?.cover_url,
+      profileCoverUrl,
+      typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_banner') || localStorage.getItem('nexus_banner')) : null,
+    ];
     const cleanPersonalBanner =
-      typeof rawPersonalBanner === 'string' && rawPersonalBanner.includes('promoter-banner')
-        ? null
-        : rawPersonalBanner;
+      rawPersonalBannerCandidates.find(
+        (cand) =>
+          typeof cand === 'string' &&
+          cand.trim() &&
+          !isFallbackPersonalCover(cand) &&
+          !isPromoterCoverUrl(cand, userProfile) &&
+          !isCreativeCoverUrl(cand, userProfile) &&
+          !isLabelCoverUrl(cand, userProfile)
+      ) || null;
+
+    const computedPersonalLoc = formatLocationDisplay(userProfile);
+    const storedLoc = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_location') : null;
+    const resolvedPersonalLocation =
+      computedPersonalLoc && computedPersonalLoc !== 'Global'
+        ? computedPersonalLoc
+        : (profileLocation && profileLocation !== 'USA / Global' && profileLocation !== 'Global'
+            ? profileLocation
+            : (storedLoc && storedLoc !== 'USA / Global' && storedLoc !== 'Global'
+                ? storedLoc
+                : (userProfile?.location && userProfile.location !== 'USA / Global'
+                    ? userProfile.location
+                    : 'Global')));
+
+    const storedBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
+    const resolvedBio = profileBlurb || userProfile?.bio || userProfile?.blurb || storedBio || '';
 
     const authenticName =
       profileFullLegalName ||
@@ -506,7 +537,10 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
       new CustomEvent('openPublicProfile', {
         detail: {
           id: userProfile?.id || null,
+          email: userProfile?.email,
+          created_at: userProfile?.created_at,
           name: authenticName,
+          full_name: authenticName,
           legalName: authenticName,
           handle: personalHandle,
           console_handle: personalHandle,
@@ -516,7 +550,31 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
           banner: cleanPersonalBanner,
           banner_url: cleanPersonalBanner,
           cover_url: cleanPersonalBanner,
-          location: profileLocation || userProfile?.location || 'USA / Global',
+          city: userProfile?.city,
+          state_province: userProfile?.state_province,
+          country: userProfile?.country,
+          homebase: userProfile?.homebase,
+          location: resolvedPersonalLocation,
+          genres: userProfile?.genres || userProfile?.genre_tags,
+          genre_tags: userProfile?.genre_tags || userProfile?.genres,
+          fan_genres: userProfile?.fan_genres,
+          top_song_title: userProfile?.top_song_title || userProfile?.favoriteSong,
+          top_song_artist: userProfile?.top_song_artist,
+          top_song_url: userProfile?.top_song_url,
+          favoriteSong: userProfile?.favoriteSong || userProfile?.top_song_title,
+          featured_youtube_url: userProfile?.featured_youtube_url,
+          birthday_month: userProfile?.birthday_month ?? null,
+          birthday_day: userProfile?.birthday_day ?? null,
+          show_birthday_shoutout: userProfile?.show_birthday_shoutout,
+          update_ticker: userProfile?.update_ticker || userProfile?.rosterTicker,
+          registered_workspaces: userProfile?.registered_workspaces,
+          allowed_workspaces: userProfile?.allowed_workspaces,
+          band_id: userProfile?.band_id,
+          band_name: userProfile?.band_name,
+          promoter_id: userProfile?.promoter_id,
+          creative_id: userProfile?.creative_id,
+          label_id: userProfile?.label_id,
+          is_pro: userProfile?.is_pro,
           role: userProfile?.account_type === 'fan_only' ? 'Fan Listener' : 'Industry Pro',
           account_type: userProfile?.account_type || 'industry_pro',
           type: 'user',
@@ -537,7 +595,7 @@ export const ProfileHubCard: React.FC<ProfileHubCardProps> = ({
             }
             return base;
           })(),
-          bio: profileBlurb || userProfile?.bio || userProfile?.blurb || 'User profile on the Nexus network.',
+          bio: resolvedBio,
         },
       })
     );

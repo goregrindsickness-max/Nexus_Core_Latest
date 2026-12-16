@@ -23,7 +23,7 @@ import {
   hasAuthenticatedSupabaseSession,
   NEXUS_POST_LIST_COLUMNS,
   POST_AUTHOR_PROFILE_COLUMNS,
-  PROFILE_CARD_COLUMNS,
+  selectProfilesSafe,
 } from '../../../lib/supabaseQueryCache';
 
 const FEED_PAGE_SIZE = 30;
@@ -812,11 +812,13 @@ export function useFeedLocalCache({
             const { data: profRows } = await cachedSupabaseQuery(
               batchKey,
               async () =>
-                await supabaseClient
-                  .from('profiles')
-                  .select(PROFILE_CARD_COLUMNS)
-                  .in('id', missingProfileIds)
-                  .limit(missingProfileIds.length),
+                await selectProfilesSafe((cols) =>
+                  supabaseClient
+                    .from('profiles')
+                    .select(cols)
+                    .in('id', missingProfileIds)
+                    .limit(missingProfileIds.length)
+                ),
               60_000
             );
             if (Array.isArray(profRows)) {

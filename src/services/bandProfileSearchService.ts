@@ -1,7 +1,7 @@
 import { getSupabase } from './clientService';
 import { isDeletedOrZombieBand, pickBestBandImage, isValidBandImageUrl } from '../lib/communityBands';
 import { createMonogramPlaceholderSvg } from '../utils/imageFallbacks';
-import { BAND_CARD_COLUMNS, PROFILE_CARD_COLUMNS } from '../lib/supabaseQueryCache';
+import { BAND_CARD_COLUMNS, selectProfilesSafe } from '../lib/supabaseQueryCache';
 
 export interface BandProfileOption {
   id: string;
@@ -21,8 +21,6 @@ export interface BandProfileOption {
 }
 
 export const BAND_SEARCH_SELECT_COLUMNS = BAND_CARD_COLUMNS;
-
-const PROFILE_BAND_SELECT_COLUMNS = PROFILE_CARD_COLUMNS;
 
 // Purge legacy bulk band catalog key from localStorage
 if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
@@ -176,18 +174,20 @@ export async function getAllRealBandProfiles(
   try {
     const client = getSupabase();
     if (client) {
-      let pQb = client
-        .from('profiles')
-        .select(PROFILE_BAND_SELECT_COLUMNS)
-        .eq('account_type', 'band')
-        .order('created_at', { ascending: false })
-        .range(from, to);
+      const { data: pBands, error: pErr } = await selectProfilesSafe((cols) => {
+        let pQb = client
+          .from('profiles')
+          .select(cols)
+          .eq('account_type', 'band')
+          .order('created_at', { ascending: false })
+          .range(from, to);
 
-      if (cleanQuery.length > 0) {
-        pQb = pQb.or(`band_name.ilike.%${cleanQuery}%,full_name.ilike.%${cleanQuery}%,city.ilike.%${cleanQuery}%`);
-      }
+        if (cleanQuery.length > 0) {
+          pQb = pQb.or(`band_name.ilike.%${cleanQuery}%,full_name.ilike.%${cleanQuery}%,city.ilike.%${cleanQuery}%`);
+        }
 
-      const { data: pBands, error: pErr } = await pQb;
+        return pQb;
+      });
       if (pBands && !pErr && Array.isArray(pBands)) {
         pBands.forEach((p: any) => {
           const bName = p.band_name;

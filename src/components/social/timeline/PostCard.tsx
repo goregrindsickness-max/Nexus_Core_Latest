@@ -423,6 +423,8 @@ export const PostCard: React.FC<PostCardProps> = ({
   }, [post.images, post.image_url, post.image, post.mediaUrl, post.media_url]);
 
   const initializedEditIdRef = useRef<string | null>(null);
+  const editImageInitRef = useRef({ editingImages, getPostAttachedImages });
+  editImageInitRef.current = { editingImages, getPostAttachedImages };
 
   const [localEditImages, setLocalEditImages] = useState<string[]>(() => {
     return (editingImages && editingImages.length > 0) ? editingImages : getPostAttachedImages();
@@ -432,13 +434,14 @@ export const PostCard: React.FC<PostCardProps> = ({
     if (isEditing) {
       if (initializedEditIdRef.current !== post.id) {
         initializedEditIdRef.current = post.id;
-        const initial = (editingImages && editingImages.length > 0) ? editingImages : getPostAttachedImages();
+        const { editingImages: curEditImgs, getPostAttachedImages: getAttached } = editImageInitRef.current;
+        const initial = (curEditImgs && curEditImgs.length > 0) ? curEditImgs : getAttached();
         setLocalEditImages(initial);
       }
     } else {
       initializedEditIdRef.current = null;
     }
-  }, [isEditing, post.id, editingImages, getPostAttachedImages]);
+  }, [isEditing, post.id]);
 
   const currentEditImages: string[] = localEditImages;
 

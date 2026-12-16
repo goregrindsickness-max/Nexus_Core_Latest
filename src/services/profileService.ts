@@ -2,7 +2,8 @@ import { normalizeRegisteredWorkspaces } from '../types';
 import { executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
 import { isCommunityBandRecord } from '../lib/communityBands';
-import { isPromoterAvatarUrl, isPromoterCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER, resolvePromoterLogo, MIGUEL_DEFAULT_AVATAR } from '../utils/bandProfileUtils';
+import { isPromoterAvatarUrl, isPromoterCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER, isFallbackPersonalCover, resolvePromoterLogo, MIGUEL_DEFAULT_AVATAR } from '../utils/bandProfileUtils';
+import { formatLocationDisplay } from '../constants/location';
 import { cacheProfileImage, cacheProfileMetadata, hydrateProfileWithCache } from './profileImageCacheService';
 import {
   normalizeBirthdayMonth,
@@ -99,6 +100,14 @@ export function normalizeLoadedProfile(data: any): any {
   // 1b. Handle dedicated personal columns explicitly as primary source of truth
   if (data.bio !== undefined && data.bio !== null) {
     normalized.bio = data.bio;
+  }
+
+  // Synthesize display location from structured city/state_province/country if location is absent
+  if (!normalized.location && (normalized.city || normalized.state_province || (normalized.country && normalized.country !== 'OTHER'))) {
+    const formattedLoc = formatLocationDisplay(normalized);
+    if (formattedLoc && formattedLoc !== 'Global') {
+      normalized.location = formattedLoc;
+    }
   }
 
   if (data.top_song_title !== undefined && data.top_song_title !== null && data.top_song_title !== '') {
@@ -392,7 +401,10 @@ export function normalizeLoadedProfile(data: any): any {
     }
     if (isPromoterCoverUrl(normalized.banner_url, normalized) || isPromoterCoverUrl(normalized.cover_url, normalized) || isPromoterCoverUrl(normalized.banner, normalized)) {
       const savedUserBanner = typeof window !== 'undefined' ? (localStorage.getItem('nexus_user_banner') || localStorage.getItem('nexus_banner')) : null;
-      normalized.banner_url = savedUserBanner && !isPromoterCoverUrl(savedUserBanner, normalized) ? savedUserBanner : DEFAULT_PERSONAL_COVER;
+      normalized.banner_url =
+        savedUserBanner && !isPromoterCoverUrl(savedUserBanner, normalized) && !isFallbackPersonalCover(savedUserBanner)
+          ? savedUserBanner
+          : DEFAULT_PERSONAL_COVER;
       normalized.cover_url = normalized.banner_url;
       normalized.banner = normalized.banner_url;
     }
@@ -620,6 +632,9 @@ export function sanitizeProfilePayload(rawPayload: any): any {
         const trimmed = cand.trim();
         if (trimmed.toLowerCase().startsWith('data:')) {
           sawDataUri = true;
+          continue;
+        }
+        if (isFallbackPersonalCover(trimmed)) {
           continue;
         }
         chosenBannerUrl = trimmed;

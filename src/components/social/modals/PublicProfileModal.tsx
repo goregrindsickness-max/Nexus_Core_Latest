@@ -206,18 +206,25 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
   const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || baseTarget?.type || '').toLowerCase();
   const currentPortal = (props.portalRole || '').toLowerCase();
 
+  const isExplicitPersonalTarget = Boolean(
+    baseTarget?.isPersonal === true ||
+    baseTarget?.type === 'user' ||
+    baseTarget?.type === 'personal'
+  );
+
   // Explicit Record Label check evaluated first so inherited creative_metadata/promoter fields never hijack a Label card
-  const isExplicitLabelTarget = Boolean(
+  const isExplicitLabelTarget = !isExplicitPersonalTarget && Boolean(
     baseTarget?.type === 'label' ||
     baseTarget?.account_type === 'label' ||
     baseTarget?.isLabelProfile === true ||
     baseTarget?.workspace_type === 'label' ||
     baseTarget?.portalRole === 'label' ||
-    (baseTarget?.isPersonal !== true && (targetRole === 'label' || targetRole.includes('record label')))
+    targetRole === 'label' ||
+    targetRole.includes('record label')
   );
 
   // 1. Explicit Creative Profile / Workspace check
-  const isCreative = !isExplicitLabelTarget && Boolean(
+  const isCreative = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
     baseTarget?.type === 'creative' || 
     baseTarget?.account_type === 'creative' || 
     baseTarget?.isCreativeProfile === true || 
@@ -230,7 +237,9 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     (typeof baseTarget?.business_name === 'string' && baseTarget.business_name.toLowerCase().includes('vortex')) ||
     Boolean(baseTarget?.creative_metadata) ||
     Boolean(baseTarget?.creative_avatar && !isPromoterAvatarUrl(baseTarget.creative_avatar)) ||
-    (baseTarget?.isPersonal !== true && (targetRole.includes('designer') || targetRole.includes('photographer') || targetRole.includes('videographer')))
+    targetRole.includes('designer') ||
+    targetRole.includes('photographer') ||
+    targetRole.includes('videographer')
   );
 
   if (isCreative) {
@@ -242,7 +251,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
   }
 
   // 2. Explicit Promoter Profile / Workspace check
-  const isPromoter = !isExplicitLabelTarget && Boolean(
+  const isPromoter = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
     baseTarget?.type === 'promoter' || 
     baseTarget?.account_type === 'promoter' || 
     baseTarget?.isPromoterProfile === true || 
@@ -258,7 +267,8 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     Boolean(baseTarget?.promoter_metadata) ||
     Boolean(baseTarget?.promoter_agency) ||
     Boolean(baseTarget?.promoter_logo) ||
-    (baseTarget?.isPersonal !== true && (targetRole.includes('venue') || targetRole.includes('booking')))
+    targetRole.includes('venue') ||
+    targetRole.includes('booking')
   );
 
   if (isPromoter) {

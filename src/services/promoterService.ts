@@ -3,11 +3,11 @@ import { executeWithSchemaResilience } from './schemaResilienceService';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
 import {
   DEFAULT_QUERY_TTL_MS,
-  PROFILE_CARD_COLUMNS,
   PROMOTER_CARD_COLUMNS,
   cachedSupabaseQuery,
   hasAuthenticatedSupabaseSession,
   invalidateSupabaseQueryCache,
+  selectProfilesSafe,
 } from '../lib/supabaseQueryCache';
 import {
   isPromoterAvatarUrl,
@@ -161,15 +161,17 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
     // 1. Fetch fresh record from Supabase profiles table
     let profData: any = null;
     try {
-      let query = supabase.from('profiles').select(PROFILE_CARD_COLUMNS);
-      if (userId && userEmail) {
-        query = query.or(`id.eq.${userId},email.ilike.${userEmail}`);
-      } else if (userId) {
-        query = query.eq('id', userId);
-      } else if (userEmail) {
-        query = query.ilike('email', userEmail);
-      }
-      const { data, error } = await query.maybeSingle();
+      const { data, error } = await selectProfilesSafe((cols) => {
+        let query = supabase.from('profiles').select(cols);
+        if (userId && userEmail) {
+          query = query.or(`id.eq.${userId},email.ilike.${userEmail}`);
+        } else if (userId) {
+          query = query.eq('id', userId);
+        } else if (userEmail) {
+          query = query.ilike('email', userEmail);
+        }
+        return query.maybeSingle();
+      });
       if (data && !error) profData = data;
     } catch (e) {
       console.warn('[promoterService] profiles query error:', e);

@@ -16,8 +16,8 @@ import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, upsertBandToDatabase, generateUUID } from '../../../supabase';
-import { BAND_DETAIL_COLUMNS, PROFILE_CARD_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
-import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
+import { BAND_DETAIL_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList, selectProfilesSafe } from '../../../lib/supabaseQueryCache';
+import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, CommunityBandRecord, isCommunityBandRecord, loadBandDiscographyFromCache, resolveAuthenticReleaseYear, deduplicateDiscography, extractReleaseCover, findMasterReleaseCover, isValidBandImageUrl, pickBestBandImage, isGorgasmBand, isStaleGorgasmLineup, parseBandLineup, GORGASM_OFFICIAL_LINEUP, GORGASM_OFFICIAL_LOGO } from '../../../lib/communityBands';
 import { isBandVerified, isBandClaimPending, isBandUnclaimedSeeded, canUserEditBand } from '../../../utils/bandClaimUtils';
@@ -48,7 +48,10 @@ import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntities
 import { BirthdayShoutoutBadge } from '../../social/BirthdayShoutoutBadge';
 import {
   buildBirthdayHornsMessage,
+  formatBirthdayMonthDay,
+  hasValidBirthday,
   isMutualConnection,
+  resolveEffectiveBirthdayProfile,
 } from '../../../utils/birthdayUtils';
 import { sendDirectMessage } from '../../../store/useChatStore';
 import { loadAllMergedShows } from '../../../services/showEventsLoader';
@@ -297,14 +300,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   React.useEffect(() => {
     const isYou = selectedUserProfile?.isYou || targetProfile?.isYou;
     if (isYou) {
-      setCommunityArchiveMatch(null);
+      setCommunityArchiveMatch((prev) => (prev === null ? prev : null));
       return;
     }
     const candidateName = selectedUserProfile?.band_name || selectedUserProfile?.bandName || selectedUserProfile?.name || targetProfile?.band_name || targetProfile?.bandName || targetProfile?.name;
     if (candidateName) {
       const match = communityBandManager.findMatch(candidateName) || communityBandManager.findByName(candidateName);
       if (match) {
-        setCommunityArchiveMatch(match);
+        setCommunityArchiveMatch((prev) =>
+          prev && prev.id === match.id && prev.name === match.name ? prev : match
+        );
       }
     }
   }, [selectedUserProfile?.id, selectedUserProfile?.isYou, selectedUserProfile?.name, selectedUserProfile?.band_name, selectedUserProfile?.bandName, targetProfile?.id, targetProfile?.name, targetProfile?.band_name, targetProfile?.bandName]);
@@ -545,13 +550,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     const targetId = selectedUserProfile?.id || 'guest';
     const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
     const currentTicker = selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
+    let nextTicker = "No updates posted yet";
     if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") {
-      setTickerUpdateText(stored);
+      nextTicker = stored;
     } else if (currentTicker && !currentTicker.includes('NAVIGATING THE NEXUS MATRIX') && !currentTicker.includes('EXTREME SONIC') && !currentTicker.includes('SEWER GASKET')) {
-      setTickerUpdateText(currentTicker);
-    } else {
-      setTickerUpdateText("No updates posted yet");
+      nextTicker = currentTicker;
     }
+    setTickerUpdateText((prev) => (prev === nextTicker ? prev : nextTicker));
   }, [selectedUserProfile?.id, labelRosterTicker]);
 
   const handleSaveTickerUpdate = (newText: string) => {
@@ -594,14 +599,21 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
   const isOwnerMiguel = (isTargetExplicitSelf && isMiguelNameOrProfile(userProfile)) || (!isTargetExplicitSelf && (isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(targetProfile)));
 
+  const showsRef = React.useRef(shows);
+  showsRef.current = shows;
+  const lastLoadedBandKeyRef = React.useRef<string>('');
+
   React.useEffect(() => {
     let isMounted = true;
     async function loadProfileBandDataAndShows() {
       const base = selectedUserProfile || targetProfile;
       if (!base) return;
 
-      if (isMounted) {
+      const currentProfileKey = `${selectedUserProfile?.id || ''}|${selectedUserProfile?.email || ''}|${selectedUserProfile?.console_handle || ''}|${selectedUserProfile?.name || ''}|${targetProfile?.id || ''}|${targetProfile?.name || ''}`;
+      if (isMounted && lastLoadedBandKeyRef.current !== currentProfileKey) {
+        lastLoadedBandKeyRef.current = currentProfileKey;
         setFetchedBandData(null);
+        setFetchedProfileData(null);
       }
 
       const targetRoleStr = (base?.role || base?.portalRole || base?.account_type || '').toLowerCase();
@@ -630,9 +642,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
       // A) Fetch merged shows from Supabase + IndexedDB + localStorage to compute Live Routing Status & auto-linked events
       try {
-        const mergedShows = await loadAllMergedShows(supabase, shows);
+        const mergedShows = await loadAllMergedShows(supabase, showsRef.current);
         if (isMounted) {
-          setAllLoadedShowsForProfile(mergedShows);
+          setAllLoadedShowsForProfile((prev) =>
+            prev.length === mergedShows.length &&
+            mergedShows.every((s: any, idx: number) => s?.id === prev[idx]?.id)
+              ? prev
+              : mergedShows
+          );
         }
 
         if (isBand) {
@@ -654,19 +671,36 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               const distinctTours = new Set(
                 showsList.map((s: any) => s.tour_name || s.tour_id || s.tour).filter(Boolean)
               );
-              setLiveRoutingStats({
-                toursCount: distinctTours.size,
-                showsCount: showsList.length
-              });
+              const nextTours = distinctTours.size;
+              const nextShows = showsList.length;
+              setLiveRoutingStats((prev) =>
+                prev.toursCount === nextTours && prev.showsCount === nextShows
+                  ? prev
+                  : { toursCount: nextTours, showsCount: nextShows }
+              );
             } else {
-              setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
+              setLiveRoutingStats((prev) =>
+                prev.toursCount === 0 && prev.showsCount === 0
+                  ? prev
+                  : { toursCount: 0, showsCount: 0 }
+              );
             }
           }
         } else if (isMounted) {
-          setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
+          setLiveRoutingStats((prev) =>
+            prev.toursCount === 0 && prev.showsCount === 0
+              ? prev
+              : { toursCount: 0, showsCount: 0 }
+          );
         }
       } catch (e) {
-        if (isMounted) setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
+        if (isMounted) {
+          setLiveRoutingStats((prev) =>
+            prev.toursCount === 0 && prev.showsCount === 0
+              ? prev
+              : { toursCount: 0, showsCount: 0 }
+          );
+        }
       }
 
       // B) Fetch/Sync Band Data from Supabase 'bands' table (only for band profiles or current user viewing their band)
@@ -786,17 +820,28 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               bandcamp_url: record.bandcamp_url || record.bandcamp || '',
               metal_archives_url: record.metal_archives_url || record.metal_archives || ''
             };
-            setFetchedBandData(normalizedRecord);
+            setFetchedBandData((prev: any) =>
+              prev &&
+              prev.id === normalizedRecord.id &&
+              prev.updated_at === normalizedRecord.updated_at &&
+              prev.bio === normalizedRecord.bio &&
+              prev.logo_url === normalizedRecord.logo_url &&
+              prev.cover_url === normalizedRecord.cover_url
+                ? prev
+                : normalizedRecord
+            );
             try {
               const updatedMatch = communityBandManager.upsertBand(normalizedRecord, { isNew: false, skipRemoteSync: true });
               if (updatedMatch) {
-                setCommunityArchiveMatch(updatedMatch);
+                setCommunityArchiveMatch((prev) =>
+                  prev && prev.id === updatedMatch.id && prev.name === updatedMatch.name ? prev : updatedMatch
+                );
               }
             } catch (_) {}
             if ((normalizedRecord.bio || normalizedRecord.description) && setProfileBlurb) {
               if (base?.isYou || selectedUserProfile?.isYou) {
                 const bioVal = normalizedRecord.bio || normalizedRecord.description;
-                setProfileBlurb(bioVal);
+                if (bioVal !== profileBlurb) setProfileBlurb(bioVal);
               }
             }
           }
@@ -811,7 +856,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 .eq('followed_id', extractUUID(bandUUID)!);
               if (!error && count !== null && count !== undefined) {
                 if (isMounted && setLiveProfileStats) {
-                  setLiveProfileStats((prev: any) => ({ ...prev, followers: count }));
+                  setLiveProfileStats((prev: any) =>
+                    prev && prev.followers === count ? prev : { ...(prev || {}), followers: count }
+                  );
                 }
               }
             } catch (_) {}
@@ -822,7 +869,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           if (candidateName) {
             const foundComm = communityBandManager.findByName(candidateName);
             if (isMounted) {
-              setCommunityArchiveMatch(foundComm);
+              setCommunityArchiveMatch((prev) =>
+                prev && foundComm && prev.id === foundComm.id && prev.name === foundComm.name
+                  ? prev
+                  : foundComm || null
+              );
             }
           }
         } catch (err) {
@@ -844,20 +895,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             ? await cachedSupabaseQuery(`profile:detail:${profileCacheKey}`, async () => {
                 let found: any = null;
                 if (validUUID) {
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).eq('id', validUUID).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).eq('id', validUUID).maybeSingle());
                   if (data) found = data;
                 }
                 if (!found && targetEmail) {
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).ilike('email', targetEmail.trim()).limit(1).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).ilike('email', targetEmail.trim()).limit(1).maybeSingle());
                   if (data) found = data;
                 }
                 if (!found && targetHandle) {
                   const cleanHandle = targetHandle.replace('@', '').trim();
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).ilike('console_handle', cleanHandle).limit(1).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).ilike('console_handle', cleanHandle).limit(1).maybeSingle());
                   if (data) found = data;
                 }
                 if (!found && targetName) {
-                  const { data } = await supabase.from('profiles').select(PROFILE_CARD_COLUMNS).or(`full_name.ilike.%${targetName.trim()}%,console_handle.ilike.%${targetName.trim()}%`).limit(1).maybeSingle();
+                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).or(`full_name.ilike.%${targetName.trim()}%,console_handle.ilike.%${targetName.trim()}%`).limit(1).maybeSingle());
                   if (data) found = data;
                 }
                 return found;
@@ -888,9 +939,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     loadProfileBandDataAndShows();
     const handleShowsRefresh = () => {
       if (isMounted) {
-        loadAllMergedShows(supabase, shows)
+        loadAllMergedShows(supabase, showsRef.current)
           .then((merged) => {
-            if (isMounted) setAllLoadedShowsForProfile(merged);
+            if (isMounted) {
+              setAllLoadedShowsForProfile((prev) =>
+                prev.length === merged.length &&
+                merged.every((s: any, idx: number) => s?.id === prev[idx]?.id)
+                  ? prev
+                  : merged
+              );
+            }
           })
           .catch(() => {});
       }
@@ -902,7 +960,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       window.removeEventListener('COMMUNITY_SHOWS_UPDATED', handleShowsRefresh);
       window.removeEventListener('shows_updated_from_tour_manager', handleShowsRefresh);
     };
-  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase, shows]);
+  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase]);
 
   // Realtime subscription on Supabase 'bands' table scoped strictly to the resolved band UUID
   const bandRealtimeBase = selectedUserProfile || targetProfile;
@@ -1094,9 +1152,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     }
   }, [selectedUserProfile?.id, selectedUserProfile?.name, fetchedBandData?.id, fetchedBandData?.name]);
 
-  if (!selectedUserProfile) return null;
-
-  const baseTarget = selectedUserProfile || targetProfile;
+  const baseTarget = selectedUserProfile || targetProfile || {};
   const targetId = baseTarget?.id || selectedUserProfile?.id;
 
   const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || '').toLowerCase();
@@ -1120,16 +1176,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     (baseTarget?.type === 'user' && !baseTarget?.isBandProfile && (portalRole !== 'band' || !baseTarget?.band_name))
   );
 
-  let localSavedBand: any = null;
-  try {
-    const localStr = localStorage.getItem('nexus_my_band_profile');
-    if (localStr) localSavedBand = JSON.parse(localStr);
-  } catch (e) {}
+  const localSavedBandRaw = typeof window !== 'undefined' ? localStorage.getItem('nexus_my_band_profile') : null;
+  const localSavedBand = React.useMemo(() => {
+    if (!localSavedBandRaw) return null;
+    try {
+      return JSON.parse(localSavedBandRaw);
+    } catch {
+      return null;
+    }
+  }, [localSavedBandRaw]);
 
   const isOwnBand = Boolean(baseTarget?.isYou || selectedUserProfile?.isYou || (targetId && userProfile?.id === targetId) || (fetchedBandData?.id && userProfile?.band_id === fetchedBandData?.id) || (userProfile?.band_name && (userProfile.band_name === fetchedBandData?.band_name || userProfile.band_name === fetchedBandData?.name)));
 
   const bData = React.useMemo(() => {
-    if (isExplicitPersonal) return null;
+    if (!selectedUserProfile || isExplicitPersonal) return null;
 
     const candidateName = selectedUserProfile?.band_name || selectedUserProfile?.bandName || selectedUserProfile?.name || targetProfile?.band_name || targetProfile?.bandName || targetProfile?.name || baseTarget?.band_name || baseTarget?.name;
     const directMatch = communityArchiveMatch || (candidateName ? (communityBandManager.findMatch(candidateName) || communityBandManager.findByName(candidateName)) : null);
@@ -1368,7 +1428,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const liveUserAvatar = liveUserAvatarCandidate;
 
   const rawUserBannerCandidates = [
-    localStoredBanner,
     userProfile?.profile_cover,
     userProfile?.user_banner,
     userProfile?.banner_url,
@@ -1378,7 +1437,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     fetchedProfileData?.cover_url,
     baseTarget?.banner_url,
     baseTarget?.cover_url,
-    baseTarget?.banner
+    baseTarget?.banner,
+    localStoredBanner,
   ];
   let liveUserBannerCandidate: string | null = null;
   if (isSelfTarget) {
@@ -1387,6 +1447,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         cand &&
         typeof cand === 'string' &&
         cand.trim() &&
+        !isFallbackPersonalCover(cand) &&
         !isPromoterCoverUrl(cand, userProfile) &&
         !isCreativeCoverUrl(cand, userProfile) &&
         !isLabelCoverUrl(cand, userProfile) &&
@@ -1397,19 +1458,160 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         break;
       }
     }
-    if (!liveUserBannerCandidate) {
-      liveUserBannerCandidate = DEFAULT_PERSONAL_COVER;
-    }
   } else {
-    liveUserBannerCandidate = fetchedProfileData?.banner_url || fetchedProfileData?.cover_url || baseTarget.banner_url || baseTarget.cover_url || baseTarget.banner || DEFAULT_PERSONAL_COVER;
+    const nonSelfBannerCandidates = [
+      fetchedProfileData?.banner_url,
+      fetchedProfileData?.cover_url,
+      baseTarget?.banner_url,
+      baseTarget?.cover_url,
+      baseTarget?.banner,
+    ];
+    liveUserBannerCandidate =
+      nonSelfBannerCandidates.find(
+        (cand) =>
+          typeof cand === 'string' &&
+          cand.trim() &&
+          !isFallbackPersonalCover(cand) &&
+          !cand.includes('undefined') &&
+          !cand.includes('null')
+      )?.trim() || null;
   }
   const liveUserBanner = liveUserBannerCandidate;
 
+  const localStoredLocation =
+    typeof window !== 'undefined' ? localStorage.getItem('nexus_user_location') : null;
+  const localStoredBio =
+    typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
+  const localStoredGenres = (() => {
+    if (typeof window === 'undefined') return [] as string[];
+    try {
+      const raw = localStorage.getItem('nexus_user_genres');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+    } catch {
+      return [] as string[];
+    }
+  })();
+
+  const isGenericLocValue = (val: any) => {
+    const s = String(val || '').trim().toLowerCase();
+    return !s || s === 'global' || s === 'usa / global' || s === 'united states' || s === 'usa' || s === 'us';
+  };
+
+  const resolvedPersonalCity =
+    fetchedProfileData?.city || baseTarget?.city || (isSelfTarget ? userProfile?.city : undefined);
+  const resolvedPersonalState =
+    fetchedProfileData?.state_province ||
+    fetchedProfileData?.state ||
+    baseTarget?.state_province ||
+    baseTarget?.state ||
+    (isSelfTarget ? (userProfile?.state_province || userProfile?.state) : undefined);
+  const resolvedPersonalCountry =
+    fetchedProfileData?.country || baseTarget?.country || (isSelfTarget ? userProfile?.country : undefined);
+  const resolvedPersonalHomebase =
+    fetchedProfileData?.homebase || baseTarget?.homebase || (isSelfTarget ? userProfile?.homebase : undefined);
+
+  const resolvedPersonalLocation = (() => {
+    const candidates = [
+      fetchedProfileData ? formatLocationDisplay(fetchedProfileData) : '',
+      baseTarget?.city || baseTarget?.state_province ? formatLocationDisplay(baseTarget) : '',
+      isSelfTarget && (userProfile?.city || userProfile?.state_province || userProfile?.city_state)
+        ? formatLocationDisplay(userProfile)
+        : '',
+      isSelfTarget && localStoredLocation && !isGenericLocValue(localStoredLocation)
+        ? formatLocationDisplay(localStoredLocation)
+        : '',
+      !isGenericLocValue(baseTarget?.location) ? formatLocationDisplay(baseTarget) : '',
+      isSelfTarget && !isGenericLocValue(userProfile?.location) ? formatLocationDisplay(userProfile) : '',
+    ];
+    const specific = candidates.find((c) => c && !isGenericLocValue(c));
+    if (specific) return specific;
+    const fallbackLoc = formatLocationDisplay(fetchedProfileData || baseTarget || (isSelfTarget ? userProfile : null));
+    return fallbackLoc || baseTarget?.location || '';
+  })();
+
+  const resolvedPersonalBio = (() => {
+    const promoterBio = (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
+    const candidates = [
+      fetchedProfileData?.bio,
+      baseTarget?.bio,
+      ...(isSelfTarget ? [userProfile?.bio, userProfile?.blurb, localStoredBio, profileBlurb] : []),
+    ];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim()) {
+        const trimmed = c.trim();
+        if (promoterBio && trimmed === String(promoterBio).trim()) continue;
+        return trimmed;
+      }
+    }
+    return '';
+  })();
+
+  const selfMergedGenres = isSelfTarget
+    ? Array.from(
+        new Set([
+          ...(Array.isArray(fetchedProfileData?.genres) ? fetchedProfileData.genres : []),
+          ...(Array.isArray(fetchedProfileData?.genre_tags) ? fetchedProfileData.genre_tags : []),
+          ...(Array.isArray(fetchedProfileData?.fan_genres) ? fetchedProfileData.fan_genres : []),
+          ...(Array.isArray(baseTarget?.genres) ? baseTarget.genres : []),
+          ...(Array.isArray(baseTarget?.genre_tags) ? baseTarget.genre_tags : []),
+          ...(Array.isArray(baseTarget?.fan_genres) ? baseTarget.fan_genres : []),
+          ...(Array.isArray(userProfile?.genres) ? userProfile.genres : []),
+          ...(Array.isArray(userProfile?.genre_tags) ? userProfile.genre_tags : []),
+          ...(Array.isArray(userProfile?.fan_genres) ? userProfile.fan_genres : []),
+          ...(Array.isArray(profileMicroGenres) ? profileMicroGenres : []),
+          ...(Array.isArray(profilePrimaryGenres) ? profilePrimaryGenres : []),
+          ...(Array.isArray(profileGenres) ? profileGenres : []),
+          ...localStoredGenres,
+        ].filter(Boolean))
+      )
+    : [];
+
   const effTarget = {
     ...baseTarget,
+    ...(isSelfTarget && !isBandTarget
+      ? {
+          email: baseTarget.email || userProfile?.email,
+          created_at: baseTarget.created_at || userProfile?.created_at,
+          full_name: baseTarget.full_name || baseTarget.name || userProfile?.full_name || userProfile?.name,
+          name: baseTarget.name || baseTarget.full_name || userProfile?.full_name || userProfile?.name,
+          console_handle: resolvedPersonalHandle,
+          handle: resolvedPersonalHandle,
+          registered_workspaces: baseTarget.registered_workspaces || userProfile?.registered_workspaces,
+          allowed_workspaces: baseTarget.allowed_workspaces || userProfile?.allowed_workspaces,
+          city: resolvedPersonalCity,
+          state_province: resolvedPersonalState,
+          country: resolvedPersonalCountry,
+          homebase: resolvedPersonalHomebase,
+          location: resolvedPersonalLocation || baseTarget.location,
+          genre_tags: selfMergedGenres.length > 0 ? selfMergedGenres : baseTarget.genre_tags,
+          genres: selfMergedGenres.length > 0 ? selfMergedGenres : baseTarget.genres,
+          fan_genres: selfMergedGenres.length > 0 ? selfMergedGenres : baseTarget.fan_genres,
+          update_ticker: baseTarget.update_ticker || userProfile?.update_ticker || userProfile?.rosterTicker,
+          birthday_month: baseTarget.birthday_month ?? userProfile?.birthday_month,
+          birthday_day: baseTarget.birthday_day ?? userProfile?.birthday_day,
+          show_birthday_shoutout:
+            typeof baseTarget.show_birthday_shoutout === 'boolean'
+              ? baseTarget.show_birthday_shoutout
+              : userProfile?.show_birthday_shoutout,
+          bio: resolvedPersonalBio,
+          avatar: liveUserAvatar,
+          avatar_url: liveUserAvatar,
+          banner: liveUserBanner,
+          banner_url: liveUserBanner,
+          cover_url: liveUserBanner,
+          top_song_url: baseTarget?.top_song_url || userProfile?.top_song_url,
+          top_song_title: baseTarget?.top_song_title || userProfile?.top_song_title || profileTopSongTitle || baseTarget?.favoriteSong || userProfile?.favoriteSong,
+          top_song_artist: baseTarget?.top_song_artist || userProfile?.top_song_artist || profileTopSongArtist,
+          favoriteSong: baseTarget?.favoriteSong || userProfile?.favoriteSong || baseTarget?.top_song_title || userProfile?.top_song_title,
+          featured_youtube_url: baseTarget?.featured_youtube_url || userProfile?.featured_youtube_url || baseTarget?.top_song_url || userProfile?.top_song_url,
+        }
+      : {}),
     ...(fetchedProfileData ? {
-      full_name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (fetchedProfileData.full_name || fetchedProfileData.name || baseTarget.full_name || baseTarget.name),
-      name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (fetchedProfileData.full_name || fetchedProfileData.name || baseTarget.name),
+      email: fetchedProfileData.email || baseTarget.email || (isSelfTarget ? userProfile?.email : undefined),
+      created_at: fetchedProfileData.created_at || baseTarget.created_at || (isSelfTarget ? userProfile?.created_at : undefined),
+      full_name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (fetchedProfileData.full_name || fetchedProfileData.name || baseTarget.full_name || baseTarget.name || (isSelfTarget ? (userProfile?.full_name || userProfile?.name) : undefined)),
+      name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (fetchedProfileData.full_name || fetchedProfileData.name || baseTarget.name || (isSelfTarget ? (userProfile?.full_name || userProfile?.name) : undefined)),
       band_name: isBandTarget ? (rawResolvedBandName || baseTarget?.band_name) : baseTarget?.band_name,
       console_handle: isBandTarget && resolvedBandHandle 
         ? resolvedBandHandle 
@@ -1417,25 +1619,37 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       handle: isBandTarget && resolvedBandHandle 
         ? resolvedBandHandle 
         : resolvedPersonalHandle,
-      registered_workspaces: fetchedProfileData.registered_workspaces || baseTarget.registered_workspaces,
-      allowed_workspaces: fetchedProfileData.allowed_workspaces || baseTarget.allowed_workspaces,
-      city: fetchedProfileData.city || baseTarget.city,
-      state_province: fetchedProfileData.state_province || baseTarget.state_province,
-      country: fetchedProfileData.country || baseTarget.country,
-      homebase: fetchedProfileData.homebase || baseTarget.homebase,
-      location: formatLocationDisplay(fetchedProfileData) || baseTarget.location,
-      bio: isBandTarget ? (resolvedBandBio || '') : (fetchedProfileData?.bio || baseTarget?.bio || ''),
+      registered_workspaces: fetchedProfileData.registered_workspaces || baseTarget.registered_workspaces || (isSelfTarget ? userProfile?.registered_workspaces : undefined),
+      allowed_workspaces: fetchedProfileData.allowed_workspaces || baseTarget.allowed_workspaces || (isSelfTarget ? userProfile?.allowed_workspaces : undefined),
+      city: isBandTarget ? (fetchedProfileData.city || baseTarget.city) : resolvedPersonalCity,
+      state_province: isBandTarget ? (fetchedProfileData.state_province || baseTarget.state_province) : resolvedPersonalState,
+      country: isBandTarget ? (fetchedProfileData.country || baseTarget.country) : resolvedPersonalCountry,
+      homebase: isBandTarget ? (fetchedProfileData.homebase || baseTarget.homebase) : resolvedPersonalHomebase,
+      location: isBandTarget
+        ? ((formatLocationDisplay(fetchedProfileData) !== 'Global' ? formatLocationDisplay(fetchedProfileData) : '') || baseTarget.location)
+        : (resolvedPersonalLocation || baseTarget.location),
+      genre_tags: !isBandTarget && isSelfTarget && selfMergedGenres.length > 0 ? selfMergedGenres : (fetchedProfileData.genre_tags || baseTarget.genre_tags),
+      genres: !isBandTarget && isSelfTarget && selfMergedGenres.length > 0 ? selfMergedGenres : (fetchedProfileData.genres || fetchedProfileData.genre_tags || baseTarget.genres),
+      fan_genres: !isBandTarget && isSelfTarget && selfMergedGenres.length > 0 ? selfMergedGenres : (fetchedProfileData.fan_genres || baseTarget.fan_genres),
+      update_ticker: fetchedProfileData.update_ticker || fetchedProfileData.rosterTicker || baseTarget.update_ticker || (isSelfTarget ? (userProfile?.update_ticker || userProfile?.rosterTicker) : undefined),
+      birthday_month: fetchedProfileData.birthday_month ?? baseTarget.birthday_month ?? (isSelfTarget ? userProfile?.birthday_month : undefined),
+      birthday_day: fetchedProfileData.birthday_day ?? baseTarget.birthday_day ?? (isSelfTarget ? userProfile?.birthday_day : undefined),
+      show_birthday_shoutout:
+        typeof fetchedProfileData.show_birthday_shoutout === 'boolean'
+          ? fetchedProfileData.show_birthday_shoutout
+          : (typeof baseTarget.show_birthday_shoutout === 'boolean' ? baseTarget.show_birthday_shoutout : (isSelfTarget ? userProfile?.show_birthday_shoutout : undefined)),
+      bio: isBandTarget ? (resolvedBandBio || '') : (resolvedPersonalBio || fetchedProfileData?.bio || baseTarget?.bio || ''),
       avatar: isBandTarget && rawResolvedBandLogo ? rawResolvedBandLogo : liveUserAvatar,
       avatar_url: isBandTarget && rawResolvedBandLogo ? rawResolvedBandLogo : liveUserAvatar,
       logo_url: isBandTarget ? (rawResolvedBandLogo || baseTarget?.logo_url) : (isExplicitPersonal ? null : baseTarget?.logo_url),
-      top_song_url: fetchedProfileData.top_song_url !== undefined && fetchedProfileData.top_song_url !== null && fetchedProfileData.top_song_url !== '' ? fetchedProfileData.top_song_url : baseTarget?.top_song_url,
-      top_song_title: fetchedProfileData.top_song_title || fetchedProfileData.favoriteSong || baseTarget?.top_song_title || baseTarget?.favoriteSong,
-      favoriteSong: fetchedProfileData.favoriteSong || fetchedProfileData.top_song_title || baseTarget?.favoriteSong || baseTarget?.top_song_title,
-      top_song_artist: fetchedProfileData.top_song_artist || baseTarget?.top_song_artist,
-      featured_youtube_url: fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url,
+      top_song_url: fetchedProfileData.top_song_url !== undefined && fetchedProfileData.top_song_url !== null && fetchedProfileData.top_song_url !== '' ? fetchedProfileData.top_song_url : (baseTarget?.top_song_url || (isSelfTarget ? userProfile?.top_song_url : undefined)),
+      top_song_title: fetchedProfileData.top_song_title || fetchedProfileData.favoriteSong || baseTarget?.top_song_title || baseTarget?.favoriteSong || (isSelfTarget ? (userProfile?.top_song_title || profileTopSongTitle) : undefined),
+      favoriteSong: fetchedProfileData.favoriteSong || fetchedProfileData.top_song_title || baseTarget?.favoriteSong || baseTarget?.top_song_title || (isSelfTarget ? (userProfile?.favoriteSong || userProfile?.top_song_title) : undefined),
+      top_song_artist: fetchedProfileData.top_song_artist || baseTarget?.top_song_artist || (isSelfTarget ? (userProfile?.top_song_artist || profileTopSongArtist) : undefined),
+      featured_youtube_url: fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url || (isSelfTarget ? (userProfile?.featured_youtube_url || userProfile?.top_song_url) : undefined),
     } : {}),
     ...(bData ? {
-      name: isBandTarget ? (bData.band_name || bData.name || baseTarget.name) : (fetchedProfileData?.full_name || fetchedProfileData?.name || baseTarget.name),
+      name: isBandTarget ? (bData.band_name || bData.name || baseTarget.name) : (fetchedProfileData?.full_name || fetchedProfileData?.name || baseTarget.name || (isSelfTarget ? (userProfile?.full_name || userProfile?.name) : undefined)),
       band_name: bData.band_name || bData.name || baseTarget.band_name,
       avatar: isBandTarget
         ? (rawResolvedBandLogo || bData?.logo_url || bData?.avatar_url || communityArchiveMatch?.logo_url || communityArchiveMatch?.avatar_url || fetchedBandData?.logo_url || fetchedBandData?.avatar_url || baseTarget?.logo_url || baseTarget?.avatar_url || baseTarget?.avatar || liveUserAvatar)
@@ -1453,11 +1667,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         ? (bData?.cover_url || bData?.banner_url || communityArchiveMatch?.cover_url || communityArchiveMatch?.banner_url || fetchedBandData?.cover_url || fetchedBandData?.banner_url || baseTarget?.cover_url || baseTarget?.banner_url || baseTarget?.banner || liveUserBanner)
         : liveUserBanner,
       logo_url: isBandTarget ? (bData.logo_url || baseTarget.logo_url) : (isExplicitPersonal ? null : baseTarget.logo_url),
-      city: isBandTarget ? (bData.city || baseTarget.city) : (fetchedProfileData?.city || baseTarget.city),
-      state_province: isBandTarget ? (bData.state_province || baseTarget.state_province) : (fetchedProfileData?.state_province || baseTarget.state_province),
-      country: isBandTarget ? (bData.country || baseTarget.country) : (fetchedProfileData?.country || baseTarget.country),
-      homebase: isBandTarget ? (bData.homebase || formatLocationDisplay(bData) || baseTarget.homebase) : (fetchedProfileData?.homebase || formatLocationDisplay(fetchedProfileData) || baseTarget.homebase || 'Global Scene'),
-      bio: isBandTarget ? (resolvedBandBio || bData.bio || '') : (fetchedProfileData?.bio || baseTarget.bio || ''),
+      city: isBandTarget ? (bData.city || baseTarget.city) : resolvedPersonalCity,
+      state_province: isBandTarget ? (bData.state_province || baseTarget.state_province) : resolvedPersonalState,
+      country: isBandTarget ? (bData.country || baseTarget.country) : resolvedPersonalCountry,
+      homebase: isBandTarget ? (bData.homebase || formatLocationDisplay(bData) || baseTarget.homebase) : (resolvedPersonalHomebase || resolvedPersonalLocation || 'Global Scene'),
+      bio: isBandTarget ? (resolvedBandBio || bData.bio || '') : (resolvedPersonalBio || fetchedProfileData?.bio || baseTarget.bio || ''),
       custom_slug: isBandTarget ? (bData.custom_slug || baseTarget.custom_slug) : (fetchedProfileData?.custom_slug || baseTarget.custom_slug),
       console_handle: isBandTarget && resolvedBandHandle 
         ? resolvedBandHandle 
@@ -1466,16 +1680,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         ? resolvedBandHandle 
         : resolvedPersonalHandle,
       genre: bData.genre || baseTarget.genre,
-      genre_tags: bData.genre_tags || (bData.genre ? [bData.genre] : baseTarget.genre_tags),
+      genre_tags: isBandTarget ? (bData.genre_tags || (bData.genre ? [bData.genre] : baseTarget.genre_tags)) : (selfMergedGenres.length > 0 ? selfMergedGenres : (fetchedProfileData?.genre_tags || baseTarget.genre_tags)),
       micro_genres: bData.micro_genres || baseTarget.micro_genres || baseTarget.profileMicroGenres || [],
       record_label: bData.record_label || bData.label_name || baseTarget.record_label || baseTarget.label_name || baseTarget.labelName || baseTarget.label,
       founded_year: bData.founded_year || bData.year_formed || baseTarget.founded_year || baseTarget.year_formed,
       lineup: bData.lineup || baseTarget.lineup,
       streaming_url: bData.streaming_url || baseTarget.streaming_url,
-      featured_youtube_url: bData.featured_youtube_url || fetchedProfileData?.featured_youtube_url || baseTarget.featured_youtube_url,
-      top_song_url: bData.top_song_url || fetchedProfileData?.top_song_url || baseTarget?.top_song_url,
-      top_song_title: bData.top_song_title || fetchedProfileData?.top_song_title || baseTarget?.top_song_title,
-      favoriteSong: bData.favoriteSong || fetchedProfileData?.favoriteSong || baseTarget?.favoriteSong,
+      featured_youtube_url: bData.featured_youtube_url || fetchedProfileData?.featured_youtube_url || baseTarget.featured_youtube_url || (!isBandTarget && isSelfTarget ? userProfile?.featured_youtube_url : undefined),
+      top_song_url: bData.top_song_url || fetchedProfileData?.top_song_url || baseTarget?.top_song_url || (!isBandTarget && isSelfTarget ? userProfile?.top_song_url : undefined),
+      top_song_title: bData.top_song_title || fetchedProfileData?.top_song_title || baseTarget?.top_song_title || (!isBandTarget && isSelfTarget ? (userProfile?.top_song_title || profileTopSongTitle) : undefined),
+      favoriteSong: bData.favoriteSong || fetchedProfileData?.favoriteSong || baseTarget?.favoriteSong || (!isBandTarget && isSelfTarget ? userProfile?.favoriteSong : undefined),
       metal_archives_url: bData.metal_archives_url || baseTarget.metal_archives_url,
       spotify: bData.spotify || bData.spotify_url || baseTarget.spotify || baseTarget.spotify_url,
       spotify_url: bData.spotify_url || bData.spotify || baseTarget.spotify_url || baseTarget.spotify,
@@ -1487,7 +1701,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       tech_rider_json: bData.tech_rider_json || baseTarget.tech_rider_json || null,
       tour_vehicle: bData.tour_vehicle || baseTarget.tour_vehicle,
     } : {
-      name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (baseTarget?.name || baseTarget?.legalName || baseTarget?.full_name || 'User'),
+      name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (baseTarget?.name || baseTarget?.legalName || baseTarget?.full_name || (isSelfTarget ? (userProfile?.full_name || userProfile?.name) : null) || 'User'),
       avatar: (isBandTarget && !isSelfTarget && rawResolvedBandLogo) ? rawResolvedBandLogo : liveUserAvatar,
       avatar_url: (isBandTarget && !isSelfTarget && rawResolvedBandLogo) ? rawResolvedBandLogo : liveUserAvatar,
       banner: (isBandTarget && !isSelfTarget) ? baseTarget.banner : liveUserBanner,
@@ -1601,6 +1815,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const hasLineup = displayLineup.length > 0;
 
   const { profileMatchedShows, upcomingMatchedShows, pastMatchedShows } = React.useMemo(() => {
+    if (!selectedUserProfile) {
+      return {
+        profileMatchedShows: [],
+        upcomingMatchedShows: [],
+        pastMatchedShows: [],
+      };
+    }
     const bandTargetObj = {
       id: bData?.id || fetchedBandData?.id || baseTarget?.id,
       band_id: bData?.band_id || fetchedBandData?.band_id || baseTarget?.band_id || bData?.id,
@@ -1645,7 +1866,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       upcomingMatchedShows: upcoming,
       pastMatchedShows: past,
     };
-  }, [allLoadedShowsForProfile, bData, fetchedBandData, baseTarget, rawResolvedBandName]);
+  }, [selectedUserProfile, allLoadedShowsForProfile, bData, fetchedBandData, baseTarget, rawResolvedBandName]);
+
+  if (!selectedUserProfile) return null;
 
   const upcomingMatchedCount = upcomingMatchedShows.length;
 
@@ -2214,10 +2437,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 {/* Identity: Display Name, Copyable Handle & Clean Inline Metadata */}
                 <div className="w-full mt-0.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-2xl font-black text-white uppercase tracking-tight font-display leading-tight flex items-center gap-2 flex-wrap">
-                      <span>{cardDisplayName}</span>
-                      {selectedUserProfile.isYou && <Shield className={`w-4 h-4 ${cardTheme.accentIconClass}`} />}
+                    <h2 className="text-2xl font-black text-white uppercase tracking-tight font-display leading-tight">
                       {(() => {
+                        const words = String(cardDisplayName || 'User').trim().split(/\s+/);
+                        const leading = words.length > 1 ? `${words.slice(0, -1).join(' ')} ` : '';
+                        const lastWord = words[words.length - 1] || cardDisplayName;
                         const isSelfProfile = Boolean(selectedUserProfile?.isYou || effTarget?.isYou);
                         const birthdayTarget = isSelfProfile
                           ? { ...effTarget, ...userProfile }
@@ -2234,41 +2458,51 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           'Scene Member';
 
                         return (
-                          <BirthdayShoutoutBadge
-                            profile={birthdayTarget}
-                            currentUserProfile={userProfile}
-                            isOwnProfile={isSelfProfile}
-                            isMutual={mutualWithTarget}
-                            onSendBirthdayHorns={async () => {
-                              const hornsText = buildBirthdayHornsMessage(targetDisplayName);
-                              const targetId =
-                                effTarget?.id ||
-                                selectedUserProfile?.id ||
-                                targetDisplayName;
-                              if (userProfile?.id && targetId && userProfile.id !== targetId) {
-                                await sendDirectMessage(userProfile.id, String(targetId), hornsText, {
-                                  senderName:
-                                    userProfile?.full_name ||
-                                    userProfile?.name ||
-                                    userProfile?.console_handle,
-                                }).catch(() => {});
-                              }
-                              window.dispatchEvent(
-                                new CustomEvent('nexus_open_chat', {
-                                  detail: {
-                                    profile_id: targetId,
-                                    name: targetDisplayName,
-                                    username: targetDisplayName,
-                                    avatar_url: effTarget?.avatar || effTarget?.avatar_url || null,
-                                    message: hornsText,
-                                  },
-                                })
-                              );
-                              triggerNotification?.(
-                                `🤘 Sent Birthday Horns to ${targetDisplayName}!`
-                              );
-                            }}
-                          />
+                          <>
+                            {leading}
+                            <span className="inline-flex items-baseline whitespace-nowrap">
+                              <span>{lastWord}</span>
+                              {selectedUserProfile.isYou && (
+                                <Shield className={`inline-block self-center ml-1.5 w-4 h-4 shrink-0 ${cardTheme.accentIconClass}`} />
+                              )}
+                            </span>
+                            <BirthdayShoutoutBadge
+                              className="ml-2 align-middle"
+                              profile={birthdayTarget}
+                              currentUserProfile={userProfile}
+                              isOwnProfile={isSelfProfile}
+                              isMutual={mutualWithTarget}
+                              onSendBirthdayHorns={async () => {
+                                const hornsText = buildBirthdayHornsMessage(targetDisplayName);
+                                const targetId =
+                                  effTarget?.id ||
+                                  selectedUserProfile?.id ||
+                                  targetDisplayName;
+                                if (userProfile?.id && targetId && userProfile.id !== targetId) {
+                                  await sendDirectMessage(userProfile.id, String(targetId), hornsText, {
+                                    senderName:
+                                      userProfile?.full_name ||
+                                      userProfile?.name ||
+                                      userProfile?.console_handle,
+                                  }).catch(() => {});
+                                }
+                                window.dispatchEvent(
+                                  new CustomEvent('nexus_open_chat', {
+                                    detail: {
+                                      profile_id: targetId,
+                                      name: targetDisplayName,
+                                      username: targetDisplayName,
+                                      avatar_url: effTarget?.avatar || effTarget?.avatar_url || null,
+                                      message: hornsText,
+                                    },
+                                  })
+                                );
+                                triggerNotification?.(
+                                  `🤘 Sent Birthday Horns to ${targetDisplayName}!`
+                                );
+                              }}
+                            />
+                          </>
                         );
                       })()}
                     </h2>
@@ -2942,6 +3176,252 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     </div>
                   );
                 })()}
+
+                {/* PERSONAL BIO & SCENE PROFILE DETAILS (Rendered cleanly above Associated Entities for non-band profiles) */}
+                {!isBandProfile && !isBandTarget && (
+                  <>
+                    {selectedUserProfile.isYou && isEditingBio ? (
+                      <div className="mt-3 bg-zinc-950/20 border border-zinc-900 rounded-xl p-3 relative">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-[10px] uppercase font-bold text-[#39ff14] font-mono tracking-wider flex items-center gap-1">
+                            ✍️ EDIT BIO
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[9px] font-mono text-zinc-500 font-bold">{(profileBlurb || '').length}/500</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                saveProfileData(true);
+                                setIsEditingBio(false);
+                              }}
+                              className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" /> Save Bio
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          maxLength={500}
+                          value={profileBlurb}
+                          onChange={(e) => {
+                            const val = e.target.value.slice(0, 500);
+                            setProfileBlurb(val);
+                            setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, profileBlurb: val } : null);
+                            if (setUserProfile) { queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, bio: val } : null); }); }
+                            try {
+                              localStorage.setItem("nexus_user_bio", val);
+                            } catch {}
+                          }}
+                          onBlur={() => {
+                            saveProfileData(true);
+                          }}
+                          className="w-full bg-black/60 border border-zinc-850 hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono italic"
+                          rows={3}
+                          autoFocus
+                        />
+                      </div>
+                    ) : (
+                      <div className="mt-3 space-y-1">
+                        <div className="flex items-center justify-between px-0.5">
+                          <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase flex items-center gap-1">
+                            📖 BIO
+                          </span>
+                          {selectedUserProfile.isYou && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!profileBlurb && resolvedPersonalBio) {
+                                  setProfileBlurb(resolvedPersonalBio);
+                                }
+                                setIsEditingBio(true);
+                              }}
+                              title="Edit Bio"
+                              className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
+                            >
+                              <Pencil className="w-3 h-3 text-zinc-400" /> Edit Bio
+                            </button>
+                          )}
+                        </div>
+                        <div className="bg-zinc-950/40 border border-zinc-900/60 rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
+                          {(() => {
+                            const isOwner = Boolean(
+                              selectedUserProfile?.isYou ||
+                              effTarget?.isYou ||
+                              baseTarget?.isYou ||
+                              (userProfile?.id && (selectedUserProfile?.id === userProfile.id || effTarget?.id === userProfile.id || baseTarget?.id === userProfile.id))
+                            );
+                            const promoterBio = (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
+                            if (isOwner) {
+                              const savedUserBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
+                              let b = '';
+                              if (savedUserBio && savedUserBio !== promoterBio) {
+                                b = savedUserBio;
+                              } else if (effTarget?.bio && effTarget.bio !== promoterBio) {
+                                b = effTarget.bio;
+                              } else if ((userProfile as any)?.bio && (userProfile as any)?.bio !== promoterBio) {
+                                b = (userProfile as any).bio;
+                              } else if (profileBlurb && profileBlurb !== promoterBio) {
+                                b = profileBlurb;
+                              }
+                              b = b.trim();
+                              if (!b || (promoterBio && b === promoterBio)) {
+                                const isTargetMiguel = isMiguelNameOrProfile(effTarget) || isMiguelNameOrProfile(baseTarget) || isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(userProfile);
+                                b = isTargetMiguel
+                                  ? 'Extreme metal musician, archivist, and underground pit warrior.'
+                                  : 'Extreme music enthusiast and underground supporter navigating the Nexus.';
+                                try { localStorage.setItem('nexus_user_bio', b); } catch {}
+                              }
+                              return b ? `"${b}"` : '"Click edit to add your bio."';
+                            }
+                            let b = (fetchedProfileData?.bio || effTarget?.bio || baseTarget?.bio || '').trim();
+                            if (promoterBio && b === promoterBio.trim()) {
+                              b = '';
+                            }
+                            if (!b && (isMiguelNameOrProfile(effTarget) || isMiguelNameOrProfile(baseTarget) || isMiguelNameOrProfile(fetchedProfileData))) {
+                              b = 'Extreme metal musician, archivist, and underground pit warrior.';
+                            }
+                            return b ? `"${b}"` : '"no bio written yet"';
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Added Scene Profile Info Grid */}
+                    {(() => {
+                      const cleanLoc = formatLocationDisplay(effTarget);
+                      const sceneRoleLabel =
+                        effTarget?.role ||
+                        (effTarget?.account_type === 'fan_only' ? 'Fan Listener' : 'Industry Pro');
+                      const createdRaw = effTarget?.created_at || (isSelfTarget ? userProfile?.created_at : null);
+                      let memberSinceLabel: string | null = null;
+                      if (createdRaw) {
+                        const dt = new Date(createdRaw);
+                        if (!Number.isNaN(dt.getTime())) {
+                          memberSinceLabel = dt.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+                        }
+                      }
+                      const songLabel = (() => {
+                        if (effTarget?.top_song_artist && effTarget?.top_song_title) {
+                          return `${effTarget.top_song_artist} - ${effTarget.top_song_title}`;
+                        }
+                        if (effTarget?.top_song_title) return effTarget.top_song_title;
+                        if (effTarget?.favoriteSong && effTarget.favoriteSong !== 'None Selected') {
+                          return effTarget.favoriteSong;
+                        }
+                        if (isSelfTarget && profileTopSongArtist && profileTopSongTitle) {
+                          return `${profileTopSongArtist} - ${profileTopSongTitle}`;
+                        }
+                        return '';
+                      })();
+
+                      const genrePreviewList = Array.from(
+                        new Set([
+                          ...(Array.isArray(effTarget?.genres) ? effTarget.genres : []),
+                          ...(Array.isArray(effTarget?.genre_tags) ? effTarget.genre_tags : []),
+                          ...(Array.isArray(effTarget?.fan_genres) ? effTarget.fan_genres : []),
+                          ...(isSelfTarget ? selfMergedGenres : []),
+                        ].filter(Boolean))
+                      );
+
+                      const bdayResolved = resolveEffectiveBirthdayProfile(
+                        isSelfTarget ? { ...effTarget, ...userProfile } : effTarget,
+                        userProfile
+                      );
+                      const birthdayLabel =
+                        hasValidBirthday(bdayResolved) && bdayResolved.show_birthday_shoutout !== false
+                          ? formatBirthdayMonthDay(bdayResolved.birthday_month, bdayResolved.birthday_day)
+                          : null;
+
+                      const detailItems: Array<{ label: string; value: string; icon: React.ReactNode }> = [];
+                      if (cleanLoc && cleanLoc !== 'Global') {
+                        detailItems.push({
+                          label: 'Location',
+                          value: cleanLoc,
+                          icon: <MapPin className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />,
+                        });
+                      }
+                      if (sceneRoleLabel) {
+                        detailItems.push({
+                          label: 'Scene Role',
+                          value: String(sceneRoleLabel),
+                          icon: <Shield className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />,
+                        });
+                      }
+                      if (memberSinceLabel) {
+                        detailItems.push({
+                          label: 'Member Since',
+                          value: memberSinceLabel,
+                          icon: <Clock className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />,
+                        });
+                      }
+                      if (genrePreviewList.length > 0) {
+                        detailItems.push({
+                          label: 'Genres',
+                          value:
+                            genrePreviewList.length <= 2
+                              ? genrePreviewList.join(' · ')
+                              : `${genrePreviewList.slice(0, 2).join(' · ')} +${genrePreviewList.length - 2}`,
+                          icon: <Tag className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />,
+                        });
+                      }
+                      if (songLabel) {
+                        detailItems.push({
+                          label: 'Top Anthem',
+                          value: songLabel,
+                          icon: <Music className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />,
+                        });
+                      }
+                      if (birthdayLabel) {
+                        detailItems.push({
+                          label: 'Birthday',
+                          value: birthdayLabel,
+                          icon: <Calendar className={`w-3 h-3 shrink-0 ${cardTheme.accentIconClass}`} />,
+                        });
+                      }
+
+                      if (detailItems.length === 0) return null;
+
+                      return (
+                        <div className="mt-3 bg-[#0e1017] border border-white/[0.08] rounded-xl p-3">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono">
+                              PROFILE INFO
+                            </span>
+                            {selectedUserProfile.isYou && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedUserProfile(null);
+                                  setLeftDrawerOpen?.(true);
+                                  setDrawerCurrentView?.('profile');
+                                }}
+                                className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-white rounded-md transition-colors cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold"
+                              >
+                                <Pencil className="w-2.5 h-2.5" /> Edit Info
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            {detailItems.map((item) => (
+                              <div
+                                key={item.label}
+                                className="bg-[#090a0f]/80 border border-white/[0.05] rounded-lg px-2.5 py-2 min-w-0"
+                              >
+                                <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-zinc-500">
+                                  {item.icon}
+                                  <span className="truncate">{item.label}</span>
+                                </div>
+                                <div className="mt-0.5 text-[11px] font-semibold text-zinc-200 truncate">
+                                  {item.value}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
 
                 {/* DISCOGRAPHY & LINEUP SECTIONS (BANDS ONLY) / ASSOCIATED ENTITIES (INDUSTRY PROS & PERSONAL) */}
                 {isBandProfile ? (() => {
@@ -4265,48 +4745,44 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   </div>
                 )}
 
-                 {/* ACTIVE PIT/RITUAL PORTAL STATE OR SCROLLING BANNER */}
-                 {selectedUserProfile.isYou && isEditingBio ? (
+                 {/* ACTIVE PIT/RITUAL PORTAL STATE OR SCROLLING BANNER (Bands keep Bio below lineup/discography; Personal Bio renders above Associated Entities) */}
+                 {(isBandProfile || isBandTarget) && (selectedUserProfile.isYou && isEditingBio ? (
                    <div className="mt-3 bg-zinc-950/20 border border-zinc-900 rounded-xl p-3 relative">
                      <div className="flex items-center justify-between mb-1.5">
                        <label className="text-[10px] uppercase font-bold text-[#39ff14] font-mono tracking-wider flex items-center gap-1">
-                         ✍️ EDIT {isBandTarget ? 'BAND BIO' : 'BIO'}
+                         ✍️ EDIT BAND BIO
                        </label>
                        <div className="flex items-center gap-2">
                          <span className="text-[9px] font-mono text-zinc-500 font-bold">{(profileBlurb || resolvedBandBio || '').length}/500</span>
                          <button
                            onClick={async () => {
-                             if (isBandTarget) {
-                               const val = (profileBlurb || resolvedBandBio || "").trim();
-                               setFetchedBandData((prev: any) => prev ? { ...prev, bio: val } : { bio: val });
-                               setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, band_bio: val } : null);
+                             const val = (profileBlurb || resolvedBandBio || "").trim();
+                             setFetchedBandData((prev: any) => prev ? { ...prev, bio: val } : { bio: val });
+                             setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, band_bio: val } : null);
 
-                               const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
-                               if (candidateName) {
-                                 communityBandManager.upsertCommunityBand({
-                                   name: candidateName,
-                                   bio: val
-                                 }, { isNew: false, skipRemoteSync: true });
-                               }
+                             const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
+                             if (candidateName) {
+                               communityBandManager.upsertCommunityBand({
+                                 name: candidateName,
+                                 bio: val
+                               }, { isNew: false, skipRemoteSync: true });
+                             }
 
-                               try {
-                                 const bId = bData?.id || selectedUserProfile?.band_id || baseTarget?.band_id || baseTarget?.id;
-                                 if (bId) localStorage.setItem(`nexus_band_bio_${bId}`, val);
-                                 const localStr = localStorage.getItem("nexus_my_band_profile");
-                                 const parsed = localStr ? JSON.parse(localStr) : {};
-                                 localStorage.setItem("nexus_my_band_profile", JSON.stringify({ ...parsed, bio: val }));
-                               } catch(err){}
+                             try {
+                               const bId = bData?.id || selectedUserProfile?.band_id || baseTarget?.band_id || baseTarget?.id;
+                               if (bId) localStorage.setItem(`nexus_band_bio_${bId}`, val);
+                               const localStr = localStorage.getItem("nexus_my_band_profile");
+                               const parsed = localStr ? JSON.parse(localStr) : {};
+                               localStorage.setItem("nexus_my_band_profile", JSON.stringify({ ...parsed, bio: val }));
+                             } catch(err){}
 
-                               const bandUUID = bData?.id || selectedUserProfile?.band_id || (isCurrentUserBand ? userProfile?.band_id : null) || baseTarget?.id;
-                               if (bandUUID) {
-                                 await upsertBandToDatabase({
-                                   id: bandUUID,
-                                   band_name: effTarget?.band_name || effTarget?.name || "Nexus Band",
-                                   bio: val
-                                 });
-                               }
-                             } else {
-                               saveProfileData(true);
+                             const bandUUID = bData?.id || selectedUserProfile?.band_id || (isCurrentUserBand ? userProfile?.band_id : null) || baseTarget?.id;
+                             if (bandUUID) {
+                               await upsertBandToDatabase({
+                                 id: bandUUID,
+                                 band_name: effTarget?.band_name || effTarget?.name || "Nexus Band",
+                                 bio: val
+                               });
                              }
                              setIsEditingBio(false);
                            }}
@@ -4318,50 +4794,38 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                      </div>
                      <textarea
                        maxLength={500}
-                       value={isBandTarget ? (profileBlurb && profileBlurb !== fetchedProfileData?.bio ? profileBlurb : (resolvedBandBio || "")) : profileBlurb}
+                       value={profileBlurb && profileBlurb !== fetchedProfileData?.bio ? profileBlurb : (resolvedBandBio || "")}
                        onChange={(e) => {
                          const val = e.target.value.slice(0, 500);
                          setProfileBlurb(val);
-                         if (isBandTarget) {
-                           setFetchedBandData((prev: any) => prev ? { ...prev, bio: val } : { bio: val });
-                           setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, band_bio: val } : null);
-                           try {
-                             const bId = bData?.id || selectedUserProfile?.band_id || baseTarget?.band_id || baseTarget?.id;
-                             if (bId) localStorage.setItem(`nexus_band_bio_${bId}`, val);
-                             const localStr = localStorage.getItem("nexus_my_band_profile");
-                             const parsed = localStr ? JSON.parse(localStr) : {};
-                             localStorage.setItem("nexus_my_band_profile", JSON.stringify({ ...parsed, bio: val }));
-                           } catch(err){}
-                         } else {
-                           setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, profileBlurb: val } : null);
-                           if (setUserProfile) { queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, bio: val } : null); }); }
-                           try {
-                             localStorage.setItem("nexus_user_bio", val);
-                           } catch(err){}
-                         }
+                         setFetchedBandData((prev: any) => prev ? { ...prev, bio: val } : { bio: val });
+                         setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, band_bio: val } : null);
+                         try {
+                           const bId = bData?.id || selectedUserProfile?.band_id || baseTarget?.band_id || baseTarget?.id;
+                           if (bId) localStorage.setItem(`nexus_band_bio_${bId}`, val);
+                           const localStr = localStorage.getItem("nexus_my_band_profile");
+                           const parsed = localStr ? JSON.parse(localStr) : {};
+                           localStorage.setItem("nexus_my_band_profile", JSON.stringify({ ...parsed, bio: val }));
+                         } catch(err){}
                        }}
                        onBlur={async () => {
-                         if (isBandTarget) {
-                           const val = (profileBlurb || "").trim();
-                           if (val) {
-                             const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
-                             if (candidateName) {
-                               communityBandManager.upsertCommunityBand({
-                                 name: candidateName,
-                                 bio: val
-                               }, { isNew: false, skipRemoteSync: true });
-                             }
-                             const bandUUID = bData?.id || selectedUserProfile?.band_id || (isCurrentUserBand ? userProfile?.band_id : null) || baseTarget?.id;
-                             if (bandUUID) {
-                               await upsertBandToDatabase({
-                                 id: bandUUID,
-                                 band_name: effTarget?.band_name || effTarget?.name || "Nexus Band",
-                                 bio: val
-                               });
-                             }
+                         const val = (profileBlurb || "").trim();
+                         if (val) {
+                           const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
+                           if (candidateName) {
+                             communityBandManager.upsertCommunityBand({
+                               name: candidateName,
+                               bio: val
+                             }, { isNew: false, skipRemoteSync: true });
                            }
-                         } else {
-                           saveProfileData(true);
+                           const bandUUID = bData?.id || selectedUserProfile?.band_id || (isCurrentUserBand ? userProfile?.band_id : null) || baseTarget?.id;
+                           if (bandUUID) {
+                             await upsertBandToDatabase({
+                               id: bandUUID,
+                               band_name: effTarget?.band_name || effTarget?.name || "Nexus Band",
+                               bio: val
+                             });
+                           }
                          }
                        }}
                        className="w-full bg-black/60 border border-zinc-850 hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono italic"
@@ -4373,7 +4837,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                    <div className="mt-3 space-y-1">
                      <div className="flex items-center justify-between px-0.5">
                        <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase flex items-center gap-1">
-                         📖 {isBandTarget ? 'BAND BIO' : 'BIO'}
+                         📖 BAND BIO
                        </span>
                        {selectedUserProfile.isYou && (
                          <button
@@ -4393,49 +4857,15 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                            baseTarget?.isYou ||
                            (userProfile?.id && (selectedUserProfile?.id === userProfile.id || effTarget?.id === userProfile.id || baseTarget?.id === userProfile.id))
                          );
-                         if (isBandTarget) {
-                           const b = (resolvedBandBio || effTarget?.bio || '').trim();
-                           if (b && b !== fetchedProfileData?.bio) {
-                             return `"${b}"`;
-                           }
-                           return isOwner ? '"Click edit to add your band bio."' : '"no bio written yet"';
-                         } else if (isOwner) {
-                           const promoterBio = (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
-                           const savedUserBio = typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null;
-                           let b = '';
-                           if (savedUserBio && savedUserBio !== promoterBio) {
-                             b = savedUserBio;
-                           } else if ((userProfile as any)?.bio && (userProfile as any)?.bio !== promoterBio) {
-                             b = (userProfile as any).bio;
-                           } else if (effTarget?.bio && effTarget.bio !== promoterBio) {
-                             b = effTarget.bio;
-                           } else if (profileBlurb && profileBlurb !== promoterBio) {
-                             b = profileBlurb;
-                           }
-                           b = b.trim();
-                           if (!b || (promoterBio && b === promoterBio)) {
-                             const isTargetMiguel = isMiguelNameOrProfile(effTarget) || isMiguelNameOrProfile(baseTarget) || isMiguelNameOrProfile(selectedUserProfile) || (isOwner && isMiguelNameOrProfile(userProfile));
-                             b = isTargetMiguel
-                               ? 'Extreme metal musician, archivist, and underground pit warrior.'
-                               : 'Extreme music enthusiast and underground supporter navigating the Nexus.';
-                             try { localStorage.setItem('nexus_user_bio', b); } catch(e) {}
-                           }
-                           return b ? `"${b}"` : '"Click edit to add your bio."';
-                         } else {
-                           const promoterBio = (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
-                           let b = (fetchedProfileData?.bio || effTarget?.bio || baseTarget?.bio || '').trim();
-                           if (promoterBio && b === promoterBio.trim()) {
-                             b = '';
-                           }
-                           if (!b && (isMiguelNameOrProfile(effTarget) || isMiguelNameOrProfile(baseTarget) || isMiguelNameOrProfile(fetchedProfileData))) {
-                             b = 'Extreme metal musician, archivist, and underground pit warrior.';
-                           }
-                           return b ? `"${b}"` : '"no bio written yet"';
+                         const b = (resolvedBandBio || effTarget?.bio || '').trim();
+                         if (b && b !== fetchedProfileData?.bio) {
+                           return `"${b}"`;
                          }
+                         return isOwner ? '"Click edit to add your band bio."' : '"no bio written yet"';
                        })()}
                      </div>
                    </div>
-                  )}
+                  ))}
 
                   {/* Stats are surfaced in the machined hero ProfileStatsStrip above */}
 

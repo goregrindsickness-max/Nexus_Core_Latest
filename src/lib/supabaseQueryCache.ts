@@ -32,10 +32,32 @@ export const BAND_DETAIL_COLUMNS =
   `${BAND_CARD_COLUMNS}, lineup, streaming_url, featured_youtube_url, metal_archives_url, instagram, spotify, bandcamp, website, record_label, live_update, featured_video_band_name, featured_video_track_name, booking_email, booking_phone, tour_vehicle, tech_rider_url, rider_specs`;
 
 export const PROFILE_CARD_COLUMNS =
-  'id, created_at, email, full_name, console_handle, role_badge, account_type, sub_tier, active_workspace, allowed_workspaces, registered_workspaces, avatar_url, banner_url, city, state_province, country, genre_tags, bio, band_id, band_name, creative_id, creative_name, promoter_id, promoter_company, promoter_name, promoter_brand, promoter_agency, promoter_region, promoter_booking_email, promoter_logo, promoter_cover_image, label_id, label_name, creative_metadata, promoter_metadata, update_ticker, rosterTicker, top_song_title, top_song_url';
+  'id, created_at, email, full_name, console_handle, account_type, sub_tier, active_workspace, allowed_workspaces, registered_workspaces, avatar_url, banner_url, city, state_province, country, zip_code, genre_tags, bio, band_id, band_name, creative_id, creative_name, promoter_id, label_id, creative_metadata, promoter_metadata, label_metadata, band_metadata, update_ticker, top_song_title, top_song_url, birthday_month, birthday_day, show_birthday_shoutout';
+
+export function isMissingColumnQueryError(error: any): boolean {
+  if (!error) return false;
+  const msg = String(error.message || error.details || error.hint || '').toLowerCase();
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find') ||
+    (msg.includes('column') && msg.includes('schema cache'))
+  );
+}
+
+export async function selectProfilesSafe<T = any>(
+  buildQuery: (columns: string) => PromiseLike<{ data: any; error: any }>
+): Promise<{ data: T | null; error: any }> {
+  let result = await buildQuery(PROFILE_CARD_COLUMNS);
+  if (result?.error && isMissingColumnQueryError(result.error)) {
+    result = await buildQuery('*');
+  }
+  return result as { data: T | null; error: any };
+}
 
 export const POST_AUTHOR_PROFILE_COLUMNS =
-  'id, full_name, console_handle, email, avatar_url, account_type, role_badge, band_id, band_name, creative_id, creative_name, promoter_id, promoter_name, label_id, label_name';
+  'id, full_name, console_handle, email, avatar_url, account_type, band_id, band_name, creative_id, creative_name, promoter_id, label_id';
 
 export const NEXUS_POST_LIST_COLUMNS =
   'id, profile_id, content, media_url, reactions, data, created_at';
@@ -474,11 +496,13 @@ export async function fetchCachedProfilesDirectory(
   return cachedSupabaseQuery(
     cacheKey,
     async () => {
-      const { data, error } = await client
-        .from('profiles')
-        .select(PROFILE_CARD_COLUMNS)
-        .order('created_at', { ascending })
-        .limit(limit);
+      const { data, error } = await selectProfilesSafe((cols) =>
+        client
+          .from('profiles')
+          .select(cols)
+          .order('created_at', { ascending })
+          .limit(limit)
+      );
       if (error || !Array.isArray(data)) {
         querySucceeded = false;
         return [];
@@ -699,22 +723,28 @@ export async function batchResolveBandsAndProfilesByName(
       async () => {
         const limitCount = Math.max(20, stillUnresolvedForProfiles.length * 2);
         const [byFullNameRes, byBandNameRes, byHandleRes] = await Promise.all([
-          client
-            .from('profiles')
-            .select(PROFILE_CARD_COLUMNS)
-            .in('full_name', profileVariants)
-            .limit(limitCount),
-          client
-            .from('profiles')
-            .select(PROFILE_CARD_COLUMNS)
-            .in('band_name', profileVariants)
-            .limit(limitCount),
+          selectProfilesSafe((cols) =>
+            client
+              .from('profiles')
+              .select(cols)
+              .in('full_name', profileVariants)
+              .limit(limitCount)
+          ),
+          selectProfilesSafe((cols) =>
+            client
+              .from('profiles')
+              .select(cols)
+              .in('band_name', profileVariants)
+              .limit(limitCount)
+          ),
           handleVariants.length > 0
-            ? client
-                .from('profiles')
-                .select(PROFILE_CARD_COLUMNS)
-                .in('console_handle', handleVariants)
-                .limit(limitCount)
+            ? selectProfilesSafe((cols) =>
+                client
+                  .from('profiles')
+                  .select(cols)
+                  .in('console_handle', handleVariants)
+                  .limit(limitCount)
+              )
             : Promise.resolve({ data: [], error: null }),
         ]);
 
