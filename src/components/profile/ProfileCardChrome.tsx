@@ -360,6 +360,7 @@ interface ProfileTabBarProps {
   onSelectTab: (tabId: string) => void;
   layoutGroupId: string;
   tabBarRef?: React.RefObject<HTMLDivElement | null>;
+  fullBleed?: boolean;
 }
 
 export const ProfileTabBar: React.FC<ProfileTabBarProps> = ({
@@ -369,11 +370,16 @@ export const ProfileTabBar: React.FC<ProfileTabBarProps> = ({
   onSelectTab,
   layoutGroupId,
   tabBarRef,
+  fullBleed = false,
 }) => {
   return (
     <div
       ref={tabBarRef}
-      className="mt-5 flex flex-nowrap overflow-x-auto hide-scrollbar items-center border-b border-white/[0.08] bg-[#0e1017]/80 rounded-t-xl px-1 w-full gap-0.5"
+      className={
+        fullBleed
+          ? 'flex flex-nowrap overflow-x-auto hide-scrollbar items-center border-y border-white/[0.08] bg-[#0e1017]/90 rounded-none px-1 w-full gap-0'
+          : 'mt-5 flex flex-nowrap overflow-x-auto hide-scrollbar items-center border-b border-white/[0.08] bg-[#0e1017]/80 rounded-t-xl px-1 w-full gap-0.5'
+      }
     >
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
@@ -382,7 +388,13 @@ export const ProfileTabBar: React.FC<ProfileTabBarProps> = ({
             key={tab.id}
             type="button"
             onClick={() => onSelectTab(tab.id)}
-            className={`relative min-h-[44px] px-3 py-2.5 flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wide transition-colors sm:flex-1 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`relative min-h-[44px] py-2.5 flex items-center justify-center font-semibold tracking-wide transition-colors whitespace-nowrap cursor-pointer ${
+              fullBleed
+                ? tabs.length > 4
+                  ? 'shrink-0 px-2.5 gap-1 text-[10.5px] sm:text-[11px] sm:flex-1'
+                  : 'flex-1 min-w-0 px-2 gap-1 text-[10.5px] sm:text-[11px]'
+                : 'px-3 gap-1.5 text-[11px] sm:flex-1 shrink-0'
+            } ${
               isActive ? theme.tabActiveTextClass : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >

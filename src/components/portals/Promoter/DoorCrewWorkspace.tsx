@@ -14,9 +14,7 @@ import {
   Users,
   Search,
   Cloud,
-  Radio,
-  Bluetooth,
-  BluetoothConnected,
+  Keyboard,
   SwitchCamera,
   Upload,
 } from 'lucide-react';
@@ -35,6 +33,11 @@ import {
   normalizeCurrencyCode,
   formatTimeWithPreference,
 } from '../../../utils/localePreferences';
+import {
+  requestNativeCameraPermissionIfNeeded,
+  isNativeAndroidWebView,
+  decodeQrFromImageFile,
+} from '../../../utils/nativeCameraPermission';
 import { GuestListEntry, ShowGuestListRecord } from './PromoterGuestListModal';
 
 interface DoorCrewWorkspaceProps {
@@ -85,10 +88,7 @@ export default function DoorCrewWorkspace({
   const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [decoderEngine, setDecoderEngine] = useState<'BarcodeDetector' | 'jsQR' | null>(null);
-  const [bluetoothMode, setBluetoothMode] = useState<'idle' | 'connecting' | 'ble_connected' | 'hid_listening'>('idle');
-  const [bluetoothDeviceName, setBluetoothDeviceName] = useState<string | null>(null);
-  const [bluetoothMessage, setBluetoothMessage] = useState<string | null>(null);
-  const [scanBuffer, setScanBuffer] = useState('');
+  const [hidPulseActive, setHidPulseActive] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [isValidating, setIsValidating] = useState(false);
   const [scanBanner, setScanBanner] = useState<ScanBannerState | null>(null);
@@ -114,16 +114,14 @@ export default function DoorCrewWorkspace({
     return 0;
   });
 
-  const hiddenInputRef = useRef<HTMLInputElement>(null);
   const qrPhotoInputRef = useRef<HTMLInputElement>(null);
+  const manualInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const decodeIntervalRef = useRef<number | null>(null);
-  const bleDeviceRef = useRef<any>(null);
-  const bleBufferRef = useRef<string>('');
-  const bleFlushTimerRef = useRef<number | null>(null);
   const hidBurstRef = useRef<{ buffer: string; lastKeyAt: number }>({ buffer: '', lastKeyAt: 0 });
+  const hidPulseTimerRef = useRef<number | null>(null);
   const lastScannedRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const bannerTimerRef = useRef<number | null>(null);
   const hydratedEventRef = useRef<string>('');
@@ -605,19 +603,21 @@ export default function DoorCrewWorkspace({
     }
   }, [cameraStatus, startDecodeLoop]);
 
-  // Trigger getUserMedia DIRECTLY inside the button click handler to preserve user gesture & prompt permission
+  // Request camera permission ONLY when user actively taps to open the QR scanner
   const startCameraFromGesture = async (preferredFacing: 'environment' | 'user' = cameraFacing) => {
     stopCameraStream();
     setCameraError(null);
 
-    if (!window.isSecureContext) {
-      setCameraError('Camera access requires HTTPS. Use Scan QR from Photo or manual entry below.');
+    const isAndroidApp = isNativeAndroidWebView();
+
+    if (!window.isSecureContext && !isAndroidApp) {
+      setCameraError('Live camera requires HTTPS. Tap "Scan Photo" or use the HID/manual entry field below.');
       setCameraStatus('error');
       return;
     }
 
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      setCameraError('Camera API unavailable in this browser. Use Scan QR from Photo or manual entry below.');
+      setCameraError('Live camera stream is unavailable in this WebView. Tap "Scan Photo" below to capture a QR pass directly.');
       setCameraStatus('error');
       return;
     }
@@ -626,6 +626,18 @@ export default function DoorCrewWorkspace({
     playLocalBeep(660, 'square', 0.08);
 
     try {
+      // Inside compiled Capacitor Android APK, request OS runtime CAMERA permission on demand first
+      const permResult = await requestNativeCameraPermissionIfNeeded();
+      if (!permResult.granted) {
+        setCameraError(
+          isAndroidApp
+            ? 'Camera permission was denied. Allow Camera in Android App Settings for Nexus Core and tap Retry, or tap "Scan Photo" below.'
+            : 'Camera permission was denied. Allow camera access in site settings and tap Retry, or tap "Scan Photo" below.'
+        );
+        setCameraStatus('error');
+        return;
+      }
+
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -659,16 +671,17 @@ export default function DoorCrewWorkspace({
     } catch (err: any) {
       const errName = String(err?.name || '');
       const errMsg = String(err?.message || '');
-      let msg = 'Could not access device camera. Check browser permissions or use Scan QR from Photo below.';
+      let msg = 'Could not access device camera. Check camera permissions or tap "Scan Photo" below.';
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-        msg =
-          'Camera permission was denied or blocked by browser settings. Tap the lock/camera icon in your address bar to allow camera access, then tap Retry — or use Scan QR from Photo.';
+        msg = isAndroidApp
+          ? 'Camera permission was denied by Android. Enable Camera in App Settings and tap Retry — or tap "Scan Photo" below.'
+          : 'Camera permission was denied or blocked by browser settings. Allow camera access and tap Retry — or tap "Scan Photo" below.';
       } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-        msg = 'No camera hardware detected on this device. Use Scan QR from Photo, Bluetooth Gun, or manual entry.';
+        msg = 'No camera hardware detected on this device. Use "Scan Photo", an HID scanner, or manual entry below.';
       } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
         msg = 'Camera is currently in use by another app or tab. Close the other camera app and tap Retry.';
       } else if (errMsg) {
-        msg = `Camera error: ${errMsg}`;
+        msg = `Camera error: ${errMsg}. Tap "Scan Photo" below as an instant fallback.`;
       }
       setCameraError(msg);
       setCameraStatus('error');
@@ -691,188 +704,32 @@ export default function DoorCrewWorkspace({
     void startCameraFromGesture(nextFacing);
   };
 
-  // Native photo/camera capture QR fallback (works on mobile WebViews & restricted iframes)
-  const handleQrPhotoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Native photo/camera capture QR fallback (works on Android WebViews & restricted browsers)
+  const handleQrPhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = canvasRef.current || document.createElement('canvas');
-        const maxDim = 1024;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const decoded = jsQR(imageData.data, canvas.width, canvas.height, {
-          inversionAttempts: 'attemptBoth',
-        });
-        if (decoded?.data) {
-          void validateTicketRef.current(decoded.data, false);
-        } else {
-          playLocalBeep(220, 'sawtooth', 0.25);
-          flashBanner({
-            type: 'invalid',
-            title: 'NO QR CODE DETECTED IN PHOTO',
-            subtitle: 'Hold the ticket closer with clear lighting and try again.',
-          });
-        }
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const disconnectBluetooth = useCallback(() => {
-    if (bleFlushTimerRef.current) {
-      window.clearTimeout(bleFlushTimerRef.current);
-      bleFlushTimerRef.current = null;
+    const decoded = await decodeQrFromImageFile(file, canvasRef.current);
+    if (decoded) {
+      void validateTicketRef.current(decoded, false);
+    } else {
+      playLocalBeep(220, 'sawtooth', 0.25);
+      flashBanner({
+        type: 'invalid',
+        title: 'NO QR CODE DETECTED IN PHOTO',
+        subtitle: 'Hold the ticket closer with clear lighting and try again.',
+      });
     }
-    if (bleDeviceRef.current?.gatt?.connected) {
-      try {
-        bleDeviceRef.current.gatt.disconnect();
-      } catch {
-        // ignore
-      }
-    }
-    bleDeviceRef.current = null;
-    bleBufferRef.current = '';
-    setBluetoothDeviceName(null);
-    setBluetoothMode('idle');
-    setBluetoothMessage(null);
-  }, []);
-
-  // Real Web Bluetooth GATT pairing + persistent OS-level Bluetooth HID keyboard-wedge fallback
-  const handleBluetoothGunClick = async () => {
-    if (bluetoothMode === 'ble_connected' || bluetoothMode === 'hid_listening') {
-      disconnectBluetooth();
-      playLocalBeep(330, 'sine', 0.08);
-      triggerNotification('Bluetooth scanner disconnected.');
-      return;
-    }
-
-    setBluetoothMessage(null);
-    playLocalBeep(880, 'sine', 0.09);
-
-    const navBluetooth = (navigator as any).bluetooth;
-    if (navBluetooth && typeof navBluetooth.requestDevice === 'function') {
-      setBluetoothMode('connecting');
-      try {
-        const device = await navBluetooth.requestDevice({
-          acceptAllDevices: true,
-          optionalServices: [
-            '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / serial BLE barcode guns
-            '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip / ISSC transparent UART
-            '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART Service (NUS)
-            '00001812-0000-1000-8000-00805f9b34fb', // Bluetooth HID
-            '0000180a-0000-1000-8000-00805f9b34fb', // Device Information
-            '0000180f-0000-1000-8000-00805f9b34fb', // Battery Service
-          ],
-        });
-
-        bleDeviceRef.current = device;
-        const devLabel = device?.name || 'Bluetooth Barcode Gun';
-
-        device.addEventListener('gattserverdisconnected', () => {
-          setBluetoothMode('idle');
-          setBluetoothDeviceName(null);
-          setBluetoothMessage(`${devLabel} disconnected.`);
-        });
-
-        let subscribedChars = 0;
-        if (device.gatt) {
-          try {
-            const server = await device.gatt.connect();
-            const services = await server.getPrimaryServices();
-            const decoder = new TextDecoder('utf-8');
-            for (const svc of services) {
-              try {
-                const chars = await svc.getCharacteristics();
-                for (const ch of chars) {
-                  if (ch.properties?.notify || ch.properties?.indicate) {
-                    await ch.startNotifications();
-                    ch.addEventListener('characteristicvaluechanged', (ev: any) => {
-                      const val = ev?.target?.value;
-                      if (!val) return;
-                      const chunk = decoder.decode(val.buffer);
-                      bleBufferRef.current += chunk;
-                      if (bleFlushTimerRef.current) window.clearTimeout(bleFlushTimerRef.current);
-                      if (/[\r\n]/.test(bleBufferRef.current)) {
-                        const code = bleBufferRef.current.replace(/[\r\n]+/g, '').trim();
-                        bleBufferRef.current = '';
-                        if (code) void validateTicketRef.current(code, false);
-                      } else {
-                        bleFlushTimerRef.current = window.setTimeout(() => {
-                          const code = bleBufferRef.current.trim();
-                          bleBufferRef.current = '';
-                          if (code.length >= 4) void validateTicketRef.current(code, false);
-                        }, 160);
-                      }
-                    });
-                    subscribedChars++;
-                  }
-                }
-              } catch {
-                // Skip restricted/non-readable service
-              }
-            }
-          } catch {
-            // Paired at OS level as HID keyboard gun even if GATT stream is restricted
-          }
-        }
-
-        setBluetoothDeviceName(devLabel);
-        setBluetoothMode('ble_connected');
-        setBluetoothMessage(
-          subscribedChars > 0
-            ? `Connected to ${devLabel} via Web Bluetooth GATT (${subscribedChars} scan channel${subscribedChars === 1 ? '' : 's'}). Pull trigger to scan.`
-            : `Paired with ${devLabel}. Listening via Bluetooth HID keyboard-wedge — pull scanner trigger anytime.`
-        );
-        hiddenInputRef.current?.focus();
-        triggerNotification(`Bluetooth scanner connected: ${devLabel}`);
-        return;
-      } catch (err: any) {
-        if (err?.name === 'NotFoundError') {
-          // User canceled the Web Bluetooth device picker — offer HID keyboard-wedge listening
-          setBluetoothMode('hid_listening');
-          setBluetoothMessage(
-            'Web Bluetooth pairing canceled. HID Keyboard-Wedge mode is still active for OS-paired Bluetooth guns — scan a barcode now.'
-          );
-          hiddenInputRef.current?.focus();
-          return;
-        }
-        // Web Bluetooth blocked by permissions policy or OS — fall back cleanly to persistent HID keyboard-wedge listener
-        setBluetoothMode('hid_listening');
-        setBluetoothMessage(
-          `Web Bluetooth picker unavailable (${err?.message || err?.name || 'browser policy'}). HID Keyboard-Wedge scanner listener is active — pair your gun in device Bluetooth settings and pull trigger.`
-        );
-        hiddenInputRef.current?.focus();
-        return;
-      }
-    }
-
-    // Browsers without navigator.bluetooth (iOS Safari / Firefox): activate persistent HID keyboard-wedge mode
-    setBluetoothMode('hid_listening');
-    setBluetoothMessage(
-      'This browser does not expose Web Bluetooth GATT. HID Keyboard-Wedge mode is active — pair your Bluetooth gun in system Bluetooth settings and pull the trigger to check in passes.'
-    );
-    hiddenInputRef.current?.focus();
-    triggerNotification('Bluetooth HID keyboard-wedge scanner listening.');
   };
 
   useEffect(() => {
     return () => {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      if (hidPulseTimerRef.current) window.clearTimeout(hidPulseTimerRef.current);
       stopCameraStream();
-      disconnectBluetooth();
     };
-  }, [stopCameraStream, disconnectBluetooth]);
+  }, [stopCameraStream]);
 
   const qLower = searchQuery.trim().toLowerCase();
   const filteredTickets = tickets.filter(
@@ -919,25 +776,29 @@ export default function DoorCrewWorkspace({
     }
   };
 
-  // Global HID Bluetooth Barcode Gun wedge capture (captures fast hardware gun bursts ending in Enter)
+  // Global HID Bluetooth/USB Barcode & QR Scanner listener (captures rapid keystroke bursts terminated by Enter)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || activeEl?.isContentEditable) return;
 
       const now = Date.now();
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' || e.key === 'Tab') {
         const candidate = hidBurstRef.current.buffer.trim();
         hidBurstRef.current = { buffer: '', lastKeyAt: 0 };
         if (candidate.length >= 4) {
           e.preventDefault();
+          setHidPulseActive(true);
+          if (hidPulseTimerRef.current) window.clearTimeout(hidPulseTimerRef.current);
+          hidPulseTimerRef.current = window.setTimeout(() => setHidPulseActive(false), 1200);
           void validateTicketRef.current(candidate, false);
         }
         return;
       }
 
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (now - hidBurstRef.current.lastKeyAt > 250) {
+        if (now - hidBurstRef.current.lastKeyAt > 220) {
           hidBurstRef.current.buffer = '';
         }
         hidBurstRef.current.buffer += e.key;
@@ -948,17 +809,6 @@ export default function DoorCrewWorkspace({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  const handleHiddenInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      const payload = scanBuffer.trim();
-      if (payload) {
-        void handleValidateTicketCode(payload, false);
-        setScanBuffer('');
-        if (hiddenInputRef.current) hiddenInputRef.current.value = '';
-      }
-    }
-  };
-
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualCode.trim()) return;
@@ -968,16 +818,6 @@ export default function DoorCrewWorkspace({
 
   return (
     <div className="w-full h-full bg-[#090a0f] text-zinc-100 border border-zinc-800/90 rounded-2xl overflow-hidden font-mono flex flex-col">
-      <input
-        ref={hiddenInputRef}
-        id="sandbox-hardware-scan-buffer"
-        type="text"
-        value={scanBuffer}
-        onChange={(e) => setScanBuffer(e.target.value)}
-        onKeyDown={handleHiddenInputKeyDown}
-        className="opacity-0 absolute top-0 left-0 pointer-events-none w-0 h-0"
-        tabIndex={-1}
-      />
       <input
         ref={qrPhotoInputRef}
         type="file"
@@ -1000,11 +840,7 @@ export default function DoorCrewWorkspace({
               ? `Camera (${decoderEngine || 'Active'})`
               : cameraStatus === 'requesting'
                 ? 'Requesting Camera...'
-                : bluetoothMode === 'ble_connected'
-                  ? `BLE: ${bluetoothDeviceName || 'Gun'}`
-                  : bluetoothMode === 'hid_listening'
-                    ? 'HID Gun Ready'
-                    : 'Scanner Standby'}
+                : 'HID Scanner Ready'}
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -1115,7 +951,7 @@ export default function DoorCrewWorkspace({
           </div>
         </div>
 
-        {/* Camera & Bluetooth Scanner Row */}
+        {/* Camera QR & Photo Capture Row */}
         <div className="space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -1141,51 +977,44 @@ export default function DoorCrewWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => void handleBluetoothGunClick()}
-              className={`w-full border text-[11px] py-2.5 px-3 rounded-xl font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
-                bluetoothMode === 'ble_connected'
-                  ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
-                  : bluetoothMode === 'hid_listening'
-                    ? 'bg-amber-500/15 border-amber-500/45 text-amber-300 hover:bg-amber-500/25'
-                    : 'bg-[#0d1017] border-zinc-800 hover:border-amber-500/40 text-zinc-200'
-              }`}
+              onClick={() => qrPhotoInputRef.current?.click()}
+              className="w-full border bg-[#0d1017] border-zinc-800 hover:border-amber-500/45 text-zinc-200 text-[11px] py-2.5 px-3 rounded-xl font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
             >
-              {bluetoothMode === 'ble_connected' ? (
-                <>
-                  <BluetoothConnected className="w-4 h-4 shrink-0 text-emerald-400" />
-                  <span className="truncate">{bluetoothDeviceName || 'BLE Gun Active'}</span>
-                </>
-              ) : bluetoothMode === 'connecting' ? (
-                <>
-                  <Bluetooth className="w-4 h-4 shrink-0 text-amber-400 animate-pulse" />
-                  <span>Pairing...</span>
-                </>
-              ) : bluetoothMode === 'hid_listening' ? (
-                <>
-                  <Radio className="w-4 h-4 shrink-0 text-amber-400" />
-                  <span>HID Gun Ready</span>
-                </>
-              ) : (
-                <>
-                  <Bluetooth className="w-4 h-4 shrink-0 text-zinc-400" />
-                  <span>Bluetooth Gun</span>
-                </>
-              )}
+              <Upload className="w-4 h-4 shrink-0 text-amber-400" />
+              <span>Scan Photo</span>
             </button>
           </div>
 
-          {bluetoothMessage && (
-            <div className="p-3 rounded-xl bg-[#0d1017] border border-amber-500/35 text-zinc-300 text-[11px] font-sans flex items-start justify-between gap-2.5">
-              <span>{bluetoothMessage}</span>
-              <button
-                type="button"
-                onClick={disconnectBluetooth}
-                className="text-[10px] font-mono font-bold uppercase px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-300 hover:text-white shrink-0 cursor-pointer"
-              >
-                Stop
-              </button>
+          {/* Subtle Always-On HID Barcode/QR Keyboard-Wedge Indicator */}
+          <div
+            className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[10px] transition-colors ${
+              hidPulseActive
+                ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-300'
+                : 'bg-[#0d1017]/80 border-zinc-800/80 text-zinc-400'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  hidPulseActive ? 'bg-emerald-400 animate-ping' : 'bg-emerald-400/80'
+                }`}
+              />
+              <Keyboard className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="font-bold uppercase tracking-wider text-zinc-200 whitespace-nowrap">
+                HID Scanner Ready
+              </span>
+              <span className="text-zinc-500 font-sans truncate hidden sm:inline">
+                Bluetooth/USB guns paired in device settings scan automatically
+              </span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={() => manualInputRef.current?.focus()}
+              className="text-[9.5px] font-bold uppercase tracking-wider text-amber-400 hover:text-amber-300 shrink-0 cursor-pointer"
+            >
+              Focus Field
+            </button>
+          </div>
 
           {cameraStatus === 'requesting' && (
             <div className="w-full max-w-md mx-auto p-6 rounded-xl bg-[#0d1017] border border-amber-500/40 text-center space-y-2">
@@ -1194,7 +1023,7 @@ export default function DoorCrewWorkspace({
                 Waiting for Camera Permission...
               </div>
               <p className="text-[11px] text-zinc-400 font-sans">
-                Approve camera access in your browser prompt to start live QR scanning.
+                Approve camera access when prompted to start live QR scanning.
               </p>
             </div>
           )}
@@ -1250,15 +1079,19 @@ export default function DoorCrewWorkspace({
             </div>
           )}
 
-          {/* Manual Code Validation */}
+          {/* Manual / HID Focused Code Validation */}
           <form onSubmit={handleManualSubmit} className="flex gap-2">
             <div className="relative flex-1">
               <QrCode className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={manualInputRef}
                 type="text"
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
-                placeholder="Enter pass code (NXS-TIX-...)"
+                placeholder="Scan, paste, or enter pass code (NXS-TIX-...)"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
                 className="w-full bg-black border border-zinc-800 pl-9 pr-3 py-2.5 text-xs text-amber-300 placeholder-zinc-600 rounded-xl focus:outline-none focus:border-amber-400 uppercase"
               />
             </div>

@@ -2165,20 +2165,36 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       logo,
                       subtitle,
                       onClick: () => {
+                        const promMeta = effTarget?.promoter_metadata || (isTargetSelf ? (userProfile as any)?.promoter_metadata : null) || {};
+                        const resolvedPromId = confirmedPromoterId || (typeof promoterWsRef === 'object' && promoterWsRef?.id) || promMeta?.id || promMeta?.promoter_id || undefined;
                         const promoterProfileObj = {
-                          ...effTarget,
-                          id: confirmedPromoterId || (typeof promoterWsRef === 'object' && promoterWsRef?.id) || (isEffTargetMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : `promoter_${effTarget.id || Date.now()}`),
+                          id: resolvedPromId || `promoter_${effTarget.id || Date.now()}`,
+                          ...(resolvedPromId ? { promoter_id: resolvedPromId } : {}),
+                          user_id: effTarget?.user_id || effTarget?.id || (isTargetSelf ? userProfile?.id : undefined),
+                          email: effTarget?.email || (isTargetSelf ? userProfile?.email : ''),
                           name,
                           agency_name: name,
+                          promoter_agency: name,
+                          promoter_brand: name,
+                          promoter_name: name,
+                          brand_name: name,
+                          entity_name: name,
                           type: 'promoter',
                           role: 'Promoter',
                           portalRole: 'promoter',
+                          workspace_type: 'promoter',
                           account_type: 'promoter',
                           isPersonal: false,
+                          isPromoterProfile: true,
+                          is_promoter: true,
+                          isYou: Boolean(isTargetSelf),
                           avatar: logo,
                           avatar_url: logo,
-                          location: subtitle,
-                          bio: effTarget.bio || `Official Promoter & Booking entity for ${name}.`
+                          logo,
+                          logo_url: logo,
+                          promoter_logo: logo,
+                          promoter_metadata: promMeta,
+                          bio: effTarget.promoter_bio || promMeta?.bio || (isTargetSelf ? (userProfile?.promoter_metadata?.bio || userProfile?.promoter_bio) : null) || `Official Promoter & Booking entity for ${name}.`
                         };
                         setSelectedUserProfile(promoterProfileObj);
                       }
@@ -3154,55 +3170,57 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 </div>
               )}
 
-              {/* Profile Tabs Navigation */}
-              {(() => {
-                const r = (selectedUserProfile?.role || '').toLowerCase();
-                const isArtist = r.includes('artist') || r.includes('band');
-                const isLabel = r.includes('label');
-                const isPromoter = r.includes('promoter');
-                const isCreative = r.includes('creative');
+              {/* Full-Bleed Profile Tabs & Content Section (edge-to-edge up to card border) */}
+              <div className="mt-5 -mx-5">
+                {(() => {
+                  const r = (selectedUserProfile?.role || '').toLowerCase();
+                  const isArtist = r.includes('artist') || r.includes('band');
+                  const isLabel = r.includes('label');
+                  const isPromoter = r.includes('promoter');
+                  const isCreative = r.includes('creative');
 
-                let tabButtons = [];
-                if (isArtist || isLabel) {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'music', label: 'MUSIC', icon: <Disc className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'shop', label: 'MERCH', icon: <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                } else if (isPromoter) {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'tickets', label: 'TICKETS', icon: <Ticket className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                } else if (isCreative) {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'portfolio', label: 'PORTFOLIO', icon: <Briefcase className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                } else {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'collection', label: 'COLLECTION', icon: <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                }
+                  let tabButtons = [];
+                  if (isArtist || isLabel) {
+                    tabButtons = [
+                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'music', label: 'MUSIC', icon: <Disc className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'shop', label: 'MERCH', icon: <ShoppingCart className="w-3.5 h-3.5 shrink-0" /> }
+                    ];
+                  } else if (isPromoter) {
+                    tabButtons = [
+                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'tickets', label: 'TICKETS', icon: <Ticket className="w-3.5 h-3.5 shrink-0" /> }
+                    ];
+                  } else if (isCreative) {
+                    tabButtons = [
+                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'portfolio', label: 'PORTFOLIO', icon: <Briefcase className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> }
+                    ];
+                  } else {
+                    tabButtons = [
+                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
+                      { id: 'collection', label: 'COLLECTION', icon: <ShoppingBag className="w-3.5 h-3.5 shrink-0" /> }
+                    ];
+                  }
 
-                return (
-                  <ProfileTabBar
-                    theme={cardTheme}
-                    tabs={tabButtons}
-                    activeTab={profileActiveTab}
-                    onSelectTab={setProfileActiveTab}
-                    layoutGroupId="label-profile-tabs"
-                  />
-                );
-              })()}
+                  return (
+                    <ProfileTabBar
+                      theme={cardTheme}
+                      fullBleed
+                      tabs={tabButtons}
+                      activeTab={profileActiveTab}
+                      onSelectTab={setProfileActiveTab}
+                      layoutGroupId="label-profile-tabs"
+                    />
+                  );
+                })()}
 
-              {/* Profile Tabs Content */}
-              <div className="mt-4 min-h-[200px]">
+                {/* Profile Tabs Content */}
+                <div className="mt-3 px-1.5 sm:px-2 min-h-[200px]">
                 {profileActiveTab === 'portfolio' && (
                   <div className="space-y-4 text-left">
                     <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
@@ -3791,6 +3809,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     )
                   )
                 )}
+                </div>
               </div>
 
               {/* Centered Report Button at bottom of card */}

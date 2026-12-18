@@ -519,10 +519,13 @@ async function postNativeTokenToBackend(
 export async function registerNativePush(userInfo?: {
   id?: string;
   email?: string;
+  promptPermission?: boolean;
 }): Promise<{ granted: boolean; token?: string }> {
   if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) {
     return { granted: false };
   }
+
+  const shouldPrompt = userInfo?.promptPermission !== false;
 
   try {
     await initAndroidNotificationChannel();
@@ -531,8 +534,8 @@ export async function registerNativePush(userInfo?: {
       try {
         const localPerm = await LocalNotifications.checkPermissions();
         if (
-          localPerm.display === 'prompt' ||
-          localPerm.display === 'prompt-with-rationale'
+          shouldPrompt &&
+          (localPerm.display === 'prompt' || localPerm.display === 'prompt-with-rationale')
         ) {
           await LocalNotifications.requestPermissions();
         }
@@ -644,12 +647,14 @@ export async function registerNativePush(userInfo?: {
     }
 
     let permStatus = await PushNotifications.checkPermissions();
-    if (permStatus.receive !== 'granted') {
+    if (permStatus.receive !== 'granted' && shouldPrompt) {
       permStatus = await PushNotifications.requestPermissions();
     }
 
     if (permStatus.receive !== 'granted') {
-      safeLocalStorageSet(NATIVE_PERMISSION_STORAGE_KEY, 'denied');
+      if (permStatus.receive === 'denied') {
+        safeLocalStorageSet(NATIVE_PERMISSION_STORAGE_KEY, 'denied');
+      }
       return { granted: false };
     }
 
@@ -784,6 +789,7 @@ export async function initPushClient(options?: {
     await registerNativePush({
       id: options?.userId,
       email: options?.userEmail,
+      promptPermission: options?.promptPermission,
     });
     return;
   }
@@ -806,7 +812,7 @@ export async function syncPushRegistrationForUser(userInfo: {
     if (cachedToken) {
       await postNativeTokenToBackend(cachedToken, userInfo);
     } else {
-      await registerNativePush(userInfo);
+      await registerNativePush({ ...userInfo, promptPermission: false });
     }
     return;
   }

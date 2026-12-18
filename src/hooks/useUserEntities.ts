@@ -28,6 +28,8 @@ import {
   resolveCreativeBio,
   resolveCreativeLocation,
   resolvePromoterLogo,
+  resolvePromoterHandle,
+  resolvePromoterLocation,
   isFallbackPersonalCover,
   isPromoterCoverUrl,
   isCreativeCoverUrl,
@@ -954,29 +956,33 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
             : isOwnerMiguel
             ? '@NexusLive'
             : '@promoter');
-        const resolvedHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+        const promoterEntityId =
+          (userProfile as any)?.promoter_id ||
+          (userProfile as any)?.registered_promoter_id ||
+          pm?.promoter_id ||
+          pm?.id ||
+          undefined;
+        const resolvedHandle = rawHandle.startsWith('@')
+          ? rawHandle
+          : `@${resolvePromoterHandle(userProfile) || rawHandle}`;
 
         window.dispatchEvent(
           new CustomEvent('openPublicProfile', {
             detail: {
               id:
+                promoterEntityId ||
                 userProfile?.id ||
-                (userProfile as any)?.promoter_id ||
                 (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
+              promoter_id: promoterEntityId,
               user_id:
                 userProfile?.id ||
                 (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
               email:
-                userProfile?.email || (isOwnerMiguel ? 'goregrindsickness@gmail.com' : ''),
+                userProfile?.email || '',
               name: promoterAgencyName,
-              legalName:
-                userProfile?.full_name ||
-                userProfile?.name ||
-                (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Promoter User'),
-              full_name:
-                userProfile?.full_name ||
-                userProfile?.name ||
-                (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Promoter User'),
+              agency_name: promoterAgencyName,
+              brand_name: promoterAgencyName,
+              legalName: promoterAgencyName,
               handle: resolvedHandle,
               console_handle: resolvedHandle,
               username: resolvedHandle,
@@ -990,18 +996,17 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
               cover: promoterCover,
               cover_url: promoterCover,
               promoter_cover_image: promoterCover,
-              location: userProfile?.city
-                ? `${userProfile.city}, ${userProfile.state || 'TX'}`
-                : 'Denison, TX',
-              role: 'Event Promoter',
+              location: resolvePromoterLocation(userProfile),
+              role: 'Promoter',
               account_type: 'promoter',
               type: 'promoter',
+              portalRole: 'promoter',
+              workspace_type: 'promoter',
               isPersonal: false,
               isPromoterProfile: true,
+              is_promoter: true,
               isBandProfile: false,
               isYou: true,
-              badges: ['🎪 Event Promoter', '⚡ Nexus Live'],
-              customBadges: ['🎪 Event Promoter', '⚡ Nexus Live'],
               bio: promoterBio,
               promoter_metadata: pm,
             },

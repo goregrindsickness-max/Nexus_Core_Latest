@@ -1,12 +1,187 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { HelpCircle, ChevronLeft, ChevronRight, CheckCircle, Bug, Lightbulb, MessageSquare, Book, Settings, DollarSign, Package, Calendar, Route, Send, ArrowLeft, Mail, Coins, QrCode, Plane, Music, Lock, Shield, RefreshCw, Users, Building } from 'lucide-react';
+import { HelpCircle, ChevronLeft, Bug, Lightbulb, MessageSquare, Book, DollarSign, Package, Calendar, Route, Send, Mail, Coins, QrCode, Plane, Music, Lock, Shield, Users, CheckCircle2, ClipboardCheck } from 'lucide-react';
+import { authFetch } from '../utils/apiConfig';
 
 interface HelpDeskViewProps {
   onBack: () => void;
   triggerNotification?: (msg: string) => void;
   portalType?: 'band' | 'label' | 'promoter' | 'creative';
+  isEmbedded?: boolean;
 }
+
+const PROMOTER_TOPICS = [
+  {
+    id: 'promoter-routing',
+    title: 'Routing Radar & Band Submissions',
+    icon: Route,
+    color: 'text-amber-400',
+    content: (
+      <div className="space-y-3.5 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Promoter Booking Workflow</p>
+        <div className="space-y-2.5">
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 1: Monitor Routing Beacons</strong>
+            <p>Open Routing Radar to view touring bands passing through your jurisdiction, complete with requested dates, draw estimates, and genre fit matching your Genre Taxonomy Matrix.</p>
+          </div>
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 2: Review Band Submissions</strong>
+            <p>Incoming pitches from your public Promoter Profile land in your submissions inbox with band EPKs, streaming links, and routing notes.</p>
+          </div>
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 3: Send Structured Show Offers</strong>
+            <p>Draft offers in any of the 11 supported currencies (USD, EUR, GBP, CAD, AUD, etc.) using your saved deal structure, house nut, and hospitality defaults.</p>
+          </div>
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 4: Convert Accepted Offers to Shows</strong>
+            <p>Once a band accepts an offer, confirm the billing order to automatically populate your show calendar, advancing tracker, and settlement sheet.</p>
+          </div>
+        </div>
+      </div>
+    )
+  },
+  {
+    id: 'promoter-holds',
+    title: 'Calendar Holds & Venue Scheduling',
+    icon: Calendar,
+    color: 'text-yellow-400',
+    content: (
+      <div className="space-y-3.5 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Promoter Booking Workflow</p>
+        <div className="space-y-2.5">
+          <div>
+            <strong className="text-yellow-400 font-bold block mb-0.5">Step 1: Place Soft & Priority Holds</strong>
+            <p>Use the Calendar tab to place 1st, 2nd, or 3rd holds on venue dates while routing packages are still negotiating—preventing accidental double-bookings.</p>
+          </div>
+          <div>
+            <strong className="text-yellow-400 font-bold block mb-0.5">Step 2: Manage Radius & Conflict Alerts</strong>
+            <p>Review nearby announced shows and enforce your agency radius clause policies before promoting a hold to Confirmed.</p>
+          </div>
+          <div>
+            <strong className="text-yellow-400 font-bold block mb-0.5">Step 3: Respect Local Date & Clock Formats</strong>
+            <p>Calendars, day sheets, and offers honor your 12h/24h clock and DD/MM/YYYY vs. MM/DD/YYYY regional preferences configured under System Preferences.</p>
+          </div>
+          <div>
+            <strong className="text-yellow-400 font-bold block mb-0.5">Step 4: Publish to Your Public Calendar</strong>
+            <p>Confirmed shows appear on your swipeable Public Promoter Profile calendar with direct ticket links for fans.</p>
+          </div>
+        </div>
+      </div>
+    )
+  },
+  {
+    id: 'promoter-advancing',
+    title: 'Show Advancing & Day Sheets',
+    icon: ClipboardCheck,
+    color: 'text-amber-300',
+    content: (
+      <div className="space-y-3.5 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Promoter Booking Workflow</p>
+        <div className="space-y-2.5">
+          <div>
+            <strong className="text-amber-300 font-bold block mb-0.5">Step 1: Track Per-Band Advancing Items</strong>
+            <p>Use the per-band Advancing Tracker on each show to confirm load-in times, soundcheck slots, stage plots, backline, hospitality buyouts, and guestlists.</p>
+          </div>
+          <div>
+            <strong className="text-amber-300 font-bold block mb-0.5">Step 2: International Touring Compliance</strong>
+            <p>For international bills, expand the optional International Advance toggles to track Work Permits/Visas, ATA Carnets, and Tax Treaty / Withholding Waivers.</p>
+          </div>
+          <div>
+            <strong className="text-amber-300 font-bold block mb-0.5">Step 3: Attach Venue Technical Specs</strong>
+            <p>House FOH console details, tech rider URLs, and security maps saved in Settings automatically pre-fill your production advancing packets.</p>
+          </div>
+          <div>
+            <strong className="text-amber-300 font-bold block mb-0.5">Step 4: Share Final Day Sheets</strong>
+            <p>Export or copy the unified Day Sheet with load-in, doors, curfew, venue address, and emergency contacts for bands and stage crew.</p>
+          </div>
+        </div>
+      </div>
+    )
+  },
+  {
+    id: 'promoter-settlements',
+    title: 'Settlements, Splits & International Taxes',
+    icon: Coins,
+    color: 'text-amber-400',
+    content: (
+      <div className="space-y-3.5 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Promoter Booking Workflow</p>
+        <div className="space-y-2.5">
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 1: Reconcile Gross Box Office</strong>
+            <p>Combine presale ticket counts, walk-up door sales, and tier breakdowns inside the Show Settlement sheet in the show&apos;s designated currency.</p>
+          </div>
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 2: Apply House Nut & Production Deductions</strong>
+            <p>Deduct approved production expenses (sound engineer, security, backline rental, catering) against gross receipts before calculating split points.</p>
+          </div>
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 3: Optional VAT/GST, Withholding & PRO Fees</strong>
+            <p>Enable optional VAT/GST %, Foreign Artist Withholding Tax %, and Performance Rights Fees (GEMA, PRS, SOCAN, APRA) to compute accurate net artist payouts.</p>
+          </div>
+          <div>
+            <strong className="text-amber-400 font-bold block mb-0.5">Step 4: Finalize & Export Settlement Sheets</strong>
+            <p>Lock the settlement once both promoter and tour manager sign off, then export a clean summary for bookkeeping and tax records.</p>
+          </div>
+        </div>
+      </div>
+    )
+  },
+  {
+    id: 'promoter-doormode',
+    title: 'Door Mode, Ticketing & Venue POS',
+    icon: QrCode,
+    color: 'text-yellow-300',
+    content: (
+      <div className="space-y-3.5 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Promoter Booking Workflow</p>
+        <div className="space-y-2.5">
+          <div>
+            <strong className="text-yellow-300 font-bold block mb-0.5">Step 1: Launch Door Mode at Load-In</strong>
+            <p>Switch to Door Mode on a tablet or phone to scan presale QR tickets, check in band guestlists, and ring up walk-up admissions rapidly.</p>
+          </div>
+          <div>
+            <strong className="text-yellow-300 font-bold block mb-0.5">Step 2: Share Direct Show Storefront Links</strong>
+            <p>Under Ticketing &amp; POS Integrations in Settings, select an active show to copy its live public checkout URI for flyers and social announcements.</p>
+          </div>
+          <div>
+            <strong className="text-yellow-300 font-bold block mb-0.5">Step 3: Pair Box Office Hardware</strong>
+            <p>Connect Bluetooth card readers, NFC tap-to-pay, or ESC/POS thermal receipt printers directly in Ticketing &amp; POS Integrations.</p>
+          </div>
+          <div>
+            <strong className="text-yellow-300 font-bold block mb-0.5">Step 4: Sync Door Totals to Settlement</strong>
+            <p>All walk-up cash and card admissions logged in Door Mode feed straight into your nightly settlement ledger.</p>
+          </div>
+        </div>
+      </div>
+    )
+  },
+  {
+    id: 'promoter-payouts',
+    title: 'Payout Routing & Team Access',
+    icon: Users,
+    color: 'text-amber-500',
+    content: (
+      <div className="space-y-3.5 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Promoter Booking Workflow</p>
+        <div className="space-y-2.5">
+          <div>
+            <strong className="text-amber-500 font-bold block mb-0.5">Step 1: Configure Payout Accounts</strong>
+            <p>Connect Stripe Connect Express or linked digital wallets under Payout Accounts so ticket sales and settlement splits route to the right entity.</p>
+          </div>
+          <div>
+            <strong className="text-amber-500 font-bold block mb-0.5">Step 2: Manage Collaborator Seats</strong>
+            <p>Add talent buyers, production managers, sound engineers, and door crew under Team Members &amp; Roles within your plan&apos;s seat allocation.</p>
+          </div>
+          <div>
+            <strong className="text-amber-500 font-bold block mb-0.5">Step 3: Link Festival &amp; Venue Entities</strong>
+            <p>Use Public Pages &amp; Festival Entities to connect subsidiary venue brands or annual festivals to your Promoter workspace.</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+];
 
 const LABEL_TOPICS = [
   {
@@ -449,45 +624,92 @@ const TOPICS = [
   }
 ];
 
-export default function HelpDeskView({ onBack, triggerNotification, portalType }: HelpDeskViewProps) {
+export default function HelpDeskView({ onBack, triggerNotification, portalType, isEmbedded = false }: HelpDeskViewProps) {
   const [activeTab, setActiveTab] = useState<'guide' | 'contact'>('guide');
   const [expandedTopic, setExpandedTopic] = useState<string | null>(null);
 
   // Contact form state
-  const [ticketType, setTicketType] = useState('question');
+  const [ticketType, setTicketType] = useState<'question' | 'feature' | 'bug'>('question');
   const [ticketMessage, setTicketMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitStatus, setSubmitStatus] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
-  const handleSubmitTicket = (e: React.FormEvent) => {
+  const isPromoter = portalType === 'promoter';
+  const topicsList = portalType === 'label'
+    ? LABEL_TOPICS
+    : isPromoter
+      ? PROMOTER_TOPICS
+      : TOPICS;
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
-    if (!ticketMessage.trim()) return;
+    const trimmed = ticketMessage.trim();
+    if (!trimmed) return;
 
     setIsSubmitting(true);
-    // Simulate network delay
-    setTimeout(() => {
-      setIsSubmitting(false);
+    setSubmitStatus(null);
+    const categoryLabel = ticketType === 'bug'
+      ? 'Bug Report'
+      : ticketType === 'feature'
+        ? 'Feature Request'
+        : 'Support Question';
+
+    try {
+      const response = await authFetch('/api/bug-reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_role: portalType ? portalType.toUpperCase() : 'USER',
+          category: categoryLabel,
+          severity: ticketType === 'bug' ? 'High' : 'Low',
+          description: trimmed,
+          current_view: `HelpDesk (${portalType || 'general'})`,
+          user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+        }),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({}));
+        throw new Error(errBody?.error || `Dispatch failed (${response.status})`);
+      }
+
       setTicketMessage('');
-      triggerNotification?.('Message sent to the developer successfully. We will follow up via email.');
-    }, 800);
+      setSubmitStatus({
+        kind: 'success',
+        text: 'Dispatch logged with platform support. We will follow up via your account email.',
+      });
+      triggerNotification?.('✓ Support dispatch sent successfully.');
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to reach support server right now.';
+      setSubmitStatus({
+        kind: 'error',
+        text: `${msg} You can also email support directly using the link below.`,
+      });
+      triggerNotification?.(`⚠️ Dispatch failed: ${msg}`);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <div className="h-full flex flex-col bg-[#0b0c10] text-zinc-200">
-      {/* Floating Back Button */}
-      <div className="fixed top-4 left-4 md:top-6 md:left-6 z-[100]">
-        <button 
-          onClick={onBack}
-          className="w-10 h-10 rounded-full border border-red-500/20 hover:border-red-500/50 bg-black/85 flex items-center justify-center transition-all hover:bg-zinc-900 text-red-500 hover:shadow-[0_0_15px_rgba(239,68,68,0.3)] cursor-pointer group"
-          title="Go Back"
-          aria-label="Go Back"
-        >
-          <ChevronLeft className="w-6 h-6 text-red-500 group-hover:scale-110 transition-transform stroke-[2.5]" />
-        </button>
-      </div>
+      {/* Floating Back Button (hidden when embedded in an accordion) */}
+      {!isEmbedded && (
+        <div className="fixed top-4 left-4 md:top-6 md:left-6 z-[100]">
+          <button 
+            onClick={onBack}
+            className="w-10 h-10 rounded-full border border-red-500/20 hover:border-red-500/50 bg-black/85 flex items-center justify-center transition-all hover:bg-zinc-900 text-red-500 hover:shadow-[0_0_15px_rgba(239,68,68,0.3)] cursor-pointer group"
+            title="Go Back"
+            aria-label="Go Back"
+          >
+            <ChevronLeft className="w-6 h-6 text-red-500 group-hover:scale-110 transition-transform stroke-[2.5]" />
+          </button>
+        </div>
+      )}
 
       {/* Header */}
-      <div className="relative border-b border-zinc-800 pb-6 pt-6 flex flex-col items-center justify-center text-center bg-[#111116] sticky top-0 z-40 gap-4">
+      <div className={`relative border-b border-zinc-800 pb-6 pt-6 flex flex-col items-center justify-center text-center bg-[#111116] ${isEmbedded ? '' : 'sticky top-0 z-40'} gap-4`}>
         
         {/* Centered Title Lockup */}
         <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-4">
@@ -499,7 +721,9 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
             <h1 
               className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
               style={{
-                textShadow: '0 0 12px rgba(79, 70, 229, 0.4), 0 0 25px rgba(67, 56, 202, 0.35), 0 0 50px rgba(129, 140, 248, 0.2)',
+                textShadow: isPromoter
+                  ? '0 0 12px rgba(245, 158, 11, 0.4), 0 0 25px rgba(234, 179, 8, 0.25)'
+                  : '0 0 12px rgba(79, 70, 229, 0.4), 0 0 25px rgba(67, 56, 202, 0.35), 0 0 50px rgba(129, 140, 248, 0.2)',
                 letterSpacing: '0.1em',
                 fontWeight: 950,
                 fontSize: '26px',
@@ -507,7 +731,7 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
                 marginTop: '0px'
               }}
             >
-              Help Desk
+              {isPromoter ? 'Promoter Help Desk' : 'Help Desk'}
             </h1>
           </motion.div>
           <p 
@@ -516,7 +740,9 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
           >
             {portalType === 'label'
               ? 'Troubleshoot signed acts, manage catalog distribution registries, consult corporate balance ledgers, and interface with platform developers.'
-              : 'Troubleshoot remote systems, access offline protocols, consult database schemas, and interface with tour support services.'}
+              : isPromoter
+                ? 'Walkthroughs for routing offers, calendar holds, show advancing, international settlements, Door Mode box office, and direct platform support.'
+                : 'Troubleshoot remote systems, access offline protocols, consult database schemas, and interface with tour support services.'}
           </p>
         </div>
       </div>
@@ -525,10 +751,11 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
       <div className="px-5 pt-5 pb-2 shrink-0">
         <div className="flex bg-black rounded border border-zinc-800 p-1">
           <button
+            type="button"
             onClick={() => setActiveTab('guide')}
-            className={`flex-1 py-2 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors flex items-center justify-center gap-2 ${
+            className={`flex-1 py-2 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'guide' 
-                ? 'bg-amber-500/20 text-amber-500' 
+                ? 'bg-amber-500/20 text-amber-400' 
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
@@ -536,15 +763,16 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
             User Guide
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('contact')}
-            className={`flex-1 py-2 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors flex items-center justify-center gap-2 ${
+            className={`flex-1 py-2 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'contact' 
-                ? 'bg-amber-500/20 text-amber-500' 
+                ? 'bg-amber-500/20 text-amber-400' 
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            Contact Developer
+            Contact Support
           </button>
         </div>
       </div>
@@ -556,14 +784,17 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
             <p className="text-xs text-zinc-400 font-mono mb-4 text-center sm:text-left">
               {portalType === 'label'
                 ? 'Select a module below to understand how it operates and fits into your record label operations.'
-                : 'Select a module below to understand how it operates and fits into your tour workflow.'}
+                : isPromoter
+                  ? 'Select a Promoter module below for step-by-step booking, advancing, settlement, and Door Mode guides.'
+                  : 'Select a module below to understand how it operates and fits into your tour workflow.'}
             </p>
-            {(portalType === 'label' ? LABEL_TOPICS : TOPICS).map((topic, tIdx) => (
+            {topicsList.map((topic, tIdx) => (
               <div 
                 key={`${topic.id}-${tIdx}`}
                 className="bg-black/60 border border-zinc-800 rounded-xl overflow-hidden transition-all hover:border-zinc-700"
               >
                 <button
+                  type="button"
                   onClick={() => setExpandedTopic(expandedTopic === topic.id ? null : topic.id)}
                   className="w-full flex items-center justify-between p-4 cursor-pointer"
                 >
@@ -589,16 +820,16 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
           </div>
         ) : (
           <div className="h-full flex flex-col justify-center max-w-md mx-auto py-6">
-            <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-6 shadow-xl relative overflow-hidden">
+            <div className="bg-[#090a0f] border border-zinc-800 rounded-2xl p-6 shadow-xl relative overflow-hidden">
               {/* Background accent */}
-              <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-purple-500 via-pink-500 to-amber-500 opacity-50" />
+              <div className={`absolute top-0 left-0 w-full h-1 opacity-70 ${isPromoter ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600' : 'bg-gradient-to-r from-purple-500 via-pink-500 to-amber-500'}`} />
               
               <div className="text-center mb-6 mt-2">
                 <h3 className="font-display font-bold text-lg text-white tracking-widest uppercase">
-                  Contact Developer
+                  Contact Support
                 </h3>
                 <p className="text-[11px] text-zinc-400 font-mono mt-2 leading-relaxed">
-                  Have a question? Found a bug? Need a new feature built specifically for your tour workflow? Send a dispatch.
+                  Have a question, found a bug, or need a feature for your {isPromoter ? 'booking and venue' : 'tour'} workflow? Submit an in-app dispatch below.
                 </p>
               </div>
 
@@ -609,17 +840,17 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {[
-                      { id: 'question', label: 'Question', icon: HelpCircle, color: 'text-blue-400' },
-                      { id: 'feature', label: 'Feature', icon: Lightbulb, color: 'text-amber-400' },
-                      { id: 'bug', label: 'Bug Report', icon: Bug, color: 'text-red-400' },
+                      { id: 'question' as const, label: 'Question', icon: HelpCircle, color: isPromoter ? 'text-amber-400' : 'text-blue-400' },
+                      { id: 'feature' as const, label: 'Feature', icon: Lightbulb, color: 'text-yellow-400' },
+                      { id: 'bug' as const, label: 'Bug Report', icon: Bug, color: 'text-red-400' },
                     ].map((type, idx) => (
                       <button
                         key={`${type.id}-${idx}`}
                         type="button"
                         onClick={() => setTicketType(type.id)}
-                        className={`flex flex-col items-center justify-center gap-1.5 p-2 rounded-lg border transition-colors ${
+                        className={`flex flex-col items-center justify-center gap-1.5 p-2 rounded-lg border transition-colors cursor-pointer ${
                           ticketType === type.id 
-                            ? 'bg-zinc-900 border-zinc-600' 
+                            ? (isPromoter ? 'bg-amber-500/10 border-amber-500/50 text-amber-200' : 'bg-zinc-900 border-zinc-600')
                             : 'bg-black border-zinc-800 opacity-60 hover:opacity-100 hover:bg-zinc-900/50'
                         }`}
                       >
@@ -638,10 +869,21 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
                     value={ticketMessage}
                     onChange={(e) => setTicketMessage(e.target.value)}
                     placeholder="Describe your request, issue, or question in detail..."
-                    className="w-full h-32 bg-black border border-zinc-800 rounded-lg p-3 text-sm font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-purple-500/50 resize-none"
+                    className={`w-full h-32 bg-black border border-zinc-800 rounded-lg p-3 text-sm font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none resize-none ${isPromoter ? 'focus:border-amber-500/60' : 'focus:border-purple-500/50'}`}
                     required
                   />
                 </div>
+
+                {submitStatus && (
+                  <div className={`p-3 rounded-lg border text-[11px] font-mono flex items-start gap-2 ${
+                    submitStatus.kind === 'success'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-red-950/30 border-red-500/40 text-red-300'
+                  }`}>
+                    {submitStatus.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />}
+                    <span>{submitStatus.text}</span>
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -651,7 +893,9 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
                       ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                       : !ticketMessage.trim()
                         ? 'bg-zinc-900 text-zinc-600 cursor-not-allowed border border-zinc-800'
-                        : 'bg-purple-600 hover:bg-purple-500 text-white cursor-pointer shadow-[0_0_15px_rgba(168,85,247,0.3)]'
+                        : isPromoter
+                          ? 'bg-amber-500 hover:bg-amber-400 text-black cursor-pointer shadow-[0_0_15px_rgba(245,158,11,0.25)] font-black'
+                          : 'bg-purple-600 hover:bg-purple-500 text-white cursor-pointer shadow-[0_0_15px_rgba(168,85,247,0.3)]'
                   }`}
                 >
                   {isSubmitting ? (
@@ -665,9 +909,12 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType }
                 </button>
               </form>
               <div className="mt-6 border-t border-zinc-800/50 pt-4 text-center">
-                <a href="mailto:goregrindsickness@gmail.com" className="text-[10px] font-mono text-zinc-500 hover:text-purple-400 transition-colors uppercase tracking-widest flex items-center justify-center gap-1.5 focus:outline-none">
+                <a
+                  href={`mailto:contact@thenexuscoreapp.com?subject=${encodeURIComponent(`[${(portalType || 'Nexus').toUpperCase()} Support] ${ticketType}`)}${ticketMessage.trim() ? `&body=${encodeURIComponent(ticketMessage.trim())}` : ''}`}
+                  className={`text-[10px] font-mono text-zinc-500 transition-colors uppercase tracking-widest flex items-center justify-center gap-1.5 focus:outline-none ${isPromoter ? 'hover:text-amber-400' : 'hover:text-purple-400'}`}
+                >
                   <Mail className="w-3 h-3" />
-                  Or email directly
+                  Or email contact@thenexuscoreapp.com
                 </a>
               </div>
             </div>

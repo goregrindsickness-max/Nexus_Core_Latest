@@ -1,5 +1,6 @@
 import { PROMOTER_BILLING_MATRIX, normalizePromoterTierKey } from '../../../config/promoterBilling';
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { getSupabase, executeWithSchemaResilience, ensureUUID, sanitizeShowForDb } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { motion, AnimatePresence } from 'motion/react';
@@ -76,8 +77,8 @@ import {
 import { UserProfile, Band, Offer, EventLineup, Show, TicketTier } from '../../../types';
 import PromoterDaySheetModal, { CompiledDaySheet } from './PromoterDaySheetModal';
 import PromoterSettlementModal, { ShowSettlementRecord } from './PromoterSettlementModal';
-import PromoterGuestListModal from './PromoterGuestListModal';
-import PromoterAdvancingModal from './PromoterAdvancingModal';
+import PromoterGuestListModal, { ShowGuestListRecord } from './PromoterGuestListModal';
+import PromoterAdvancingModal, { ShowAdvancingRecord } from './PromoterAdvancingModal';
 import PromoterPromoKitModal from './PromoterPromoKitModal';
 import { syncPostToSupabase } from '../../social/utils/postSyncUtils';
 
@@ -429,6 +430,73 @@ export default function PromoterPortalView({
     }
   });
 
+  const [promoterCloudShows, setPromoterCloudShows] = useState<any[]>([]);
+
+  const fetchPromoterCloudShows = React.useCallback(async () => {
+    const supabase = getSupabase();
+    if (!supabase) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawUserId = userProfile?.id ? String(userProfile.id).trim() : '';
+    const rawPromoterId = userProfile?.promoter_id ? String(userProfile.promoter_id).trim() : '';
+    const validUserUuid = uuidRegex.test(rawUserId) ? rawUserId : '';
+    const validPromoterUuid = uuidRegex.test(rawPromoterId) ? rawPromoterId : '';
+
+    if (!validUserUuid && !validPromoterUuid) return;
+
+    const orClauses: string[] = [];
+    if (validUserUuid) {
+      orClauses.push(`promoter_id.eq.${validUserUuid}`, `created_by.eq.${validUserUuid}`, `creator_id.eq.${validUserUuid}`);
+    }
+    if (validPromoterUuid && validPromoterUuid !== validUserUuid) {
+      orClauses.push(`promoter_id.eq.${validPromoterUuid}`);
+    }
+
+    try {
+      let { data, error } = await supabase
+        .from('shows')
+        .select('*')
+        .or(orClauses.join(','))
+        .order('date', { ascending: true })
+        .limit(250);
+
+      // Graceful fallback for older databases before 20261218_promoter_shows_and_ops_sync.sql is run
+      if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').toLowerCase().includes('does not exist')) && validUserUuid) {
+        const fallback = await supabase
+          .from('shows')
+          .select('*')
+          .eq('creator_id', validUserUuid)
+          .order('date', { ascending: true })
+          .limit(250);
+        data = fallback.data;
+        error = fallback.error;
+      }
+
+      if (!error && Array.isArray(data)) {
+        setPromoterCloudShows(data);
+      }
+    } catch (err) {
+      console.warn('[Promoter] Cloud shows hydration note:', err);
+    }
+  }, [userProfile?.id, userProfile?.promoter_id]);
+
+  // Merge freshly synced Supabase `shows` rows over parent `shows` prop so All Shows & Drafts, Calendar, and Sales stay live
+  const mergedShows = React.useMemo(() => {
+    const byKey = new Map<string, any>();
+    (shows || []).forEach((s: any) => {
+      if (!s || typeof s !== 'object') return;
+      const key = s.id ? ensureUUID(String(s.id)) : '';
+      if (key) byKey.set(key, s);
+    });
+    (promoterCloudShows || []).forEach((s: any) => {
+      if (!s || typeof s !== 'object') return;
+      const key = s.id ? ensureUUID(String(s.id)) : '';
+      if (!key) return;
+      const existing = byKey.get(key);
+      byKey.set(key, existing ? { ...existing, ...s } : s);
+    });
+    return Array.from(byKey.values());
+  }, [shows, promoterCloudShows]);
+
   useEffect(() => {
     const syncShowFlags = () => {
       setHiddenShowIds(readHiddenAndDeletedShowIds(activeScopeId));
@@ -439,6 +507,7 @@ export default function PromoterPortalView({
       } catch (_) {
         setArchivedShowIds(new Set());
       }
+      void fetchPromoterCloudShows();
     };
     syncShowFlags();
     window.addEventListener('nexus_promoter_shows_changed', syncShowFlags);
@@ -447,7 +516,7 @@ export default function PromoterPortalView({
       window.removeEventListener('nexus_promoter_shows_changed', syncShowFlags);
       window.removeEventListener('storage', syncShowFlags);
     };
-  }, [activeScopeId, readHiddenAndDeletedShowIds]);
+  }, [activeScopeId, readHiddenAndDeletedShowIds, fetchPromoterCloudShows]);
 
   // Memoized list of promoter-specific offers (excluding deleted/archived records)
   const promoterOffers = React.useMemo(() => {
@@ -871,8 +940,62 @@ export default function PromoterPortalView({
   const [newLineupStage, setNewLineupStage] = useState('Main Stage');
   const [newLineupTimeSlot, setNewLineupTimeSlot] = useState<string>('all-day');
   const [showSearchQuery, setShowSearchQuery] = useState('');
-  const [openShowMenuId, setOpenShowMenuId] = useState<string | null>(null);
+  const [openShowMenu, setOpenShowMenu] = useState<{
+    key: string;
+    ev: any;
+    top: number;
+    left: number;
+    openUpward: boolean;
+    closeAllShowsModal?: boolean;
+  } | null>(null);
   const [showShowDeleteConfirm, setShowShowDeleteConfirm] = useState<any | null>(null);
+
+  const handleToggleShowActionMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    menuKey: string,
+    ev: any,
+    closeAllShowsModal = false
+  ) => {
+    e.stopPropagation();
+    if (openShowMenu?.key === menuKey) {
+      setOpenShowMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 176;
+    const menuEstimatedHeight = 136;
+    const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+    const openUpward =
+      window.innerHeight - rect.bottom < menuEstimatedHeight + 12 &&
+      rect.top > menuEstimatedHeight + 12;
+    const top = openUpward
+      ? Math.max(8, rect.top - 6)
+      : Math.min(window.innerHeight - menuEstimatedHeight - 8, rect.bottom + 6);
+    setOpenShowMenu({
+      key: menuKey,
+      ev,
+      top,
+      left,
+      openUpward,
+      closeAllShowsModal,
+    });
+  };
+
+  useEffect(() => {
+    if (!openShowMenu) return;
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setOpenShowMenu(null);
+    };
+    const handleDismissOnResizeOrScroll = () => setOpenShowMenu(null);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleDismissOnResizeOrScroll);
+    window.addEventListener('scroll', handleDismissOnResizeOrScroll, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleDismissOnResizeOrScroll);
+      window.removeEventListener('scroll', handleDismissOnResizeOrScroll, true);
+    };
+  }, [openShowMenu]);
 
   // Sync local lineups when userProfile.creative_metadata.events updates externally
   useEffect(() => {
@@ -944,10 +1067,16 @@ export default function PromoterPortalView({
 
   const handleToggleArchiveShow = async (ev: any) => {
     if (!ev?.id) return;
-    const isArchiving = !archivedShowIds.has(ev.id);
+    const canonicalUuid = ensureUUID(ev.id);
+    const isArchiving = !(archivedShowIds.has(ev.id) || archivedShowIds.has(canonicalUuid));
     const nextArchived = new Set(archivedShowIds);
-    if (isArchiving) nextArchived.add(ev.id);
-    else nextArchived.delete(ev.id);
+    if (isArchiving) {
+      nextArchived.add(ev.id);
+      nextArchived.add(canonicalUuid);
+    } else {
+      nextArchived.delete(ev.id);
+      nextArchived.delete(canonicalUuid);
+    }
 
     setArchivedShowIds(nextArchived);
     try {
@@ -955,9 +1084,11 @@ export default function PromoterPortalView({
     } catch (_) {}
 
     // 1. Update local lineup metadata & persist to Supabase profiles
-    if (ev.eventType === 'local_lineup' || lineups.some(l => l.id === ev.id)) {
+    const matchesTargetLineup = (l: EventLineup) =>
+      l.id === ev.id || ensureUUID(l.id) === canonicalUuid;
+    if (ev.eventType === 'local_lineup' || lineups.some(matchesTargetLineup)) {
       const updatedLineups = lineups.map(l =>
-        l.id === ev.id ? { ...l, status: (isArchiving ? 'archived' : 'active') as EventLineup['status'] } : l
+        matchesTargetLineup(l) ? { ...l, status: (isArchiving ? 'archived' : 'active') as EventLineup['status'] } : l
       );
       setLineups(updatedLineups);
       await persistLineupsToSupabase(updatedLineups);
@@ -966,13 +1097,15 @@ export default function PromoterPortalView({
     // 2. Persist status transition to Supabase `shows` table
     const supabase = getSupabase();
     if (supabase) {
-      const showUuid = ensureUUID(ev.id);
       const nextStatus = isArchiving ? 'archived' : 'Active';
       try {
-        await executeWithSchemaResilience(
-          (payload) => supabase.from('shows').update(payload).eq('id', showUuid),
+        const { error: archiveErr } = await executeWithSchemaResilience(
+          (payload) => supabase.from('shows').update(payload).eq('id', canonicalUuid),
           { status: nextStatus }
         );
+        if (archiveErr) {
+          console.warn('[Promoter] Supabase archive update error:', archiveErr);
+        }
         invalidateSupabaseQueryCache('shows:');
       } catch (err) {
         console.warn('[Promoter] Supabase archive update warning:', err);
@@ -981,15 +1114,19 @@ export default function PromoterPortalView({
 
     window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
     triggerNotification?.(isArchiving ? `"${ev.name}" cancelled & archived.` : `"${ev.name}" restored from archive.`);
-    setOpenShowMenuId(null);
+    setOpenShowMenu(null);
   };
 
   const handleDeleteShowPermanently = async (ev: any) => {
     if (!ev) return;
 
+    const canonicalUuid = ev.id ? ensureUUID(ev.id) : '';
+    const matchesTargetLineup = (l: EventLineup) =>
+      l.id === ev.id || (Boolean(canonicalUuid) && ensureUUID(l.id) === canonicalUuid);
+
     // 1. Remove from lineups array and persist to Supabase profiles.creative_metadata.events
-    if (ev.eventType === 'local_lineup' || lineups.some(l => l.id === ev.id)) {
-      const updatedLineups = lineups.filter(l => l.id !== ev.id);
+    if (ev.eventType === 'local_lineup' || lineups.some(matchesTargetLineup)) {
+      const updatedLineups = lineups.filter(l => !matchesTargetLineup(l));
       setLineups(updatedLineups);
       await persistLineupsToSupabase(updatedLineups);
     }
@@ -1014,11 +1151,24 @@ export default function PromoterPortalView({
         try {
           const { error } = await supabase.from('shows').delete().eq('id', recordUuid);
           if (error) {
-            await executeWithSchemaResilience(
+            const { error: softDelErr } = await executeWithSchemaResilience(
               (payload) => supabase.from('shows').update(payload).eq('id', recordUuid),
               { status: 'deleted' }
             );
+            if (softDelErr) {
+              console.warn('[Promoter] Supabase show delete/soft-delete error:', softDelErr);
+            }
           }
+          // Also remove or decline any linked booking_offers attached to this show's event_id so they don't resurface
+          try {
+            const { error: offerDelErr } = await supabase.from('booking_offers').delete().eq('event_id', recordUuid);
+            if (offerDelErr) {
+              await supabase.from('booking_offers').update({ status: 'declined' }).eq('event_id', recordUuid);
+            }
+            if (ev.id !== recordUuid) {
+              await supabase.from('booking_offers').delete().eq('event_id', ev.id);
+            }
+          } catch (_) {}
           invalidateSupabaseQueryCache('shows:');
         } catch (err) {
           console.warn('[Promoter] Failed to delete show from Supabase:', err);
@@ -1026,18 +1176,27 @@ export default function PromoterPortalView({
       }
     }
 
-    // 3. Hide out of sight permanently and sync across workspace tabs
+    // 3. Hide out of sight permanently (both raw id & canonical UUID) and sync across workspace tabs
     setHiddenShowIds(prev => {
       const next = new Set(prev);
-      next.add(ev.id);
+      if (ev.id) next.add(ev.id);
+      if (canonicalUuid) next.add(canonicalUuid);
       return next;
     });
 
     try {
       const savedDeleted = readScopedStorageItem('nexus_promoter_deleted_shows', activeScopeId);
-      const deletedList = savedDeleted ? JSON.parse(savedDeleted) : [];
-      if (!deletedList.includes(ev.id)) {
+      const deletedList: string[] = savedDeleted ? JSON.parse(savedDeleted) : [];
+      let changed = false;
+      if (ev.id && !deletedList.includes(ev.id)) {
         deletedList.push(ev.id);
+        changed = true;
+      }
+      if (canonicalUuid && !deletedList.includes(canonicalUuid)) {
+        deletedList.push(canonicalUuid);
+        changed = true;
+      }
+      if (changed) {
         writeScopedStorageItem('nexus_promoter_deleted_shows', activeScopeId, JSON.stringify(deletedList));
       }
     } catch (err) {
@@ -1394,13 +1553,17 @@ export default function PromoterPortalView({
           notes: holdNotes.trim() || `${holdTier} placed for ${displayAgent}.`,
           promoter_id: userProfile?.id || userProfile?.promoter_id,
           promoter_email: userProfile?.email,
+          creator_id: userProfile?.id,
           created_by: userProfile?.id,
           is_community_flyer: false,
         });
-        await executeWithSchemaResilience(
+        const { error: holdErr } = await executeWithSchemaResilience(
           (payloadToSave) => supabase.from('shows').upsert(payloadToSave, { onConflict: 'id' }),
           showPayload
         );
+        if (holdErr) {
+          console.warn('[Promoter] Supabase date hold upsert error:', holdErr);
+        }
         invalidateSupabaseQueryCache('shows:');
       }
 
@@ -1577,18 +1740,22 @@ export default function PromoterPortalView({
 
     const supabase = getSupabase();
     if (supabase) {
-      const updatePayload = sanitizeShowForDb({
+      // Partial update: NEVER pass through sanitizeShowForDb (which injects fallback name/venue/date/city/id)
+      const updatePayload: Record<string, any> = {
         visibility: nextVisibility,
         announce_at: announceAtIso,
-        announced_post_id: postId || undefined,
         is_published: isPub,
         publication_status: pubStatus,
-      });
+        ...(postId ? { announced_post_id: postId } : {}),
+      };
       try {
-        await executeWithSchemaResilience(
+        const { error: visErr } = await executeWithSchemaResilience(
           (payloadToSave) => supabase.from('shows').update(payloadToSave).eq('id', ensureUUID(ev.id)),
           updatePayload
         );
+        if (visErr) {
+          console.warn('[Promoter] Supabase show visibility update error:', visErr);
+        }
       } catch {}
       if (ensureUUID(ev.id) !== ev.id) {
         try {
@@ -1690,27 +1857,57 @@ export default function PromoterPortalView({
   };
 
   const handleDaySheetSaved = async (eventId: string, daySheet: CompiledDaySheet) => {
-    const hasLineup = lineups.some((l) => l.id === eventId);
+    const targetUuid = ensureUUID(eventId);
+    const hasLineup = lineups.some((l) => l.id === eventId || ensureUUID(l.id) === targetUuid);
     if (hasLineup) {
       const updated = lineups.map((l) =>
-        l.id === eventId
+        l.id === eventId || ensureUUID(l.id) === targetUuid
           ? { ...l, day_sheet: daySheet, day_sheet_pushed_at: daySheet.compiled_at }
           : l
       );
       setLineups(updated);
       await persistLineupsToSupabase(updated);
     }
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
   };
 
   const handleSettlementSaved = async (eventId: string, record: ShowSettlementRecord) => {
-    const hasLineup = lineups.some((l) => l.id === eventId);
+    const targetUuid = ensureUUID(eventId);
+    const hasLineup = lineups.some((l) => l.id === eventId || ensureUUID(l.id) === targetUuid);
     if (hasLineup) {
       const updated = lineups.map((l) =>
-        l.id === eventId ? { ...l, settlement_data: record } : l
+        l.id === eventId || ensureUUID(l.id) === targetUuid ? { ...l, settlement_data: record } : l
       );
       setLineups(updated);
       await persistLineupsToSupabase(updated);
     }
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+  };
+
+  const handleGuestListSaved = async (eventId: string, record: ShowGuestListRecord) => {
+    const targetUuid = ensureUUID(eventId);
+    const hasLineup = lineups.some((l) => l.id === eventId || ensureUUID(l.id) === targetUuid);
+    if (hasLineup) {
+      const updated = lineups.map((l) =>
+        l.id === eventId || ensureUUID(l.id) === targetUuid ? { ...l, guest_list_data: record } : l
+      );
+      setLineups(updated);
+      await persistLineupsToSupabase(updated);
+    }
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+  };
+
+  const handleAdvancingSaved = async (eventId: string, record: ShowAdvancingRecord) => {
+    const targetUuid = ensureUUID(eventId);
+    const hasLineup = lineups.some((l) => l.id === eventId || ensureUUID(l.id) === targetUuid);
+    if (hasLineup) {
+      const updated = lineups.map((l) =>
+        l.id === eventId || ensureUUID(l.id) === targetUuid ? { ...l, advancing_data: record } : l
+      );
+      setLineups(updated);
+      await persistLineupsToSupabase(updated);
+    }
+    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
   };
 
   const handleCalendarPlannerSubmit = async (e: React.FormEvent, payload?: WorkspaceSubmitPayload) => {
@@ -1804,14 +2001,17 @@ export default function PromoterPortalView({
       }
     ];
 
-    const existingLineup = lineups.find(l => l.id === eventId);
+    const canonicalEventUuid = ensureUUID(eventId);
+    const existingLineup = lineups.find(
+      (l) => l.id === eventId || ensureUUID(l.id) === canonicalEventUuid
+    );
     const preservedVisibility: 'private' | 'scheduled' | 'announced' =
       existingLineup?.visibility || 'private';
     const isAlreadyPublic = preservedVisibility === 'announced';
 
     const newEvent: EventLineup = {
       ...(existingLineup || {}),
-      id: eventId,
+      id: canonicalEventUuid,
       name: eventName,
       date: isoSelectedStr,
       venue_name: activeVenue.name,
@@ -1843,9 +2043,12 @@ export default function PromoterPortalView({
       cost_ledger: plannerCostLedger,
     };
 
-    // Update existing lineup in-place when editing, otherwise append
+    // Update existing lineup in-place (deduping any legacy raw-id + UUID pair), otherwise append
     const updatedLineups = existingLineup
-      ? lineups.map(l => (l.id === eventId ? newEvent : l))
+      ? [
+          ...lineups.filter((l) => l.id !== eventId && ensureUUID(l.id) !== canonicalEventUuid),
+          newEvent,
+        ]
       : [...lineups, newEvent];
     setLineups(updatedLineups);
 
@@ -1884,27 +2087,49 @@ export default function PromoterPortalView({
         notes: plannerNotes || undefined,
         promoter_id: userProfile?.id || userProfile?.promoter_id,
         promoter_email: userProfile?.email,
+        creator_id: userProfile?.id,
         created_by: userProfile?.id,
         is_community_flyer: false,
         show_type: plannerShowType,
         lineup: finalLineupItems,
+        cost_ledger: plannerCostLedger,
+        ticket_tiers: newEvent.ticket_tiers,
       });
 
       try {
-        await executeWithSchemaResilience(
+        const { error: upsertShowErr } = await executeWithSchemaResilience(
           (payloadToSave) => supabase.from('shows').upsert(payloadToSave, { onConflict: 'id' }),
           showPayload
         );
+        if (upsertShowErr) {
+          console.warn('[Promoter] Supabase shows upsert failed:', upsertShowErr);
+          triggerNotification?.(`⚠️ Saved locally, but Supabase shows sync failed: ${upsertShowErr.message || 'Check SQL migration / RLS.'}`);
+        }
         invalidateSupabaseQueryCache('shows:');
       } catch (err) {
         console.warn('[Promoter] Supabase shows upsert warning:', err);
       }
     }
 
-    // 3. Dispatch offers for lineup acts (respecting draft mode & auto_contract flag)
+    // 3. Dispatch offers for lineup acts (skipping bands that already have an offer on this event)
     let dispatchedOfferCount = 0;
     finalLineupItems.forEach((item: any) => {
       if (!isDraft && item.auto_contract === false) return;
+      const bandNameNorm = String(item.band_name || item.custom_name || 'Headline Artist').trim().toLowerCase();
+      const bandIdNorm = String(item.band_id || '').trim().toLowerCase();
+      const alreadyDispatched = (offers || []).some((existingOffer: any) => {
+        const sameEvent =
+          existingOffer.event_id === eventId ||
+          existingOffer.event_id === canonicalEventUuid ||
+          (existingOffer.event_id && ensureUUID(existingOffer.event_id) === canonicalEventUuid);
+        if (!sameEvent) return false;
+        const sameBand =
+          (bandIdNorm && String(existingOffer.band_id || '').trim().toLowerCase() === bandIdNorm) ||
+          String(existingOffer.band_name || '').trim().toLowerCase() === bandNameNorm;
+        return sameBand;
+      });
+      if (alreadyDispatched) return;
+
       const numericGuarantee = Number(item.guarantee_amount ?? item.guarantee ?? 0) || 0;
       const rawStatus = item.status === 'interested' ? 'draft' : (item.status || 'pending');
       const bandOffer: Offer = {
@@ -1937,7 +2162,7 @@ export default function PromoterPortalView({
         expected_attendance: activeVenue.expected_attendance || '300-700',
         details_completed: true,
         event_name: eventName,
-        event_id: eventId
+        event_id: canonicalEventUuid
       };
       onCreateOffer(bandOffer);
       dispatchedOfferCount += 1;
@@ -2143,7 +2368,7 @@ export default function PromoterPortalView({
       const isoStr = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, '0')}-${String(dayDate.getDate()).padStart(2, '0')}`;
       
       // Match 1: Strictly owned promoter/venue shows matching date (excluding community, archived, and deleted shows)
-      const matchedGlobalShows = (shows || []).filter(s => {
+      const matchedGlobalShows = (mergedShows || []).filter(s => {
         if (s.date !== isoStr) return false;
         if (!isPromoterOwnedShow(s)) return false;
         if (hiddenShowIds.has(s.id) || archivedShowIds.has(s.id)) return false;
@@ -2262,11 +2487,16 @@ export default function PromoterPortalView({
       }
 
       const combined = [...matchedGlobalShows, ...matchedLineups, ...finalOffers];
-      const seen = new Set();
+      const seenIds = new Set<string>();
+      const seenSigs = new Set<string>();
       const uniqueCombined = combined.filter(item => {
-        const key = `${item.eventType}-${item.id}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
+        const canonId = item.id ? ensureUUID(String(item.id)) : '';
+        const sig = `${String(item.dateString || '').trim()}|${String(item.name || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
+        if ((item.id && seenIds.has(String(item.id))) || (canonId && seenIds.has(canonId))) return false;
+        if (sig && sig !== '|' && seenSigs.has(sig)) return false;
+        if (item.id) seenIds.add(String(item.id));
+        if (canonId) seenIds.add(canonId);
+        if (sig && sig !== '|') seenSigs.add(sig);
         return true;
       });
 
@@ -2279,16 +2509,47 @@ export default function PromoterPortalView({
     }
 
     return daysArr;
-  }, [calendarCurrentDate, activeAllVenues, selectedVenueIndex, shows, offers, lineups, userProfile, isPromoterOwnedShow, hiddenShowIds, archivedShowIds]);
+  }, [calendarCurrentDate, activeAllVenues, selectedVenueIndex, mergedShows, offers, lineups, userProfile, isPromoterOwnedShow, hiddenShowIds, archivedShowIds]);
 
   const unifiedPromoterShows = React.useMemo(() => {
-    const list: any[] = [];
     const activeVenue = activeAllVenues[selectedVenueIndex] || activeAllVenues[0];
+    const norm = (val?: string | null) => String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const buildSig = (dateStr?: string | null, name?: string | null, venue?: string | null) =>
+      `${norm(dateStr)}|${norm(name)}|${norm(venue)}`;
 
-    // 1. Add strictly owned promoter/venue shows (excluding community/external directory shows)
-    if (shows) {
-      shows.forEach((s: any) => {
+    // Build lookup of local lineups so rich workspace metadata (cost_ledger, day_sheet, ticket_tiers) is preserved when global_show wins
+    const ownedLineups = (lineups || []).filter((l: any) => {
+      if (!l) return false;
+      const st = String(l.status || '').toLowerCase();
+      if (st === 'deleted') return false;
+      if (l.promoter_id && userProfile?.id && l.promoter_id !== userProfile.id && l.promoter_id !== userProfile?.promoter_id) return false;
+      return true;
+    });
+
+    const finalFiltered: any[] = [];
+    const seenCanonicalIds = new Set<string>();
+    const seenEventSigs = new Set<string>();
+    const seenDateNameKeys = new Set<string>();
+
+    const registerSeen = (id: any, dateStr: string, name: string, venue: string) => {
+      if (id) {
+        seenCanonicalIds.add(String(id));
+        seenCanonicalIds.add(ensureUUID(String(id)));
+      }
+      const sig = buildSig(dateStr, name, venue);
+      if (norm(name)) {
+        seenEventSigs.add(sig);
+        seenDateNameKeys.add(`${norm(dateStr)}|${norm(name)}`);
+      }
+    };
+
+    // 1. Authoritative owned promoter/venue shows from `shows` table
+    if (mergedShows) {
+      mergedShows.forEach((s: any) => {
         if (!isPromoterOwnedShow(s)) return;
+        const st = String(s.status || '').toLowerCase();
+        if (st === 'deleted') return;
+
         const matchedVenue = activeAllVenues.find(v => {
           if (v.isFallback) return false;
           const sName = (s.venue_name || s.venue || s.name || '').toLowerCase();
@@ -2297,15 +2558,37 @@ export default function PromoterPortalView({
           return (sName && (sName.includes(vName) || vName.includes(sName))) || (sFest && (sFest.includes(vName) || vName.includes(sFest)));
         });
 
-        list.push({
+        const showName = s.festival_name || s.name || 'Unnamed Show';
+        const showDate = s.date || '';
+        const venueName = matchedVenue?.name || s.venue_name || s.venue || (activeVenue && !activeVenue.isFallback ? activeVenue.name : 'Unassigned Venue');
+        const canonId = s.id ? ensureUUID(String(s.id)) : '';
+
+        if ((s.id && seenCanonicalIds.has(String(s.id))) || (canonId && seenCanonicalIds.has(canonId))) return;
+
+        // Merge any matching local_lineup metadata so editing/opening workspace retains drafts/ledgers/tiers
+        const pairedLineup = ownedLineups.find(
+          (l: any) =>
+            l.id === s.id ||
+            (canonId && ensureUUID(String(l.id)) === canonId) ||
+            (norm(l.date) === norm(showDate) && norm(l.name) === norm(showName))
+        );
+        if (pairedLineup?.id) {
+          seenCanonicalIds.add(String(pairedLineup.id));
+          seenCanonicalIds.add(ensureUUID(String(pairedLineup.id)));
+        }
+
+        const mergedOriginal = pairedLineup ? { ...pairedLineup, ...s } : s;
+
+        registerSeen(s.id, showDate, showName, venueName);
+        finalFiltered.push({
           id: s.id,
-          name: s.festival_name || s.name || 'Unnamed Show',
-          dateString: s.date || '',
-          venueName: matchedVenue?.name || s.venue_name || s.venue || (activeVenue && !activeVenue.isFallback ? activeVenue.name : 'Unassigned Venue'),
+          name: showName,
+          dateString: showDate,
+          venueName,
           eventType: 'global_show',
           status: s.status || 'Active',
           guarantee: s.guarantee_amount || 0,
-          original: s,
+          original: mergedOriginal,
           times: {
             load_in: s.load_in_time || matchedVenue?.load_in_time || '16:00',
             doors: s.doors_time || matchedVenue?.doors_time || '19:00',
@@ -2316,43 +2599,66 @@ export default function PromoterPortalView({
       });
     }
 
-    // 2. Add local promoter lineups (Drafts)
-    if (lineups) {
-      lineups.forEach((l: any) => {
-        if (l.promoter_id && userProfile?.id && l.promoter_id !== userProfile.id && l.promoter_id !== userProfile?.promoter_id) return;
-        const matchedVenue = activeAllVenues.find(v => {
-          if (v.isFallback) return false;
-          const lVenue = (l.venue_name || '').toLowerCase();
-          const vName = v.name.toLowerCase();
-          return lVenue.includes(vName) || vName.includes(lVenue);
-        });
-
-        list.push({
-          id: l.id,
-          name: l.name || 'Custom Lineup',
-          dateString: l.date || '',
-          venueName: matchedVenue?.name || l.venue_name || (activeVenue && !activeVenue.isFallback ? activeVenue.name : 'Active Venue'),
-          eventType: 'local_lineup',
-          status: l.status === 'hold' ? 'hold' : l.status === 'active' ? 'Active' : l.status === 'draft' ? 'Draft' : 'Built / Local Draft',
-          hold_tier: l.hold_tier,
-          hold_expires_at: l.hold_expires_at,
-          hold_agent_band: l.hold_agent_band,
-          guarantee: 0,
-          original: l,
-          times: {
-            load_in: matchedVenue?.load_in_time || '16:00',
-            doors: l.doors_time || matchedVenue?.doors_time || '19:00',
-            set_time: l.show_start || matchedVenue?.set_time || '21:00',
-            curfew: l.curfew_time || matchedVenue?.curfew_time || '23:30'
-          }
-        });
+    // 2. Local promoter lineups / holds / drafts not already represented by a global_show
+    ownedLineups.forEach((l: any) => {
+      const matchedVenue = activeAllVenues.find(v => {
+        if (v.isFallback) return false;
+        const lVenue = (l.venue_name || '').toLowerCase();
+        const vName = v.name.toLowerCase();
+        return lVenue.includes(vName) || vName.includes(lVenue);
       });
-    }
 
-    // 3. Add promoter offers (Pending or Booked Contracts)
+      const lineupName = l.name || 'Custom Lineup';
+      const lineupDate = l.date || '';
+      const venueName = matchedVenue?.name || l.venue_name || (activeVenue && !activeVenue.isFallback ? activeVenue.name : 'Active Venue');
+      const canonId = l.id ? ensureUUID(String(l.id)) : '';
+      const sig = buildSig(lineupDate, lineupName, venueName);
+      const dateNameKey = `${norm(lineupDate)}|${norm(lineupName)}`;
+
+      if ((l.id && seenCanonicalIds.has(String(l.id))) || (canonId && seenCanonicalIds.has(canonId))) return;
+      if (norm(lineupName) && (seenEventSigs.has(sig) || seenDateNameKeys.has(dateNameKey))) return;
+
+      registerSeen(l.id, lineupDate, lineupName, venueName);
+      finalFiltered.push({
+        id: l.id,
+        name: lineupName,
+        dateString: lineupDate,
+        venueName,
+        eventType: 'local_lineup',
+        status: l.status === 'hold' ? 'hold' : l.status === 'active' ? 'Active' : l.status === 'draft' ? 'Draft' : 'Built / Local Draft',
+        hold_tier: l.hold_tier,
+        hold_expires_at: l.hold_expires_at,
+        hold_agent_band: l.hold_agent_band,
+        guarantee: 0,
+        original: l,
+        times: {
+          load_in: matchedVenue?.load_in_time || '16:00',
+          doors: l.doors_time || matchedVenue?.doors_time || '19:00',
+          set_time: l.show_start || matchedVenue?.set_time || '21:00',
+          curfew: l.curfew_time || matchedVenue?.curfew_time || '23:30'
+        }
+      });
+    });
+
+    // 3. Standalone promoter offers NOT already belonging to an existing show or lineup draft
     if (offers) {
-      const myOffers = offers.filter(o => (userProfile?.email && o.promoter_email === userProfile.email) || (userProfile?.id && o.promoter_id === userProfile.id));
+      const myOffers = offers.filter(
+        o =>
+          ((userProfile?.email && o.promoter_email === userProfile.email) ||
+            (userProfile?.id && o.promoter_id === userProfile.id)) &&
+          String(o.status || '').toLowerCase() !== 'declined' &&
+          String(o.status || '').toLowerCase() !== 'deleted'
+      );
       myOffers.forEach(o => {
+        const linkedEventId = o.event_id ? String(o.event_id) : '';
+        const linkedCanonId = linkedEventId ? ensureUUID(linkedEventId) : '';
+        if (linkedEventId && (seenCanonicalIds.has(linkedEventId) || seenCanonicalIds.has(linkedCanonId))) {
+          return;
+        }
+        if (linkedEventId && (hiddenShowIds.has(linkedEventId) || hiddenShowIds.has(linkedCanonId))) {
+          return;
+        }
+
         const matchedVenue = activeAllVenues.find(v => {
           if (v.isFallback) return false;
           const oVenue = (o.venue_name || '').toLowerCase();
@@ -2360,11 +2666,24 @@ export default function PromoterPortalView({
           return oVenue.includes(vName) || vName.includes(oVenue);
         });
 
-        list.push({
+        const offerName = o.event_name || `${o.band_name} at ${o.venue_name}`;
+        const offerDate = o.date || '';
+        const venueName = o.venue_name || matchedVenue?.name || 'Active Venue';
+        const sig = buildSig(offerDate, offerName, venueName);
+        const dateNameKey = `${norm(offerDate)}|${norm(offerName)}`;
+
+        if (seenCanonicalIds.has(String(o.id)) || seenCanonicalIds.has(ensureUUID(String(o.id)))) return;
+        if (norm(offerName) && (seenEventSigs.has(sig) || seenDateNameKeys.has(dateNameKey))) return;
+
+        registerSeen(linkedEventId || o.id, offerDate, offerName, venueName);
+        seenCanonicalIds.add(String(o.id));
+        seenCanonicalIds.add(ensureUUID(String(o.id)));
+
+        finalFiltered.push({
           id: o.id,
-          name: o.event_name || `${o.band_name} at ${o.venue_name}`,
-          dateString: o.date || '',
-          venueName: o.venue_name || matchedVenue?.name || 'Active Venue',
+          name: offerName,
+          dateString: offerDate,
+          venueName,
           eventType: 'offer',
           status: o.status,
           guarantee: o.guarantee_amount || 0,
@@ -2379,28 +2698,13 @@ export default function PromoterPortalView({
       });
     }
 
-    // Deduplicate on name + date string or unique combined keys
-    const seen = new Set();
-    const finalFiltered: any[] = [];
-    list.forEach(item => {
-      const key = `${item.dateString}-${item?.name}-${item.eventType}-${item.id}`;
-      if (item.eventType === 'offer' && item.original?.event_id) {
-        const otherKey = `local_lineup-${item.original.event_id}`;
-        if (seen.has(otherKey)) return;
-      }
-      if (!seen.has(key)) {
-        seen.add(key);
-        finalFiltered.push(item);
-      }
-    });
-
     // Sort by Date string
     finalFiltered.sort((a, b) => {
       return String(a?.dateString || '').localeCompare(String(b?.dateString || ''));
     });
 
     return finalFiltered;
-  }, [shows, lineups, offers, activeAllVenues, userProfile, selectedVenueIndex, isPromoterOwnedShow]);
+  }, [mergedShows, lineups, offers, activeAllVenues, userProfile, selectedVenueIndex, isPromoterOwnedShow, hiddenShowIds]);
 
   // Real owned, non-archived/non-deleted events powering the SALES Active Event Selector
   const availableSalesEvents = React.useMemo<StorefrontSelectableEvent[]>(() => {
@@ -2412,7 +2716,7 @@ export default function PromoterPortalView({
       }
     };
 
-    (shows || []).forEach((s: any) => {
+    (mergedShows || []).forEach((s: any) => {
       if (!isPromoterOwnedShow(s)) return;
       if (hiddenShowIds.has(s.id) || archivedShowIds.has(s.id)) return;
       const st = String(s.status || '').toLowerCase();
@@ -2445,7 +2749,7 @@ export default function PromoterPortalView({
     });
 
     return Array.from(map.values()).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-  }, [shows, lineups, isPromoterOwnedShow, hiddenShowIds, archivedShowIds, userProfile]);
+  }, [mergedShows, lineups, isPromoterOwnedShow, hiddenShowIds, archivedShowIds, userProfile]);
 
   // Default Active Sales Event to the promoter's next upcoming owned show (or '' when none)
   useEffect(() => {
@@ -2594,7 +2898,7 @@ export default function PromoterPortalView({
   }, [pendingWorkspaceEvent, hydrateWorkspaceFromEvent, onClearPendingWorkspaceEvent]);
 
   const handleOpenShowInWorkspace = (ev: any) => {
-    setOpenShowMenuId(null);
+    setOpenShowMenu(null);
     playLocalBeep(650, 'sine', 0.03);
     if (isolatedTab && onOpenWorkspaceEvent) {
       onOpenWorkspaceEvent(ev);
@@ -3004,7 +3308,7 @@ export default function PromoterPortalView({
               user_id: userProfile?.id,
               creator_id: userProfile?.id,
               owner_id: userProfile?.id,
-              corporate_name: profileFormCompany.trim() || 'Nexus Live Productions',
+              corporate_name: profileFormCompany.trim() || null,
               brand_name: profileFormCompany.trim(),
               agency_name: profileFormCompany.trim(),
               promoter_name: profileFormCompany.trim(),
@@ -4218,6 +4522,7 @@ export default function PromoterPortalView({
         onClose={() => setGuestListEvent(null)}
         eventData={guestListEvent}
         offers={offers}
+        onGuestListSaved={handleGuestListSaved}
         triggerNotification={triggerNotification}
       />
 
@@ -4228,6 +4533,7 @@ export default function PromoterPortalView({
         userProfile={userProfile}
         offers={offers}
         bands={bands}
+        onAdvancingSaved={handleAdvancingSaved}
         triggerNotification={triggerNotification}
       />
 
@@ -6346,52 +6652,24 @@ export default function PromoterPortalView({
                                     <div className="relative">
                                       <button
                                         type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setOpenShowMenuId(openShowMenuId === `modal-${ev.id}` ? null : `modal-${ev.id}`);
-                                        }}
+                                        onClick={(e) =>
+                                          handleToggleShowActionMenu(
+                                            e,
+                                            `modal-${ev.eventType}-${ev.id}-${index}`,
+                                            ev,
+                                            true
+                                          )
+                                        }
                                         aria-label="Show actions"
-                                        className="p-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-yellow-400 rounded-md cursor-pointer transition-colors"
+                                        aria-expanded={openShowMenu?.key === `modal-${ev.eventType}-${ev.id}-${index}`}
+                                        className={`p-1 bg-zinc-900 hover:bg-zinc-800 border rounded-md cursor-pointer transition-colors ${
+                                          openShowMenu?.key === `modal-${ev.eventType}-${ev.id}-${index}`
+                                            ? 'border-yellow-400 text-yellow-400'
+                                            : 'border-zinc-700 text-zinc-300 hover:text-yellow-400'
+                                        }`}
                                       >
                                         <MoreHorizontal className="w-3.5 h-3.5" />
                                       </button>
-                                      {openShowMenuId === `modal-${ev.id}` && (
-                                        <div
-                                          onClick={(e) => e.stopPropagation()}
-                                          className="absolute right-0 mt-1 w-40 bg-[#090b0e] border border-zinc-700 rounded-xl shadow-2xl py-1 z-50 font-mono text-[10px]"
-                                        >
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              handleOpenShowInWorkspace(ev);
-                                              setShowAllShowsDraftsModal(false);
-                                            }}
-                                            className="w-full px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800 hover:text-yellow-400 flex items-center gap-2 cursor-pointer"
-                                          >
-                                            <Pencil className="w-3 h-3" />
-                                            <span>Edit</span>
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleToggleArchiveShow(ev)}
-                                            className="w-full px-3 py-1.5 text-left text-amber-300 hover:bg-zinc-800 flex items-center gap-2 cursor-pointer"
-                                          >
-                                            <Archive className="w-3 h-3" />
-                                            <span>{archivedShowIds.has(ev.id) ? 'Restore Show' : 'Cancel & Archive'}</span>
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setOpenShowMenuId(null);
-                                              setShowShowDeleteConfirm(ev);
-                                            }}
-                                            className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
-                                          >
-                                            <Trash2 className="w-3 h-3" />
-                                            <span>Delete</span>
-                                          </button>
-                                        </div>
-                                      )}
                                     </div>
                                   </div>
                                 </div>
@@ -7656,7 +7934,7 @@ export default function PromoterPortalView({
                     <motion.div
                       key={`upcoming-show-flat-${ev.eventType}-${ev.id}-${index}`}
                       onClick={() => handleOpenShowInWorkspace(ev)}
-                      className={`p-3 border w-full rounded-xl transition-colors text-left flex flex-col gap-1.5 relative ${openShowMenuId === `flat-${ev.id}` ? 'overflow-visible z-30' : 'overflow-hidden z-10'} group ${cardBorderClass} cursor-pointer active:cursor-grabbing ${archivedShowIds.has(ev.id) ? 'opacity-70' : ''}`}
+                      className={`p-3 border w-full rounded-xl transition-colors text-left flex flex-col gap-1.5 relative overflow-hidden z-10 group ${cardBorderClass} cursor-pointer active:cursor-grabbing ${archivedShowIds.has(ev.id) ? 'opacity-70' : ''}`}
                       drag="x"
                       dragConstraints={{ left: 0, right: 0 }}
                       dragElastic={0.7}
@@ -7702,49 +7980,24 @@ export default function PromoterPortalView({
                           <div className="relative">
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenShowMenuId(openShowMenuId === `flat-${ev.id}` ? null : `flat-${ev.id}`);
-                              }}
+                              onClick={(e) =>
+                                handleToggleShowActionMenu(
+                                  e,
+                                  `flat-${ev.eventType}-${ev.id}-${index}`,
+                                  ev,
+                                  false
+                                )
+                              }
                               aria-label="Show actions"
-                              className="p-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-yellow-400 rounded-md cursor-pointer transition-colors"
+                              aria-expanded={openShowMenu?.key === `flat-${ev.eventType}-${ev.id}-${index}`}
+                              className={`p-1 bg-zinc-900 hover:bg-zinc-800 border rounded-md cursor-pointer transition-colors ${
+                                openShowMenu?.key === `flat-${ev.eventType}-${ev.id}-${index}`
+                                  ? 'border-yellow-400 text-yellow-400'
+                                  : 'border-zinc-700 text-zinc-300 hover:text-yellow-400'
+                              }`}
                             >
                               <MoreHorizontal className="w-3.5 h-3.5" />
                             </button>
-                            {openShowMenuId === `flat-${ev.id}` && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 mt-1 w-40 bg-[#090b0e] border border-zinc-700 rounded-xl shadow-2xl py-1 z-50 font-mono text-[10px]"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenShowInWorkspace(ev)}
-                                  className="w-full px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800 hover:text-yellow-400 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                  <span>Edit</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleArchiveShow(ev)}
-                                  className="w-full px-3 py-1.5 text-left text-amber-300 hover:bg-zinc-800 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Archive className="w-3 h-3" />
-                                  <span>{archivedShowIds.has(ev.id) ? 'Restore Show' : 'Cancel & Archive'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenShowMenuId(null);
-                                    setShowShowDeleteConfirm(ev);
-                                  }}
-                                  className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>Delete</span>
-                                </button>
-                              </div>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -10999,6 +11252,74 @@ export default function PromoterPortalView({
         )}
       </AnimatePresence>
       {promoterOpsModals}
+      {openShowMenu && typeof document !== 'undefined' && createPortal(
+        <>
+          <div
+            className="fixed inset-0 z-[9998]"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpenShowMenu(null);
+            }}
+          />
+          <div
+            role="menu"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              top: openShowMenu.top,
+              left: openShowMenu.left,
+              transform: openShowMenu.openUpward ? 'translateY(-100%)' : undefined,
+            }}
+            className="w-44 bg-[#090b0e] border border-zinc-700 rounded-xl shadow-[0_18px_45px_rgba(0,0,0,0.85)] py-1.5 z-[9999] font-mono text-[11px]"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const targetEv = openShowMenu.ev;
+                const shouldCloseModal = Boolean(openShowMenu.closeAllShowsModal);
+                setOpenShowMenu(null);
+                handleOpenShowInWorkspace(targetEv);
+                if (shouldCloseModal) setShowAllShowsDraftsModal(false);
+              }}
+              className="w-full px-3.5 py-2 text-left text-zinc-200 hover:bg-zinc-800 hover:text-yellow-400 flex items-center gap-2.5 cursor-pointer transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5 shrink-0" />
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const targetEv = openShowMenu.ev;
+                setOpenShowMenu(null);
+                void handleToggleArchiveShow(targetEv);
+              }}
+              className="w-full px-3.5 py-2 text-left text-amber-300 hover:bg-zinc-800 flex items-center gap-2.5 cursor-pointer transition-colors"
+            >
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {archivedShowIds.has(openShowMenu.ev?.id) ||
+                (openShowMenu.ev?.id && archivedShowIds.has(ensureUUID(openShowMenu.ev.id)))
+                  ? 'Restore Show'
+                  : 'Cancel & Archive'}
+              </span>
+            </button>
+            <div className="my-1 border-t border-zinc-800/80" />
+            <button
+              type="button"
+              onClick={() => {
+                const targetEv = openShowMenu.ev;
+                setOpenShowMenu(null);
+                setShowShowDeleteConfirm(targetEv);
+              }}
+              className="w-full px-3.5 py-2 text-left text-rose-400 hover:bg-rose-950/50 flex items-center gap-2.5 cursor-pointer transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Delete</span>
+            </button>
+          </div>
+        </>,
+        document.body
+      )}
       </div>
     </div>
         </div>

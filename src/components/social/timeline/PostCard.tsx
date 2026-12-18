@@ -749,14 +749,14 @@ export const PostCard: React.FC<PostCardProps> = ({
       }
     : isPromoter
     ? {
-        name: 'Venue Promoter',
-        colorHex: '#ffff00',
-        ringClasses: 'border-[#ffff00] text-[#ffff00] shadow-[0_0_14px_rgba(255,255,0,0.65)] ring-2 ring-[#ffff00]/35 ring-offset-1 ring-offset-zinc-950',
-        shieldClasses: 'text-[#ffff00] fill-[#ffff00]/20',
-        fullNameClass: 'text-[#ffff00]',
-        badgeDotClass: 'bg-[#ffff00] shadow-[0_0_8px_rgba(255,255,0,0.85)]',
-        badgeTextClass: 'text-[#ffff00]',
-        tagLabel: 'Venue Promoter'
+        name: 'Promoter',
+        colorHex: '#eab308',
+        ringClasses: 'border-amber-400 text-amber-400 shadow-[0_0_14px_rgba(245,158,11,0.55)] ring-2 ring-amber-400/35 ring-offset-1 ring-offset-zinc-950',
+        shieldClasses: 'text-amber-400 fill-amber-400/20',
+        fullNameClass: 'text-amber-400',
+        badgeDotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.85)]',
+        badgeTextClass: 'text-amber-400',
+        tagLabel: 'Promoter'
       }
     : isIndustryPro
     ? {
@@ -1037,13 +1037,16 @@ export const PostCard: React.FC<PostCardProps> = ({
   const locationDisplay = post.location || post.venue;
 
   // Tag display determination
-  const displayTag = post.tag || (
+  const rawDisplayTag = post.tag || (
     post.songData ? 'SONG SHARE' :
     post.albumData ? 'ALBUM RELEASE' :
     post.pollData ? 'SLAM DISCUSSION' :
     post.tapeData ? 'LIVE BOOTLEG' :
     undefined
   );
+  const displayTag = isPromoter && rawDisplayTag && (rawDisplayTag.toUpperCase() === 'TRANSMISSION' || rawDisplayTag.toUpperCase() === 'WALL TRANSMISSION')
+    ? 'ANNOUNCEMENT'
+    : rawDisplayTag;
 
   // Calculate reactions total count
   const totalReactions = 
@@ -1349,8 +1352,8 @@ export const PostCard: React.FC<PostCardProps> = ({
 
             {/* Line 4: Role badge with glowing micro-indicator dot */}
             <div className="mt-0.5 flex items-center gap-1">
-              <span className={`text-[10px] font-mono font-bold tracking-wider uppercase flex items-center gap-1.5 ${roleTheme.badgeTextClass}`}>
-                <span className={`w-1.5 h-1.5 rounded-full inline-block ${roleTheme.badgeDotClass}`} />
+              <span className={`text-[10px] font-mono font-bold tracking-wider uppercase inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${roleTheme.badgeTextClass}`}>
+                <span className={`w-1.5 h-1.5 rounded-full inline-block shrink-0 ${roleTheme.badgeDotClass}`} />
                 {roleTheme.tagLabel}
               </span>
             </div>

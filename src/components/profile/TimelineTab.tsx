@@ -299,11 +299,11 @@ const resolvePostRoleTheme = (post: any, selectedUserProfile: any) => {
   }
   if (isPromoter) {
     return {
-      label: 'Venue Promoter',
-      colorHex: '#ffff00',
-      badgeClass: 'text-[#ffff00]',
-      dotClass: 'bg-[#ffff00] shadow-[0_0_8px_rgba(255,255,0,0.85)]',
-      borderClass: 'border-[#ffff00]'
+      label: 'Promoter',
+      colorHex: '#eab308',
+      badgeClass: 'text-amber-400',
+      dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.85)]',
+      borderClass: 'border-amber-400'
     };
   }
   if (isIndustry) {
@@ -575,6 +575,12 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
   const activeUserProfile = selectedUserProfile || targetProfile;
   const viewedCategory = resolveTargetEntityCategory(workspaceType, portalRole, selectedUserProfile, targetProfile);
   const isEntityProfile = viewedCategory !== 'personal';
+  const isPromoterTimeline = viewedCategory === 'promoter';
+  const formatPossessive = (name: string) => {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return 'this';
+    return trimmed.toLowerCase().endsWith('s') ? `${trimmed}'` : `${trimmed}'s`;
+  };
   const viewedEntityPersonaId = React.useMemo(() => {
     if (!isEntityProfile || !activeUserProfile?.name) return '';
     return String(
@@ -589,12 +595,20 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
   // Available identities to post as (personal vs active band / creative / label / promoter)
   const availableIdentities = React.useMemo(() => {
-    const list: Array<{ id: string; name: string; avatar: string | null; role: string; handle: string; type: string }> = [];
+    const list: Array<{ optionKey: string; id: string; name: string; avatar: string | null; role: string; handle: string; type: string }> = [];
+    const seenOptionKeys = new Set<string>();
+    const pushIdentity = (item: { id: string; name: string; avatar: string | null; role: string; handle: string; type: string }) => {
+      const normalizedId = String(item.id || `${item.type}_${item.name}`).trim();
+      const optionKey = `${item.type}:${normalizedId}`;
+      if (seenOptionKeys.has(optionKey)) return;
+      seenOptionKeys.add(optionKey);
+      list.push({ ...item, id: normalizedId, optionKey });
+    };
     const roleByCategory: Record<string, string> = {
       label: 'Record Label',
       band: 'Band / Artist',
       creative: 'Creative Pro',
-      promoter: 'Venue Promoter',
+      promoter: 'Promoter',
     };
 
     // 0. If viewing own entity profile (e.g., Label, Promoter, Band, Creative), prioritize it first
@@ -604,7 +618,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         .replace(/^@/, '')
         .toLowerCase()
         .replace(/[^a-z0-9_-]/g, '');
-      list.push({
+      pushIdentity({
         id: viewedEntityPersonaId || `${viewedCategory}_${eName}`,
         name: eName,
         avatar: activeUserProfile.logo_url || activeUserProfile.avatar_url || activeUserProfile.avatar || null,
@@ -621,7 +635,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     const pRole = loggedInUserInfo.role || 'Member';
     const pHandle = loggedInUserInfo.handle || '';
 
-    list.push({
+    pushIdentity({
       id: pId,
       name: pName,
       avatar: pAvatar,
@@ -638,7 +652,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           const b = JSON.parse(bandRaw);
           const bName = b.name || b.band_name;
           if (bName && !list.some(item => item.name.toLowerCase() === bName.toLowerCase())) {
-            list.push({
+            pushIdentity({
               id: b.id || b.band_id || `band_${bName}`,
               name: bName,
               avatar: b.avatar_url || b.logo_url || b.avatar || null,
@@ -656,7 +670,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         if (creativeRaw) {
           const c = JSON.parse(creativeRaw);
           if (c?.name && !list.some(item => item.name.toLowerCase() === c.name.toLowerCase())) {
-            list.push({
+            pushIdentity({
               id: c.id || `creative_${c.name}`,
               name: c.name,
               avatar: c.avatar_url || c.avatar || null,
@@ -678,14 +692,15 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     if (lastPersonaSyncKeyRef.current !== personaSyncKey) {
       lastPersonaSyncKeyRef.current = personaSyncKey;
       if (Boolean(isYou || activeUserProfile?.isYou) && isEntityProfile && viewedEntityPersonaId) {
-        setPosterPersonaId(viewedEntityPersonaId);
+        setPosterPersonaId(`${viewedCategory}:${viewedEntityPersonaId}`);
       } else {
-        setPosterPersonaId(loggedInUserInfo.id || 'personal');
+        setPosterPersonaId(`personal:${loggedInUserInfo.id || 'personal'}`);
       }
     }
-  }, [personaSyncKey, isYou, activeUserProfile?.isYou, isEntityProfile, viewedEntityPersonaId, loggedInUserInfo.id]);
+  }, [personaSyncKey, isYou, activeUserProfile?.isYou, isEntityProfile, viewedCategory, viewedEntityPersonaId, loggedInUserInfo.id]);
 
-  const activePersona = availableIdentities.find(i => i.id === posterPersonaId) || availableIdentities[0] || {
+  const activePersona = availableIdentities.find(i => i.optionKey === posterPersonaId || i.id === posterPersonaId) || availableIdentities[0] || {
+    optionKey: `personal:${loggedInUserInfo.id || 'personal'}`,
     id: loggedInUserInfo.id || 'personal',
     name: loggedInUserInfo.name || 'You',
     avatar: loggedInUserInfo.avatar || null,
@@ -1197,6 +1212,12 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
   const targetBandName = (selectedUserProfile?.band_name || (selectedUserProfile?.role === 'Band' ? selectedUserProfile?.name : '') || '').toLowerCase().trim();
 
   const getSuggestedCategories = useCallback(() => {
+    if (isPromoterTimeline) {
+      if (isEffYou) {
+        return ['ANNOUNCEMENT', 'SHOW ALERT', 'TOUR UPDATE', 'BOOKING CALL', 'GENERAL'];
+      }
+      return ['ANNOUNCEMENT', 'BOOKING INQUIRY', 'SHOW SHOUTOUT', 'VENUE FEEDBACK', 'GENERAL'];
+    }
     if (isEffYou) {
       return ['TRANSMISSION', 'STUDIO UPDATE', 'TOUR / GIG ALERT', 'RELEASE SIGNAL', 'GENERAL'];
     }
@@ -1205,7 +1226,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       return ['WALL TRANSMISSION', 'COMMISSION INQUIRY', 'PORTFOLIO REVIEW', 'COMMENDATION', 'COLLABORATION'];
     }
     if (r.includes('promoter') || r.includes('venue') || r.includes('booking')) {
-      return ['WALL TRANSMISSION', 'BOOKING INQUIRY', 'SHOW SHOUTOUT', 'VENUE FEEDBACK', 'COMMENDATION'];
+      return ['ANNOUNCEMENT', 'BOOKING INQUIRY', 'SHOW SHOUTOUT', 'VENUE FEEDBACK', 'GENERAL'];
     }
     if (r.includes('label')) {
       return ['WALL TRANSMISSION', 'DEMO SUBMISSION', 'ROSTER SHOUT', 'COLLABORATION', 'COMMENDATION'];
@@ -1214,7 +1235,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       return ['WALL TRANSMISSION', 'COMMENDATION / REVIEW', 'SHOW / TOUR SHOUT', 'COLLABORATION', 'TRACK REACTION'];
     }
     return ['WALL TRANSMISSION', 'COMMENDATION', 'SHOW SHOUTOUT', 'COLLAB INQUIRY', 'GREETING'];
-  }, [isEffYou, selectedUserProfile?.id, selectedUserProfile?.role, selectedUserProfile?.portalRole, selectedUserProfile?.workspace_type, portalRole]);
+  }, [isEffYou, isPromoterTimeline, selectedUserProfile?.id, selectedUserProfile?.role, selectedUserProfile?.portalRole, selectedUserProfile?.workspace_type, portalRole]);
 
   const handleImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1289,7 +1310,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       const newPostId = generateValidUUID();
       const nowIso = new Date().toISOString();
 
-      const defaultCategory = isDirectedPost ? 'WALL TRANSMISSION' : 'TRANSMISSION';
+      const defaultCategory = isPromoterTimeline
+        ? 'ANNOUNCEMENT'
+        : (isDirectedPost ? 'WALL TRANSMISSION' : 'TRANSMISSION');
       const tagToUse = selectedPostCategory || defaultCategory;
 
       const postDataPayload: any = {
@@ -1400,9 +1423,13 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       }
 
       triggerNotification?.(
-        isDirectedPost 
-          ? `⚡ Transmission posted directly to ${resolvedTargetName}'s timeline!`
-          : `⚡ Post published to your timeline!`
+        isDirectedPost
+          ? (isPromoterTimeline
+              ? `⚡ Post published to ${formatPossessive(resolvedTargetName)} timeline!`
+              : `⚡ Transmission posted directly to ${formatPossessive(resolvedTargetName)} timeline!`)
+          : (isPromoterTimeline
+              ? `⚡ Announcement published to your timeline!`
+              : `⚡ Post published to your timeline!`)
       );
 
       // Reset fields
@@ -1967,7 +1994,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           },
           workspace_type: resolvedWorkspaceType,
           type: postObj.type || (resolvedPollData ? 'poll' : postObj.eventData ? 'event' : postObj.merchData ? 'merch' : resolvedSongData ? 'song' : resolvedAlbumData ? 'album' : 'post'),
-          tag: postObj.tag || (resolvedPollData ? 'SLAM DISCUSSION' : postObj.eventData ? 'DIY EVENT' : postObj.merchData ? 'MERCH DROP' : resolvedSongData ? 'SONG SHARE' : resolvedAlbumData ? 'ALBUM RELEASE' : 'TRANSMISSION'),
+          tag: postObj.tag || (resolvedPollData ? 'SLAM DISCUSSION' : postObj.eventData ? 'DIY EVENT' : postObj.merchData ? 'MERCH DROP' : resolvedSongData ? 'SONG SHARE' : resolvedAlbumData ? 'ALBUM RELEASE' : (currentViewedCategory === 'promoter' ? 'ANNOUNCEMENT' : 'TRANSMISSION')),
           reactions_count: postObj.reactions?.length || 0,
           reactions: baseReactions,
           user_reactions: baseUserReactions,
@@ -2086,7 +2113,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                 },
                 workspace_type: fpWorkspace,
                 type: fp.type || (fp.pollData ? 'poll' : fpSongData ? 'song' : fpAlbumData ? 'album' : 'post'),
-                tag: fp.tag || (fp.pollData ? 'SLAM DISCUSSION' : fpSongData ? 'SONG SHARE' : fpAlbumData ? 'ALBUM RELEASE' : 'TRANSMISSION'),
+                tag: fp.tag || (fp.pollData ? 'SLAM DISCUSSION' : fpSongData ? 'SONG SHARE' : fpAlbumData ? 'ALBUM RELEASE' : (currentViewedCategory === 'promoter' ? 'ANNOUNCEMENT' : 'TRANSMISSION')),
                 reactions_count: fp.reactions?.length || 0,
                 reactions: feedReactions,
                 user_reactions: feedUserReactions,
@@ -2266,14 +2293,20 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
   return (
     <div className="space-y-4 w-full text-left font-sans">
       {/* TIMELINE DIRECT COMPOSER CARD */}
-      <div className="bg-[#0b0c10] border border-zinc-800/80 hover:border-zinc-700/80 rounded-2xl p-3.5 sm:p-4 shadow-xl transition-all relative overflow-hidden text-left w-full backdrop-blur-sm">
+      <div className={`rounded-2xl p-3.5 sm:p-4 shadow-xl transition-all relative overflow-hidden text-left w-full backdrop-blur-sm ${
+        isPromoterTimeline
+          ? 'bg-[#090a0f] border border-amber-500/25 hover:border-amber-500/40'
+          : 'bg-[#0b0c10] border border-zinc-800/80 hover:border-zinc-700/80'
+      }`}>
         {/* Subtle accent border line on top */}
         <div 
           className="absolute top-0 left-0 right-0 h-[2px]" 
           style={{ 
-            background: isEffYou 
-              ? 'linear-gradient(90deg, #00f0ff 0%, #a855f7 100%)' 
-              : 'linear-gradient(90deg, #f43f5e 0%, #fb923c 100%)' 
+            background: isPromoterTimeline
+              ? 'linear-gradient(90deg, #f59e0b 0%, #eab308 100%)'
+              : isEffYou 
+                ? 'linear-gradient(90deg, #00f0ff 0%, #a855f7 100%)' 
+                : 'linear-gradient(90deg, #f43f5e 0%, #fb923c 100%)' 
           }} 
         />
 
@@ -2281,14 +2314,21 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           <div className="text-xs font-mono font-bold text-zinc-100 tracking-wide flex items-center justify-center gap-1.5 flex-wrap">
             {isEffYou ? (
               <>
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <Sparkles className={`w-3.5 h-3.5 shrink-0 ${isPromoterTimeline ? 'text-amber-400' : 'text-cyan-400'}`} />
                 <span>POST TO YOUR TIMELINE</span>
+              </>
+            ) : isPromoterTimeline ? (
+              <>
+                <MessageSquarePlus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>
+                  POST TO <span className="text-amber-400">{formatPossessive(targetDisplayName).toUpperCase()}</span> TIMELINE
+                </span>
               </>
             ) : (
               <>
                 <MessageSquarePlus className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                 <span>
-                  TRANSMIT TO <span className="text-rose-400">@{targetHandle || targetDisplayName}</span>'S TIMELINE
+                  TRANSMIT TO <span className="text-rose-400">{formatPossessive(`@${targetHandle || targetDisplayName}`).toUpperCase()}</span> TIMELINE
                 </span>
               </>
             )}
@@ -2297,14 +2337,16 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           <p className="text-[11px] font-mono text-zinc-400 leading-snug max-w-md px-1">
             {isEffYou
               ? (isEntityProfile
-                  ? `Share an update or announcement directly to ${targetDisplayName}'s timeline`
+                  ? `Share an update or announcement directly to ${formatPossessive(targetDisplayName)} timeline`
                   : 'Share an update or announcement directly to your personal timeline')
-              : `Leave a message, transmission, or review for ${targetDisplayName}`}
+              : (isPromoterTimeline
+                  ? `Leave a booking inquiry, show shoutout, or note for ${targetDisplayName}`
+                  : `Leave a message, transmission, or review for ${targetDisplayName}`)}
           </p>
 
           {/* Active persona avatar + selector centered cleanly */}
           <div className="flex items-center justify-center gap-2 w-full pt-0.5">
-            <div className="w-7 h-7 rounded-full bg-zinc-900 border border-zinc-700 overflow-hidden flex items-center justify-center shrink-0">
+            <div className={`w-7 h-7 rounded-full bg-zinc-900 border overflow-hidden flex items-center justify-center shrink-0 ${isPromoterTimeline ? 'border-amber-500/40' : 'border-zinc-700'}`}>
               {activePersona.avatar && isValidStorageOrImageUrl(activePersona.avatar) ? (
                 <img src={activePersona.avatar} alt="" className="w-full h-full object-cover" />
               ) : (
@@ -2317,12 +2359,14 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
             {availableIdentities.length > 1 ? (
               <div className="relative max-w-[calc(100%-2.5rem)]">
                 <select
-                  value={posterPersonaId}
+                  value={activePersona.optionKey}
                   onChange={(e) => setPosterPersonaId(e.target.value)}
-                  className="w-full max-w-[260px] sm:max-w-[320px] truncate bg-zinc-900/90 border border-zinc-700/80 text-zinc-200 text-[10px] font-mono font-bold rounded-lg pl-2.5 pr-6 py-1.5 focus:outline-none focus:border-cyan-500/70 cursor-pointer appearance-none"
+                  className={`w-full max-w-[320px] sm:max-w-[360px] truncate bg-zinc-900/90 border border-zinc-700/80 text-zinc-200 text-[10px] font-mono font-bold rounded-lg pl-2.5 pr-6 py-1.5 focus:outline-none cursor-pointer appearance-none ${
+                    isPromoterTimeline ? 'focus:border-amber-500/70' : 'focus:border-cyan-500/70'
+                  }`}
                 >
                   {availableIdentities.map(persona => (
-                    <option key={persona.id} value={persona.id}>
+                    <option key={persona.optionKey} value={persona.optionKey}>
                       As: {persona.name} ({persona.role})
                     </option>
                   ))}
@@ -2346,11 +2390,19 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
               onFocus={() => setIsComposerOpen(true)}
               onChange={(e) => setNewPostText(e.target.value)}
               placeholder={
-                isEffYou 
-                  ? "What's happening in your orbit? Share a timeline update..." 
-                  : `Write something on ${targetDisplayName}'s timeline... (shoutout, review, collab request, or transmission)`
+                isPromoterTimeline
+                  ? (isEffYou
+                      ? "Share a show announcement, tour update, or booking call..."
+                      : `Write on ${formatPossessive(targetDisplayName)} timeline... (booking inquiry, show shoutout, or question)`)
+                  : (isEffYou 
+                      ? "What's happening in your orbit? Share a timeline update..." 
+                      : `Write something on ${formatPossessive(targetDisplayName)} timeline... (shoutout, review, collab request, or transmission)`)
               }
-              className="w-full bg-[#13141a] border border-zinc-800/90 focus:border-rose-500/70 rounded-xl p-3 text-xs text-zinc-100 placeholder:text-zinc-600 font-sans focus:outline-none transition-all resize-none shadow-inner"
+              className={`w-full border border-zinc-800/90 rounded-xl p-3 text-xs text-zinc-100 placeholder:text-zinc-600 font-sans focus:outline-none transition-all resize-none shadow-inner ${
+                isPromoterTimeline
+                  ? 'bg-[#0e1017] focus:border-amber-500/70'
+                  : 'bg-[#13141a] focus:border-rose-500/70'
+              }`}
             />
           </div>
 
@@ -2413,7 +2465,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   <Tag className="w-2.5 h-2.5" /> Tag:
                 </span>
                 {getSuggestedCategories().map(cat => {
-                  const defaultCat = isEffYou ? 'TRANSMISSION' : 'WALL TRANSMISSION';
+                  const defaultCat = isPromoterTimeline ? 'ANNOUNCEMENT' : (isEffYou ? 'TRANSMISSION' : 'WALL TRANSMISSION');
                   const isSelected = (selectedPostCategory || defaultCat) === cat;
                   return (
                     <button
@@ -2421,8 +2473,10 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                       type="button"
                       onClick={() => setSelectedPostCategory(cat)}
                       className={`text-[9px] font-mono px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
-                        isSelected 
-                          ? 'bg-rose-500/20 border-rose-500 text-rose-300 shadow-[0_0_8px_rgba(244,63,94,0.3)]' 
+                        isSelected
+                          ? (isPromoterTimeline
+                              ? 'bg-amber-500/15 border-amber-400/70 text-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.25)]'
+                              : 'bg-rose-500/20 border-rose-500 text-rose-300 shadow-[0_0_8px_rgba(244,63,94,0.3)]')
                           : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-300'
                       }`}
                     >
@@ -2452,7 +2506,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                     {isUploadingMedia ? (
                       <span className="animate-spin w-3 h-3 border border-white border-t-transparent rounded-full" />
                     ) : (
-                      <Upload className="w-3 h-3 text-rose-400" />
+                      <Upload className={`w-3 h-3 ${isPromoterTimeline ? 'text-amber-400' : 'text-rose-400'}`} />
                     )}
                     <span>{isUploadingMedia ? 'Uploading...' : 'Photo'}</span>
                   </button>
@@ -2474,7 +2528,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                       type="checkbox"
                       checked={broadcastToFeed}
                       onChange={(e) => setBroadcastToFeed(e.target.checked)}
-                      className="rounded border-zinc-700 bg-zinc-900 text-rose-600 focus:ring-0 w-3 h-3 cursor-pointer"
+                      className={`rounded border-zinc-700 bg-zinc-900 focus:ring-0 w-3 h-3 cursor-pointer ${isPromoterTimeline ? 'text-amber-500' : 'text-rose-600'}`}
                     />
                     <span>Broadcast to Global Feed</span>
                   </label>
@@ -2497,11 +2551,15 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmittingPost || (!newPostText.trim() && !newPostImageUrl.trim())}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-mono font-bold uppercase tracking-wider shadow-[0_0_12px_rgba(244,63,94,0.35)] transition-all cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl disabled:opacity-40 disabled:cursor-not-allowed text-xs font-mono font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                      isPromoterTimeline
+                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-zinc-950 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
+                        : 'bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white shadow-[0_0_12px_rgba(244,63,94,0.35)]'
+                    }`}
                   >
                     {isSubmittingPost ? (
                       <>
-                        <span className="animate-spin w-3 h-3 border-2 border-white border-t-transparent rounded-full" />
+                        <span className={`animate-spin w-3 h-3 border-2 border-t-transparent rounded-full ${isPromoterTimeline ? 'border-zinc-950' : 'border-white'}`} />
                         <span>Posting...</span>
                       </>
                     ) : (
@@ -2520,9 +2578,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
       {loading ? (
         <div className="py-12 text-center bg-zinc-950/40 border border-zinc-900 rounded-xl">
-          <div className="inline-block animate-spin w-5 h-5 border-2 border-rose-500 border-t-transparent rounded-full mb-2" />
+          <div className={`inline-block animate-spin w-5 h-5 border-2 border-t-transparent rounded-full mb-2 ${isPromoterTimeline ? 'border-amber-400' : 'border-rose-500'}`} />
           <p className="text-xs text-zinc-500 font-mono uppercase tracking-wider">
-            SYNCHRONIZING TIMELINE TRANSMISSIONS...
+            {isPromoterTimeline ? 'LOADING TIMELINE ANNOUNCEMENTS...' : 'SYNCHRONIZING TIMELINE TRANSMISSIONS...'}
           </p>
         </div>
       ) : posts.length > 0 ? (
@@ -2667,11 +2725,11 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
                       <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
                         <span 
-                          className="text-[9px] font-mono font-bold tracking-wider uppercase flex items-center gap-1.5"
+                          className="text-[9px] font-mono font-bold tracking-wider uppercase inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                           style={{ color: postTheme.colorHex }}
                         >
                           <span 
-                            className="w-1.5 h-1.5 rounded-full inline-block"
+                            className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
                             style={{ 
                               backgroundColor: postTheme.colorHex,
                               boxShadow: `0 0 8px ${postTheme.colorHex}` 
@@ -2681,8 +2739,12 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                         </span>
 
                         {post.is_timeline_post && (
-                          <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-rose-400/90 bg-rose-950/40 border border-rose-900/40 px-1.5 py-0.5 rounded">
-                            TIMELINE TRANSMISSION
+                          <span className={`text-[8px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded whitespace-nowrap ${
+                            isPromoterTimeline || postTheme.label === 'Promoter'
+                              ? 'text-amber-300/90 bg-amber-950/40 border border-amber-500/35'
+                              : 'text-rose-400/90 bg-rose-950/40 border border-rose-900/40'
+                          }`}>
+                            {isPromoterTimeline || postTheme.label === 'Promoter' ? 'TIMELINE POST' : 'TIMELINE TRANSMISSION'}
                           </span>
                         )}
                       </div>
@@ -2690,9 +2752,23 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[9px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-rose-400 font-mono font-bold uppercase tracking-wider">
-                      {post.tag || post.type}
-                    </span>
+                    {(() => {
+                      const isPromoterCard = isPromoterTimeline || postTheme.label === 'Promoter';
+                      const rawTag = String(post.tag || post.type || '').trim();
+                      const upperTag = rawTag.toUpperCase();
+                      const resolvedTag = isPromoterCard && (!upperTag || upperTag === 'TRANSMISSION' || upperTag === 'WALL TRANSMISSION' || upperTag === 'POST')
+                        ? 'ANNOUNCEMENT'
+                        : rawTag;
+                      return (
+                        <span className={`text-[9px] px-2 py-0.5 rounded font-mono font-bold uppercase tracking-wider whitespace-nowrap ${
+                          isPromoterCard
+                            ? 'bg-amber-500/10 border border-amber-500/35 text-amber-300'
+                            : 'bg-zinc-900 border border-zinc-800 text-rose-400'
+                        }`}>
+                          {resolvedTag}
+                        </span>
+                      );
+                    })()}
 
                     {canDeleteThisPost && (
                       pendingDeletePostId === post.id ? (
@@ -2717,7 +2793,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                           type="button"
                           onClick={() => setPendingDeletePostId(post.id)}
                           className="p-1 text-zinc-600 hover:text-rose-400 hover:bg-zinc-900/80 rounded transition-colors cursor-pointer"
-                          title="Delete transmission"
+                          title={isPromoterTimeline || postTheme.label === 'Promoter' ? 'Delete post' : 'Delete transmission'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

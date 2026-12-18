@@ -509,9 +509,8 @@ export default function App() {
   });
 
   useEffect(() => {
-    initPushClient().catch(() => {});
+    initPushClient({ promptPermission: false }).catch(() => {});
     initializeSonicActivityListeners();
-    pushManager.requestPermission().catch(() => {});
 
     // Handle deep-link URL params when opened from a closed-app push notification click
     handleInitialDeepLinkFromUrl();
@@ -4016,7 +4015,14 @@ export default function App() {
 
   const handleOpenMyProfile = () => {
     const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
-    const activeWs = userProfile?.active_workspace || userProfile?.account_type;
+    const activeWs =
+      activeTab === 'promoter'
+        ? 'promoter'
+        : activeTab === 'creative'
+        ? 'creative'
+        : activeTab === 'label'
+        ? 'label'
+        : (userProfile?.active_workspace || userProfile?.account_type);
 
     if (activeWs === 'creative') {
       const creativeName = resolveCreativeName(userProfile);
@@ -4070,20 +4076,38 @@ export default function App() {
 
     if (activeWs === 'promoter') {
       const pm = (userProfile as any)?.promoter_metadata || {};
-      const promoterName = pm.brand_name || pm.agency_name || (userProfile as any)?.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : (userProfile?.name ? `${userProfile.name} Productions` : 'Promoter Operations'));
+      const promoterEntityId =
+        (userProfile as any)?.promoter_id ||
+        (userProfile as any)?.registered_promoter_id ||
+        pm.promoter_id ||
+        pm.id ||
+        undefined;
+      const promoterName =
+        pm.brand_name ||
+        pm.business_name ||
+        pm.agency_name ||
+        (userProfile as any)?.promoter_agency ||
+        (isOwnerMiguel ? 'Nexus Live Productions' : (userProfile?.name ? `${userProfile.name} Productions` : 'Promoter Operations'));
       const promoterLogo = resolvePromoterLogo(userProfile);
       const promoterCover = resolvePromoterCover(userProfile);
-      const promoterBioText = pm.bio || (userProfile as any)?.promoter_bio || (isOwnerMiguel ? 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.' : 'Independent live event promoter.');
+      const promoterBioText =
+        pm.bio ||
+        (userProfile as any)?.promoter_bio ||
+        (isOwnerMiguel
+          ? 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.'
+          : 'Independent live event promoter.');
       const rawHandle = (userProfile as any)?.promoter_handle || resolvePromoterHandle(userProfile);
       const resolvedHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
 
       const detailPayload = {
-        id: (userProfile as any)?.promoter_id || userProfile?.id || (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
+        id: promoterEntityId || userProfile?.id || (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
+        promoter_id: promoterEntityId,
         user_id: userProfile?.id,
         email: userProfile?.email || '',
         name: promoterName,
-        legalName: userProfile?.full_name || userProfile?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Promoter User'),
-        full_name: userProfile?.full_name || userProfile?.name || (isOwnerMiguel ? 'Miguel Goregrinder Medina' : 'Promoter User'),
+        agency_name: promoterName,
+        brand_name: promoterName,
+        legalName: promoterName,
         handle: resolvedHandle,
         console_handle: resolvedHandle,
         username: resolvedHandle,
@@ -4098,17 +4122,16 @@ export default function App() {
         cover_url: promoterCover,
         promoter_cover_image: promoterCover,
         location: resolvePromoterLocation(userProfile),
-        role: 'Event Promoter',
+        role: 'Promoter',
         account_type: 'promoter',
         type: 'promoter',
         portalRole: 'promoter',
+        workspace_type: 'promoter',
         isPersonal: false,
         isPromoterProfile: true,
         is_promoter: true,
         isBandProfile: false,
         isYou: true,
-        badges: ['🎪 Event Promoter', '⚡ Nexus Live'],
-        customBadges: ['🎪 Event Promoter', '⚡ Nexus Live'],
         bio: promoterBioText,
         promoter_metadata: pm
       };

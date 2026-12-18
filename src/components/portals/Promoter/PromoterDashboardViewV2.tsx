@@ -1,12 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, Band, Offer, Show } from '../../../types';
-import { Globe, Settings, X, Lock, LogOut, Bell, MapPin, MessageSquare, CheckSquare, Check, CheckCircle2, Circle, Plus, Upload, ShoppingCart, Banknote, ChevronDown, Flame, ChevronUp, Camera, ChevronLeft, ChevronRight, Copy, Share2, ShieldCheck, Ticket } from 'lucide-react';
+import { Globe, Settings, X, Lock, LogOut, Bell, MapPin, MessageSquare, CheckSquare, Check, CheckCircle2, Circle, Plus, Upload, ShoppingCart, Banknote, ChevronDown, Flame, ChevronUp, Camera, ChevronLeft, ChevronRight, Copy, Share2, ShieldCheck, Ticket, ExternalLink } from 'lucide-react';
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
 import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
 import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from '../../../supabase';
-import { resolvePromoterLogo } from '../../../utils/bandProfileUtils';
+import {
+  resolvePromoterLogo,
+  resolvePromoterCover,
+  resolvePromoterName,
+  resolvePromoterHandle,
+  resolvePromoterBio,
+  resolvePromoterLocation,
+} from '../../../utils/bandProfileUtils';
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
 import { useLocalePreferences, formatCurrency, normalizeCurrencyCode } from '../../../utils/localePreferences';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
@@ -1870,6 +1877,76 @@ export default function PromoterDashboardViewV2({
                     </span>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pm = (userProfile as any)?.promoter_metadata || {};
+                          const promoterEntityId =
+                            (userProfile as any)?.promoter_id ||
+                            (userProfile as any)?.registered_promoter_id ||
+                            pm?.promoter_id ||
+                            pm?.id ||
+                            undefined;
+                          const promoterName =
+                            resolvePromoterName(userProfile) ||
+                            pm?.business_name ||
+                            pm?.brand_name ||
+                            'Promoter HQ';
+                          const rawHandle = resolvePromoterHandle(userProfile) || 'promoter';
+                          const normalizedHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+                          const promoterLogo = resolvePromoterLogo(userProfile);
+                          const promoterCover = resolvePromoterCover(userProfile);
+                          const detailPayload = {
+                            id: promoterEntityId || userProfile?.id || 'promoter_profile',
+                            promoter_id: promoterEntityId,
+                            user_id: userProfile?.id,
+                            email: userProfile?.email || '',
+                            name: promoterName,
+                            agency_name: promoterName,
+                            brand_name: promoterName,
+                            legalName: promoterName,
+                            handle: normalizedHandle,
+                            console_handle: normalizedHandle,
+                            username: normalizedHandle,
+                            avatar: promoterLogo,
+                            avatar_url: promoterLogo,
+                            logo: promoterLogo,
+                            logo_url: promoterLogo,
+                            promoter_logo: promoterLogo,
+                            banner: promoterCover,
+                            banner_url: promoterCover,
+                            cover: promoterCover,
+                            cover_url: promoterCover,
+                            promoter_cover_image: promoterCover,
+                            location: resolvePromoterLocation(userProfile),
+                            role: 'Promoter',
+                            account_type: 'promoter',
+                            type: 'promoter',
+                            portalRole: 'promoter',
+                            workspace_type: 'promoter',
+                            isPersonal: false,
+                            isPromoterProfile: true,
+                            is_promoter: true,
+                            isBandProfile: false,
+                            isYou: true,
+                            bio: resolvePromoterBio(userProfile),
+                            promoter_metadata: pm,
+                          };
+                          if (setPortalActiveTab) {
+                            setPortalActiveTab('social');
+                            setTimeout(() => {
+                              window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+                            }, 120);
+                          } else {
+                            window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+                          }
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 hover:border-amber-400 text-amber-200 hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1.5 text-[10px] font-mono font-black uppercase tracking-wider whitespace-nowrap"
+                        title="Preview Promoter Public Profile"
+                      >
+                        <ExternalLink className="w-3 h-3 text-amber-400 shrink-0" />
+                        <span>Public Profile</span>
+                      </button>
                       <label
                         className="w-8 h-8 rounded-lg bg-[#10131b] hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/50 text-zinc-400 hover:text-amber-300 transition-colors cursor-pointer flex items-center justify-center"
                         title="Change cover banner"
@@ -1880,12 +1957,12 @@ export default function PromoterDashboardViewV2({
                       <button
                         type="button"
                         onClick={() => {
-                          const handleSlug = userProfile.console_handle || 'hq';
+                          const handleSlug = resolvePromoterHandle(userProfile) || 'promoter';
                           const appOrigin = typeof window !== 'undefined' ? window.location.origin : '';
                           const shareUrl = appOrigin ? `${appOrigin}/?promoter=${encodeURIComponent(handleSlug)}` : `@${handleSlug}`;
                           if (navigator.share && appOrigin) {
                             navigator.share({
-                              title: (userProfile.promoter_metadata?.business_name) || 'Promoter HQ',
+                              title: resolvePromoterName(userProfile) || (userProfile.promoter_metadata?.business_name) || 'Promoter HQ',
                               url: shareUrl,
                             }).catch(() => {});
                           } else {
@@ -1939,7 +2016,7 @@ export default function PromoterDashboardViewV2({
 
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <h1 className="text-base sm:text-xl font-black uppercase tracking-tight text-white leading-snug break-words">
-                        {(userProfile.promoter_metadata?.business_name) || 'PROMOTER HQ'}
+                        {resolvePromoterName(userProfile) || (userProfile.promoter_metadata?.business_name) || 'PROMOTER HQ'}
                       </h1>
 
                       {/* Copyable Promoter Handle & Link */}
@@ -1947,7 +2024,7 @@ export default function PromoterDashboardViewV2({
                         <button
                           type="button"
                           onClick={() => {
-                            const handleSlug = userProfile.console_handle || 'hq';
+                            const handleSlug = resolvePromoterHandle(userProfile) || 'promoter';
                             const appOrigin = typeof window !== 'undefined' ? window.location.origin : '';
                             const handleUrl = appOrigin ? `${appOrigin}/?promoter=${encodeURIComponent(handleSlug)}` : `@${handleSlug}`;
                             navigator.clipboard?.writeText(handleUrl).catch(() => {});
@@ -1959,7 +2036,7 @@ export default function PromoterDashboardViewV2({
                           title="Copy promoter profile link"
                         >
                           <span className="truncate">
-                            @{userProfile.console_handle || 'hq'}
+                            @{resolvePromoterHandle(userProfile) || 'promoter'}
                           </span>
                           {copiedHandle ? (
                             <Check className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -2507,10 +2584,8 @@ export default function PromoterDashboardViewV2({
               <PromoterSettingsTab 
                 userProfile={userProfile} 
                 setUserProfile={setUserProfile} 
-                activeClearanceLevel={5} 
+                shows={shows}
                 showLocalToast={safeTriggerNotification} 
-                setLabelOAuthProcessor={() => {}}
-                setLabelOAuthStep={() => {}}
                 onLogout={onLogout}
                 initialExpandedSection={settingsFocusSection}
               />

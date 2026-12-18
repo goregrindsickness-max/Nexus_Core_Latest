@@ -223,6 +223,31 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     targetRole.includes('record label')
   );
 
+  // Explicit Promoter check evaluated BEFORE Creative metadata fallback so multi-role users with creative_metadata never get hijacked into CreativeProfileCard
+  const isExplicitPromoterTarget = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
+    baseTarget?.type === 'promoter' ||
+    baseTarget?.account_type === 'promoter' ||
+    baseTarget?.isPromoterProfile === true ||
+    baseTarget?.is_promoter === true ||
+    baseTarget?.workspace_type === 'promoter' ||
+    baseTarget?.portalRole === 'promoter' ||
+    targetRole === 'promoter' ||
+    targetRole === 'event promoter' ||
+    targetRole === 'venue promoter' ||
+    targetRole.includes('promoter') ||
+    (typeof baseTarget?.name === 'string' && (baseTarget.name.toLowerCase().includes('nexus live') || baseTarget.name.toLowerCase().includes('pure domination') || baseTarget.name.toLowerCase().includes('domination fest'))) ||
+    (typeof baseTarget?.entity_name === 'string' && (baseTarget.entity_name.toLowerCase().includes('nexus live') || baseTarget.entity_name.toLowerCase().includes('pure domination') || baseTarget.entity_name.toLowerCase().includes('domination fest'))) ||
+    (typeof baseTarget?.agency_name === 'string' && baseTarget.agency_name.toLowerCase().includes('nexus live'))
+  );
+
+  if (isExplicitPromoterTarget) {
+    return (
+      <Suspense fallback={null}>
+        <PromoterProfileCard {...props} />
+      </Suspense>
+    );
+  }
+
   // 1. Explicit Creative Profile / Workspace check
   const isCreative = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
     baseTarget?.type === 'creative' || 
@@ -250,20 +275,8 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     );
   }
 
-  // 2. Explicit Promoter Profile / Workspace check
+  // 2. Fallback Promoter Profile / Workspace check (metadata / venue / booking signals)
   const isPromoter = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
-    baseTarget?.type === 'promoter' || 
-    baseTarget?.account_type === 'promoter' || 
-    baseTarget?.isPromoterProfile === true || 
-    baseTarget?.is_promoter === true ||
-    baseTarget?.workspace_type === 'promoter' ||
-    baseTarget?.portalRole === 'promoter' ||
-    targetRole === 'promoter' ||
-    targetRole === 'event promoter' ||
-    targetRole === 'venue promoter' ||
-    (typeof baseTarget?.name === 'string' && (baseTarget.name.toLowerCase().includes('nexus live') || baseTarget.name.toLowerCase().includes('promoter') || baseTarget.name.toLowerCase().includes('pure domination') || baseTarget.name.toLowerCase().includes('domination fest'))) ||
-    (typeof baseTarget?.entity_name === 'string' && (baseTarget.entity_name.toLowerCase().includes('nexus live') || baseTarget.entity_name.toLowerCase().includes('promoter') || baseTarget.entity_name.toLowerCase().includes('pure domination') || baseTarget.entity_name.toLowerCase().includes('domination fest'))) ||
-    (typeof baseTarget?.agency_name === 'string' && (baseTarget.agency_name.toLowerCase().includes('nexus live') || baseTarget.agency_name.toLowerCase().includes('promoter'))) ||
     Boolean(baseTarget?.promoter_metadata) ||
     Boolean(baseTarget?.promoter_agency) ||
     Boolean(baseTarget?.promoter_logo) ||

@@ -41,6 +41,9 @@ import {
   resolvePromoterName, 
   resolvePromoterHandle,
   resolvePromoterLogo,
+  resolvePromoterCover,
+  resolvePromoterBio,
+  resolvePromoterLocation,
   resolveBandName,
   resolveBandHandle,
   isFallbackPersonalCover,
@@ -729,7 +732,7 @@ export function AppNavigationBar({
                         setUserProfile(updated as any);
                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
                         if (isCreativeAcc) setActiveTab('creative');
-                        else if (isPromoterAcc) setActiveTab('promoter');
+                        else if (isPromoterAcc) setActiveTab('social');
                         else if (isLabelAcc) setActiveTab('label');
                         else if (isBandAcc) setActiveTab('home-v2');
                         else setActiveTab('social');
@@ -738,6 +741,25 @@ export function AppNavigationBar({
                         // Give React a moment to render the view if it isn't already
                         setTimeout(() => {
                           const isOwnerMiguel = isMiguelNameOrProfile(updated);
+                          const promoterEntityId =
+                            (updated as any)?.promoter_id ||
+                            (updated as any)?.registered_promoter_id ||
+                            (updated as any)?.promoter_metadata?.promoter_id ||
+                            (updated as any)?.promoter_metadata?.id ||
+                            undefined;
+                          const resolvedPromoterBrand =
+                            resolvePromoterName(updated) ||
+                            (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations');
+                          const resolvedPromoterRawHandle =
+                            (updated as any)?.promoter_handle || resolvePromoterHandle(updated);
+                          const resolvedPromoterHandle = resolvedPromoterRawHandle.startsWith('@')
+                            ? resolvedPromoterRawHandle
+                            : `@${resolvedPromoterRawHandle}`;
+                          const resolvedPromoterLogoUrl = resolvePromoterLogo(updated);
+                          const resolvedPromoterCoverUrl = resolvePromoterCover(updated);
+                          const resolvedPromoterLoc = resolvePromoterLocation(updated);
+                          const resolvedPromoterBioText = resolvePromoterBio(updated);
+
                           window.dispatchEvent(new CustomEvent('openPublicProfile', {
                             detail: isCreativeAcc ? {
                               id: updated?.id || null,
@@ -764,38 +786,38 @@ export function AppNavigationBar({
                               console_handle: (updated as any)?.creative_handle || updated?.console_handle || (isOwnerMiguel ? 'vortexgraphics' : 'creative'),
                               creative_metadata: (updated as any)?.creative_metadata || {}
                             } : isPromoterAcc ? {
-                              id: (updated as any)?.promoter_id || updated?.id || (isOwnerMiguel ? 'promoter:nexuslive' : 'promoter:user'),
-                              name: (updated as any)?.promoter_metadata?.brand_name || (updated as any)?.promoter_metadata?.agency_name || (updated as any)?.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations'),
-                              legalName: (updated as any)?.promoter_metadata?.brand_name || (updated as any)?.promoter_agency || (isOwnerMiguel ? 'Nexus Live Productions' : 'Promoter Operations'),
-                              handle: isOwnerMiguel ? '@NexusLive' : `@${updated?.console_handle || 'promoter'}`,
-                              console_handle: isOwnerMiguel ? '@NexusLive' : `@${updated?.console_handle || 'promoter'}`,
-                              username: isOwnerMiguel ? '@NexusLive' : `@${updated?.console_handle || 'promoter'}`,
-                              ...(() => {
-                                const resolvedPLogo = resolvePromoterLogo(updated);
-                                return {
-                                  avatar: resolvedPLogo,
-                                  avatar_url: resolvedPLogo,
-                                  logo: resolvedPLogo,
-                                  logo_url: resolvedPLogo,
-                                  promoter_logo: resolvedPLogo,
-                                };
-                              })(),
-                              banner: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
-                              banner_url: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
-                              cover: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
-                              cover_url: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
-                              promoter_cover_image: (updated as any)?.promoter_cover_image || (updated as any)?.promoter_metadata?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_cover') : null) || (isOwnerMiguel ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635' : updated?.banner_url || null),
-                              location: updated?.city ? `${updated.city}, ${(updated as any)?.state || 'TX'}` : 'Denison, TX',
-                              role: 'Event Promoter',
+                              id: promoterEntityId || updated?.id || (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter:user'),
+                              promoter_id: promoterEntityId,
+                              user_id: updated?.id,
+                              name: resolvedPromoterBrand,
+                              agency_name: resolvedPromoterBrand,
+                              brand_name: resolvedPromoterBrand,
+                              legalName: resolvedPromoterBrand,
+                              handle: resolvedPromoterHandle,
+                              console_handle: resolvedPromoterHandle,
+                              username: resolvedPromoterHandle,
+                              avatar: resolvedPromoterLogoUrl,
+                              avatar_url: resolvedPromoterLogoUrl,
+                              logo: resolvedPromoterLogoUrl,
+                              logo_url: resolvedPromoterLogoUrl,
+                              promoter_logo: resolvedPromoterLogoUrl,
+                              banner: resolvedPromoterCoverUrl,
+                              banner_url: resolvedPromoterCoverUrl,
+                              cover: resolvedPromoterCoverUrl,
+                              cover_url: resolvedPromoterCoverUrl,
+                              promoter_cover_image: resolvedPromoterCoverUrl,
+                              location: resolvedPromoterLoc,
+                              role: 'Promoter',
                               type: 'promoter',
                               account_type: 'promoter',
+                              portalRole: 'promoter',
+                              workspace_type: 'promoter',
                               isPromoterProfile: true,
+                              is_promoter: true,
                               isPersonal: false,
                               isBandProfile: false,
                               isYou: true,
-                              badges: isOwnerMiguel ? ['🎪 Event Promoter', '⚡ Nexus Live'] : ['🎪 Event Promoter'],
-                              customBadges: isOwnerMiguel ? ['🎪 Event Promoter', '⚡ Nexus Live'] : ['🎪 Event Promoter'],
-                              bio: (updated as any)?.promoter_metadata?.bio || (updated as any)?.promoter_bio || (isOwnerMiguel ? 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.' : 'Independent concert promoter and live events coordinator.'),
+                              bio: resolvedPromoterBioText,
                               promoter_metadata: (updated as any)?.promoter_metadata || {}
                             } : (() => {
                               const isOwnerMiguel = isMiguelNameOrProfile(updated);

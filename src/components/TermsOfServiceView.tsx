@@ -28,6 +28,7 @@ interface TermsOfServiceViewProps {
   isRegistrationModal?: boolean;
   onAgreeAndAccept?: () => void;
   onDeclineAndExit?: () => void;
+  isEmbedded?: boolean;
 }
 
 export default function TermsOfServiceView({ 
@@ -36,6 +37,7 @@ export default function TermsOfServiceView({
   isRegistrationModal = false,
   onAgreeAndAccept,
   onDeclineAndExit,
+  isEmbedded = false,
 }: TermsOfServiceViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'terms' | 'privacy'>('terms');
   
@@ -75,21 +77,23 @@ export default function TermsOfServiceView({
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#07090e] text-zinc-100 font-sans">
-      {/* Floating Back Button */}
-      <div className="fixed top-4 left-4 md:top-6 md:left-6 z-[100]">
-        <button 
-          onClick={onBack}
-          className="w-10 h-10 rounded-full border border-emerald-500/30 hover:border-emerald-500/60 bg-black/85 flex items-center justify-center transition-all hover:bg-zinc-900 text-emerald-400 hover:shadow-[0_0_15px_rgba(16,185,129,0.3)] cursor-pointer group"
-          title="Go Back"
-          aria-label="Go Back"
-        >
-          <ChevronLeft className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform stroke-[2.5]" />
-        </button>
-      </div>
+    <div className={`flex flex-col ${isEmbedded ? '' : 'min-h-screen'} bg-[#07090e] text-zinc-100 font-sans`}>
+      {/* Floating Back Button (hidden when embedded in an accordion) */}
+      {!isEmbedded && (
+        <div className="fixed top-4 left-4 md:top-6 md:left-6 z-[100]">
+          <button 
+            onClick={onBack}
+            className="w-10 h-10 rounded-full border border-emerald-500/30 hover:border-emerald-500/60 bg-black/85 flex items-center justify-center transition-all hover:bg-zinc-900 text-emerald-400 hover:shadow-[0_0_15px_rgba(16,185,129,0.3)] cursor-pointer group"
+            title="Go Back"
+            aria-label="Go Back"
+          >
+            <ChevronLeft className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform stroke-[2.5]" />
+          </button>
+        </div>
+      )}
 
       {/* Header Bar */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#11131a] border-b border-zinc-850 sticky top-0 z-20 shadow-lg pl-16 md:pl-20">
+      <div className={`flex items-center justify-between gap-3 px-4 py-3 bg-[#11131a] border-b border-zinc-850 ${isEmbedded ? '' : 'sticky top-0 z-20 pl-16 md:pl-20'} shadow-lg`}>
         <span className="font-display font-bold text-base text-white tracking-wide">Legal & Compliance Center</span>
       </div>
 

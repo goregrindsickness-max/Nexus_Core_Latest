@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { UserProfile } from '../../../types';
 import { resolvePromoterLogo, PROMOTER_DEFAULT_AVATAR } from '../../../utils/bandProfileUtils';
 import { 
-  X, Trash2, Globe, Upload, Disc, Banknote, ChevronLeft, Settings,
-  Star, Palette, RefreshCw, Phone, Check, Plus
+  Trash2, Globe, Upload, Disc, ChevronLeft, Settings,
+  Palette, Check, Plus
 } from 'lucide-react';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import SettingsView from '../../SettingsView';
@@ -15,15 +15,89 @@ import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
 import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from '../../../supabase';
 import { GENRE_CLUSTERS } from '../../auth/authConstants';
 import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntitiesSection';
-import { authFetch } from '../../../utils/apiConfig';
 import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../../constants/location';
-import { SUPPORTED_CURRENCIES, useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../utils/localePreferences';
+import { SUPPORTED_CURRENCIES, useLocalePreferences, getCurrencySymbol } from '../../../utils/localePreferences';
 import { PROMOTER_BILLING_MATRIX, normalizePromoterTierKey, type CanonicalPromoterTierId } from '../../../config/promoterBilling';
-import { openSafeExternalUrl } from '../../../utils/financeExport';
 import {
   readScopedStorageItem,
   writeScopedStorageItem,
 } from '../../../utils/scopedStorage';
+
+interface PromoterTeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status?: 'active' | 'invited';
+  invited_at?: string;
+}
+
+interface PromoterBookingPolicies {
+  radius_clause: string;
+  age_policy: string;
+  cancellation_policy: string;
+  guestlist_policy: string;
+  load_in_notes: string;
+}
+
+function resolveInitialTeamMembers(profile: UserProfile | null | undefined): PromoterTeamMember[] {
+  const metaMembers = profile?.promoter_metadata?.team_members;
+  if (Array.isArray(metaMembers) && metaMembers.length > 0) {
+    return metaMembers.filter((m: any) => m && (m.email || m.name));
+  }
+  try {
+    const saved = readScopedStorageItem('nexus_promoter_team_members', profile?.id);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (_) {}
+  if (profile?.email || profile?.name) {
+    return [{
+      id: profile.id || 'u1',
+      name: profile.name || 'Promoter Leader',
+      email: profile.email || '',
+      role: 'CHIEF OPERATOR / PROMOTER',
+      status: 'active',
+    }];
+  }
+  return [];
+}
+
+function resolveInitialBookingPolicies(profile: UserProfile | null | undefined): PromoterBookingPolicies {
+  const metaPolicies = profile?.promoter_metadata?.booking_policies;
+  if (metaPolicies && typeof metaPolicies === 'object') {
+    return {
+      radius_clause: metaPolicies.radius_clause || '',
+      age_policy: metaPolicies.age_policy || 'All Ages',
+      cancellation_policy: metaPolicies.cancellation_policy || '',
+      guestlist_policy: metaPolicies.guestlist_policy || '',
+      load_in_notes: metaPolicies.load_in_notes || '',
+    };
+  }
+  try {
+    const saved = readScopedStorageItem('nexus_promoter_booking_policies', profile?.id);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          radius_clause: parsed.radius_clause || '',
+          age_policy: parsed.age_policy || 'All Ages',
+          cancellation_policy: parsed.cancellation_policy || '',
+          guestlist_policy: parsed.guestlist_policy || '',
+          load_in_notes: parsed.load_in_notes || '',
+        };
+      }
+    }
+  } catch (_) {}
+  return {
+    radius_clause: '',
+    age_policy: 'All Ages',
+    cancellation_policy: '',
+    guestlist_policy: '',
+    load_in_notes: '',
+  };
+}
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
 function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
@@ -68,10 +142,8 @@ function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quali
 interface PromoterSettingsTabProps {
   userProfile: UserProfile;
   setUserProfile?: any;
-  activeClearanceLevel?: number;
+  shows?: any[];
   showLocalToast?: (msg: string) => void;
-  setLabelOAuthProcessor?: (proc: { id: 'stripe' | 'paypal'; name: string } | null) => void;
-  setLabelOAuthStep?: (step: number) => void;
   onLogout?: () => void;
   initialExpandedSection?: string | null;
 }
@@ -79,31 +151,17 @@ interface PromoterSettingsTabProps {
 export default function PromoterSettingsTab({ 
   userProfile, 
   setUserProfile: externalSetUserProfile, 
-  activeClearanceLevel = 5, 
+  shows = [],
   showLocalToast = (msg) => console.log(msg),
-  setLabelOAuthProcessor: externalSetLabelOAuthProcessor,
-  setLabelOAuthStep: externalSetLabelOAuthStep,
   onLogout,
   initialExpandedSection = null
 }: PromoterSettingsTabProps) {
   
-  const { preferences: localePrefs } = useLocalePreferences(null, userProfile);
+  const { preferences: localePrefs, updatePreferences } = useLocalePreferences(null, userProfile);
 
   const setUserProfile = (updatedProfile: any) => {
     if (externalSetUserProfile) {
       externalSetUserProfile(updatedProfile);
-    }
-  };
-
-  const setLabelOAuthProcessor = (proc: { id: 'stripe' | 'paypal'; name: string } | null) => {
-    if (externalSetLabelOAuthProcessor) {
-      externalSetLabelOAuthProcessor(proc);
-    }
-  };
-
-  const setLabelOAuthStep = (step: number) => {
-    if (externalSetLabelOAuthStep) {
-      externalSetLabelOAuthStep(step);
     }
   };
 
@@ -131,27 +189,14 @@ export default function PromoterSettingsTab({
   const [localLogs, setLocalLogs] = useState<string[]>([]);
   const [showSubscriptionTiers, setShowSubscriptionTiers] = useState(false);
   const [localBands, setLocalBands] = useState<any[]>([]);
-  const [localActiveBand, setLocalActiveBand] = useState<any>({ id: 'b1', name: 'Promoter Active Group' });
-  const [localActiveBandId, setLocalActiveBandId] = useState('b1');
-  const [isBandModalOpen, setIsBandModalOpen] = useState(false);
+  const [, setLocalActiveBandId] = useState('');
+  const [, setIsBandModalOpen] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
 
-  // Local states for Review / Experience feedback
-  const [reviewLeft, setReviewLeft] = useState(false);
-  const [reviewText, setReviewText] = useState('');
-  const [reviewScore, setReviewScore] = useState(5);
-  const [reviewerName, setReviewerName] = useState('');
-  const [reviewerGroup, setReviewerGroup] = useState('');
-  const [userReviews, setUserReviews] = useState<any[]>(() => {
-    const existing = localStorage.getItem('nexus_core_user_reviews');
-    if (existing) {
-      try {
-        return JSON.parse(existing);
-      } catch (e) {
-        return [];
-      }
-    }
-    return [];
-  });
+  // Booking Policies & Venue Rider Notes (persisted to promoter_metadata.booking_policies)
+  const [bookingPolicies, setBookingPolicies] = useState<PromoterBookingPolicies>(() =>
+    resolveInitialBookingPolicies(userProfile)
+  );
 
   // Promoter Profile states matching Promoter Onboarding Form
   // 1. Media Assets
@@ -160,7 +205,7 @@ export default function PromoterSettingsTab({
     return resolved === PROMOTER_DEFAULT_AVATAR ? '' : resolved;
   });
   const [promoterCoverImage, setPromoterCoverImage] = useState(
-    userProfile.promoter_cover_image || (userProfile as any)?.banner_url || userProfile.promoter_metadata?.banner_url || userProfile.promoter_metadata?.cover_url || ''
+    userProfile.promoter_cover_image || userProfile.promoter_metadata?.promoter_cover_image || userProfile.promoter_metadata?.cover_url || userProfile.promoter_metadata?.banner_url || ''
   );
 
   // 2. Section A: Agency & Operating Identity (Matching Promoter Onboarding Form Section A)
@@ -266,134 +311,108 @@ export default function PromoterSettingsTab({
   // 5. Genre Taxonomy & Booking Matrix (Matching Promoter Onboarding Form Genre Matrix)
   const [isPromoterGenresExpanded, setIsPromoterGenresExpanded] = useState(true);
   const [promoterGenres, setPromoterGenres] = useState<string[]>(() => {
-    if (Array.isArray(userProfile.promoter_metadata?.genres) && userProfile.promoter_metadata.genres.length > 0) {
+    if (Array.isArray(userProfile.promoter_metadata?.genres)) {
       return userProfile.promoter_metadata.genres;
     }
-    if (Array.isArray(userProfile.promoter_metadata?.genre_tags) && userProfile.promoter_metadata.genre_tags.length > 0) {
+    if (Array.isArray(userProfile.promoter_metadata?.genre_tags)) {
       return userProfile.promoter_metadata.genre_tags;
     }
     try {
       const savedGenres = readScopedStorageItem('nexus_promoter_genres', userProfile?.id);
       if (savedGenres) {
         const parsed = JSON.parse(savedGenres);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch (_) {}
-    return ['DEATH METAL', 'GRINDCORE', 'HARDCORE', 'PUNK ROCK', 'SLUDGE METAL'];
+    return [];
   });
   const [newGenreInput, setNewGenreInput] = useState('');
   const [targetBookingScopes, setTargetBookingScopes] = useState<string[]>(() => {
-    if (Array.isArray(userProfile.promoter_metadata?.booking_scopes) && userProfile.promoter_metadata.booking_scopes.length > 0) {
+    if (Array.isArray(userProfile.promoter_metadata?.booking_scopes)) {
       return userProfile.promoter_metadata.booking_scopes;
     }
     return ['Local Support & Openers', 'Regional Touring Packages', 'All-Ages Community Showcases'];
   });
 
-  // Subscription states
-  const [currentPlan, setCurrentPlan] = useState<CanonicalPromoterTierId>(() => {
-    const normalized = normalizePromoterTierKey(userProfile?.sub_tier);
-    if (normalized === 'regional_talent_buyer' || normalized === 'enterprise_network' || normalized === 'local_booking_agent') {
-      return normalized;
-    }
-    return 'local_booking_agent';
-  });
+  // Subscription & Team states
   const [inviteEmail, setInviteEmail] = useState('');
-  
-  // Team states
-  const [teamMembers, setTeamMembers] = useState(() => {
-    if (userProfile.email || userProfile.name) {
-      return [{ id: userProfile.id || 'u1', name: userProfile.name || 'Promoter Leader', email: userProfile.email || '', role: userProfile.role || 'CHIEF OPERATOR / PROMOTER' }];
-    }
-    return [];
-  });
-
-  // Payout Config State from V1
-  const [payoutMethod, setPayoutMethod] = useState<'stripe' | 'paypal' | 'none'>(
-    (userProfile?.promoter_metadata?.payout_method as 'stripe' | 'paypal' | 'none') || 'none'
+  const [teamMembers, setTeamMembers] = useState<PromoterTeamMember[]>(() =>
+    resolveInitialTeamMembers(userProfile)
   );
-  const [stripeAccountId, setStripeAccountId] = useState(userProfile?.promoter_metadata?.stripe_account_id || '');
-  const [paypalEmail, setPaypalEmail] = useState(userProfile?.promoter_metadata?.paypal_email || '');
-  const [isConnectingStripe, setIsConnectingStripe] = useState(false);
-  const [isConnectingPaypal, setIsConnectingPaypal] = useState(false);
-  const [isSuccessfullyConnected, setIsSuccessfullyConnected] = useState<boolean>(() => {
-    return (userProfile?.promoter_metadata?.stripe_account_id || '').startsWith('acct_');
+
+  // Re-hydrate cleanly whenever userProfile or its async promoter_metadata arrives/updates
+  const lastHydratedSnapshotRef = useRef<string>('');
+  const hydrationFingerprint = JSON.stringify({
+    id: userProfile?.id || '',
+    meta: userProfile?.promoter_metadata || null,
+    agency: userProfile?.promoter_agency || '',
+    brand: userProfile?.promoter_brand || '',
+    name: userProfile?.promoter_name || '',
+    region: userProfile?.promoter_region || '',
+    bookingEmail: userProfile?.promoter_booking_email || '',
+    logo: userProfile?.promoter_logo ?? null,
+    cover: userProfile?.promoter_cover_image ?? null,
+    currency: userProfile?.preferred_currency || '',
   });
 
-  // Sync state with userProfile
   useEffect(() => {
-    const handleOAuthMessage = (event: MessageEvent) => {
-      const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost') && !origin.includes('127.0.0.1')) {
-        return;
-      }
-      
-      if (event.data?.type === 'PAYPAL_AUTH_SUCCESS') {
-        const email = event.data.email;
-        setPaypalEmail(email);
-        setPayoutMethod('paypal');
-        setIsConnectingPaypal(false);
-        handleSaveProfile({
-          paypal_email: email,
-          payout_method: 'paypal'
-        });
-        showLocalToast('✓ PayPal Account successfully connected via secure OAuth!');
-      }
-    };
-    
-    window.addEventListener('message', handleOAuthMessage);
-    return () => window.removeEventListener('message', handleOAuthMessage);
-  }, []);
+    if (!userProfile) return;
+    if (lastHydratedSnapshotRef.current === hydrationFingerprint) return;
+    lastHydratedSnapshotRef.current = hydrationFingerprint;
 
-  useEffect(() => {
-    if (userProfile) {
-      const meta = userProfile.promoter_metadata || {};
-      const resolvedLogo = resolvePromoterLogo(userProfile);
-      setPromoterLogo(resolvedLogo === PROMOTER_DEFAULT_AVATAR ? '' : resolvedLogo);
-      setPromoterCoverImage(userProfile.promoter_cover_image || (userProfile as any)?.banner_url || meta.banner_url || meta.cover_url || '');
-      setPromoterPipeline(meta.pipeline || 'subscription');
-      setPromoterAgency(userProfile.promoter_agency || userProfile.promoter_brand || userProfile.promoter_name || meta.agency_name || meta.brand_name || meta.business_name || '');
-      setPromoterTitle(meta.title || 'TALENT BUYER');
-      setPromoterRegion(userProfile.promoter_region || meta.region || meta.target_region || meta.base_location || '');
-      setPromoterPhone(meta.phone || '');
-      setPromoterAdminEmail(meta.admin_email || userProfile.email || '');
-      setPromoterBookingEmail(userProfile.promoter_booking_email || meta.booking_email || '');
-      setPromoterVenueClass(meta.venue_class || 'Club');
-      setPromoterCapacity(String(meta.capacity || meta.home_venue?.capacity || '350'));
-      setPromoterCurrency(meta.currency || userProfile.preferred_currency || localePrefs.currency || 'USD');
-      setPromoterInstagram(meta.instagram || '');
-      setPromoterTwitter(meta.twitter || '');
-      setPromoterWebsite(meta.website || meta.portfolio_link || '');
-      setBio(meta.bio || (userProfile as any)?.promoter_bio || readScopedStorageItem('nexus_promoter_bio', userProfile?.id) || '');
+    const meta = userProfile.promoter_metadata || {};
+    const resolvedLogo = resolvePromoterLogo(userProfile);
+    setPromoterLogo(resolvedLogo === PROMOTER_DEFAULT_AVATAR ? '' : resolvedLogo);
+    setPromoterCoverImage(
+      userProfile.promoter_cover_image !== undefined
+        ? (userProfile.promoter_cover_image || '')
+        : (meta.promoter_cover_image || meta.cover_url || meta.banner_url || '')
+    );
+    setPromoterPipeline(meta.pipeline || 'subscription');
+    setPromoterAgency(userProfile.promoter_agency || userProfile.promoter_brand || userProfile.promoter_name || meta.agency_name || meta.brand_name || meta.business_name || '');
+    setPromoterTitle(meta.title || 'TALENT BUYER');
+    setPromoterRegion(userProfile.promoter_region || meta.region || meta.target_region || meta.base_location || '');
+    setPromoterPhone(meta.phone || '');
+    setPromoterAdminEmail(meta.admin_email || userProfile.email || '');
+    setPromoterBookingEmail(userProfile.promoter_booking_email || meta.booking_email || '');
+    setPromoterVenueClass(meta.venue_class || 'Club');
+    setPromoterCapacity(String(meta.capacity || meta.home_venue?.capacity || '350'));
+    setPromoterCurrency(meta.currency || userProfile.preferred_currency || localePrefs.currency || 'USD');
+    setPromoterInstagram(meta.instagram || '');
+    setPromoterTwitter(meta.twitter || '');
+    setPromoterWebsite(meta.website || meta.portfolio_link || '');
+    setBio(meta.bio || (userProfile as any)?.promoter_bio || readScopedStorageItem('nexus_promoter_bio', userProfile?.id) || '');
 
-      setPromoterLegalFullName(meta.legal_full_name || userProfile.name || '');
-      setPromoterLegalEntityType(meta.legal_entity_type || 'LLC');
-      setPromoterTaxId(meta.tax_id || '');
-      setPromoterStreetAddress(meta.street_address || meta.home_venue?.address || '');
-      setPromoterCity(meta.city || meta.home_venue?.city || '');
-      setPromoterState(meta.state || meta.state_province || meta.home_venue?.state_province || '');
-      setPromoterCountry(normalizeCountryCode(meta.country || meta.home_venue?.country || userProfile.country, 'US'));
-      setPromoterTechRider(meta.tech_rider || meta.home_venue?.gear_provided || '');
-      setPromoterSecurityMap(meta.security_map || meta.home_venue?.backline_requirements || '');
-      setPromoterDeferTechSpecs(Boolean(meta.defer_tech_specs));
-      setVenueProductionNotes(meta.venue_specs || meta.home_venue?.audio_requirements || '');
+    setPromoterLegalFullName(meta.legal_full_name || userProfile.name || '');
+    setPromoterLegalEntityType(meta.legal_entity_type || 'LLC');
+    setPromoterTaxId(meta.tax_id || '');
+    setPromoterStreetAddress(meta.street_address || meta.home_venue?.address || '');
+    setPromoterCity(meta.city || meta.home_venue?.city || '');
+    setPromoterState(meta.state || meta.state_province || meta.home_venue?.state_province || '');
+    setPromoterCountry(normalizeCountryCode(meta.country || meta.home_venue?.country || userProfile.country, 'US'));
+    setPromoterTechRider(meta.tech_rider || meta.home_venue?.gear_provided || '');
+    setPromoterSecurityMap(meta.security_map || meta.home_venue?.backline_requirements || '');
+    setPromoterDeferTechSpecs(Boolean(meta.defer_tech_specs));
+    setVenueProductionNotes(meta.venue_specs || meta.home_venue?.audio_requirements || '');
 
-      setDealStructure(meta.deal_structure || 'DOOR_SPLIT');
-      setDefaultGuarantee(String(meta.default_guarantee || '350'));
-      setDefaultSplitPercentage(String(meta.default_split_percentage || '80'));
-      setStandardHouseNut(String(meta.standard_house_nut || '150'));
-      setMerchSplitPolicy(meta.merch_split_policy || '0% - Band Keeps 100% of Merch Sales');
-      setOfferNotes(meta.offer_notes || meta.pricing_notes || '');
+    setDealStructure(meta.deal_structure || 'DOOR_SPLIT');
+    setDefaultGuarantee(String(meta.default_guarantee || '350'));
+    setDefaultSplitPercentage(String(meta.default_split_percentage || '80'));
+    setStandardHouseNut(String(meta.standard_house_nut || '150'));
+    setMerchSplitPolicy(meta.merch_split_policy || '0% - Band Keeps 100% of Merch Sales');
+    setOfferNotes(meta.offer_notes || meta.pricing_notes || '');
 
-      if (Array.isArray(meta.genres) && meta.genres.length > 0) {
-        setPromoterGenres(meta.genres);
-      } else if (Array.isArray(meta.genre_tags) && meta.genre_tags.length > 0) {
-        setPromoterGenres(meta.genre_tags);
-      }
-      if (Array.isArray(meta.booking_scopes) && meta.booking_scopes.length > 0) {
-        setTargetBookingScopes(meta.booking_scopes);
-      }
+    if (Array.isArray(meta.genres)) {
+      setPromoterGenres(meta.genres);
+    } else if (Array.isArray(meta.genre_tags)) {
+      setPromoterGenres(meta.genre_tags);
     }
-  }, [userProfile?.id]);
+    if (Array.isArray(meta.booking_scopes)) {
+      setTargetBookingScopes(meta.booking_scopes);
+    }
+    setTeamMembers(resolveInitialTeamMembers(userProfile));
+    setBookingPolicies(resolveInitialBookingPolicies(userProfile));
+  }, [hydrationFingerprint]);
 
   const PLAN_LIMITS: Record<string, number> = {
     local_booking_agent: PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.teamSeatLimit,
@@ -403,36 +422,66 @@ export default function PromoterSettingsTab({
     promoter_enterprise: PROMOTER_BILLING_MATRIX.tiers.enterprise_network.teamSeatLimit
   };
 
-  const activeTierId = normalizePromoterTierKey(userProfile?.sub_tier || currentPlan);
+  const rawSubTier = userProfile?.sub_tier;
+  const normalizedPaidTier: CanonicalPromoterTierId | null = rawSubTier
+    ? (() => {
+        const normalized = normalizePromoterTierKey(rawSubTier);
+        if (
+          normalized === 'local_booking_agent' ||
+          normalized === 'regional_talent_buyer' ||
+          normalized === 'enterprise_network'
+        ) {
+          return normalized;
+        }
+        return null;
+      })()
+    : null;
+  const isPaidPromoterTier = Boolean(normalizedPaidTier);
+  const activeTierId = normalizedPaidTier || 'local_booking_agent';
   const currentLimit = PLAN_LIMITS[activeTierId] || PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.teamSeatLimit;
   const occupiedSeats = teamMembers.length;
   const isLimitReached = occupiedSeats >= currentLimit;
 
-  // Invite handling
-  const handleInvite = () => {
+  const persistTeamMembers = async (updated: PromoterTeamMember[], successMessage: string) => {
+    setTeamMembers(updated);
+    try {
+      writeScopedStorageItem('nexus_promoter_team_members', userProfile?.id, JSON.stringify(updated));
+    } catch (_) {}
+    await handleSavePromoterProfile({ team_members: updated }, { successMessage });
+  };
+
+  // Invite handling (persisted to Supabase promoter_metadata.team_members + scopedStorage)
+  const handleInvite = async () => {
     if (isLimitReached) return;
-    if (!inviteEmail.trim()) return;
+    const cleanEmail = inviteEmail.trim();
+    if (!cleanEmail) return;
+    if (teamMembers.some((m) => m.email.toLowerCase() === cleanEmail.toLowerCase())) {
+      showLocalToast(`${cleanEmail} is already listed on your promoter team.`);
+      return;
+    }
     
-    const newMember = {
+    const newMember: PromoterTeamMember = {
       id: `u${Date.now()}`,
       name: 'Pending Collaborator',
-      email: inviteEmail,
-      role: 'PROMOTER / CREW'
+      email: cleanEmail,
+      role: 'PROMOTER / CREW',
+      status: 'invited',
+      invited_at: new Date().toISOString(),
     };
     
-    setTeamMembers(prev => [...prev, newMember]);
+    const updated = [...teamMembers, newMember];
     setInviteEmail('');
-    showLocalToast(`Invitation sent to ${inviteEmail}.`);
+    await persistTeamMembers(updated, `✓ Invitation saved for ${cleanEmail}.`);
   };
 
-  const handleRemove = (id: string) => {
-    setTeamMembers(prev => prev.filter(m => m.id !== id));
-    showLocalToast(`Collaborator removed from promoter group.`);
+  const handleRemove = async (id: string) => {
+    const updated = teamMembers.filter(m => m.id !== id);
+    await persistTeamMembers(updated, '✓ Collaborator removed from promoter team.');
   };
 
-  const handleRoleChange = (id: string, newRole: string) => {
-    setTeamMembers(prev => prev.map(m => m.id === id ? { ...m, role: newRole } : m));
-    showLocalToast(`Updated member role to ${newRole}.`);
+  const handleRoleChange = async (id: string, newRole: string) => {
+    const updated = teamMembers.map(m => m.id === id ? { ...m, role: newRole } : m);
+    await persistTeamMembers(updated, `✓ Updated member role to ${newRole}.`);
   };
 
   // Image Uploads
@@ -446,11 +495,10 @@ export default function PromoterSettingsTab({
             const publicUrl = await uploadBase64ToStorage(compressed, 'community-bands', userProfile.id, 'promoter-avatar');
             setPromoterLogo(publicUrl);
             setUserProfile((prev: any) => ({ ...prev, promoter_logo: publicUrl }));
-            // Persist to Supabase
             const supabase = getSupabase();
             if (supabase && userProfile?.id) {
               const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
-              await executeWithSchemaResilience(
+              const { error: profileErr } = await executeWithSchemaResilience(
                 async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
                 {
                   promoter_metadata: {
@@ -460,16 +508,19 @@ export default function PromoterSettingsTab({
                   }
                 }
               );
+              if (profileErr) throw profileErr;
               if (promoterId) {
-                await executeWithSchemaResilience(
+                const { error: promoterErr } = await executeWithSchemaResilience(
                   async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
                   { id: promoterId, promoter_logo: publicUrl, logo_url: publicUrl }
                 );
+                if (promoterErr) console.warn('Promoter table logo sync warning:', promoterErr);
               }
             }
-            showLocalToast("Promoter avatar updated successfully.");
-          } catch (err) {
-            console.error("Avatar upload failed:", err);
+            showLocalToast('✓ Promoter emblem updated successfully.');
+          } catch (err: any) {
+            console.error('Avatar upload failed:', err);
+            showLocalToast(`⚠️ Failed to upload emblem: ${err?.message || 'Storage or database error'}`);
           }
         }
       };
@@ -491,7 +542,7 @@ export default function PromoterSettingsTab({
             const supabase = getSupabase();
             if (supabase && userProfile?.id) {
               const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
-              await executeWithSchemaResilience(
+              const { error: profileErr } = await executeWithSchemaResilience(
                 async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
                 {
                   promoter_metadata: {
@@ -502,16 +553,19 @@ export default function PromoterSettingsTab({
                   }
                 }
               );
+              if (profileErr) throw profileErr;
               if (promoterId) {
-                await executeWithSchemaResilience(
+                const { error: promoterErr } = await executeWithSchemaResilience(
                   async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
                   { id: promoterId, promoter_cover_image: publicUrl, cover_url: publicUrl, banner_url: publicUrl }
                 );
+                if (promoterErr) console.warn('Promoter table banner sync warning:', promoterErr);
               }
             }
-            showLocalToast("Billboard portfolio cover banner updated successfully.");
-          } catch (err) {
-            console.error("Banner upload failed:", err);
+            showLocalToast('✓ Promoter cover banner updated successfully.');
+          } catch (err: any) {
+            console.error('Banner upload failed:', err);
+            showLocalToast(`⚠️ Failed to upload cover banner: ${err?.message || 'Storage or database error'}`);
           }
         }
       };
@@ -519,20 +573,10 @@ export default function PromoterSettingsTab({
     }
   };
 
-  // Persist Profile changes helper
-  const handleSaveProfile = async (overrides?: Partial<{
-    payout_method: 'stripe' | 'paypal' | 'none';
-    stripe_account_id: string;
-    paypal_email: string;
-  }>) => {
-    handleSavePromoterProfile({
-      payout_method: overrides?.payout_method !== undefined ? overrides.payout_method : payoutMethod,
-      stripe_account_id: overrides?.stripe_account_id !== undefined ? overrides.stripe_account_id : stripeAccountId,
-      paypal_email: overrides?.paypal_email !== undefined ? overrides.paypal_email.trim() : paypalEmail.trim()
-    });
-  };
-
-  const handleSavePromoterProfile = async (overrides?: any) => {
+  const handleSavePromoterProfile = async (
+    overrides?: any,
+    options?: { successMessage?: string }
+  ): Promise<boolean> => {
     const pAgency = overrides?.promoter_agency !== undefined ? overrides.promoter_agency : (overrides?.agency_name !== undefined ? overrides.agency_name : promoterAgency);
     const pTitle = overrides?.promoter_title !== undefined ? overrides.promoter_title : (overrides?.title !== undefined ? overrides.title : promoterTitle);
     const pRegion = overrides?.promoter_region !== undefined ? overrides.promoter_region : (overrides?.region !== undefined ? overrides.region : promoterRegion);
@@ -566,9 +610,8 @@ export default function PromoterSettingsTab({
     const pOfferNotes = overrides?.offer_notes !== undefined ? overrides.offer_notes : offerNotes;
     const pGenres = overrides?.genres !== undefined ? overrides.genres : promoterGenres;
     const pScopes = overrides?.booking_scopes !== undefined ? overrides.booking_scopes : targetBookingScopes;
-    const pPayout = overrides?.payout_method !== undefined ? overrides.payout_method : payoutMethod;
-    const pStripeId = overrides?.stripe_account_id !== undefined ? overrides.stripe_account_id : stripeAccountId;
-    const pPaypalEmail = overrides?.paypal_email !== undefined ? overrides.paypal_email : paypalEmail;
+    const pTeamMembers = overrides?.team_members !== undefined ? overrides.team_members : teamMembers;
+    const pBookingPolicies = overrides?.booking_policies !== undefined ? overrides.booking_policies : bookingPolicies;
     const pLogo = overrides?.promoter_logo !== undefined ? overrides.promoter_logo : promoterLogo;
     const pCover = overrides?.promoter_cover_image !== undefined ? overrides.promoter_cover_image : promoterCoverImage;
 
@@ -584,8 +627,15 @@ export default function PromoterSettingsTab({
       backline_requirements: pSecurityMap.trim()
     };
 
-    const resolvedLogo = pLogo || userProfile?.promoter_logo || '';
-    const resolvedCover = pCover || userProfile?.promoter_cover_image || '';
+    const hasLogoOverride = overrides?.promoter_logo !== undefined;
+    const hasCoverOverride = overrides?.promoter_cover_image !== undefined;
+    const resolvedLogo = hasLogoOverride ? overrides.promoter_logo : (pLogo !== '' ? pLogo : '');
+    const resolvedCover = hasCoverOverride ? overrides.promoter_cover_image : (pCover !== '' ? pCover : '');
+
+    // Keep global locale preferences synced with promoter default currency
+    if (pCurrency) {
+      updatePreferences({ currency: pCurrency as any });
+    }
 
     const changedMetadataFields: Record<string, any> = {
       agency_name: pAgency.trim(),
@@ -627,24 +677,24 @@ export default function PromoterSettingsTab({
       genres: pGenres,
       genre_tags: pGenres,
       booking_scopes: pScopes,
-      payout_method: pPayout,
-      stripe_account_id: pStripeId,
-      paypal_email: pPaypalEmail,
+      team_members: pTeamMembers,
+      booking_policies: pBookingPolicies,
       home_venue: updatedHomeVenue,
-      ...(resolvedLogo ? { logo_url: resolvedLogo } : {}),
-      ...(resolvedCover ? { banner_url: resolvedCover } : {})
+      ...(hasLogoOverride || resolvedLogo ? { promoter_logo: resolvedLogo, logo_url: resolvedLogo } : {}),
+      ...(hasCoverOverride || resolvedCover ? { promoter_cover_image: resolvedCover, cover_url: resolvedCover, banner_url: resolvedCover } : {})
     };
 
     setUserProfile((prev: any) => ({
       ...prev,
+      preferred_currency: pCurrency,
       promoter_agency: pAgency.trim(),
       promoter_brand: pAgency.trim(),
       promoter_name: pAgency.trim(),
       promoter_title: pTitle.trim(),
       promoter_region: pRegion.trim(),
       promoter_booking_email: pBookingEmail.trim(),
-      promoter_logo: pLogo || prev?.promoter_logo,
-      promoter_cover_image: pCover || prev?.promoter_cover_image,
+      promoter_logo: hasLogoOverride ? resolvedLogo : (pLogo !== undefined ? pLogo : prev?.promoter_logo),
+      promoter_cover_image: hasCoverOverride ? resolvedCover : (pCover !== undefined ? pCover : prev?.promoter_cover_image),
       promoter_bio: pBio.trim(),
       promoter_metadata: {
         ...(prev?.promoter_metadata || {}),
@@ -652,99 +702,121 @@ export default function PromoterSettingsTab({
       }
     }));
 
-    const supabase = getSupabase();
-    if (supabase && userProfile?.id) {
-      const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
-      let remotePromoterMeta: Record<string, any> = {};
-      try {
-        const { data: remoteProfile } = await supabase
-          .from('profiles')
-          .select('promoter_metadata')
-          .eq('id', userProfile.id)
-          .maybeSingle();
-        if (remoteProfile?.promoter_metadata && typeof remoteProfile.promoter_metadata === 'object' && !Array.isArray(remoteProfile.promoter_metadata)) {
-          remotePromoterMeta = remoteProfile.promoter_metadata as Record<string, any>;
-        }
-      } catch (_) {}
-
-      const mergedMetadata = {
-        ...(userProfile?.promoter_metadata || {}),
-        ...remotePromoterMeta,
-        ...changedMetadataFields,
-        home_venue: {
-          ...(remotePromoterMeta?.home_venue || {}),
-          ...updatedHomeVenue
-        }
-      };
-
-      executeWithSchemaResilience(
-        async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
-        {
-          promoter_metadata: mergedMetadata,
-          ...(promoterId ? { promoter_id: promoterId } : {})
-        }
-      ).then(({ error }) => {
-        if (error) console.error("Promoter DB profile save failed:", error);
-        else console.log("✓ Successfully saved promoter profile to profiles table.");
-      });
-
-      if (promoterId) {
-        const promotersPayload: Record<string, any> = {
-          id: promoterId,
-          user_id: userProfile.id,
-          creator_id: userProfile.id,
-          owner_id: userProfile.id,
-          corporate_name: pAgency.trim() || 'Nexus Live Productions',
-          ...(pAgency.trim() ? {
-            brand_name: pAgency.trim(),
-            agency_name: pAgency.trim(),
-            promoter_name: pAgency.trim(),
-            name: pAgency.trim(),
-          } : {}),
-          ...(pTitle.trim() ? { title: pTitle.trim() } : {}),
-          ...(pRegion.trim() ? { region: pRegion.trim(), target_region: pRegion.trim() } : {}),
-          ...(pPhone.trim() ? { phone: pPhone.trim() } : {}),
-          ...(pAdminEmail.trim() ? { admin_email: pAdminEmail.trim() } : {}),
-          ...(pBookingEmail.trim() ? { booking_email: pBookingEmail.trim() } : {}),
-          venue_class: pVenueClass,
-          ...(pCapacity ? { capacity: Number(pCapacity) || pCapacity } : {}),
-          currency: pCurrency,
-          pipeline: pPipeline,
-          ...(pInstagram.trim() ? { instagram: pInstagram.trim() } : {}),
-          ...(pTwitter.trim() ? { twitter: pTwitter.trim() } : {}),
-          ...(pWebsite.trim() ? { website: pWebsite.trim() } : {}),
-          ...(pBio.trim() ? { bio: pBio.trim(), description: pBio.trim() } : {}),
-          genres: pGenres,
-          ...(pStreet.trim() ? { street_address: pStreet.trim() } : {}),
-          ...(pCity.trim() ? { city: pCity.trim() } : {}),
-          ...(pState.trim() ? { state: pState.trim(), state_province: pState.trim() } : {}),
-          country: normalizeCountryCode(pCountry, 'US'),
-          ...(pTechRider.trim() ? { tech_rider: pTechRider.trim() } : {}),
-          ...(pSecurityMap.trim() ? { security_map: pSecurityMap.trim() } : {}),
-          defer_tech_specs: pDeferTech,
-          home_venue: updatedHomeVenue,
-          ...(resolvedLogo ? { promoter_logo: resolvedLogo, logo_url: resolvedLogo } : {}),
-          ...(resolvedCover ? { cover_url: resolvedCover, banner_url: resolvedCover } : {})
-        };
-
-        executeWithSchemaResilience(
-          async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
-          promotersPayload
-        ).then(({ error }) => {
-          if (error) console.warn("Promoter table secondary upsert warning:", error);
-          else console.log("✓ Successfully saved to promoters table.");
-        });
-      }
-    }
-
     try {
       writeScopedStorageItem('nexus_promoter_bio', userProfile?.id, pBio.trim());
       if (Array.isArray(pGenres)) {
         writeScopedStorageItem('nexus_promoter_genres', userProfile?.id, JSON.stringify(pGenres));
       }
+      if (Array.isArray(pTeamMembers)) {
+        writeScopedStorageItem('nexus_promoter_team_members', userProfile?.id, JSON.stringify(pTeamMembers));
+      }
+      if (pBookingPolicies) {
+        writeScopedStorageItem('nexus_promoter_booking_policies', userProfile?.id, JSON.stringify(pBookingPolicies));
+      }
     } catch (_) {}
 
-    showLocalToast("✓ Promoter specifications updated successfully.");
+    const supabase = getSupabase();
+    if (supabase && userProfile?.id) {
+      setIsSavingProfile(true);
+      try {
+        const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
+        let remotePromoterMeta: Record<string, any> = {};
+        try {
+          const { data: remoteProfile } = await supabase
+            .from('profiles')
+            .select('promoter_metadata')
+            .eq('id', userProfile.id)
+            .maybeSingle();
+          if (remoteProfile?.promoter_metadata && typeof remoteProfile.promoter_metadata === 'object' && !Array.isArray(remoteProfile.promoter_metadata)) {
+            remotePromoterMeta = remoteProfile.promoter_metadata as Record<string, any>;
+          }
+        } catch (_) {}
+
+        const mergedMetadata = {
+          ...(userProfile?.promoter_metadata || {}),
+          ...remotePromoterMeta,
+          ...changedMetadataFields,
+          home_venue: {
+            ...(remotePromoterMeta?.home_venue || {}),
+            ...updatedHomeVenue
+          }
+        };
+
+        const { error: profileError } = await executeWithSchemaResilience(
+          async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+          {
+            promoter_metadata: mergedMetadata,
+            preferred_currency: pCurrency,
+            ...(promoterId ? { promoter_id: promoterId } : {})
+          }
+        );
+
+        if (profileError) {
+          console.error('Promoter DB profile save failed:', profileError);
+          showLocalToast(`⚠️ Failed to save promoter settings: ${profileError.message || 'Database write error'}`);
+          return false;
+        }
+
+        if (promoterId) {
+          const promotersPayload: Record<string, any> = {
+            id: promoterId,
+            user_id: userProfile.id,
+            creator_id: userProfile.id,
+            owner_id: userProfile.id,
+            corporate_name: pAgency.trim() || null,
+            ...(pAgency.trim() ? {
+              brand_name: pAgency.trim(),
+              agency_name: pAgency.trim(),
+              promoter_name: pAgency.trim(),
+              name: pAgency.trim(),
+            } : {}),
+            ...(pTitle.trim() ? { title: pTitle.trim() } : {}),
+            ...(pRegion.trim() ? { region: pRegion.trim(), target_region: pRegion.trim() } : {}),
+            ...(pPhone.trim() ? { phone: pPhone.trim() } : {}),
+            ...(pAdminEmail.trim() ? { admin_email: pAdminEmail.trim() } : {}),
+            ...(pBookingEmail.trim() ? { booking_email: pBookingEmail.trim() } : {}),
+            venue_class: pVenueClass,
+            ...(pCapacity ? { capacity: Number(pCapacity) || pCapacity } : {}),
+            currency: pCurrency,
+            pipeline: pPipeline,
+            ...(pInstagram.trim() ? { instagram: pInstagram.trim() } : {}),
+            ...(pTwitter.trim() ? { twitter: pTwitter.trim() } : {}),
+            ...(pWebsite.trim() ? { website: pWebsite.trim() } : {}),
+            ...(pBio.trim() ? { bio: pBio.trim(), description: pBio.trim() } : {}),
+            genres: pGenres,
+            ...(pStreet.trim() ? { street_address: pStreet.trim() } : {}),
+            ...(pCity.trim() ? { city: pCity.trim() } : {}),
+            ...(pState.trim() ? { state: pState.trim(), state_province: pState.trim() } : {}),
+            country: normalizeCountryCode(pCountry, 'US'),
+            ...(pTechRider.trim() ? { tech_rider: pTechRider.trim() } : {}),
+            ...(pSecurityMap.trim() ? { security_map: pSecurityMap.trim() } : {}),
+            defer_tech_specs: pDeferTech,
+            home_venue: updatedHomeVenue,
+            ...(hasLogoOverride || resolvedLogo ? { promoter_logo: resolvedLogo, logo_url: resolvedLogo } : {}),
+            ...(hasCoverOverride || resolvedCover ? { promoter_cover_image: resolvedCover, cover_url: resolvedCover, banner_url: resolvedCover } : {})
+          };
+
+          const { error: promoterError } = await executeWithSchemaResilience(
+            async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
+            promotersPayload
+          );
+          if (promoterError) {
+            console.warn('Promoter table secondary upsert warning:', promoterError);
+            showLocalToast(`⚠️ Saved profile, but public promoter record sync failed: ${promoterError.message || 'Please retry.'}`);
+            return false;
+          }
+        }
+      } catch (err: any) {
+        console.error('Promoter settings save error:', err);
+        showLocalToast(`⚠️ Failed to save promoter settings: ${err?.message || 'Unexpected error'}`);
+        return false;
+      } finally {
+        setIsSavingProfile(false);
+      }
+    }
+
+    showLocalToast(options?.successMessage || '✓ Promoter specifications updated successfully.');
+    return true;
   };
 
   // Genre specialties presets
@@ -756,20 +828,20 @@ export default function PromoterSettingsTab({
       updated = [...promoterGenres, genre];
     }
     setPromoterGenres(updated);
-    handleSavePromoterProfile({ genres: updated });
+    void handleSavePromoterProfile({ genres: updated });
   };
 
   const addCustomPromoterGenre = () => {
     if (!newGenreInput.trim()) return;
     const clean = newGenreInput.trim().toUpperCase();
     if (promoterGenres.includes(clean)) {
-      showLocalToast("Genre already selected.");
+      showLocalToast('Genre already selected.');
       return;
     }
     const updated = [...promoterGenres, clean];
     setPromoterGenres(updated);
     setNewGenreInput('');
-    handleSavePromoterProfile({ genres: updated });
+    void handleSavePromoterProfile({ genres: updated });
   };
 
   const toggleBookingScope = (scope: string) => {
@@ -780,57 +852,8 @@ export default function PromoterSettingsTab({
       updated = [...targetBookingScopes, scope];
     }
     setTargetBookingScopes(updated);
-    handleSavePromoterProfile({ booking_scopes: updated });
+    void handleSavePromoterProfile({ booking_scopes: updated });
   };
-
-  // Review submission
-  const submitReview = () => {
-    if (!reviewText.trim()) return;
-    const newRev = {
-      id: `rev-${Date.now()}`,
-      name: reviewerName || 'Anonymous Client',
-      group: reviewerGroup || 'Independent Promoter',
-      score: reviewScore,
-      text: reviewText,
-      date: new Date().toISOString().split('T')[0]
-    };
-    const updatedReviews = [newRev, ...userReviews];
-    setUserReviews(updatedReviews);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updatedReviews));
-    setReviewText('');
-    setReviewerName('');
-    setReviewerGroup('');
-    setReviewLeft(true);
-    showLocalToast("Thank you for sharing your experience. Review published to your portfolio!");
-  };
-
-  const deleteReview = (id: string) => {
-    const updated = userReviews.filter(r => r.id !== id);
-    setUserReviews(updated);
-    localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updated));
-    showLocalToast("Review deleted.");
-  };
-
-  const plans = [
-    {
-      id: 'local_booking_agent',
-      title: PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.name,
-      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.foundingPrice, 'USD')} / MONTH`,
-      details: `Founding Rate (${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.retailPrice, 'USD')} retail). Includes ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.teamSeatLimit} team seats and ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit} rolling active shows.`,
-    },
-    {
-      id: 'regional_talent_buyer',
-      title: PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.name,
-      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.foundingPrice, 'USD')} / MONTH`,
-      details: `Founding Rate (${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.retailPrice, 'USD')} retail). Includes up to ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.teamSeatLimit} team seats, ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit} rolling active shows, source-split settlements, and geo push notifications.`,
-    },
-    {
-      id: 'enterprise_network',
-      title: PROMOTER_BILLING_MATRIX.tiers.enterprise_network.name,
-      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.enterprise_network.foundingPrice, 'USD')} / MONTH`,
-      details: `Founding Rate (${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.enterprise_network.retailPrice, 'USD')} retail). Unlimited team seats, unlimited rolling active shows, native festival planner, and advanced analytics.`,
-    }
-  ];
 
   const toggleSection = (section: string) => {
     setExpandedSection(prev => prev === section ? null : section);
@@ -842,17 +865,18 @@ export default function PromoterSettingsTab({
       {/* HEADER CAPTION */}
       <div className="flex items-center justify-between border-b border-zinc-900 pb-4 mb-2">
         <div className="flex items-center gap-2">
-          <Settings className="w-5 h-5 text-lime-500 animate-spin" style={{ animationDuration: '6s' }} />
+          <Settings className="w-5 h-5 text-amber-400 animate-spin" style={{ animationDuration: '6s' }} />
           <div>
             <h2 className="text-sm font-black font-mono tracking-widest text-zinc-100 uppercase">
               PROMOTER PORTAL SETTINGS & CONTRACTS
             </h2>
-            <p className="text-[10px] text-zinc-500 font-mono">MANAGE CO-OP WORKSPACE, SPECIFICATIONS & MERCHANT CHANNELS</p>
+            <p className="text-[10px] text-zinc-500 font-mono">MANAGE PROMOTER WORKSPACE, VENUE SPECS & PAYOUT CHANNELS</p>
           </div>
         </div>
         
         {onLogout && (
           <button
+            type="button"
             onClick={onLogout}
             className="flex items-center gap-1 bg-zinc-950 border border-zinc-900 hover:border-red-500 hover:text-red-400 text-zinc-400 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase font-bold transition-all cursor-pointer"
           >
@@ -864,7 +888,7 @@ export default function PromoterSettingsTab({
       {/* PROFILE SETTINGS GROUP */}
       <div className="space-y-4">
         <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-lime-500 shadow-[0_0_8px_#ccff00] animate-pulse" />
+          <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse" />
           <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Profile Settings</h3>
         </div>
 
@@ -881,15 +905,15 @@ export default function PromoterSettingsTab({
               
               {/* SECTION A: MEDIA ASSETS */}
               <div className="space-y-4">
-                <h4 className="text-xs uppercase font-mono tracking-widest text-lime-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-lime-400 rounded-full animate-pulse" />
-                  Section A: Portfolio Media Assets
+                <h4 className="text-xs uppercase font-mono tracking-widest text-amber-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
+                  Section A: Brand &amp; Venue Media
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                   {/* Avatar / Logo */}
                   <div className="space-y-3 flex flex-col items-center justify-center">
                     <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Promoter Emblem / Avatar</span>
-                    <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-zinc-900 bg-zinc-950 flex items-center justify-center shadow-md">
+                    <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-zinc-900 bg-[#090a0f] flex items-center justify-center shadow-md">
                       {promoterLogo ? (
                         <>
                           <img 
@@ -904,7 +928,7 @@ export default function PromoterSettingsTab({
                               e.preventDefault();
                               e.stopPropagation();
                               setPromoterLogo('');
-                              handleSavePromoterProfile({ promoter_logo: '' });
+                              void handleSavePromoterProfile({ promoter_logo: '' }, { successMessage: '✓ Promoter emblem removed.' });
                             }}
                             className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
                             title="Remove emblem"
@@ -922,10 +946,10 @@ export default function PromoterSettingsTab({
                         const input = document.getElementById('promoter-avatar-uploader-acc') as HTMLInputElement;
                         input?.click();
                       }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 rounded text-[10px] font-mono text-lime-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-[#090a0f] hover:bg-zinc-900 border border-amber-500/30 rounded text-[10px] font-mono text-amber-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
                     >
                       <Upload className="w-3 h-3" />
-                      Upload Avatar (PNG/JPG)
+                      Upload Emblem (PNG/JPG)
                     </button>
                     <input 
                       id="promoter-avatar-uploader-acc"
@@ -938,12 +962,12 @@ export default function PromoterSettingsTab({
 
                   {/* Cover Picture / Banner */}
                   <div className="space-y-3 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Billboard Background Cover Banner</span>
-                    <div className="relative group w-full h-24 rounded-xl overflow-hidden border border-zinc-900 bg-zinc-950 flex items-center justify-center shadow-md">
-                      {promoterCoverImage || userProfile.promoter_cover_image || userProfile.banner_url ? (
+                    <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Promoter Cover Banner</span>
+                    <div className="relative group w-full h-24 rounded-xl overflow-hidden border border-zinc-900 bg-[#090a0f] flex items-center justify-center shadow-md">
+                      {promoterCoverImage ? (
                         <>
                           <img 
-                            src={promoterCoverImage || userProfile.promoter_cover_image || userProfile.banner_url} 
+                            src={promoterCoverImage} 
                             alt="Banner" 
                             className="w-full h-full object-cover" 
                             referrerPolicy="no-referrer"
@@ -954,7 +978,7 @@ export default function PromoterSettingsTab({
                               e.preventDefault();
                               e.stopPropagation();
                               setPromoterCoverImage('');
-                              handleSavePromoterProfile({ promoter_cover_image: '' });
+                              void handleSavePromoterProfile({ promoter_cover_image: '' }, { successMessage: '✓ Promoter cover banner removed.' });
                             }}
                             className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
                             title="Remove banner"
@@ -963,7 +987,7 @@ export default function PromoterSettingsTab({
                           </button>
                         </>
                       ) : (
-                        <div className="flex flex-col items-center text-zinc-750 gap-1">
+                        <div className="flex flex-col items-center text-zinc-600 gap-1">
                           <Disc className="w-8 h-8 opacity-30 animate-spin" style={{ animationDuration: '10s' }} />
                           <span className="text-[8px] font-mono">[ NO BANNER LOADED ]</span>
                         </div>
@@ -975,7 +999,7 @@ export default function PromoterSettingsTab({
                         const input = document.getElementById('promoter-cover-uploader-acc') as HTMLInputElement;
                         input?.click();
                       }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 rounded text-[10px] font-mono text-lime-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-[#090a0f] hover:bg-zinc-900 border border-amber-500/30 rounded text-[10px] font-mono text-amber-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
                     >
                       <Upload className="w-3 h-3" />
                       Upload Banner (Aspect 16:9)
@@ -995,9 +1019,9 @@ export default function PromoterSettingsTab({
 
               {/* SECTION B: AGENCY & VENUE SHOWCASE (MATCHING ONBOARDING FORM SECTION A) */}
               <div className="space-y-4">
-                <h4 className="text-xs uppercase font-mono tracking-widest text-lime-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-lime-400 rounded-full animate-pulse" />
-                  Section B: Agency & Operating Identity
+                <h4 className="text-xs uppercase font-mono tracking-widest text-amber-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
+                  Section B: Agency &amp; Operating Identity
                 </h4>
 
                 {/* Account Pipeline Toggle */}
@@ -1134,9 +1158,13 @@ export default function PromoterSettingsTab({
                   <div className="space-y-1 text-left md:col-span-2">
                     <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Default Settlement Currency</label>
                     <select
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-yellow-500 text-xs font-mono uppercase"
+                      className="w-full bg-[#090a0f] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-amber-500 text-xs font-mono uppercase"
                       value={promoterCurrency}
-                      onChange={(e) => setPromoterCurrency(e.target.value)}
+                      onChange={(e) => {
+                        const nextCurrency = e.target.value;
+                        setPromoterCurrency(nextCurrency);
+                        updatePreferences({ currency: nextCurrency as any });
+                      }}
                     >
                       {SUPPORTED_CURRENCIES.map((c) => (
                         <option key={c.code} value={c.code}>{c.code} ({c.symbol} {c.label})</option>
@@ -1651,7 +1679,7 @@ export default function PromoterSettingsTab({
       {/* WORKSPACE MANAGEMENT GROUP */}
       <div className="space-y-4">
         <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-blue-500 shadow-[0_0_8px_#3b82f6] animate-pulse" />
+          <span className="w-2 h-2 rounded-full bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse" />
           <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Workspace Management</h3>
         </div>
 
@@ -1666,18 +1694,18 @@ export default function PromoterSettingsTab({
             <div className="p-5 space-y-6 text-left">
               <div className="flex items-center justify-between border-b border-zinc-900 pb-3 flex-wrap gap-4">
                 <div>
-                  <h4 className="text-[10px] uppercase font-mono tracking-wider text-lime-400 font-bold">Group Seat Capacity & Roster</h4>
-                  <p className="text-[10.5px] text-zinc-400 font-sans mt-0.5">Delegate contract management, scheduling access, and invoicing authorization.</p>
+                  <h4 className="text-[10px] uppercase font-mono tracking-wider text-amber-400 font-bold">Group Seat Capacity &amp; Roster</h4>
+                  <p className="text-[10.5px] text-zinc-400 font-sans mt-0.5">Delegate booking offers, show advancing, door check-in, and settlement access.</p>
                 </div>
                 
-                <div className="flex items-center gap-3 bg-zinc-950 border border-zinc-900 px-4 py-2 rounded-xl shrink-0 font-mono">
+                <div className="flex items-center gap-3 bg-[#090a0f] border border-zinc-900 px-4 py-2 rounded-xl shrink-0 font-mono">
                   <div className="flex flex-col">
                     <span className="text-[8px] text-zinc-500 uppercase font-black">Seats occupied</span>
                     <span className="text-sm font-black text-white">{occupiedSeats} / {currentLimit}</span>
                   </div>
                   <div className="w-[1px] h-6 bg-zinc-900" />
-                  <div className="text-[10px] text-zinc-400 uppercase font-extrabold px-1">
-                    {isLimitReached ? '🔴 FULL CAPACITY' : '🟢 OPEN SLOTS'}
+                  <div className={`text-[10px] uppercase font-extrabold px-1 ${isLimitReached ? 'text-red-400' : 'text-amber-400'}`}>
+                    {isLimitReached ? 'FULL CAPACITY' : 'OPEN SLOTS'}
                   </div>
                 </div>
               </div>
@@ -1687,11 +1715,11 @@ export default function PromoterSettingsTab({
                 {teamMembers.map((member, idx) => (
                   <div 
                     key={`${member.id}-${idx}`} 
-                    className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-3.5 bg-zinc-950/45 border border-zinc-900 rounded-xl gap-3 hover:border-zinc-850 transition-colors"
+                    className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-3.5 bg-[#090a0f] border border-zinc-900 rounded-xl gap-3 hover:border-amber-500/30 transition-colors"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-lime-950/40 border border-lime-500/20 text-lime-300 flex items-center justify-center text-xs font-black">
-                        {member?.name.substring(0,2).toUpperCase()}
+                      <div className="w-8 h-8 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center text-xs font-black">
+                        {(member?.name || member?.email || 'TM').substring(0, 2).toUpperCase()}
                       </div>
                       <div className="flex flex-col text-left">
                         <span className="text-xs font-black text-white">{member?.name}</span>
@@ -1701,22 +1729,25 @@ export default function PromoterSettingsTab({
 
                     <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
                       <select
-                        className="bg-[#090b0e] border border-zinc-900 text-zinc-400 text-[10px] px-2 py-1 rounded focus:outline-none uppercase font-bold"
+                        className="bg-black border border-zinc-800 text-zinc-300 text-[10px] px-2 py-1 rounded focus:outline-none focus:border-amber-500 uppercase font-bold"
                         value={member.role}
-                        onChange={(e) => handleRoleChange(member.id, e.target.value)}
+                        onChange={(e) => { void handleRoleChange(member.id, e.target.value); }}
                         disabled={member.role.includes('CHIEF OPERATOR')}
                       >
                         <option value="CHIEF OPERATOR / PROMOTER">CHIEF OPERATOR / PROMOTER</option>
+                        <option value="TALENT BUYER">TALENT BUYER</option>
                         <option value="PROMOTER / CREW">PROMOTER / CREW</option>
-                        <option value="LIGHTING ASSISTANT">LIGHTING ASSISTANT</option>
+                        <option value="PRODUCTION MANAGER">PRODUCTION MANAGER</option>
+                        <option value="BOX OFFICE / DOOR">BOX OFFICE / DOOR</option>
                         <option value="SOUND ENGINEER">SOUND ENGINEER</option>
+                        <option value="LIGHTING ASSISTANT">LIGHTING ASSISTANT</option>
                       </select>
 
                       {!member.role.includes('CHIEF OPERATOR') && (
                         <button 
                           type="button" 
-                          onClick={() => handleRemove(member.id)}
-                          className="text-zinc-650 hover:text-red-400 p-1 cursor-pointer transition-colors"
+                          onClick={() => { void handleRemove(member.id); }}
+                          className="text-zinc-500 hover:text-red-400 p-1 cursor-pointer transition-colors"
                           title="Remove collaborator"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1730,19 +1761,26 @@ export default function PromoterSettingsTab({
               {/* INVITE FORM */}
               {!isLimitReached && (
                 <div className="pt-2 border-t border-zinc-900/60 font-mono">
-                  <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest block mb-2">Transcribe Crew Invitation Token</span>
+                  <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest block mb-2">Invite Booking or Production Crew</span>
                   <div className="flex gap-3">
                     <input
                       type="email"
-                      className="flex-grow bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-lime-500 text-xs"
-                      placeholder="e.g. collaborator@soundcrew-alliance.net"
+                      className="flex-grow bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-amber-500 text-xs"
+                      placeholder="e.g. talentbuyer@agency.com"
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleInvite();
+                        }
+                      }}
                     />
                     <button
                       type="button"
-                      onClick={handleInvite}
-                      className="bg-lime-500 hover:bg-lime-400 text-black px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md"
+                      disabled={isSavingProfile}
+                      onClick={() => { void handleInvite(); }}
+                      className="bg-amber-500 hover:bg-amber-400 text-black px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md disabled:opacity-60"
                     >
                       Issue Seat Invite
                     </button>
@@ -1786,132 +1824,10 @@ export default function PromoterSettingsTab({
                 triggerNotification={(msg) => showLocalToast(msg)}
                 showLocalToast={showLocalToast}
                 role="promoter"
-                theme="green"
+                portalLabel="Promoter"
+                accentColor="amber"
                 clearanceLevel={5}
               />
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 font-mono">
-
-                {/* PayPal Merchant Node */}
-                <div className="p-4 bg-zinc-950/45 border border-zinc-900 rounded-xl space-y-3 relative overflow-hidden flex flex-col justify-between">
-                  <div className="space-y-1.5 text-left">
-                    <span className="text-[9px] text-zinc-500 uppercase font-black tracking-wider block">PayPal Processing Node</span>
-                    <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-                      <Banknote className="w-4 h-4 text-[#0070BA]" />
-                      PAYPAL PAYOUTS
-                    </h5>
-                    {payoutMethod === 'paypal' && (
-                      <span className="text-[9px] bg-[#0070BA]/20 text-[#0070BA] font-black uppercase px-1.5 py-0.5 rounded tracking-wide inline-block mt-1">
-                        Active Method
-                      </span>
-                    )}
-                  </div>
-
-                  {paypalEmail ? (
-                    <div className="space-y-2">
-                      <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-lg p-2.5 flex items-center justify-between">
-                        <div className="flex flex-col text-left">
-                          <span className="text-[8px] uppercase font-black text-emerald-400 tracking-wider">Active Address</span>
-                          <span className="text-[10.5px] text-[#0070BA] font-mono font-bold truncate max-w-[150px]">{paypalEmail}</span>
-                        </div>
-                        <div className="flex flex-col gap-1 items-end">
-                          {payoutMethod !== 'paypal' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPayoutMethod('paypal');
-                                handleSaveProfile({ payout_method: 'paypal' });
-                                showLocalToast('✓ Switched active payout method to PayPal.');
-                              }}
-                              className="text-[8.5px] bg-zinc-900 hover:bg-zinc-850 text-zinc-300 font-bold px-2 py-1 rounded border border-zinc-800 transition-colors cursor-pointer uppercase"
-                            >
-                              Activate
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm('Are you sure you want to disconnect your PayPal email?')) {
-                                setPaypalEmail('');
-                                let nextMethod: 'stripe' | 'paypal' | 'none' = 'none';
-                                if (stripeAccountId && stripeAccountId.startsWith('acct_')) {
-                                  nextMethod = 'stripe';
-                                }
-                                setPayoutMethod(nextMethod);
-                                handleSaveProfile({
-                                  paypal_email: '',
-                                  payout_method: nextMethod
-                                });
-                                showLocalToast('PayPal credentials removed.');
-                              }
-                            }}
-                            className="text-[8px] text-zinc-500 hover:text-red-400 font-bold px-1 transition-colors cursor-pointer uppercase"
-                          >
-                            Disconnect
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isConnectingPaypal}
-                      onClick={async () => {
-                        setIsConnectingPaypal(true);
-                        try {
-                          const response = await authFetch('/api/auth/paypal/url');
-                          if (!response.ok) throw new Error('Failed to fetch PayPal auth URL');
-                          const { url } = await response.json();
-                          const isNativeWebView = Boolean((window as any)?.Capacitor?.isNativePlatform?.());
-                          if (isNativeWebView) {
-                            await openSafeExternalUrl(url, {
-                              triggerNotification: showLocalToast,
-                              label: 'PayPal authorization page',
-                            });
-                            setIsConnectingPaypal(false);
-                            return;
-                          }
-                          const width = 600, height = 700;
-                          const left = window.screen.width / 2 - width / 2;
-                          const top = window.screen.height / 2 - height / 2;
-                          let win: Window | null = null;
-                          try {
-                            win = window.open(url, 'paypal_oauth_popup', `width=${width},height=${height},top=${top},left=${left}`);
-                          } catch {
-                            win = null;
-                          }
-                          if (!win || win.closed) {
-                            const outcome = await openSafeExternalUrl(url, {
-                              triggerNotification: showLocalToast,
-                              label: 'PayPal authorization page',
-                            });
-                            if (outcome === 'blocked') {
-                              showLocalToast("⚠️ POPUP BLOCKED: Please allow popups or open Settings in an external browser.");
-                            }
-                            setIsConnectingPaypal(false);
-                          }
-                        } catch (err: any) {
-                          showLocalToast(`⚠️ PAYPAL CONNECT ERROR: ${err.message}`);
-                          setIsConnectingPaypal(false);
-                        }
-                      }}
-                      className="w-full py-2 bg-[#0070BA] hover:bg-[#005ea6] text-white text-[10px] font-black uppercase tracking-wider rounded-xl transition-all shadow-[0_0_15px_rgba(0,112,186,0.25)] flex items-center justify-center gap-1.5 cursor-pointer disabled:brightness-75"
-                    >
-                      {isConnectingPaypal ? (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          <span>Authenticating...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Banknote className="w-3.5 h-3.5 animate-pulse" />
-                          <span>Connect PayPal via OAuth</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
             </div>
           </V2ExpandableCard>
           </div>
@@ -1923,12 +1839,12 @@ export default function PromoterSettingsTab({
             isExpanded={expandedSection === 'tools'} 
             onToggle={() => toggleSection('tools')}
           >
-            <div className="bg-[#090b0e] border-t border-zinc-900/60 p-0">
+            <div className="bg-[#090a0f] border-t border-zinc-900/60 p-4 space-y-4">
               <SettingsView
                 portalType="promoter"
                 userProfile={userProfile}
                 setUserProfile={setUserProfile as any}
-                shows={localShows}
+                shows={shows.length > 0 ? shows : localShows}
                 setShows={setLocalShows}
                 inventory={localInventory}
                 setInventory={setLocalInventory}
@@ -1939,7 +1855,7 @@ export default function PromoterSettingsTab({
                 onBack={() => {}}
                 triggerNotification={showLocalToast}
                 addLog={(msg) => setLocalLogs(prev => [...prev, msg])}
-                activeBandName="Promoter Active Group"
+                activeBandName=""
                 logs={localLogs}
                 onSubmitSale={() => {}}
                 handleRestock={() => {}}
@@ -1948,15 +1864,14 @@ export default function PromoterSettingsTab({
                 supabaseKey=""
                 bands={localBands}
                 setBands={setLocalBands}
-                activeBand={localActiveBand}
+                activeBand={null}
                 setActiveBandId={setLocalActiveBandId}
                 setIsBandModalOpen={setIsBandModalOpen}
-                hideSectionProcessors
-                hideSectionTools
+                onlyShowSection="tools"
               />
-              <div className="p-4 border-t border-zinc-900 bg-black/25">
+              <div className="pt-2 border-t border-zinc-900">
                 <PromoterSettings 
-                  ticketingEventId="demo-sandbox" 
+                  shows={shows}
                   triggerNotification={showLocalToast}
                   userProfile={userProfile}
                   setUserProfile={setUserProfile}
@@ -1974,20 +1889,20 @@ export default function PromoterSettingsTab({
             onToggle={() => toggleSection('billing')}
           >
             {!showSubscriptionTiers ? (
-              <div className="p-5 space-y-4 text-left font-mono bg-zinc-950/60 border-t border-zinc-900">
-                <div className="border border-[#36ff00]/40 bg-zinc-950/95 hover:bg-zinc-900/90 p-5 rounded-xl flex flex-col gap-4 text-center transition-all duration-300 relative overflow-hidden shadow-[0_0_15px_rgba(54,255,0,0.2)]">
+              <div className="p-5 space-y-4 text-left font-mono bg-[#090a0f] border-t border-zinc-900">
+                <div className="border border-amber-500/35 bg-[#090a0f] hover:bg-zinc-950 p-5 rounded-xl flex flex-col gap-4 text-center transition-all duration-300 relative overflow-hidden shadow-[0_0_15px_rgba(245,158,11,0.12)]">
                   {/* Subtle glowing accent overlay */}
-                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500/20 via-[#36ff00]/40 to-purple-800/20" />
+                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-500/20 via-yellow-400/60 to-amber-500/20" />
                   
                   <div className="flex items-center justify-center gap-2 border-b border-zinc-900 pb-3 w-full">
                     <span className="text-xs">💳</span>
-                    <h4 className="text-[11px] font-mono font-black text-white uppercase tracking-widest">[ SUBSCRIPTIONS & ACCOUNT STATUS ]</h4>
+                    <h4 className="text-[11px] font-mono font-black text-white uppercase tracking-widest">[ SUBSCRIPTIONS &amp; ACCOUNT STATUS ]</h4>
                   </div>
                   <div className="flex flex-col items-center justify-center gap-4 font-mono text-center w-full">
                     <div className="space-y-2 max-w-xl mx-auto">
                       <p className="text-[11px] text-zinc-300 leading-relaxed uppercase">
-                        STATUS: <span className="text-[#00ffcc] font-black underline bg-[#00ffcc]/10 px-2 py-0.5 rounded ml-1 border border-[#00ffcc]/20">
-                          {activeTierId === 'local_booking_agent' || activeTierId === 'regional_talent_buyer' || activeTierId === 'enterprise_network'
+                        STATUS: <span className="text-amber-400 font-black underline bg-amber-500/10 px-2 py-0.5 rounded ml-1 border border-amber-500/30">
+                          {isPaidPromoterTier
                             ? 'FOUNDING PROMOTER TIER ACTIVE'
                             : '30-DAY FREE TRIAL / FOUNDING RATES'}
                         </span>
@@ -1999,7 +1914,7 @@ export default function PromoterSettingsTab({
                     <button
                       type="button"
                       onClick={() => setShowSubscriptionTiers(true)}
-                      className="px-6 py-3 border border-emerald-500/50 hover:border-emerald-300 bg-emerald-950/30 hover:bg-emerald-950/65 text-emerald-300 hover:text-white text-[9.5px] font-black uppercase tracking-widest transition-all cursor-pointer shadow-md shadow-emerald-950/10 shrink-0 whitespace-nowrap min-h-[44px] flex items-center justify-center rounded-xl mx-auto"
+                      className="px-6 py-3 border border-amber-500/50 hover:border-yellow-400 bg-amber-500/15 hover:bg-amber-500 hover:text-black text-amber-300 text-[9.5px] font-black uppercase tracking-widest transition-all cursor-pointer shadow-md shadow-amber-500/10 shrink-0 whitespace-nowrap min-h-[44px] flex items-center justify-center rounded-xl mx-auto"
                     >
                       [ VIEW SUBSCRIPTION TIERS ]
                     </button>
@@ -2007,7 +1922,7 @@ export default function PromoterSettingsTab({
                 </div>
               </div>
             ) : (
-              <div className="p-4 bg-[#090b0e] border-t border-zinc-900 flex flex-col gap-4">
+              <div className="p-4 bg-[#090a0f] border-t border-zinc-900 flex flex-col gap-4">
                 <button
                   type="button"
                   onClick={() => setShowSubscriptionTiers(false)}
@@ -2033,12 +1948,12 @@ export default function PromoterSettingsTab({
             isExpanded={expandedSection === 'system'} 
             onToggle={() => toggleSection('system')}
           >
-            <div className="bg-[#090b0e] border-t border-zinc-900/60 p-5">
+            <div className="bg-[#090a0f] border-t border-zinc-900/60 p-5">
               <SettingsView
                 portalType="promoter"
                 userProfile={userProfile}
                 setUserProfile={setUserProfile as any}
-                shows={localShows}
+                shows={shows.length > 0 ? shows : localShows}
                 setShows={setLocalShows}
                 inventory={localInventory}
                 setInventory={setLocalInventory}
@@ -2049,7 +1964,7 @@ export default function PromoterSettingsTab({
                 onBack={() => {}}
                 triggerNotification={showLocalToast}
                 addLog={(msg) => setLocalLogs(prev => [...prev, msg])}
-                activeBandName="Promoter Active Group"
+                activeBandName=""
                 logs={localLogs}
                 onSubmitSale={() => {}}
                 handleRestock={() => {}}
@@ -2058,7 +1973,7 @@ export default function PromoterSettingsTab({
                 supabaseKey=""
                 bands={localBands}
                 setBands={setLocalBands}
-                activeBand={localActiveBand}
+                activeBand={null}
                 setActiveBandId={setLocalActiveBandId}
                 setIsBandModalOpen={setIsBandModalOpen}
                 hideSectionProcessors
@@ -2074,8 +1989,8 @@ export default function PromoterSettingsTab({
             isExpanded={expandedSection === 'help'} 
             onToggle={() => toggleSection('help')}
           >
-            <div className="bg-[#090b0e] border-t border-zinc-900/60 p-0">
-              <HelpDeskView onBack={() => {}} triggerNotification={showLocalToast} />
+            <div className="bg-[#090a0f] border-t border-zinc-900/60 p-0">
+              <HelpDeskView onBack={() => {}} triggerNotification={showLocalToast} portalType="promoter" isEmbedded={true} />
             </div>
           </V2ExpandableCard>
         </div>
@@ -2084,125 +1999,107 @@ export default function PromoterSettingsTab({
       {/* UTILITIES GROUP */}
       <div className="space-y-4">
         <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981] animate-pulse" />
+          <span className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.7)] animate-pulse" />
           <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Utilities</h3>
         </div>
 
         <div className="space-y-3">
-          {/* 11. ACCORDION TAB: Share Your Experience */}
+          {/* 11. ACCORDION TAB: Booking Policies & Venue Rider Notes */}
           <V2ExpandableCard 
             theme="yellow" 
-            title="Share Your Experience" 
-            isExpanded={expandedSection === 'experience'} 
-            onToggle={() => toggleSection('experience')}
+            title="Booking Policies & Venue Rider Notes" 
+            isExpanded={expandedSection === 'booking_policies'} 
+            onToggle={() => toggleSection('booking_policies')}
           >
             <div className="p-5 space-y-6 text-left">
               <div className="space-y-1 text-left font-mono">
-                <span className="text-[9.5px] uppercase font-mono tracking-widest text-lime-400 font-bold block">
-                  Add Verified Reviews & Client Feedback
+                <span className="text-[9.5px] uppercase font-mono tracking-widest text-amber-400 font-bold block">
+                  House Booking Rules, Radius Clauses &amp; Advancing Notes
                 </span>
                 <p className="text-[10.5px] text-zinc-400 font-sans leading-normal">
-                  Publish testimonials from past tours, promoters, and label directors. These verified reviews display prominently on your portfolio tab.
+                  Store your agency&apos;s standard booking policies and venue rider guidelines for offers, day sheets, and incoming band submissions.
                 </p>
               </div>
 
-              {/* Feedback Form */}
-              <div className="bg-[#090b0e] border border-zinc-900 rounded-xl p-4 space-y-4 font-mono">
+              <div className="bg-[#090a0f] border border-zinc-900 rounded-xl p-4 space-y-4 font-mono">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1 text-left">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Client / Reviewer Name</label>
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Radius Clause Policy</label>
                     <input
                       type="text"
-                      className="w-full bg-black border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-lime-500 text-xs"
-                      placeholder="e.g. Vera Collins"
-                      value={reviewerName}
-                      onChange={(e) => setReviewerName(e.target.value)}
+                      className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-amber-500 text-xs"
+                      placeholder="e.g. 60 mi / 30 days before & after"
+                      value={bookingPolicies.radius_clause}
+                      onChange={(e) => setBookingPolicies(prev => ({ ...prev, radius_clause: e.target.value }))}
                     />
                   </div>
 
                   <div className="space-y-1 text-left">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Agency / Association Title</label>
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Age Restriction &amp; Door Policy</label>
+                    <select
+                      className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-amber-500 text-xs uppercase"
+                      value={bookingPolicies.age_policy}
+                      onChange={(e) => setBookingPolicies(prev => ({ ...prev, age_policy: e.target.value }))}
+                    >
+                      <option value="All Ages">All Ages</option>
+                      <option value="All Ages (21+ Bar w/ ID)">All Ages (21+ Bar w/ ID)</option>
+                      <option value="16+">16+</option>
+                      <option value="18+">18+</option>
+                      <option value="21+">21+</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1 text-left">
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Guestlist &amp; Comp Allowance</label>
                     <input
                       type="text"
-                      className="w-full bg-black border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-lime-500 text-xs"
-                      placeholder="e.g. Tour Manager, Necrosynth Records"
-                      value={reviewerGroup}
-                      onChange={(e) => setReviewerGroup(e.target.value)}
+                      className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-amber-500 text-xs"
+                      placeholder="e.g. 4 comps touring / 2 comps local"
+                      value={bookingPolicies.guestlist_policy}
+                      onChange={(e) => setBookingPolicies(prev => ({ ...prev, guestlist_policy: e.target.value }))}
+                    />
+                  </div>
+
+                  <div className="space-y-1 text-left">
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Cancellation &amp; Force Majeure Terms</label>
+                    <input
+                      type="text"
+                      className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-amber-500 text-xs"
+                      placeholder="e.g. 14-day written notice required"
+                      value={bookingPolicies.cancellation_policy}
+                      onChange={(e) => setBookingPolicies(prev => ({ ...prev, cancellation_policy: e.target.value }))}
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1 text-left">
-                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Experience Testimonial Content</label>
+                  <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Load-In, Parking &amp; Backline Rider Notes</label>
                   <textarea
                     rows={3}
-                    className="w-full bg-black border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-lime-500 text-xs font-sans leading-relaxed"
-                    placeholder="Provide the testimonial message details here..."
-                    value={reviewText}
-                    onChange={(e) => setReviewText(e.target.value)}
+                    className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-amber-500 text-xs font-sans leading-relaxed"
+                    placeholder="e.g. Van/trailer load-in behind alley door at 17:00. House drum shell pack & 8x10 bass cab available—bring breakables and snare..."
+                    value={bookingPolicies.load_in_notes}
+                    onChange={(e) => setBookingPolicies(prev => ({ ...prev, load_in_notes: e.target.value }))}
                   />
                 </div>
 
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[9px] uppercase tracking-widest text-zinc-550 font-black">Aesthetic Rating Score:</span>
-                    <div className="flex items-center gap-1 bg-black border border-zinc-900 p-1.5 rounded-lg">
-                      {[1, 2, 3, 4, 5].map((val, idx) => (
-                        <button
-                          key={`${val}-${idx}`}
-                          type="button"
-                          onClick={() => setReviewScore(val)}
-                          className="p-0.5 cursor-pointer hover:scale-110 transition-transform"
-                        >
-                          <Star className={`w-4 h-4 ${reviewScore >= val ? 'fill-lime-400 text-lime-400' : 'text-zinc-700'}`} />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
+                <div className="flex justify-end pt-1">
                   <button
                     type="button"
-                    onClick={submitReview}
-                    className="bg-lime-500 hover:bg-lime-400 text-black px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md shadow-lime-500/10"
+                    disabled={isSavingProfile}
+                    onClick={() => {
+                      void handleSavePromoterProfile(
+                        { booking_policies: bookingPolicies },
+                        { successMessage: '✓ Booking policies & venue rider notes saved.' }
+                      );
+                    }}
+                    className="bg-amber-500 hover:bg-amber-400 text-black px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md shadow-amber-500/10 flex items-center gap-1.5 disabled:opacity-60"
                   >
-                    Publish Testimonial
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save Booking Policies</span>
                   </button>
                 </div>
               </div>
-
-              {/* Active Reviews Manager */}
-              <div className="space-y-3 pt-3">
-                <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-zinc-500 block">Manage Published Testimonials</span>
-                <div className="space-y-2 font-mono">
-                  {userReviews.map((rev, idx) => (
-                    <div key={`${rev.id}-${idx}`} className="p-3.5 bg-zinc-950/45 border border-zinc-900 rounded-xl flex items-start justify-between gap-4">
-                      <div className="text-left space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-black text-white">{rev.name}</span>
-                          <span className="text-[9px] text-zinc-550 uppercase font-bold">({rev.group})</span>
-                          <div className="flex gap-0.5">
-                            {Array.from({ length: rev.score }).map((_, i) => (
-                              <Star key={`rev-star-${idx}-${i}`} className="w-3 h-3 fill-lime-400 text-lime-400" />
-                            ))}
-                          </div>
-                        </div>
-                        <p className="text-[10.5px] text-zinc-400 leading-normal font-sans italic">"{rev.text}"</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => deleteReview(rev.id)}
-                        className="text-zinc-650 hover:text-red-400 transition-colors p-1 cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                  {userReviews.length === 0 && (
-                    <p className="text-[10px] italic text-zinc-550">[ No custom published reviews listed. Complete the feedback form above to seed your showcase review board. ]</p>
-                  )}
-                </div>
-              </div>
-
             </div>
           </V2ExpandableCard>
 
@@ -2213,8 +2110,8 @@ export default function PromoterSettingsTab({
             isExpanded={expandedSection === 'tos'} 
             onToggle={() => toggleSection('tos')}
           >
-            <div className="bg-[#090b0e] border-t border-zinc-900/60 p-0">
-              <TermsOfServiceView onBack={() => {}} triggerNotification={showLocalToast} />
+            <div className="bg-[#090a0f] border-t border-zinc-900/60 p-0">
+              <TermsOfServiceView onBack={() => {}} triggerNotification={showLocalToast} isEmbedded={true} />
             </div>
           </V2ExpandableCard>
 

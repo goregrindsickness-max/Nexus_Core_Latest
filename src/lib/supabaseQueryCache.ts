@@ -20,7 +20,7 @@ const PERSISTED_DIRECTORY_PREFIXES = [
 ];
 
 export const SHOW_LIST_COLUMNS =
-  'id, creator_id, band_id, source_offer_id, show_name, festival_name, show_date, date, status, show_type, event_scope, headliner, venue, venue_name, venue_address, city, state_province, country, promoter_contact, doors_time, set_time, tables_provided, shore_power, wifi_network, wifi_password, emergency_medical_info, price, presale_price, day_of_show_price, age_restriction, capacity, venue_capacity, expected_attendance, guarantee_amount, settlement_currency, flyer_url, ticket_url, external_ticket_url, support_lineup, additional_notes, tour_group_slug, venue_id, genre_bucket, ticketing_enabled, ticket_capacity, tickets_sold, created_at';
+  'id, creator_id, created_by, promoter_id, promoter_email, band_id, source_offer_id, name, show_name, festival_name, show_date, date, status, hold_tier, hold_agent_band, hold_expires_at, visibility, announce_at, announced_post_id, is_published, publication_status, show_type, event_scope, headliner, venue, venue_name, venue_address, city, state_province, country, promoter_contact, load_in_time, doors_time, set_time, curfew_time, tables_provided, shore_power, wifi_network, wifi_password, emergency_medical_info, price, ticket_price, presale_price, day_of_show_price, age_restriction, capacity, venue_capacity, expected_attendance, guarantee_amount, breakeven_expenses, currency, settlement_currency, flyer_url, ticket_url, external_ticket_url, lineup, support_lineup, cost_ledger, ticket_tiers, notes, additional_notes, day_sheet, day_sheet_pushed_at, guest_list_data, advancing_data, settlement_data, door_walkup_data, is_settled, settled_at, is_community_flyer, is_community_submitted, tour_group_slug, venue_id, genre_bucket, ticketing_enabled, ticket_capacity, tickets_sold, created_at';
 
 export const RELEASE_LIST_CORE_COLUMNS =
   'id, band_id, label_id, title, catalog_id, type, release_date, label, genre, cover_image, cover_url, cover_color, tracks, formats, digital, audio_vault_path, status, created_by, created_at, updated_at';
@@ -90,6 +90,22 @@ export const LABEL_CARD_COLUMNS = 'id, name, contact_email, created_at';
 
 export const PROMOTER_CARD_COLUMNS =
   'id, user_id, name, entity_name, email, location, active_venues, bio, genres, promoter_logo, promoter_cover_image, top_song_url, featured_youtube_url, top_song_artist, top_song_title, created_at';
+
+export const PROMOTER_DETAIL_COLUMNS =
+  'id, user_id, name, entity_name, brand_name, agency_name, promoter_name, email, location, city, state, state_province, country, home_venue, active_venues, bio, genres, promoter_logo, logo_url, promoter_cover_image, banner_url, cover_url, top_song_url, featured_youtube_url, top_song_artist, top_song_title, update_ticker, is_verified, created_at';
+
+export async function selectPromotersSafe<T = any>(
+  buildQuery: (columns: string) => PromiseLike<{ data: any; error: any }>
+): Promise<{ data: T | null; error: any }> {
+  let result = await buildQuery(PROMOTER_DETAIL_COLUMNS);
+  if (result?.error && isMissingColumnQueryError(result.error)) {
+    result = await buildQuery(PROMOTER_CARD_COLUMNS);
+    if (result?.error && isMissingColumnQueryError(result.error)) {
+      result = await buildQuery('*');
+    }
+  }
+  return result as { data: T | null; error: any };
+}
 
 export const VENUE_BASE_COLUMNS =
   'id, name, city, state_province, country, capacity, payout_rating, load_in_rating, genre_fit, email, buyers, promoter_id';

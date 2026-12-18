@@ -1,9 +1,11 @@
 package com.nexus.core;
 
+import android.Manifest;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +17,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.GeolocationPermissions;
@@ -31,6 +34,8 @@ public class MainActivity extends BridgeActivity {
     private static volatile boolean isAudioActive = false;
     private static final int REQUEST_LOCATION_PERMISSIONS = 101;
     private static final int REQUEST_NOTIFICATION_PERMISSIONS = 102;
+    private static final int REQUEST_CAMERA_PERMISSION = 103;
+    private PermissionRequest pendingWebPermissionRequest = null;
 
     private final BroadcastReceiver audioInterruptionReceiver = new BroadcastReceiver() {
         @Override
@@ -206,6 +211,39 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public class NativeCameraBridge {
+        @JavascriptInterface
+        public boolean hasCameraPermission() {
+            return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void requestCameraPermission() {
+            runOnUiThread(() -> {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    dispatchCameraPermissionEvent(true);
+                } else {
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA_PERMISSION);
+                }
+            });
+        }
+    }
+
+    private void dispatchCameraPermissionEvent(boolean granted) {
+        runOnUiThread(() -> {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nexus_native_camera_permission', { detail: { granted: "
+                        + (granted ? "true" : "false")
+                        + " } }));",
+                    null
+                );
+            }
+        });
+    }
+
     private void handleRootBackFallback() {
         if (isAudioActive) {
             moveTaskToBack(true);
@@ -266,11 +304,52 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
 
-                // Grant Geolocation permissions and handle HTML file chooser intents inside the WebView seamlessly
+                // Grant Geolocation permissions, handle WebRTC/Camera permission requests on-demand, and handle HTML file chooser intents
                 webView.setWebChromeClient(new WebChromeClient() {
                     @Override
                     public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
                         callback.invoke(origin, true, false);
+                    }
+
+                    @Override
+                    public void onPermissionRequest(final PermissionRequest request) {
+                        if (request == null) return;
+                        runOnUiThread(() -> {
+                            String[] resources = request.getResources();
+                            boolean needsCamera = false;
+                            if (resources != null) {
+                                for (String res : resources) {
+                                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                                        needsCamera = true;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if (needsCamera) {
+                                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                                        == PackageManager.PERMISSION_GRANTED) {
+                                    request.grant(resources);
+                                } else {
+                                    if (pendingWebPermissionRequest != null) {
+                                        try {
+                                            pendingWebPermissionRequest.deny();
+                                        } catch (Exception ignored) {}
+                                    }
+                                    pendingWebPermissionRequest = request;
+                                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA_PERMISSION);
+                                }
+                            } else {
+                                request.grant(resources);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onPermissionRequestCanceled(PermissionRequest request) {
+                        if (pendingWebPermissionRequest != null && pendingWebPermissionRequest == request) {
+                            pendingWebPermissionRequest = null;
+                        }
                     }
 
                     @Override
@@ -292,15 +371,15 @@ public class MainActivity extends BridgeActivity {
                     }
                 });
 
-                // Register native audio bridge into JavaScript window.NexusNativeAudio
+                // Register native audio and on-demand camera bridges into JavaScript
                 webView.addJavascriptInterface(new NativeAudioBridge(), "NexusNativeAudio");
+                webView.addJavascriptInterface(new NativeCameraBridge(), "NexusNativeCamera");
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
 
-        // Request Location permission first, followed sequentially by Notification permission
-        requestStartupPermissions();
+        // Do NOT request runtime permissions on app startup; permissions are requested only on user gesture.
 
         // Support for Android 13+ (API 33+) Predictive Back / OnBackPressedDispatcher:
         // Always let JS registerBackHandler stack (modals, drawers, lightboxes, SongWorkspace) run FIRST,
@@ -324,34 +403,28 @@ public class MainActivity extends BridgeActivity {
         isAudioInterruptionReceiverRegistered = true;
     }
 
-    private void requestStartupPermissions() {
-        boolean fineLoc = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-        boolean coarseLoc = checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-
-        if (!fineLoc || !coarseLoc) {
-            requestPermissions(new String[]{
-                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                android.Manifest.permission.ACCESS_COARSE_LOCATION
-            }, REQUEST_LOCATION_PERMISSIONS);
-        } else {
-            checkAndRequestNotificationPermission();
-        }
-    }
-
-    private void checkAndRequestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATION_PERMISSIONS);
-            }
-        }
-    }
-
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_LOCATION_PERMISSIONS) {
-            // After location dialog concludes, immediately prompt for notifications on Android 13+
-            checkAndRequestNotificationPermission();
+        if (requestCode == REQUEST_CAMERA_PERMISSION) {
+            boolean granted = grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+
+            if (pendingWebPermissionRequest != null) {
+                PermissionRequest req = pendingWebPermissionRequest;
+                pendingWebPermissionRequest = null;
+                runOnUiThread(() -> {
+                    try {
+                        if (granted) {
+                            req.grant(req.getResources());
+                        } else {
+                            req.deny();
+                        }
+                    } catch (Exception ignored) {}
+                });
+            }
+            dispatchCameraPermissionEvent(granted);
         }
     }
 
@@ -488,6 +561,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (pendingWebPermissionRequest != null) {
+            try {
+                pendingWebPermissionRequest.deny();
+            } catch (Exception ignored) {}
+            pendingWebPermissionRequest = null;
+        }
         if (isAudioInterruptionReceiverRegistered) {
             try {
                 unregisterReceiver(audioInterruptionReceiver);

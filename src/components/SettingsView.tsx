@@ -103,7 +103,7 @@ interface SettingsViewProps {
   supabaseKey: string;
   bands: Band[];
   setBands: React.Dispatch<React.SetStateAction<Band[]>>;
-  activeBand: Band;
+  activeBand?: Band | null;
   setActiveBandId: React.Dispatch<React.SetStateAction<string>>;
   setIsBandModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setActiveTab?: (tab: any) => void;
@@ -801,6 +801,11 @@ export default function SettingsView({
   // Sync state per band ID and user profile
   React.useEffect(() => {
     const bandId = activeBand?.id;
+    if (!bandId || portalType !== 'band') {
+      setTeamMembers([]);
+      setPendingInvites([]);
+      return;
+    }
     
     // First, seed our local team list
     let localTeam: TeamMember[] = [];
@@ -910,22 +915,24 @@ export default function SettingsView({
 
   // Persist edits back to local storage
   React.useEffect(() => {
+    if (!activeBand?.id || portalType !== 'band') return;
     if (teamMembers.length > 0) {
       try {
-        localStorage.setItem(`nexus_core_team_members_${activeBand?.id}`, JSON.stringify(teamMembers));
+        localStorage.setItem(`nexus_core_team_members_${activeBand.id}`, JSON.stringify(teamMembers));
       } catch (e) {
         console.error('Failed to save team members to localStorage:', e);
       }
     }
-  }, [teamMembers, activeBand?.id]);
+  }, [teamMembers, activeBand?.id, portalType]);
 
   React.useEffect(() => {
+    if (!activeBand?.id || portalType !== 'band') return;
     try {
-      localStorage.setItem(`nexus_core_pending_invites_${activeBand?.id}`, JSON.stringify(pendingInvites));
+      localStorage.setItem(`nexus_core_pending_invites_${activeBand.id}`, JSON.stringify(pendingInvites));
     } catch (e) {
       console.error('Failed to save pending invites to localStorage:', e);
     }
-  }, [pendingInvites, activeBand?.id]);
+  }, [pendingInvites, activeBand?.id, portalType]);
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Tour Manager (Full Edit)');
@@ -1392,11 +1399,80 @@ export default function SettingsView({
     }
   };
 
-  // Collapsible: Account password modification states
-  const [userPassword, setUserPassword] = useState(() => {
-    return typeof localStorage !== 'undefined' ? (localStorage.getItem('nexus_core_user_password') || 'password123') : 'password123';
-  });
-  const [showPasswordField, setShowPasswordField] = useState(false);
+  // Collapsible: Supabase Auth password update & reset states (never stored in localStorage)
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [isSendingResetEmail, setIsSendingResetEmail] = useState(false);
+
+  // Purge any legacy plaintext password key from localStorage
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('nexus_core_user_password');
+      }
+    } catch (_) {}
+  }, []);
+
+  const handleUpdateAuthPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      triggerNotification('Password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      triggerNotification('New password and confirmation do not match.');
+      return;
+    }
+    const supabase = getSupabase();
+    if (!supabase) {
+      triggerNotification('Authentication service unavailable right now.');
+      return;
+    }
+    setIsUpdatingPassword(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        throw error;
+      }
+      setNewPassword('');
+      setConfirmPassword('');
+      triggerNotification('✓ Account password updated via Supabase Auth.');
+      addLog('Account password updated via Supabase Auth.');
+    } catch (err: any) {
+      triggerNotification(`Password update failed: ${err?.message || 'Please re-authenticate and try again.'}`);
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  const handleSendPasswordResetEmail = async () => {
+    const email = (userProfile?.email || '').trim();
+    if (!email) {
+      triggerNotification('No account email found to send a password reset link.');
+      return;
+    }
+    const supabase = getSupabase();
+    if (!supabase) {
+      triggerNotification('Authentication service unavailable right now.');
+      return;
+    }
+    setIsSendingResetEmail(true);
+    try {
+      const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+      const { error } = await supabase.auth.resetPasswordForEmail(email, redirectTo ? { redirectTo } : undefined);
+      if (error) {
+        throw error;
+      }
+      triggerNotification(`✓ Password reset link sent to ${email}.`);
+      addLog(`Password reset email requested for ${email}.`);
+    } catch (err: any) {
+      triggerNotification(`Could not send reset email: ${err?.message || 'Try again later.'}`);
+    } finally {
+      setIsSendingResetEmail(false);
+    }
+  };
 
   // Collapsible: Tools and quick simulation handlers
   const [isCardReaderSettingsOpen, setIsCardReaderSettingsOpen] = useState(false);
@@ -1568,6 +1644,10 @@ Powered by NEXUS CORE
   };
 
   const handleLiveDatabaseReset = async () => {
+    if (!isClientAdmin(userProfile)) {
+      triggerNotification('Restricted: Internal administrator privileges are required.');
+      return;
+    }
     if (!window.confirm("🚨 ACTIVE ALPHA FULL PURGE WARNING:\n\nThis will completely delete all live shows, sales, notes, and inventory records from your active Supabase Postgres database tables AND clear your local state. This is perfect for wiping dry-run data before official release. Are you sure you want to initialize a cold clean?")) {
       return;
     }
@@ -1763,7 +1843,14 @@ Powered by NEXUS CORE
         }
       } else if (portalType === 'promoter' && userProfile?.id) {
         if (supabase) {
-          await supabase.from('promoters').delete().eq('creator_id', userProfile.id);
+          const promoterIdToPurge = userProfile.promoter_id || (userProfile as any).registered_promoter_id;
+          if (promoterIdToPurge) {
+            try { await supabase.from('promoters').delete().eq('id', promoterIdToPurge); } catch (_) {}
+          }
+          try { await supabase.from('promoters').delete().eq('creator_id', userProfile.id); } catch (_) {}
+          try { await supabase.from('promoters').delete().eq('user_id', userProfile.id); } catch (_) {}
+          try { await supabase.from('promoters').delete().eq('owner_id', userProfile.id); } catch (_) {}
+          try { await supabase.from('promoters').delete().eq('id', userProfile.id); } catch (_) {}
         }
       } else if (portalType === 'label' && userProfile?.id) {
         if (supabase) {
@@ -1791,6 +1878,20 @@ Powered by NEXUS CORE
               k.toLowerCase().includes('lookbook') ||
               k.toLowerCase().includes('portfolio') ||
               k.startsWith(`nexus_core_${userProfile?.id}_creative`)
+            ) && k !== 'nexus_target_register_workspace') {
+              keysToRemove.push(k);
+            }
+          }
+          keysToRemove.forEach(k => localStorage.removeItem(k));
+        } catch (_) {}
+      } else if (portalType === 'promoter') {
+        try {
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && (
+              k.toLowerCase().includes('promoter') ||
+              k.startsWith(`nexus_core_${userProfile?.id}_promoter`)
             ) && k !== 'nexus_target_register_workspace') {
               keysToRemove.push(k);
             }
@@ -1832,7 +1933,16 @@ Powered by NEXUS CORE
           profileUpdates.label_company_name = null;
         } else if (portalType === 'promoter') {
           profileUpdates.promoter_id = null;
+          profileUpdates.registered_promoter_id = null;
           profileUpdates.promoter_agency = null;
+          profileUpdates.promoter_brand = null;
+          profileUpdates.promoter_name = null;
+          profileUpdates.promoter_region = null;
+          profileUpdates.promoter_booking_email = null;
+          profileUpdates.promoter_logo = null;
+          profileUpdates.promoter_cover_image = null;
+          profileUpdates.promoter_bio = null;
+          profileUpdates.promoter_metadata = {};
         }
 
         if (userProfile.account_type === portalType) {
@@ -2694,28 +2804,61 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 className="overflow-hidden"
               >
                 <div className="p-5 space-y-4">
-                  <div className="bg-[#111319]/50 border border-zinc-850 p-4 rounded-xl space-y-3.5">
-                    <div className="space-y-1">
-                      <label className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest">Active Operator Password</label>
-                      <div className="flex items-center gap-2">
+                  <div className="bg-[#111319]/50 border border-zinc-850 p-4 rounded-xl space-y-4">
+                    <form onSubmit={handleUpdateAuthPassword} className="space-y-3">
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">New Account Password</label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type={showNewPassword ? 'text' : 'password'}
+                            value={newPassword}
+                            onChange={e => setNewPassword(e.target.value)}
+                            placeholder="Minimum 8 characters"
+                            autoComplete="new-password"
+                            className="w-full bg-zinc-950 border border-zinc-900 text-white rounded-lg px-3.5 py-2 font-mono text-xs focus:outline-none focus:border-violet-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPassword(!showNewPassword)}
+                            aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                            className="p-2 bg-zinc-900 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition cursor-pointer"
+                          >
+                            {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Confirm New Password</label>
                         <input
-                          type={showPasswordField ? 'text' : 'password'}
-                          value={userPassword}
-                          onChange={e => { setUserPassword(e.target.value); if(typeof localStorage !== 'undefined') localStorage.setItem('nexus_core_user_password', e.target.value); }}
+                          type={showNewPassword ? 'text' : 'password'}
+                          value={confirmPassword}
+                          onChange={e => setConfirmPassword(e.target.value)}
+                          placeholder="Re-enter new password"
+                          autoComplete="new-password"
                           className="w-full bg-zinc-950 border border-zinc-900 text-white rounded-lg px-3.5 py-2 font-mono text-xs focus:outline-none focus:border-violet-500"
                         />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        <button
+                          type="submit"
+                          disabled={isUpdatingPassword || !newPassword || !confirmPassword}
+                          className="px-4 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-45 text-white rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
+                        >
+                          {isUpdatingPassword ? 'Updating...' : 'Update Password'}
+                        </button>
                         <button
                           type="button"
-                          onClick={() => setShowPasswordField(!showPasswordField)}
-                          className="p-2 bg-zinc-900 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition cursor-pointer"
+                          onClick={handleSendPasswordResetEmail}
+                          disabled={isSendingResetEmail || !userProfile?.email}
+                          className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 border border-zinc-800 text-zinc-200 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
                         >
-                          {showPasswordField ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          {isSendingResetEmail ? 'Sending Reset Link...' : 'Send Reset Email'}
                         </button>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-550">
+                    </form>
+                    <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-400 pt-1 border-t border-zinc-900/70">
                       <Info className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                      <span>Only administrators with <strong>Full Roster Management</strong> status can redefine operational codes.</span>
+                      <span>Passwords are updated directly through encrypted Supabase Auth and are never stored in browser storage.</span>
                     </div>
                   </div>
                 </div>
@@ -2965,14 +3108,16 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                       <span className="block text-[10px] text-zinc-500">Wipe client storage indices (local test records).</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={handleLiveDatabaseReset}
-                      className="p-4 bg-red-950/10 hover:bg-red-950/20 border border-red-950/30 hover:border-red-500/40 text-left rounded-xl space-y-1 group transition cursor-pointer"
-                    >
-                      <span className="block text-xs font-bold text-red-400 group-hover:text-red-300 transition">Postgres Clean (Cold Purge)</span>
-                      <span className="block text-[10px] text-red-500/70">Hard wipe all records from active Postgres tables.</span>
-                    </button>
+                    {isClientAdmin(userProfile) && (
+                      <button
+                        type="button"
+                        onClick={handleLiveDatabaseReset}
+                        className="p-4 bg-red-950/10 hover:bg-red-950/20 border border-red-950/30 hover:border-red-500/40 text-left rounded-xl space-y-1 group transition cursor-pointer"
+                      >
+                        <span className="block text-xs font-bold text-red-400 group-hover:text-red-300 transition">Postgres Clean (Cold Purge)</span>
+                        <span className="block text-[10px] text-red-500/70">Admin only: hard wipe records from active Postgres tables.</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

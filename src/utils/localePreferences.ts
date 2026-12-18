@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 export const SUPPORTED_CURRENCIES = [
   { code: 'USD', symbol: '$', label: 'USD ($) — US Dollar' },
@@ -697,9 +697,13 @@ export function useLocalePreferences(
   const [preferences, setPreferences] = useState<LocalePreferences>(() =>
     resolveLocalePreferences(activeBand, userProfile)
   );
+  const preferencesRef = useRef<LocalePreferences>(preferences);
+  preferencesRef.current = preferences;
 
   useEffect(() => {
-    setPreferences(resolveLocalePreferences(activeBand, userProfile));
+    const resolved = resolveLocalePreferences(activeBand, userProfile);
+    preferencesRef.current = resolved;
+    setPreferences(resolved);
   }, [
     activeBand?.id,
     activeBand?.default_currency,
@@ -722,14 +726,20 @@ export function useLocalePreferences(
     const handleEvent = (e: Event) => {
       const detail = (e as CustomEvent<LocalePreferences>).detail;
       if (detail && typeof detail === 'object') {
-        setPreferences((prev) => ({ ...prev, ...detail }));
+        const merged = { ...preferencesRef.current, ...detail };
+        preferencesRef.current = merged;
+        setPreferences(merged);
       } else {
-        setPreferences(resolveLocalePreferences(activeBand, userProfile));
+        const resolved = resolveLocalePreferences(activeBand, userProfile);
+        preferencesRef.current = resolved;
+        setPreferences(resolved);
       }
     };
     const handleStorage = (e: StorageEvent) => {
       if (e.key === LOCALE_PREFS_STORAGE_KEY || e.key === LEGACY_BUYER_PREFS_KEY) {
-        setPreferences(resolveLocalePreferences(activeBand, userProfile));
+        const resolved = resolveLocalePreferences(activeBand, userProfile);
+        preferencesRef.current = resolved;
+        setPreferences(resolved);
       }
     };
     window.addEventListener(LOCALE_PREFS_EVENT, handleEvent);
@@ -742,17 +752,20 @@ export function useLocalePreferences(
 
   const updatePreferences = useCallback(
     (patch: Partial<LocalePreferences>) => {
-      setPreferences((prev) => {
-        const next: LocalePreferences = {
-          currency: patch.currency ? normalizeCurrencyCode(patch.currency, prev.currency) : prev.currency,
-          distanceUnit: patch.distanceUnit === 'km' || patch.distanceUnit === 'mi' ? patch.distanceUnit : prev.distanceUnit,
-          timeFormat: patch.timeFormat === '24h' || patch.timeFormat === '12h' ? patch.timeFormat : prev.timeFormat,
-          dateFormat: patch.dateFormat === 'DD/MM/YYYY' || patch.dateFormat === 'MM/DD/YYYY' ? patch.dateFormat : prev.dateFormat,
-          timezone: patch.timezone !== undefined && patch.timezone.trim() ? patch.timezone.trim() : prev.timezone,
-        };
-        writeStoredLocalePreferences(next);
-        return next;
-      });
+      const prev = preferencesRef.current;
+      const next: LocalePreferences = {
+        currency: patch.currency ? normalizeCurrencyCode(patch.currency, prev.currency) : prev.currency,
+        distanceUnit: patch.distanceUnit === 'km' || patch.distanceUnit === 'mi' ? patch.distanceUnit : prev.distanceUnit,
+        timeFormat: patch.timeFormat === '24h' || patch.timeFormat === '12h' ? patch.timeFormat : prev.timeFormat,
+        dateFormat: patch.dateFormat === 'DD/MM/YYYY' || patch.dateFormat === 'MM/DD/YYYY' ? patch.dateFormat : prev.dateFormat,
+        timezone: patch.timezone !== undefined && patch.timezone.trim() ? patch.timezone.trim() : prev.timezone,
+        ...(patch.country !== undefined
+          ? (patch.country.trim() ? { country: patch.country.trim().toUpperCase() } : {})
+          : (prev.country ? { country: prev.country } : {})),
+      };
+      preferencesRef.current = next;
+      setPreferences(next);
+      writeStoredLocalePreferences(next);
     },
     []
   );

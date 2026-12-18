@@ -919,12 +919,39 @@ export const resolvePromoterBio = (userProfile: any): string => {
 
 export const resolvePromoterLocation = (userProfile: any): string => {
   const pm = userProfile?.promoter_metadata;
-  const loc = pm?.city || pm?.base_location || (userProfile as any)?.promoter_city || userProfile?.city || '';
-  const state = pm?.state || (userProfile as any)?.promoter_state || userProfile?.state_province || userProfile?.state || '';
+  const promoterCity = pm?.city || pm?.base_location || (userProfile as any)?.promoter_city || '';
+  const promoterState = pm?.state || pm?.state_province || (userProfile as any)?.promoter_state || '';
+  const promoterCountry = pm?.country || (userProfile as any)?.promoter_country || '';
+  const promoterRegion = pm?.region || pm?.location || (userProfile as any)?.promoter_location || '';
 
-  const clean = formatCleanLocation(loc, state);
-  if (clean) return clean;
-  return userProfile?.location_code || userProfile?.city_state || 'Denison, TX';
+  if (promoterCity || promoterState || promoterCountry) {
+    const clean = formatCleanLocation(promoterCity, promoterState, promoterCountry);
+    if (clean) return clean;
+  }
+  if (promoterRegion) {
+    const clean = formatCleanLocation(promoterRegion);
+    if (clean) return clean;
+  }
+
+  // Only read top-level city/state/country when the object is an isolated promoter row (not a personal user profile)
+  const isDedicatedPromoterRow =
+    Boolean(
+      userProfile?.agency_name ||
+      userProfile?.company_name ||
+      userProfile?.isPromoterProfile ||
+      userProfile?.type === 'promoter'
+    ) && !userProfile?.console_handle;
+
+  if (isDedicatedPromoterRow && (userProfile?.city || userProfile?.state || userProfile?.state_province || userProfile?.country)) {
+    const clean = formatCleanLocation(
+      userProfile.city,
+      userProfile.state || userProfile.state_province,
+      userProfile.country
+    );
+    if (clean) return clean;
+  }
+
+  return '';
 };
 
 export const resolveEffectiveAvatar = (portalRole: string, activeBand: any, userProfile: any, profileAvatarUrl?: string | null): string => {

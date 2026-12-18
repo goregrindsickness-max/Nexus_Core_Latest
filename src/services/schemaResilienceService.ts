@@ -74,15 +74,24 @@ export const VALID_SHOW_COLUMNS = [
   'id',
   'creator_id',
   'created_by',
+  'promoter_id',
+  'promoter_email',
   'band_id',
   'tour_id',
   'source_offer_id',
   'venue_id',
+  'name',
   'show_name',
   'festival_name',
   'show_date',
   'date',
   'status',
+  'hold_tier',
+  'hold_agent_band',
+  'hold_expires_at',
+  'visibility',
+  'announce_at',
+  'announced_post_id',
   'is_published',
   'publication_status',
   'show_type',
@@ -102,6 +111,7 @@ export const VALID_SHOW_COLUMNS = [
   'merch_call_time',
   'soundcheck_time',
   'price',
+  'ticket_price',
   'presale_price',
   'day_of_show_price',
   'age',
@@ -111,6 +121,7 @@ export const VALID_SHOW_COLUMNS = [
   'venue_capacity',
   'expected_attendance',
   'guarantee_amount',
+  'breakeven_expenses',
   'revenue',
   'venue_cut_percentage',
   'merch_space_fee',
@@ -134,21 +145,35 @@ export const VALID_SHOW_COLUMNS = [
   'time_slot',
   'audio_production_requirements',
   'stage_backline_requirements',
+  'lineup',
+  'support_lineup',
+  'cost_ledger',
+  'ticket_tiers',
+  'ticketing_enabled',
+  'ticket_capacity',
+  'tickets_sold',
   'guest_list',
+  'guest_list_data',
+  'day_sheet',
+  'day_sheet_pushed_at',
+  'advancing_data',
+  'settlement_data',
+  'door_walkup_data',
   'flyer_url',
   'ticket_url',
   'external_ticket_url',
-  'support_lineup',
   'genre',
   'tour_group_slug',
   'share_earn_enabled',
   'share_earn_commission_pct',
   'is_time_24h',
+  'is_community_flyer',
   'is_community_submitted',
   'is_managed_client_booking',
   'tm_commission_rate',
   'executive_contact_info',
   'management_notes',
+  'notes',
   'additional_notes',
   'is_settled',
   'settled_at',
@@ -165,6 +190,7 @@ export function sanitizeShowForDb(show: any): any {
   const inputTitle = show.show_name || show.festival_name || show.title || show.name || show.headliner;
   const fallbackShowName = `${headlinerName} Live`;
 
+  dbShow.name = show.name || inputTitle || fallbackShowName;
   dbShow.show_name = show.show_name || inputTitle || fallbackShowName;
   dbShow.headliner = headlinerName;
   dbShow.venue_name = show.venue_name || show.venue || 'Live Venue';
@@ -296,9 +322,10 @@ export function sanitizeShowForDb(show: any): any {
   if (show.management_notes) dbShow.management_notes = show.management_notes;
   if (show.is_settled !== undefined) dbShow.is_settled = show.is_settled;
   if (show.settled_at) dbShow.settled_at = show.settled_at;
-  if (show.promoter_id) dbShow.promoter_id = show.promoter_id;
+  if (show.promoter_id) dbShow.promoter_id = String(show.promoter_id);
   if (show.promoter_email) dbShow.promoter_email = show.promoter_email;
   if (show.created_by) dbShow.created_by = ensureUUID(show.created_by);
+  if (show.is_community_flyer !== undefined) dbShow.is_community_flyer = Boolean(show.is_community_flyer);
   if (show.hold_tier !== undefined) dbShow.hold_tier = show.hold_tier;
   if (show.hold_expires_at !== undefined) dbShow.hold_expires_at = show.hold_expires_at;
   if (show.hold_agent_band !== undefined) dbShow.hold_agent_band = show.hold_agent_band;
@@ -307,9 +334,29 @@ export function sanitizeShowForDb(show: any): any {
   if (show.announced_post_id !== undefined) dbShow.announced_post_id = show.announced_post_id;
   if (show.is_published !== undefined) dbShow.is_published = show.is_published;
   if (show.publication_status !== undefined) dbShow.publication_status = show.publication_status;
+  if (Array.isArray(show.lineup)) dbShow.lineup = show.lineup;
+  if (Array.isArray(show.cost_ledger)) dbShow.cost_ledger = show.cost_ledger;
+  if (Array.isArray(show.ticket_tiers)) dbShow.ticket_tiers = show.ticket_tiers;
+  if (show.breakeven_expenses !== undefined && Number.isFinite(Number(show.breakeven_expenses))) {
+    dbShow.breakeven_expenses = Number(show.breakeven_expenses);
+  }
+  if (show.ticket_price !== undefined && show.ticket_price !== '' && Number.isFinite(Number(show.ticket_price))) {
+    dbShow.ticket_price = Number(show.ticket_price);
+  }
+  if (show.ticketing_enabled !== undefined) dbShow.ticketing_enabled = Boolean(show.ticketing_enabled);
+  if (show.ticket_capacity !== undefined && Number.isFinite(Number(show.ticket_capacity))) {
+    dbShow.ticket_capacity = Number(show.ticket_capacity);
+  }
+  if (show.tickets_sold !== undefined && Number.isFinite(Number(show.tickets_sold))) {
+    dbShow.tickets_sold = Number(show.tickets_sold);
+  }
+  if (typeof show.notes === 'string') dbShow.notes = show.notes;
   if (show.day_sheet !== undefined) dbShow.day_sheet = show.day_sheet;
   if (show.day_sheet_pushed_at !== undefined) dbShow.day_sheet_pushed_at = show.day_sheet_pushed_at;
+  if (show.guest_list_data !== undefined) dbShow.guest_list_data = show.guest_list_data;
+  if (show.advancing_data !== undefined) dbShow.advancing_data = show.advancing_data;
   if (show.settlement_data !== undefined) dbShow.settlement_data = show.settlement_data;
+  if (show.door_walkup_data !== undefined) dbShow.door_walkup_data = show.door_walkup_data;
   if (show.created_at) dbShow.created_at = show.created_at;
 
   // Additional notes & structured metadata serialization (strict schema safe)
@@ -426,8 +473,16 @@ export function sanitizeShowForDb(show: any): any {
     dbShow.id = generateUUID();
   }
 
-  // creator_id handling
-  dbShow.creator_id = ensureUUID(show.creator_id || show.user_id || '5403162d-1947-43aa-b5f6-38a1bd2a1b80');
+  // creator_id handling: always prefer the actual caller's auth UID (creator_id / created_by / user_id / promoter_id)
+  const resolvedOwnerId = show.creator_id || show.created_by || show.user_id || show.promoter_id;
+  if (resolvedOwnerId) {
+    dbShow.creator_id = ensureUUID(String(resolvedOwnerId));
+    if (!dbShow.created_by) {
+      dbShow.created_by = dbShow.creator_id;
+    }
+  } else {
+    dbShow.creator_id = ensureUUID('5403162d-1947-43aa-b5f6-38a1bd2a1b80');
+  }
 
   // STRICT WHITELIST FILTERING: Only return keys that exist in the PostgreSQL 'shows' schema
   const allowedSet = new Set(VALID_SHOW_COLUMNS);
@@ -668,13 +723,49 @@ export async function executeWithSchemaResilience<T extends Record<string, any> 
       return item;
     });
   } else {
+    const isShowPayload =
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      ('show_name' in payload ||
+        'show_date' in payload ||
+        'venue_name' in payload ||
+        'promoter_id' in payload ||
+        'doors_time' in payload ||
+        'hold_tier' in payload ||
+        'day_sheet' in payload ||
+        'guest_list_data' in payload ||
+        'advancing_data' in payload ||
+        'settlement_data' in payload ||
+        'door_walkup_data' in payload ||
+        'breakeven_expenses' in payload ||
+        'cost_ledger' in payload ||
+        'ticket_tiers' in payload);
+
+    const isPromoterEntityPayload =
+      !isShowPayload &&
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      ('corporate_name' in payload ||
+        'brand_name' in payload ||
+        'agency_name' in payload ||
+        'promoter_name' in payload ||
+        'entity_name' in payload ||
+        'home_venue' in payload ||
+        'active_venues' in payload);
+
     const isReleasePayload =
+      !isShowPayload &&
+      !isPromoterEntityPayload &&
       payload &&
       typeof payload === 'object' &&
       !Array.isArray(payload) &&
       ('tracks' in payload || 'catalog_id' in payload || 'audio_vault_path' in payload || ('title' in payload && ('release_date' in payload || 'formats' in payload || 'digital' in payload || 'band_id' in payload)));
 
     const isBandPayload =
+      !isShowPayload &&
+      !isPromoterEntityPayload &&
       !isReleasePayload &&
       payload &&
       typeof payload === 'object' &&
@@ -699,6 +790,8 @@ export async function executeWithSchemaResilience<T extends Record<string, any> 
     }
 
     const isCreativePayload =
+      !isShowPayload &&
+      !isPromoterEntityPayload &&
       !isReleasePayload &&
       !isBandPayload &&
       payload &&
@@ -730,6 +823,8 @@ export async function executeWithSchemaResilience<T extends Record<string, any> 
     }
 
     const isProfilePayload =
+      !isShowPayload &&
+      !isPromoterEntityPayload &&
       !isReleasePayload &&
       !isBandPayload &&
       !isCreativePayload &&

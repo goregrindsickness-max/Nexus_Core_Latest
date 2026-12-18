@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import jsQR from 'jsqr';
 import {
   Camera,
   CameraOff,
@@ -11,8 +12,15 @@ import {
   Users,
   QrCode,
   ArrowLeft,
+  Upload,
+  Keyboard,
 } from 'lucide-react';
 import { getApiEndpoint } from '../../utils/apiConfig';
+import {
+  requestNativeCameraPermissionIfNeeded,
+  isNativeAndroidWebView,
+  decodeQrFromImageFile,
+} from '../../utils/nativeCameraPermission';
 
 interface DoorScannerViewProps {
   showId: string;
@@ -54,13 +62,20 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
   const [isCheckingIn, setIsCheckingIn] = useState(false);
   const [flashResult, setFlashResult] = useState<ScanFlashResult | null>(null);
 
-  // Camera state
+  // Camera & HID Scanner state
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraNotice, setCameraNotice] = useState<string | null>(null);
+  const [hidPulseActive, setHidPulseActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const qrPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanLoopRef = useRef<number | null>(null);
+  const hidBurstRef = useRef<{ buffer: string; lastKeyAt: number }>({ buffer: '', lastKeyAt: 0 });
+  const hidPulseTimerRef = useRef<number | null>(null);
   const lastScannedCodeRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+  const triggerCheckInRef = useRef<(payload: { qrSecret?: string; ticketId?: string }) => Promise<void>>(async () => {});
 
   const loadDoorState = useCallback(async () => {
     try {
@@ -157,17 +172,96 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
     [isCheckingIn, showId, token]
   );
 
+  useEffect(() => {
+    triggerCheckInRef.current = triggerCheckIn;
+  }, [triggerCheckIn]);
+
+  // Global HID Bluetooth/USB barcode scanner listener (zero browser popups)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || activeEl?.isContentEditable) return;
+
+      const now = Date.now();
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const candidate = hidBurstRef.current.buffer.trim();
+        hidBurstRef.current = { buffer: '', lastKeyAt: 0 };
+        if (candidate.length >= 4) {
+          e.preventDefault();
+          setHidPulseActive(true);
+          if (hidPulseTimerRef.current) window.clearTimeout(hidPulseTimerRef.current);
+          hidPulseTimerRef.current = window.setTimeout(() => setHidPulseActive(false), 1200);
+          void triggerCheckInRef.current({ qrSecret: candidate });
+        }
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (now - hidBurstRef.current.lastKeyAt > 220) {
+          hidBurstRef.current.buffer = '';
+        }
+        hidBurstRef.current.buffer += e.key;
+        hidBurstRef.current.lastKeyAt = now;
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      if (hidPulseTimerRef.current) window.clearTimeout(hidPulseTimerRef.current);
+    };
+  }, []);
+
+  const handleQrPhotoFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const decoded = await decodeQrFromImageFile(file, canvasRef.current);
+    if (decoded) {
+      void triggerCheckInRef.current({ qrSecret: decoded });
+    } else {
+      setCameraNotice('No QR code detected in photo. Hold ticket closer with good lighting and retry.');
+    }
+  }, []);
+
   const startCamera = useCallback(async () => {
     setCameraNotice(null);
+    const isAndroidApp = isNativeAndroidWebView();
+
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraNotice('Camera access unavailable on this browser. Use manual code or roster check-in below.');
+      setCameraNotice('Live camera stream unavailable here. Tap "Scan Photo" or use HID / manual entry below.');
       return;
     }
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      });
+      const permResult = await requestNativeCameraPermissionIfNeeded();
+      if (!permResult.granted) {
+        setCameraNotice(
+          isAndroidApp
+            ? 'Camera permission denied. Enable Camera in Android App Settings or tap "Scan Photo" below.'
+            : 'Camera permission denied. Allow camera access or tap "Scan Photo" below.'
+        );
+        return;
+      }
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+      } catch (constraintErr: any) {
+        if (
+          constraintErr?.name === 'OverconstrainedError' ||
+          constraintErr?.name === 'NotFoundError' ||
+          constraintErr?.name === 'AbortError'
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } else {
+          throw constraintErr;
+        }
+      }
+
       streamRef.current = stream;
       setCameraActive(true);
 
@@ -178,19 +272,39 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
         }
       }, 60);
 
+      let detector: any = null;
       const BarcodeDetectorCtor = (window as any).BarcodeDetector;
-      if (!BarcodeDetectorCtor) {
-        setCameraNotice('Live camera active. Auto-QR decode requires Chrome/Android; paste QR secret or tap attendee below.');
-        return;
+      if (BarcodeDetectorCtor) {
+        try {
+          detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
+        } catch {
+          detector = null;
+        }
       }
 
-      const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
       scanLoopRef.current = window.setInterval(async () => {
         const video = videoRef.current;
-        if (!video || video.readyState < 2) return;
+        if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
         try {
-          const barcodes = await detector.detect(video);
-          const rawVal = barcodes?.[0]?.rawValue?.trim();
+          let rawVal = '';
+          if (detector) {
+            const barcodes = await detector.detect(video);
+            rawVal = barcodes?.[0]?.rawValue?.trim() || '';
+          }
+          if (!rawVal) {
+            const canvas = canvasRef.current || document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const decoded = jsQR(imageData.data, canvas.width, canvas.height, {
+                inversionAttempts: 'attemptBoth',
+              });
+              rawVal = decoded?.data?.trim() || '';
+            }
+          }
           if (!rawVal) return;
           const now = Date.now();
           if (
@@ -200,16 +314,20 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
             return;
           }
           lastScannedCodeRef.current = { code: rawVal, at: now };
-          triggerCheckIn({ qrSecret: rawVal });
+          void triggerCheckInRef.current({ qrSecret: rawVal });
         } catch {
           // Ignore single-frame decode errors
         }
-      }, 450);
+      }, 300);
     } catch {
-      setCameraNotice('Camera permission denied. Use manual QR code or attendee roster lookup below.');
+      setCameraNotice(
+        isAndroidApp
+          ? 'Camera permission denied. Enable Camera in Android App Settings or tap "Scan Photo" below.'
+          : 'Camera permission denied. Tap "Scan Photo" or use manual QR code / roster lookup below.'
+      );
       stopCamera();
     }
-  }, [stopCamera, triggerCheckIn]);
+  }, [stopCamera]);
 
   const filteredRoster = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -381,27 +499,74 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
 
         {/* Camera QR Scanner Controls */}
         <section className="bg-[#121216] border border-zinc-800 rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <input
+            ref={qrPhotoInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleQrPhotoFile}
+            className="hidden"
+          />
+          <canvas ref={canvasRef} className="hidden" />
+
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-zinc-300 flex items-center gap-2">
               <QrCode className="w-4 h-4 text-[#A855F7]" /> QR Camera & Code Scan
             </h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => qrPhotoInputRef.current?.click()}
+                className="min-h-[44px] px-3 rounded-xl bg-[#18181b] border border-zinc-700 hover:border-[#00ffcc]/50 text-zinc-200 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Upload className="w-4 h-4 text-[#00ffcc]" />
+                Photo
+              </button>
+              <button
+                type="button"
+                onClick={cameraActive ? stopCamera : startCamera}
+                className={`min-h-[44px] px-4 rounded-xl text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors ${
+                  cameraActive
+                    ? 'bg-[#E11D48]/20 border border-[#E11D48]/60 text-rose-300'
+                    : 'bg-[#00ffcc] text-black hover:bg-[#33ffd6]'
+                }`}
+              >
+                {cameraActive ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+                {cameraActive ? 'Stop Camera' : 'Scan QR'}
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[10px] font-mono transition-colors ${
+              hidPulseActive
+                ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc]'
+                : 'bg-[#09090b] border-zinc-800 text-zinc-400'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  hidPulseActive ? 'bg-[#00ffcc] animate-ping' : 'bg-[#00ffcc]/80'
+                }`}
+              />
+              <Keyboard className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
+              <span className="font-bold uppercase tracking-wider text-zinc-200 whitespace-nowrap">
+                HID Scanner Ready
+              </span>
+            </div>
             <button
               type="button"
-              onClick={cameraActive ? stopCamera : startCamera}
-              className={`min-h-[44px] px-4 rounded-xl text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors ${
-                cameraActive
-                  ? 'bg-[#E11D48]/20 border border-[#E11D48]/60 text-rose-300'
-                  : 'bg-[#00ffcc] text-black hover:bg-[#33ffd6]'
-              }`}
+              onClick={() => manualInputRef.current?.focus()}
+              className="text-[10px] font-bold uppercase text-[#00ffcc] hover:underline shrink-0 cursor-pointer"
             >
-              {cameraActive ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
-              {cameraActive ? 'Stop Camera' : 'Scan QR'}
+              Focus Field
             </button>
           </div>
 
           {cameraActive && (
             <div className="relative rounded-xl overflow-hidden bg-black border border-[#00ffcc]/40 aspect-[4/3]">
-              <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+              <video ref={videoRef} playsInline muted autoPlay className="w-full h-full object-cover" />
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="w-48 h-48 border-2 border-[#00ffcc] rounded-xl shadow-[0_0_0_9999px_rgba(9,9,11,0.55)]" />
               </div>
@@ -414,7 +579,7 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
             </p>
           )}
 
-          {/* Manual QR Secret Entry */}
+          {/* Manual / HID QR Secret Entry */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -425,10 +590,14 @@ export const DoorScannerView: React.FC<DoorScannerViewProps> = ({ showId, token,
             className="flex gap-2"
           >
             <input
+              ref={manualInputRef}
               type="text"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Paste or type QR ticket code..."
+              placeholder="Scan, paste, or type QR ticket code..."
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               className="flex-1 min-h-[44px] bg-[#18181b] border border-zinc-800 focus:border-[#00ffcc] rounded-xl px-3.5 text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none"
             />
             <button

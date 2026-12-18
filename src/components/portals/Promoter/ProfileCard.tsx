@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Activity, Camera, FileUp, Flame, Shirt, Radio, History, Archive, Share2 } from 'lucide-react';
+import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Volume2, ChevronDown, ChevronLeft, ChevronRight, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Activity, Camera, FileUp, Flame, Shirt, Radio, History, Archive, Share2, BadgeCheck } from 'lucide-react';
 import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
 import {
   ProfileStickyHeader,
@@ -13,10 +13,12 @@ import {
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, executeSanitizedProfileUpsert, ensureValidSupabaseAuthSession } from '../../../supabase';
-import { BAND_DETAIL_COLUMNS, PROMOTER_CARD_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
+import { normalizeLoadedProfile, getSupabase, ensureValidSupabaseAuthSession, executeWithSchemaResilience } from '../../../supabase';
+import { BAND_DETAIL_COLUMNS, selectProfilesSafe, selectPromotersSafe, cachedSupabaseQuery, fetchCachedShowsList, fetchCachedFollowCounts, invalidateSupabaseQueryCache, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
 import { resolvePromoterHandle, resolvePromoterLogo, formatCleanLocation } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, extractUUID } from '../../../utils/socialFeedUtils';
+import { normalizeUuid } from '../../../utils/profileTimelineAndFollows';
+import { generateDeterministicUUID } from '../../social/follows/followService';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
 import { isBandUnclaimedSeeded, isBandClaimPending, isBandVerified } from '../../../utils/bandClaimUtils';
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
@@ -36,7 +38,7 @@ import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntitiesSection';
 import { FestivalLineupCard } from '../../social/cards/FestivalLineupCard';
 import { getEntityByIdOrSlug } from '../../../services/networkEntitiesService';
-import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
+import { useLocalePreferences, formatCurrency, formatDateWithPreference, formatTimeWithPreference } from '../../../utils/localePreferences';
 import {
   normalizeScopeId,
   readScopedStorageItem,
@@ -143,6 +145,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 }) => {
   const { prefs: localePrefs } = useLocalePreferences();
   const [liveRoutingStats, setLiveRoutingStats] = React.useState<{ toursCount: number; showsCount: number }>({ toursCount: 0, showsCount: 0 });
+  const [promoterManagedShows, setPromoterManagedShows] = React.useState<any[]>([]);
+  const calendarRailRef = React.useRef<HTMLDivElement>(null);
   const [showBandBookingModal, setShowBandBookingModal] = React.useState(false);
   const [showSubmitBandModal, setShowSubmitBandModal] = React.useState(false);
   const [showEventsModal, setShowEventsModal] = React.useState(false);
@@ -161,220 +165,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     setShowStickyHeader(false);
     setCopiedShare(false);
   }, [selectedUserProfile?.id]);
-  const promoterCardScopeId = normalizeScopeId(
-    selectedUserProfile?.user_id ||
-      selectedUserProfile?.id ||
-      targetProfile?.user_id ||
-      targetProfile?.id ||
-      userProfile?.id
-  );
-  const [promoterBioText, setPromoterBioText] = React.useState<string>(() => {
-    const defaultPromoterBio = 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.';
-    const personalBio = (userProfile as any)?.bio;
-    const fromProfile = selectedUserProfile?.promoter_metadata?.bio || selectedUserProfile?.promoter_bio || (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
-    if (fromProfile && fromProfile !== personalBio && !fromProfile.toLowerCase().includes('booking management')) return fromProfile;
-    const stored = readScopedStorageItem('nexus_promoter_bio', promoterCardScopeId);
-    if (stored && stored !== personalBio && !stored.toLowerCase().includes('booking management')) return stored;
-    return defaultPromoterBio;
-  });
-
-  React.useEffect(() => {
-    const personalBio = (userProfile as any)?.bio;
-    const fromProfile = fetchedPromoterRecord?.bio || fetchedProfileData?.promoter_metadata?.bio || fetchedProfileData?.promoter_bio || selectedUserProfile?.promoter_metadata?.bio || selectedUserProfile?.promoter_bio || (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
-    if (fromProfile && fromProfile !== personalBio && !fromProfile.toLowerCase().includes('booking management')) {
-      setPromoterBioText(fromProfile);
-      return;
-    }
-    const stored = readScopedStorageItem('nexus_promoter_bio', promoterCardScopeId);
-    if (stored && stored !== personalBio && !stored.toLowerCase().includes('booking management')) {
-      setPromoterBioText(stored);
-    }
-  }, [promoterCardScopeId, fetchedPromoterRecord?.bio, fetchedProfileData?.promoter_metadata?.bio, fetchedProfileData?.promoter_bio, selectedUserProfile?.promoter_metadata?.bio, selectedUserProfile?.promoter_bio, userProfile?.promoter_metadata?.bio, userProfile?.promoter_bio]);
-  const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
-
-  const initialAnthemUrl = (fetchedPromoterRecord?.top_song_url || fetchedProfileData?.top_song_url || selectedUserProfile?.top_song_url || selectedUserProfile?.featured_youtube_url || selectedUserProfile?.promoter_metadata?.top_song_url || selectedUserProfile?.promoter_metadata?.featured_video_url || (userProfile as any)?.promoter_metadata?.top_song_url || (userProfile as any)?.promoter_metadata?.featured_video_url || (userProfile as any)?.top_song_url || (userProfile as any)?.featured_youtube_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_url') : '') || '') as string;
-  const initialAnthemArtist = (fetchedPromoterRecord?.top_song_artist || fetchedProfileData?.top_song_artist || selectedUserProfile?.top_song_artist || selectedUserProfile?.promoter_metadata?.top_song_artist || (userProfile as any)?.promoter_metadata?.top_song_artist || profileTopSongArtist || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_artist') : '') || '') as string;
-  const initialAnthemTitle = (fetchedPromoterRecord?.top_song_title || fetchedProfileData?.top_song_title || selectedUserProfile?.top_song_title || selectedUserProfile?.promoter_metadata?.top_song_title || (userProfile as any)?.promoter_metadata?.top_song_title || profileTopSongTitle || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_title') : '') || '') as string;
-
-  const [localAnthemArtist, setLocalAnthemArtist] = React.useState(initialAnthemArtist);
-  const [localAnthemTitle, setLocalAnthemTitle] = React.useState(initialAnthemTitle);
-  const [localAnthemUrl, setLocalAnthemUrl] = React.useState(initialAnthemUrl);
-
-  React.useEffect(() => {
-    // Never overwrite local state while user is actively editing
-    if (isEditingTopSong) return;
-    const url = fetchedPromoterRecord?.top_song_url || fetchedProfileData?.top_song_url || selectedUserProfile?.top_song_url || selectedUserProfile?.featured_youtube_url || selectedUserProfile?.promoter_metadata?.top_song_url || selectedUserProfile?.promoter_metadata?.featured_video_url || (userProfile as any)?.promoter_metadata?.top_song_url || (userProfile as any)?.top_song_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_url') : '') || '';
-    const artist = fetchedPromoterRecord?.top_song_artist || fetchedProfileData?.top_song_artist || selectedUserProfile?.top_song_artist || selectedUserProfile?.promoter_metadata?.top_song_artist || (userProfile as any)?.promoter_metadata?.top_song_artist || profileTopSongArtist || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_artist') : '') || '';
-    const title = fetchedPromoterRecord?.top_song_title || fetchedProfileData?.top_song_title || selectedUserProfile?.top_song_title || selectedUserProfile?.promoter_metadata?.top_song_title || (userProfile as any)?.promoter_metadata?.top_song_title || profileTopSongTitle || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_title') : '') || '';
-    if (url !== undefined && url !== null) setLocalAnthemUrl(url);
-    if (artist !== undefined && artist !== null) setLocalAnthemArtist(artist);
-    if (title !== undefined && title !== null) setLocalAnthemTitle(title);
-  }, [isEditingTopSong, fetchedPromoterRecord?.top_song_url, fetchedPromoterRecord?.top_song_artist, fetchedPromoterRecord?.top_song_title, fetchedProfileData?.top_song_url, fetchedProfileData?.top_song_artist, fetchedProfileData?.top_song_title, selectedUserProfile?.top_song_url, selectedUserProfile?.featured_youtube_url, selectedUserProfile?.top_song_artist, selectedUserProfile?.top_song_title]);
-
-  const handleAnthemUrlChange = (val: string) => {
-    setLocalAnthemUrl(val);
-  };
-
-  const handleAnthemArtistChange = (artist: string) => {
-    setLocalAnthemArtist(artist);
-  };
-
-  const handleAnthemTitleChange = (title: string) => {
-    setLocalAnthemTitle(title);
-  };
-
-  const handleSaveAnthem = () => {
-    const url = (localAnthemUrl || '').trim();
-    const artist = (localAnthemArtist || '').trim();
-    const title = (localAnthemTitle || '').trim();
-    const fullTitle = artist && title ? `${artist} - ${title}` : (artist || title || 'None Selected');
-
-    setLocalAnthemUrl(url);
-    setLocalAnthemArtist(artist);
-    setLocalAnthemTitle(title);
-    if (setProfileTopSongUrl) setProfileTopSongUrl(url);
-    if (setProfileTopSongArtist) setProfileTopSongArtist(artist);
-    if (setProfileTopSongTitle) setProfileTopSongTitle(title);
-    if (setProfileFavoriteSong) setProfileFavoriteSong(fullTitle);
-
-    setSelectedUserProfile((prev: any) => prev ? {
-      ...prev,
-      top_song_url: url,
-      featured_youtube_url: url,
-      top_song_artist: artist,
-      top_song_title: title,
-      favoriteSong: fullTitle,
-      promoter_metadata: {
-        ...(prev?.promoter_metadata || {}),
-        top_song_url: url,
-        featured_video_url: url,
-        top_song_artist: artist,
-        top_song_title: title
-      }
-    } : null);
-
-    setFetchedProfileData((prev: any) => prev ? {
-      ...prev,
-      top_song_url: url,
-      featured_youtube_url: url,
-      top_song_artist: artist,
-      top_song_title: title,
-      favoriteSong: fullTitle
-    } : null);
-
-    if (setUserProfile) {
-      setUserProfile((prev: any) => prev ? {
-        ...prev,
-        top_song_url: url,
-        featured_youtube_url: url,
-        top_song_artist: artist,
-        top_song_title: title,
-        favoriteSong: fullTitle,
-        promoter_metadata: {
-          ...(prev?.promoter_metadata || {}),
-          top_song_url: url,
-          featured_video_url: url,
-          top_song_artist: artist,
-          top_song_title: title
-        }
-      } : null);
-    }
-
-    try {
-      localStorage.setItem('nexus_promoter_top_song_url', url);
-      localStorage.setItem('nexus_promoter_top_song_artist', artist);
-      localStorage.setItem('nexus_promoter_top_song_title', title);
-      localStorage.setItem('nexus_user_top_song_url', url);
-      localStorage.setItem('nexus_user_top_song_artist', artist);
-      localStorage.setItem('nexus_user_top_song_title', title);
-      localStorage.setItem('nexus_favorite_song', fullTitle);
-      const targetId = selectedUserProfile?.id || userProfile?.id;
-      if (targetId) {
-        localStorage.setItem(`nexus_top_song_url_${targetId}`, url);
-      }
-    } catch (e) {}
-
-    if (supabase && userProfile?.id) {
-      const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id;
-      if (promoterId) {
-        supabase.from('promoters').update({
-          top_song_url: url,
-          featured_youtube_url: url,
-          top_song_title: title,
-          top_song_artist: artist
-        }).eq('id', promoterId).then(() => {}).catch(() => {});
-      }
-      supabase.from('profiles').update({
-        top_song_url: url,
-        featured_youtube_url: url,
-        top_song_title: title,
-        top_song_artist: artist,
-        favoriteSong: fullTitle
-      }).eq('id', userProfile.id).then(() => {}).catch(() => {});
-    }
-
-    if (saveProfileData) {
-      saveProfileData(true);
-    }
-    setIsEditingTopSong(false);
-  };
-
-  const [isEditingTicker, setIsEditingTicker] = React.useState(false);
-  const [tickerUpdateText, setTickerUpdateText] = React.useState<string>(() => {
-    const targetId = selectedUserProfile?.id || 'guest';
-    const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
-    if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") return stored;
-    const ticker = selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
-    if (!ticker || ticker.includes('NAVIGATING THE NEXUS MATRIX') || ticker.includes('EXTREME SONIC') || ticker.includes('SEWER GASKET')) {
-      return "No updates posted yet";
-    }
-    return ticker;
-  });
-
-  React.useEffect(() => {
-    const targetId = selectedUserProfile?.id || 'guest';
-    const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
-    const currentTicker = selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
-    let nextTicker = "No updates posted yet";
-    if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") {
-      nextTicker = stored;
-    } else if (currentTicker && !currentTicker.includes('NAVIGATING THE NEXUS MATRIX') && !currentTicker.includes('EXTREME SONIC') && !currentTicker.includes('SEWER GASKET')) {
-      nextTicker = currentTicker;
-    }
-    setTickerUpdateText((prev) => (prev === nextTicker ? prev : nextTicker));
-  }, [selectedUserProfile?.id, labelRosterTicker]);
-
-  const handleSaveTickerUpdate = (newText: string) => {
-    const cleanText = newText.slice(0, 200);
-    setTickerUpdateText(cleanText);
-    const targetId = selectedUserProfile?.id || userProfile?.id || 'guest';
-    try {
-      localStorage.setItem(`nexus_active_ticker_${targetId}`, cleanText);
-    } catch(err){}
-    
-    setSelectedUserProfile((prev: any) => prev ? { ...prev, rosterTicker: cleanText, update_ticker: cleanText } : null);
-    if (setUserProfile) {
-      queueMicrotask(() => {
-        setUserProfile((pPrev: any) => pPrev ? { ...pPrev, rosterTicker: cleanText, update_ticker: cleanText } : null);
-      });
-    }
-    setIsEditingTicker(false);
-
-    if (targetId && targetId !== 'guest') {
-      const supabase = getSupabase();
-      if (supabase) {
-        executeSanitizedProfileUpsert(
-          supabase,
-          { id: targetId, update_ticker: cleanText }
-        ).catch(err => console.error('[Supabase update_ticker error]:', err));
-      }
-    }
-
-    if (saveProfileData) {
-      saveProfileData(true);
-    }
-  };
-
   const isTargetExplicitSelf = Boolean(
     selectedUserProfile?.isYou ||
     targetProfile?.isYou ||
@@ -383,6 +173,626 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   );
 
   const isOwnerMiguel = (isTargetExplicitSelf && isMiguelNameOrProfile(userProfile)) || (!isTargetExplicitSelf && (isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(targetProfile)));
+
+  const promoterMetaSource: Record<string, any> = React.useMemo(() => {
+    const candidates = [
+      fetchedProfileData?.promoter_metadata,
+      selectedUserProfile?.promoter_metadata,
+      targetProfile?.promoter_metadata,
+      isTargetExplicitSelf ? userProfile?.promoter_metadata : null,
+    ].filter((m) => m && typeof m === 'object' && !Array.isArray(m));
+    return candidates.reduce((acc, cur) => ({ ...cur, ...acc }), {});
+  }, [fetchedProfileData?.promoter_metadata, selectedUserProfile?.promoter_metadata, targetProfile?.promoter_metadata, userProfile?.promoter_metadata, isTargetExplicitSelf]);
+
+  const personalUserUuid = normalizeUuid(
+    fetchedProfileData?.id ||
+      (isTargetExplicitSelf ? userProfile?.id : null) ||
+      selectedUserProfile?.user_id ||
+      targetProfile?.user_id
+  );
+
+  const promoterEntityUuid = React.useMemo(() => {
+    const explicitCandidates = [
+      fetchedPromoterRecord?.id,
+      selectedUserProfile?.promoter_id,
+      selectedUserProfile?.registered_promoter_id,
+      targetProfile?.promoter_id,
+      targetProfile?.registered_promoter_id,
+      fetchedProfileData?.promoter_id,
+      promoterMetaSource?.id,
+      promoterMetaSource?.promoter_id,
+      isTargetExplicitSelf ? userProfile?.promoter_id : null,
+      isTargetExplicitSelf ? userProfile?.registered_promoter_id : null,
+    ];
+    for (const c of explicitCandidates) {
+      const uid = normalizeUuid(c);
+      if (uid) return uid;
+    }
+    const rawCandidate = normalizeUuid(selectedUserProfile?.raw_id || selectedUserProfile?.id || targetProfile?.id);
+    if (
+      rawCandidate &&
+      (selectedUserProfile?.type === 'promoter' || selectedUserProfile?.isPromoterProfile) &&
+      (!personalUserUuid || rawCandidate !== personalUserUuid)
+    ) {
+      return rawCandidate;
+    }
+    return null;
+  }, [
+    fetchedPromoterRecord?.id,
+    selectedUserProfile?.promoter_id,
+    selectedUserProfile?.registered_promoter_id,
+    selectedUserProfile?.raw_id,
+    selectedUserProfile?.id,
+    selectedUserProfile?.type,
+    selectedUserProfile?.isPromoterProfile,
+    targetProfile?.promoter_id,
+    targetProfile?.registered_promoter_id,
+    targetProfile?.id,
+    fetchedProfileData?.promoter_id,
+    promoterMetaSource?.id,
+    promoterMetaSource?.promoter_id,
+    isTargetExplicitSelf,
+    userProfile?.promoter_id,
+    userProfile?.registered_promoter_id,
+    personalUserUuid,
+  ]);
+
+  // Strictly isolated UUID for Promoter Page follows — NEVER reuses the owner's personal auth/profile UUID
+  const promoterFollowTargetUuid = React.useMemo(() => {
+    const distinctCandidates = [
+      fetchedPromoterRecord?.id,
+      selectedUserProfile?.promoter_id,
+      selectedUserProfile?.registered_promoter_id,
+      targetProfile?.promoter_id,
+      targetProfile?.registered_promoter_id,
+      fetchedProfileData?.promoter_id,
+      promoterMetaSource?.id,
+      promoterMetaSource?.promoter_id,
+      isTargetExplicitSelf ? userProfile?.promoter_id : null,
+      isTargetExplicitSelf ? userProfile?.registered_promoter_id : null,
+      selectedUserProfile?.raw_id,
+      selectedUserProfile?.id,
+      targetProfile?.id,
+    ];
+    for (const c of distinctCandidates) {
+      const uid = normalizeUuid(c);
+      if (uid && (!personalUserUuid || uid !== personalUserUuid)) {
+        return uid;
+      }
+    }
+    const brandSeed = String(
+      fetchedPromoterRecord?.entity_name ||
+        fetchedPromoterRecord?.brand_name ||
+        promoterMetaSource?.brand_name ||
+        promoterMetaSource?.agency_name ||
+        selectedUserProfile?.agency_name ||
+        selectedUserProfile?.brand_name ||
+        selectedUserProfile?.promoter_name ||
+        selectedUserProfile?.name ||
+        personalUserUuid ||
+        'promoter-entity'
+    )
+      .trim()
+      .toLowerCase();
+    return generateDeterministicUUID(`promoter-page-${brandSeed}`);
+  }, [
+    fetchedPromoterRecord?.id,
+    fetchedPromoterRecord?.entity_name,
+    fetchedPromoterRecord?.brand_name,
+    selectedUserProfile?.promoter_id,
+    selectedUserProfile?.registered_promoter_id,
+    selectedUserProfile?.raw_id,
+    selectedUserProfile?.id,
+    selectedUserProfile?.agency_name,
+    selectedUserProfile?.brand_name,
+    selectedUserProfile?.promoter_name,
+    selectedUserProfile?.name,
+    targetProfile?.promoter_id,
+    targetProfile?.registered_promoter_id,
+    targetProfile?.id,
+    fetchedProfileData?.promoter_id,
+    promoterMetaSource?.id,
+    promoterMetaSource?.promoter_id,
+    promoterMetaSource?.brand_name,
+    promoterMetaSource?.agency_name,
+    isTargetExplicitSelf,
+    userProfile?.promoter_id,
+    userProfile?.registered_promoter_id,
+    personalUserUuid,
+  ]);
+
+  const promoterCardScopeId = normalizeScopeId(
+    promoterEntityUuid ||
+      selectedUserProfile?.user_id ||
+      selectedUserProfile?.id ||
+      targetProfile?.user_id ||
+      targetProfile?.id ||
+      userProfile?.id
+  );
+
+  // Real Supabase follow counts strictly for THIS promoter entity (never mirroring personal Industry Pro counts)
+  const [promoterFollowStats, setPromoterFollowStats] = React.useState<{
+    followers: number;
+    following: number;
+    isFollowedByMe?: boolean;
+  }>({ followers: 0, following: 0 });
+
+  React.useEffect(() => {
+    let active = true;
+    async function loadPromoterFollows() {
+      if (!supabase || !promoterFollowTargetUuid) {
+        if (active) setPromoterFollowStats({ followers: 0, following: 0, isFollowedByMe: false });
+        return;
+      }
+      try {
+        const counts = await fetchCachedFollowCounts(supabase, promoterFollowTargetUuid);
+        let followedByMe = false;
+        const myId = normalizeUuid(userProfile?.id);
+        if (myId && myId !== promoterFollowTargetUuid) {
+          const { data: folRow } = await supabase
+            .from('follows')
+            .select('id')
+            .eq('follower_id', myId)
+            .eq('followed_id', promoterFollowTargetUuid)
+            .maybeSingle();
+          if (folRow) followedByMe = true;
+        }
+        if (active) {
+          setPromoterFollowStats({
+            followers: counts.followers || 0,
+            following: counts.following || 0,
+            isFollowedByMe: followedByMe,
+          });
+          setSelectedUserProfile((prev: any) =>
+            prev && prev.isFollowed !== followedByMe ? { ...prev, isFollowed: followedByMe } : prev
+          );
+        }
+      } catch {
+        if (active) setPromoterFollowStats({ followers: 0, following: 0 });
+      }
+    }
+    loadPromoterFollows();
+    return () => {
+      active = false;
+    };
+  }, [supabase, promoterFollowTargetUuid, userProfile?.id]);
+
+  const [promoterBioText, setPromoterBioText] = React.useState<string>(() => {
+    const personalBio = (userProfile as any)?.bio;
+    const fromProfile =
+      selectedUserProfile?.promoter_metadata?.bio ||
+      selectedUserProfile?.promoter_bio ||
+      (isTargetExplicitSelf ? ((userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio) : '');
+    if (fromProfile && fromProfile !== personalBio && !fromProfile.toLowerCase().includes('booking management')) return fromProfile;
+    const stored = readScopedStorageItem('nexus_promoter_bio', promoterCardScopeId);
+    if (stored && stored !== personalBio && !stored.toLowerCase().includes('booking management')) return stored;
+    return '';
+  });
+
+  React.useEffect(() => {
+    const personalBio = (userProfile as any)?.bio;
+    const fromProfile =
+      fetchedPromoterRecord?.bio ||
+      fetchedProfileData?.promoter_metadata?.bio ||
+      selectedUserProfile?.promoter_metadata?.bio ||
+      selectedUserProfile?.promoter_bio ||
+      (isTargetExplicitSelf ? ((userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio) : '');
+    if (fromProfile && fromProfile !== personalBio && !fromProfile.toLowerCase().includes('booking management')) {
+      setPromoterBioText(fromProfile);
+      return;
+    }
+    const stored = readScopedStorageItem('nexus_promoter_bio', promoterCardScopeId);
+    if (stored && stored !== personalBio && !stored.toLowerCase().includes('booking management')) {
+      setPromoterBioText(stored);
+    }
+  }, [promoterCardScopeId, fetchedPromoterRecord?.bio, fetchedProfileData?.promoter_metadata?.bio, selectedUserProfile?.promoter_metadata?.bio, selectedUserProfile?.promoter_bio, userProfile?.promoter_metadata?.bio, userProfile?.promoter_bio, isTargetExplicitSelf]);
+
+  // Unified single-source Promoter Featured Promo Video / Track (never mixing personal top_song_* or stale localStorage keys)
+  const resolveAtomicPromoterAnthem = React.useCallback((): { url: string; artist: string; title: string } => {
+    const clean = (v: any) => (typeof v === 'string' ? v.trim() : '');
+    if (fetchedPromoterRecord) {
+      const rUrl = clean(fetchedPromoterRecord.top_song_url || fetchedPromoterRecord.featured_youtube_url);
+      const rArtist = clean(fetchedPromoterRecord.top_song_artist);
+      const rTitle = clean(fetchedPromoterRecord.top_song_title);
+      if (rUrl || rArtist || rTitle) {
+        return { url: rUrl, artist: rArtist, title: rTitle };
+      }
+    }
+    const mUrl = clean(promoterMetaSource?.top_song_url || promoterMetaSource?.featured_video_url || promoterMetaSource?.featured_youtube_url);
+    const mArtist = clean(promoterMetaSource?.top_song_artist);
+    const mTitle = clean(promoterMetaSource?.top_song_title);
+    if (mUrl || mArtist || mTitle) {
+      return { url: mUrl, artist: mArtist, title: mTitle };
+    }
+    try {
+      const rawScoped = readScopedStorageItem('nexus_promoter_anthem', promoterCardScopeId);
+      if (rawScoped) {
+        const parsed = JSON.parse(rawScoped);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            url: clean(parsed.url),
+            artist: clean(parsed.artist),
+            title: clean(parsed.title),
+          };
+        }
+      }
+    } catch {}
+    return { url: '', artist: '', title: '' };
+  }, [
+    fetchedPromoterRecord?.top_song_url,
+    fetchedPromoterRecord?.featured_youtube_url,
+    fetchedPromoterRecord?.top_song_artist,
+    fetchedPromoterRecord?.top_song_title,
+    promoterMetaSource?.top_song_url,
+    promoterMetaSource?.featured_video_url,
+    promoterMetaSource?.featured_youtube_url,
+    promoterMetaSource?.top_song_artist,
+    promoterMetaSource?.top_song_title,
+    promoterCardScopeId,
+  ]);
+
+  const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
+  const [promoterAnthem, setPromoterAnthem] = React.useState<{ url: string; artist: string; title: string }>(() => resolveAtomicPromoterAnthem());
+
+  React.useEffect(() => {
+    if (isEditingTopSong) return;
+    const next = resolveAtomicPromoterAnthem();
+    setPromoterAnthem((prev) =>
+      prev.url === next.url && prev.artist === next.artist && prev.title === next.title ? prev : next
+    );
+  }, [isEditingTopSong, resolveAtomicPromoterAnthem]);
+
+  const handleAnthemUrlChange = (val: string) => {
+    setPromoterAnthem((prev) => ({ ...prev, url: val }));
+  };
+
+  const handleAnthemArtistChange = (artist: string) => {
+    setPromoterAnthem((prev) => ({ ...prev, artist }));
+  };
+
+  const handleAnthemTitleChange = (title: string) => {
+    setPromoterAnthem((prev) => ({ ...prev, title }));
+  };
+
+  const handleSaveAnthem = async () => {
+    const url = (promoterAnthem.url || '').trim();
+    const artist = (promoterAnthem.artist || '').trim();
+    const title = (promoterAnthem.title || '').trim();
+    const nextAnthem = { url, artist, title };
+
+    setPromoterAnthem(nextAnthem);
+    setFetchedPromoterRecord((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            top_song_url: url,
+            featured_youtube_url: url,
+            top_song_artist: artist,
+            top_song_title: title,
+          }
+        : prev
+    );
+
+    setSelectedUserProfile((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            promoter_metadata: {
+              ...(prev?.promoter_metadata || {}),
+              top_song_url: url,
+              featured_video_url: url,
+              top_song_artist: artist,
+              top_song_title: title,
+            },
+          }
+        : null
+    );
+
+    setFetchedProfileData((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            promoter_metadata: {
+              ...(prev?.promoter_metadata || {}),
+              top_song_url: url,
+              featured_video_url: url,
+              top_song_artist: artist,
+              top_song_title: title,
+            },
+          }
+        : null
+    );
+
+    if (setUserProfile && isTargetExplicitSelf) {
+      setUserProfile((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              promoter_metadata: {
+                ...(prev?.promoter_metadata || {}),
+                top_song_url: url,
+                featured_video_url: url,
+                top_song_artist: artist,
+                top_song_title: title,
+              },
+            }
+          : null
+      );
+    }
+
+    try {
+      writeScopedStorageItem('nexus_promoter_anthem', promoterCardScopeId, JSON.stringify(nextAnthem));
+    } catch {}
+
+    const sb = supabase || getSupabase();
+    if (sb && userProfile?.id) {
+      const targetPromoterId = promoterEntityUuid || userProfile?.promoter_id || userProfile?.registered_promoter_id;
+      if (targetPromoterId) {
+        await executeWithSchemaResilience(
+          async (payload) => sb.from('promoters').update(payload).eq('id', targetPromoterId),
+          {
+            top_song_url: url,
+            featured_youtube_url: url,
+            top_song_title: title,
+            top_song_artist: artist,
+          }
+        ).catch(() => {});
+        invalidateSupabaseQueryCache('promoters:');
+      }
+
+      const nextPromoterMeta = {
+        ...(promoterMetaSource || {}),
+        top_song_url: url,
+        featured_video_url: url,
+        top_song_artist: artist,
+        top_song_title: title,
+      };
+      await sb
+        .from('profiles')
+        .update({ promoter_metadata: nextPromoterMeta })
+        .eq('id', userProfile.id)
+        .then(() => {})
+        .catch(() => {});
+      invalidateSupabaseQueryCache('profile:detail:');
+    }
+
+    triggerNotification?.('Featured promo video updated.');
+    setIsEditingTopSong(false);
+  };
+
+  // Promoter Live Update (strictly scoped to promoter entity, never personal update_ticker or labelRosterTicker)
+  const sanitizePromoterLiveUpdate = (raw: any): string => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const upper = trimmed.toUpperCase();
+    if (
+      upper === 'NO UPDATES POSTED YET' ||
+      upper.includes('NAVIGATING THE NEXUS MATRIX') ||
+      upper.includes('EXTREME SONIC') ||
+      upper.includes('SEWER GASKET')
+    ) {
+      return '';
+    }
+    return trimmed;
+  };
+
+  const resolvePromoterLiveUpdate = React.useCallback((): string => {
+    const candidates = [
+      fetchedPromoterRecord?.update_ticker,
+      fetchedPromoterRecord?.live_update,
+      promoterMetaSource?.live_update,
+      promoterMetaSource?.update_ticker,
+      readScopedStorageItem('nexus_promoter_live_update', promoterCardScopeId),
+    ];
+    for (const c of candidates) {
+      const clean = sanitizePromoterLiveUpdate(c);
+      if (clean) return clean;
+    }
+    return '';
+  }, [
+    fetchedPromoterRecord?.update_ticker,
+    fetchedPromoterRecord?.live_update,
+    promoterMetaSource?.live_update,
+    promoterMetaSource?.update_ticker,
+    promoterCardScopeId,
+  ]);
+
+  const [isEditingTicker, setIsEditingTicker] = React.useState(false);
+  const [tickerUpdateText, setTickerUpdateText] = React.useState<string>(() => resolvePromoterLiveUpdate());
+
+  React.useEffect(() => {
+    if (isEditingTicker) return;
+    const nextTicker = resolvePromoterLiveUpdate();
+    setTickerUpdateText((prev) => (prev === nextTicker ? prev : nextTicker));
+  }, [isEditingTicker, resolvePromoterLiveUpdate]);
+
+  const handleSaveTickerUpdate = async (newText: string) => {
+    const cleanText = newText.trim().slice(0, 200);
+    setTickerUpdateText(cleanText);
+    try {
+      writeScopedStorageItem('nexus_promoter_live_update', promoterCardScopeId, cleanText);
+    } catch {}
+
+    setFetchedPromoterRecord((prev: any) =>
+      prev ? { ...prev, update_ticker: cleanText, live_update: cleanText } : prev
+    );
+    setSelectedUserProfile((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            promoter_metadata: {
+              ...(prev?.promoter_metadata || {}),
+              live_update: cleanText,
+              update_ticker: cleanText,
+            },
+          }
+        : null
+    );
+    if (setUserProfile && isTargetExplicitSelf) {
+      queueMicrotask(() => {
+        setUserProfile((pPrev: any) =>
+          pPrev
+            ? {
+                ...pPrev,
+                promoter_metadata: {
+                  ...(pPrev?.promoter_metadata || {}),
+                  live_update: cleanText,
+                  update_ticker: cleanText,
+                },
+              }
+            : null
+        );
+      });
+    }
+    setIsEditingTicker(false);
+
+    const sb = supabase || getSupabase();
+    if (sb && userProfile?.id) {
+      const targetPromoterId = promoterEntityUuid || userProfile?.promoter_id || userProfile?.registered_promoter_id;
+      if (targetPromoterId) {
+        await executeWithSchemaResilience(
+          async (payload) => sb.from('promoters').update(payload).eq('id', targetPromoterId),
+          { update_ticker: cleanText }
+        ).catch(() => {});
+        invalidateSupabaseQueryCache('promoters:');
+      }
+      const nextPromoterMeta = {
+        ...(promoterMetaSource || {}),
+        live_update: cleanText,
+        update_ticker: cleanText,
+      };
+      await sb
+        .from('profiles')
+        .update({ promoter_metadata: nextPromoterMeta })
+        .eq('id', userProfile.id)
+        .then(() => {})
+        .catch(() => {});
+      invalidateSupabaseQueryCache('profile:detail:');
+    }
+
+    triggerNotification?.(cleanText ? 'Live update saved.' : 'Live update cleared.');
+  };
+
+  // Promoter Genres We Book (strictly from this promoter's Supabase record, never personal music taste)
+  const resolvePromoterGenresFromEntity = React.useCallback((): string[] => {
+    const normalizeList = (raw: any): string[] => {
+      if (!Array.isArray(raw)) return [];
+      return Array.from(
+        new Set(
+          raw
+            .map((g: any) => (typeof g === 'string' ? g.trim() : ''))
+            .filter(Boolean)
+        )
+      );
+    };
+    if (Array.isArray(fetchedPromoterRecord?.genres) && fetchedPromoterRecord.genres.length > 0) {
+      return normalizeList(fetchedPromoterRecord.genres);
+    }
+    if (Array.isArray(promoterMetaSource?.genres) && promoterMetaSource.genres.length > 0) {
+      return normalizeList(promoterMetaSource.genres);
+    }
+    if (Array.isArray(promoterMetaSource?.genre_tags) && promoterMetaSource.genre_tags.length > 0) {
+      return normalizeList(promoterMetaSource.genre_tags);
+    }
+    if (
+      (selectedUserProfile?.type === 'promoter' || selectedUserProfile?.isPromoterProfile) &&
+      Array.isArray(selectedUserProfile?.genres) &&
+      selectedUserProfile.genres.length > 0
+    ) {
+      return normalizeList(selectedUserProfile.genres);
+    }
+    try {
+      const stored = readScopedStorageItem('nexus_promoter_genres', promoterCardScopeId);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return normalizeList(parsed);
+      }
+    } catch {}
+    return [];
+  }, [
+    fetchedPromoterRecord?.genres,
+    promoterMetaSource?.genres,
+    promoterMetaSource?.genre_tags,
+    selectedUserProfile?.type,
+    selectedUserProfile?.isPromoterProfile,
+    selectedUserProfile?.genres,
+    promoterCardScopeId,
+  ]);
+
+  const [promoterGenresList, setPromoterGenresList] = React.useState<string[]>(() => resolvePromoterGenresFromEntity());
+  const [isEditingGenres, setIsEditingGenres] = React.useState(false);
+  const [genreDraftInput, setGenreDraftInput] = React.useState('');
+
+  React.useEffect(() => {
+    if (isEditingGenres) return;
+    const nextGenres = resolvePromoterGenresFromEntity();
+    setPromoterGenresList((prev) =>
+      prev.length === nextGenres.length && prev.every((g, i) => g === nextGenres[i]) ? prev : nextGenres
+    );
+  }, [isEditingGenres, resolvePromoterGenresFromEntity]);
+
+  const handleSavePromoterGenres = async (nextGenres: string[]) => {
+    const cleaned = Array.from(new Set(nextGenres.map((g) => g.trim()).filter(Boolean)));
+    setPromoterGenresList(cleaned);
+    setFetchedPromoterRecord((prev: any) => (prev ? { ...prev, genres: cleaned } : prev));
+    setSelectedUserProfile((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            genres: cleaned,
+            promoter_metadata: {
+              ...(prev?.promoter_metadata || {}),
+              genres: cleaned,
+            },
+          }
+        : null
+    );
+    if (setUserProfile && isTargetExplicitSelf) {
+      queueMicrotask(() => {
+        setUserProfile((pPrev: any) =>
+          pPrev
+            ? {
+                ...pPrev,
+                promoter_metadata: {
+                  ...(pPrev?.promoter_metadata || {}),
+                  genres: cleaned,
+                },
+              }
+            : null
+        );
+      });
+    }
+    try {
+      writeScopedStorageItem('nexus_promoter_genres', promoterCardScopeId, JSON.stringify(cleaned));
+      if (userProfile?.id) {
+        writeScopedStorageItem('nexus_promoter_genres', userProfile.id, JSON.stringify(cleaned));
+      }
+    } catch {}
+
+    const sb = supabase || getSupabase();
+    if (sb && userProfile?.id) {
+      const targetPromoterId = promoterEntityUuid || userProfile?.promoter_id || userProfile?.registered_promoter_id;
+      if (targetPromoterId) {
+        await executeWithSchemaResilience(
+          async (payload) => sb.from('promoters').update(payload).eq('id', targetPromoterId),
+          { genres: cleaned }
+        ).catch(() => {});
+        invalidateSupabaseQueryCache('promoters:');
+      }
+      const nextPromoterMeta = {
+        ...(promoterMetaSource || {}),
+        genres: cleaned,
+      };
+      await sb
+        .from('profiles')
+        .update({ promoter_metadata: nextPromoterMeta })
+        .eq('id', userProfile.id)
+        .then(() => {})
+        .catch(() => {});
+      invalidateSupabaseQueryCache('profile:detail:');
+    }
+  };
 
   React.useEffect(() => {
     let isMounted = true;
@@ -639,45 +1049,45 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             if (promBio && !promBio.toLowerCase().includes('booking management')) {
               setPromoterBioText(promBio);
             }
-            if (normProf.top_song_url) {
-              setLocalAnthemUrl(normProf.top_song_url);
-              if (setProfileTopSongUrl && (base?.isYou || selectedUserProfile?.isYou)) {
-                setProfileTopSongUrl(normProf.top_song_url);
-              }
-            }
-            if (normProf.top_song_title) {
-              setLocalAnthemTitle(normProf.top_song_title);
-            }
-            if (normProf.top_song_artist) {
-              setLocalAnthemArtist(normProf.top_song_artist);
-            }
-            if (normProf.bio && setProfileBlurb) {
-              if (base?.isYou || selectedUserProfile?.isYou) {
-                setProfileBlurb(normProf.bio);
-              }
-            }
           }
         } catch (err) {
           // Fallback silently
         }
 
-        // D) Fetch Promoter Record directly from Supabase 'promoters' table
+        // D) Fetch Promoter Record directly from Supabase 'promoters' table using schema-safe columns
         try {
           const hasSession = await hasAuthenticatedSupabaseSession(supabase);
+          const explicitPromId =
+            base?.promoter_id ||
+            base?.registered_promoter_id ||
+            selectedUserProfile?.promoter_id ||
+            targetProfile?.promoter_id ||
+            (isTargetExplicitSelf ? (userProfile?.promoter_id || userProfile?.registered_promoter_id) : null);
           const targetId = base?.id || selectedUserProfile?.id || targetProfile?.id;
-          const targetEmail = base?.email || selectedUserProfile?.email;
+          const targetEmail = base?.email || selectedUserProfile?.email || (isTargetExplicitSelf ? userProfile?.email : null);
+          const validPromUUID = explicitPromId && extractUUID(explicitPromId);
           const validUUID = targetId && extractUUID(targetId);
-          const promoterKey = validUUID || targetEmail?.trim()?.toLowerCase() || '';
+          const promoterKey = validPromUUID || validUUID || targetEmail?.trim()?.toLowerCase() || '';
 
           const promRecord: any = hasSession && promoterKey
             ? await cachedSupabaseQuery(`promoters:detail:${promoterKey}`, async () => {
                 let found: any = null;
-                if (validUUID) {
-                  const { data: pData } = await supabase.from('promoters').select(PROMOTER_CARD_COLUMNS).or(`id.eq.${validUUID},user_id.eq.${validUUID}`).limit(1).maybeSingle();
+                if (validPromUUID) {
+                  const { data: pData } = await selectPromotersSafe((cols) =>
+                    supabase.from('promoters').select(cols).eq('id', validPromUUID).limit(1).maybeSingle()
+                  );
+                  if (pData) found = pData;
+                }
+                if (!found && validUUID) {
+                  const { data: pData } = await selectPromotersSafe((cols) =>
+                    supabase.from('promoters').select(cols).or(`id.eq.${validUUID},user_id.eq.${validUUID}`).limit(1).maybeSingle()
+                  );
                   if (pData) found = pData;
                 }
                 if (!found && targetEmail) {
-                  const { data: pData } = await supabase.from('promoters').select(PROMOTER_CARD_COLUMNS).ilike('email', targetEmail.trim()).limit(1).maybeSingle();
+                  const { data: pData } = await selectPromotersSafe((cols) =>
+                    supabase.from('promoters').select(cols).ilike('email', targetEmail.trim()).limit(1).maybeSingle()
+                  );
                   if (pData) found = pData;
                 }
                 return found;
@@ -689,26 +1099,202 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             if (promRecord.bio && !promRecord.bio.toLowerCase().includes('booking management')) {
               setPromoterBioText(promRecord.bio);
             }
-            if (promRecord.top_song_url) {
-              setLocalAnthemUrl(promRecord.top_song_url);
-              if (setProfileTopSongUrl && (base?.isYou || selectedUserProfile?.isYou)) {
-                setProfileTopSongUrl(promRecord.top_song_url);
-              }
-            }
-            if (promRecord.top_song_title) {
-              setLocalAnthemTitle(promRecord.top_song_title);
-            }
-            if (promRecord.top_song_artist) {
-              setLocalAnthemArtist(promRecord.top_song_artist);
-            }
           }
         } catch (_) {}
+
+        // E) Count & collect ONLY live shows managed by THIS promoter entity (strictly excluding Community Shows)
+        try {
+          // Fetch full show columns so promoter_id / is_community_flyer / publication_status are always present
+          const fullDbShows: any[] = await cachedSupabaseQuery(
+            'shows:promoter_full:asc:250',
+            async () => {
+              const { data, error } = await supabase
+                .from('shows')
+                .select('*')
+                .order('date', { ascending: true })
+                .limit(250);
+              if (!error && Array.isArray(data)) return data;
+              return await fetchCachedShowsList(supabase, { limit: 200, ascending: true });
+            }
+          );
+
+          // Merge prop shows + DB shows (deduped by id, preferring the record with explicit promoter_id)
+          const mergedById = new Map<string, any>();
+          const addCandidate = (row: any) => {
+            if (!row || typeof row !== 'object') return;
+            const key = String(row.id || `${row.date || row.show_date || ''}-${row.show_name || row.festival_name || row.venue_name || ''}`).trim();
+            if (!key) return;
+            const existing = mergedById.get(key);
+            if (!existing) {
+              mergedById.set(key, row);
+            } else {
+              mergedById.set(key, { ...existing, ...row, promoter_id: row.promoter_id || existing.promoter_id });
+            }
+          };
+          (Array.isArray(fullDbShows) ? fullDbShows : []).forEach(addCandidate);
+          (Array.isArray(shows) ? shows : []).forEach(addCandidate);
+
+          // Also include promoter-scoped custom events stored locally for this promoter
+          try {
+            const customRaw = readScopedStorageItem(
+              'nexus_promoter_custom_events',
+              base?.user_id || base?.id || userProfile?.id
+            );
+            if (customRaw) {
+              const parsedCustom = JSON.parse(customRaw);
+              if (Array.isArray(parsedCustom)) {
+                parsedCustom.forEach((ev: any) => {
+                  if (ev && typeof ev === 'object') {
+                    addCandidate({
+                      ...ev,
+                      is_promoter_custom_event: true,
+                    });
+                  }
+                });
+              }
+            }
+          } catch (_) {}
+
+          const promoterOwnerIds = new Set(
+            [
+              promoterEntityUuid,
+              promoterFollowTargetUuid,
+              base?.promoter_id,
+              base?.registered_promoter_id,
+              selectedUserProfile?.promoter_id,
+              selectedUserProfile?.registered_promoter_id,
+              isTargetExplicitSelf ? userProfile?.promoter_id : null,
+              isTargetExplicitSelf ? userProfile?.registered_promoter_id : null,
+              isTargetExplicitSelf ? userProfile?.id : null,
+              base?.user_id,
+            ]
+              .map((v) => (v ? String(v).toLowerCase().trim() : ''))
+              .filter(Boolean)
+          );
+
+          const promoterVenueIds = new Set(
+            [
+              promoterMetaSource?.home_venue?.id,
+              ...(Array.isArray(promoterMetaSource?.saved_venues)
+                ? promoterMetaSource.saved_venues.map((v: any) => v?.id)
+                : []),
+              (base as any)?.venue_id,
+            ]
+              .filter((id) => id && id !== 'home' && id !== 'saved' && id !== 'no-stages-placeholder')
+              .map((v) => String(v).toLowerCase().trim())
+          );
+
+          const promoterBrandLower = String(
+            promoterMetaSource?.brand_name ||
+              promoterMetaSource?.agency_name ||
+              base?.agency_name ||
+              base?.brand_name ||
+              base?.promoter_name ||
+              base?.name ||
+              ''
+          )
+            .trim()
+            .toLowerCase();
+
+          const promoterEmailLower = String(
+            promoterMetaSource?.email ||
+              base?.email ||
+              (isTargetExplicitSelf ? userProfile?.email : '') ||
+              ''
+          )
+            .trim()
+            .toLowerCase();
+
+          const communityBandIds = new Set<string>();
+          try {
+            communityBandManager.getAll().forEach((cb: any) => {
+              if (cb?.id) communityBandIds.add(String(cb.id).trim().toLowerCase());
+            });
+          } catch (_) {}
+
+          const managedShows = Array.from(mergedById.values())
+            .filter((s: any) => {
+              if (!s) return false;
+              const statusLower = String(s.status || '').toLowerCase();
+              if (
+                s.is_published === false ||
+                s.publication_status === 'draft' ||
+                s.publication_status === 'embargoed_private' ||
+                statusLower === 'draft' ||
+                statusLower === 'embargoed' ||
+                statusLower === 'deleted' ||
+                statusLower === 'archived'
+              ) {
+                return false;
+              }
+              // Hard-exclude all Community Shows / community flyers / directory submissions
+              if (
+                s.is_community_flyer === true ||
+                s.is_community_submitted === true ||
+                s.is_community === true ||
+                s.source === 'community' ||
+                s.source === 'events_directory'
+              ) {
+                return false;
+              }
+              const sid = String(s.id || '');
+              if (sid.startsWith('sh_comm_') || sid.startsWith('evt_')) return false;
+              const showBandId = String(s.band_id || '').trim().toLowerCase();
+              if (showBandId === 'community_hub' || showBandId.startsWith('community')) return false;
+
+              if (s.is_promoter_custom_event === true) return true;
+
+              const rawPromoterId = String(s.promoter_id || s.organizer_promoter_id || '').toLowerCase().trim();
+              const matchesPromoterId = Boolean(rawPromoterId && promoterOwnerIds.has(rawPromoterId));
+              const matchesVenueId = Boolean(s.venue_id && promoterVenueIds.has(String(s.venue_id).toLowerCase().trim()));
+              const matchesPromoterEmail = Boolean(
+                promoterEmailLower &&
+                  s.promoter_email &&
+                  String(s.promoter_email).toLowerCase().trim() === promoterEmailLower
+              );
+              const rawPromoterName = String(s.promoter_name || s.organizer_promoter_name || '').toLowerCase().trim();
+              const matchesPromoterName = Boolean(
+                promoterBrandLower &&
+                  rawPromoterName &&
+                  (rawPromoterName === promoterBrandLower || rawPromoterName.includes(promoterBrandLower))
+              );
+
+              // Block community-band shows unless explicitly tagged with this promoter's ID or brand
+              if (showBandId && communityBandIds.has(showBandId) && !matchesPromoterId && !matchesPromoterName) {
+                return false;
+              }
+
+              // Require explicit promoter ownership (never match solely on personal creator_id!)
+              return matchesPromoterId || matchesVenueId || matchesPromoterEmail || matchesPromoterName;
+            })
+            .sort((a: any, b: any) => {
+              const da = String(a.date || a.show_date || '9999-12-31');
+              const db = String(b.date || b.show_date || '9999-12-31');
+              return da.localeCompare(db);
+            });
+
+          if (isMounted) {
+            setPromoterManagedShows(managedShows);
+            const distinctTours = new Set(
+              managedShows.map((s: any) => s.tour_name || s.tour_group_slug || s.tour_id).filter(Boolean)
+            );
+            setLiveRoutingStats({
+              toursCount: distinctTours.size,
+              showsCount: managedShows.length,
+            });
+          }
+        } catch (_) {
+          if (isMounted) {
+            setPromoterManagedShows([]);
+            setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
+          }
+        }
       }
     }
 
     loadProfileBandDataAndShows();
     return () => { isMounted = false; };
-  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase]);
+  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, promoterEntityUuid, promoterFollowTargetUuid, shows?.length, supabase]);
 
   const baseTarget = selectedUserProfile || targetProfile;
 
@@ -836,10 +1422,61 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.'
   );
 
+  // Resolve Promoter Location strictly from ONE coherent promoter entity source (never mixing personal profiles.city with promoter state!)
+  const resolvePromoterLocationFields = (): { city?: string; state_province?: string; country?: string; location?: string } => {
+    const clean = (v: any) => (typeof v === 'string' ? v.trim() : '');
+    const pickFromSource = (src: any) => {
+      if (!src || typeof src !== 'object') return null;
+      const city = clean(src.city);
+      const state = clean(src.state_province || src.state);
+      const country = clean(src.country);
+      const rawLoc = clean(src.location);
+      if (city || state || country) {
+        return { city, state_province: state, country };
+      }
+      if (rawLoc) {
+        return { location: rawLoc };
+      }
+      return null;
+    };
+
+    const fromPromoterRow =
+      pickFromSource(fetchedPromoterRecord) ||
+      pickFromSource(fetchedPromoterRecord?.home_venue);
+    if (fromPromoterRow) return fromPromoterRow;
+
+    const fromPromoterMeta =
+      pickFromSource(promoterMetaSource) ||
+      pickFromSource(promoterMetaSource?.home_venue);
+    if (fromPromoterMeta) return fromPromoterMeta;
+
+    if (baseTarget?.type === 'promoter' || baseTarget?.isPromoterProfile) {
+      const fromBase = pickFromSource(baseTarget);
+      if (fromBase) return fromBase;
+    }
+
+    return {};
+  };
+
+  const resolvedPromoterLocFields = resolvePromoterLocationFields();
+  const resolvedPromoterLocationStr =
+    formatLocationDisplay(resolvedPromoterLocFields) ||
+    resolvedPromoterLocFields.location ||
+    '';
+
+  const unifiedAnthemTitle =
+    promoterAnthem.artist && promoterAnthem.title
+      ? `${promoterAnthem.artist} - ${promoterAnthem.title}`
+      : (promoterAnthem.title || promoterAnthem.artist || '');
+
   const effTarget = {
     ...baseTarget,
+    ...(promoterEntityUuid ? { promoter_id: promoterEntityUuid } : {}),
     portalRole: 'promoter',
     account_type: 'promoter',
+    role: 'Promoter',
+    type: 'promoter',
+    isPromoterProfile: true,
     console_handle: resolvedPromoterHandleStr,
     handle: resolvedPromoterHandleStr,
     name: resolvedPromoterBrandName,
@@ -860,30 +1497,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     banner: resolvedPromoterCover,
     bio: resolvedPromoterBioFinal,
     promoter_bio: resolvedPromoterBioFinal,
+    city: resolvedPromoterLocFields.city || '',
+    state_province: resolvedPromoterLocFields.state_province || '',
+    country: resolvedPromoterLocFields.country || '',
+    location: resolvedPromoterLocationStr,
+    genres: promoterGenresList,
+    is_verified: Boolean(fetchedPromoterRecord?.is_verified || promoterMetaSource?.is_verified || baseTarget?.is_verified),
+    top_song_url: promoterAnthem.url,
+    featured_youtube_url: promoterAnthem.url,
+    top_song_artist: promoterAnthem.artist,
+    top_song_title: promoterAnthem.title,
+    favoriteSong: unifiedAnthemTitle,
     ...(fetchedProfileData ? {
-      city: fetchedProfileData.city || baseTarget.city,
-      state_province: fetchedProfileData.state_province || baseTarget.state_province,
-      country: fetchedProfileData.country || baseTarget.country,
       registered_workspaces: fetchedProfileData.registered_workspaces || baseTarget.registered_workspaces,
       allowed_workspaces: fetchedProfileData.allowed_workspaces || baseTarget.allowed_workspaces,
-      homebase: fetchedProfileData.homebase || baseTarget.homebase,
-      location: formatLocationDisplay(fetchedProfileData) || baseTarget.location,
-      top_song_url: (selectedUserProfile?.isYou || baseTarget?.isYou) ? (localAnthemUrl || fetchedProfileData.top_song_url || baseTarget?.top_song_url) : (fetchedProfileData.top_song_url !== undefined && fetchedProfileData.top_song_url !== null && fetchedProfileData.top_song_url !== '' ? fetchedProfileData.top_song_url : baseTarget?.top_song_url),
-      top_song_title: (selectedUserProfile?.isYou || baseTarget?.isYou) ? (localAnthemTitle || fetchedProfileData.top_song_title || baseTarget?.top_song_title) : (fetchedProfileData.top_song_title || fetchedProfileData.favoriteSong || baseTarget?.top_song_title || baseTarget?.favoriteSong),
-      favoriteSong: (selectedUserProfile?.isYou || baseTarget?.isYou) ? (localAnthemTitle ? (localAnthemArtist ? `${localAnthemArtist} - ${localAnthemTitle}` : localAnthemTitle) : fetchedProfileData.favoriteSong || baseTarget?.favoriteSong) : (fetchedProfileData.favoriteSong || fetchedProfileData.top_song_title || baseTarget?.favoriteSong || baseTarget?.top_song_title),
-      top_song_artist: (selectedUserProfile?.isYou || baseTarget?.isYou) ? (localAnthemArtist || fetchedProfileData.top_song_artist || baseTarget?.top_song_artist) : (fetchedProfileData.top_song_artist || baseTarget?.top_song_artist),
-      featured_youtube_url: (selectedUserProfile?.isYou || baseTarget?.isYou) ? (localAnthemUrl || fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url) : (fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url),
-    } : {}),
-    ...(bData ? {
-      band_name: bData.band_name || bData.name,
-      genre: bData.genre || baseTarget.genre,
-      genre_tags: bData.genre_tags || (bData.genre ? [bData.genre] : baseTarget.genre_tags),
-      lineup: bData.lineup || baseTarget.lineup,
-      streaming_url: bData.streaming_url || baseTarget.streaming_url,
-      featured_youtube_url: bData.featured_youtube_url || baseTarget.featured_youtube_url,
-      metal_archives_url: bData.metal_archives_url || baseTarget.metal_archives_url,
-      booking_email: bData.booking_email || baseTarget.booking_email,
-      booking_phone: bData.booking_phone || baseTarget.booking_phone,
     } : {}),
   };
 
@@ -974,59 +1601,47 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       .join('')
       .slice(0, 2)
       .toUpperCase() || 'P';
-  const followersDisplayCount =
-    liveProfileStats?.followers !== undefined
-      ? liveProfileStats.followers
-      : (effTarget.followersCount !== undefined ? effTarget.followersCount : (effTarget.followers || 0));
-  const followingDisplayCount =
-    liveProfileStats?.following !== undefined
-      ? liveProfileStats.following
-      : (effTarget.followingCount !== undefined ? effTarget.followingCount : (effTarget.following || 0));
+  const followersDisplayCount = promoterFollowStats.followers;
+  const followingDisplayCount = promoterFollowStats.following;
 
   const handleFollowAction = async () => {
     if (isCardYou) {
       return;
     }
-    const isCurrentlyFollowed =
-      isProfileFollowedGlobally(effTarget) || isProfileFollowedGlobally(selectedUserProfile);
+    const isCurrentlyFollowed = Boolean(
+      promoterFollowStats.isFollowedByMe ??
+      (isProfileFollowedGlobally(effTarget) || isProfileFollowedGlobally(selectedUserProfile))
+    );
     const nextFollowed = !isCurrentlyFollowed;
-    saveFollowStateGlobally(effTarget, nextFollowed);
+    const followTargetObj = {
+      ...effTarget,
+      id: promoterFollowTargetUuid,
+      promoter_id: promoterFollowTargetUuid,
+      name: cardDisplayName,
+      role: 'Promoter',
+      type: 'promoter',
+      isPromoterProfile: true,
+    };
+    saveFollowStateGlobally(followTargetObj, nextFollowed);
     saveFollowStateGlobally(selectedUserProfile, nextFollowed);
     const diff = nextFollowed ? 1 : -1;
+    setPromoterFollowStats((prev) => ({
+      ...prev,
+      followers: Math.max(0, prev.followers + diff),
+      isFollowedByMe: nextFollowed,
+    }));
     setSelectedUserProfile((prev: any) => {
       if (!prev) return null;
       return {
         ...prev,
         isFollowed: nextFollowed,
-        followersCount: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
-        followers: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
       };
     });
-    if (setLiveProfileStats) {
-      setLiveProfileStats((prev: any) =>
-        prev
-          ? {
-              ...prev,
-              followers: Math.max(0, (prev.followers || 0) + diff),
-              isFollowedByMe: nextFollowed,
-            }
-          : {
-              followers: Math.max(0, diff),
-              following: 0,
-              shares: 0,
-              isFollowedByMe: nextFollowed,
-            }
-      );
+    if (promoterFollowTargetUuid) {
+      invalidateSupabaseQueryCache(`follows:counts:${promoterFollowTargetUuid}`);
     }
     if (handleFollowProfile) {
-      const targetToFollow = {
-        ...selectedUserProfile,
-        id: selectedUserProfile?.raw_id || selectedUserProfile?.id,
-        name: effTarget?.name || selectedUserProfile?.name || selectedUserProfile?.promoter_name,
-        role: 'Promoter',
-        type: 'promoter',
-      };
-      await handleFollowProfile(targetToFollow, nextFollowed ? 'follow' : 'unfollow');
+      await handleFollowProfile(followTargetObj, nextFollowed ? 'follow' : 'unfollow');
     }
   };
 
@@ -1274,7 +1889,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     theme={cardTheme}
                     handle={cardHandle}
                     metaItems={[
-                      formatLocationDisplay(effTarget),
+                      resolvedPromoterLocationStr || null,
                       'Promoter & Live Booking',
                     ]}
                     triggerNotification={triggerNotification}
@@ -1365,35 +1980,24 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              setShowEventsModal(true);
-                            }}
-                            className={`flex-1 min-h-[40px] px-3 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer ${cardTheme.utilityBtnClass}`}
-                            title="Upcoming shows, tours, and festivals"
-                          >
-                            <Calendar className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
-                            <span>Events</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              setShowArchivesModal(true);
-                            }}
-                            className={`flex-1 min-h-[40px] px-3 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer ${cardTheme.utilityBtnClass}`}
-                            title="All past shows and historic festival archives"
-                          >
-                            <History className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
-                            <span>Archives</span>
-                          </button>
-                        </div>
+                        {/* Elevated Booking CTA — Immediately accessible above the fold for bands & agents */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            setShowSubmitBandModal(true);
+                          }}
+                          className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-400/25 border border-amber-400/50 hover:border-amber-300 text-amber-200 hover:text-white font-mono font-black text-[11px] uppercase tracking-wider flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-[0.99] shadow-[0_0_18px_rgba(245,158,11,0.12)]"
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+                            <span className="truncate">Submit Band to Play</span>
+                          </span>
+                          <span className="text-[9.5px] font-bold text-amber-300/90 bg-amber-950/70 border border-amber-500/35 px-2 py-0.5 rounded-md shrink-0">
+                            BOOKING PITCH →
+                          </span>
+                        </button>
 
                         <ProfileStatsStrip
                           theme={cardTheme}
@@ -1411,7 +2015,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             {
                               label: 'Shows',
                               value: liveRoutingStats.showsCount,
-                              onClick: () => setShowEventsModal(true),
+                              onClick: () => setProfileActiveTab('events'),
                             },
                           ]}
                           className="mt-1"
@@ -1422,904 +2026,237 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 </div>
               </div>
 
-                {/* Dynamic Workspace / Pro Badges */}
+                {/* Promoter-Only Entity Badges */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-black px-2.5 py-0.5 rounded-md uppercase tracking-wider whitespace-nowrap bg-amber-950/60 border border-amber-500/45 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.16)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    PROMOTER
+                  </span>
+                  {effTarget.is_verified && (
+                    <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-black px-2.5 py-0.5 rounded-md uppercase tracking-wider whitespace-nowrap bg-yellow-500/15 border border-yellow-400/45 text-yellow-200">
+                      <BadgeCheck className="w-3 h-3 text-yellow-400 shrink-0" />
+                      VERIFIED
+                    </span>
+                  )}
+                </div>
+
+                {/* Swipeable Upcoming Shows Calendar Strip — At-a-glance promoter dates without scrolling */}
                 {(() => {
-                  const prof = effTarget;
-                  const isTargetSelf = Boolean(
-                    effTarget?.isYou ||
-                    baseTarget?.isYou ||
-                    selectedUserProfile?.isYou ||
-                    (userProfile?.id && effTarget?.id && String(effTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.id && baseTarget?.id && String(baseTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.email && effTarget?.email && String(effTarget.email).toLowerCase() === String(userProfile.email).toLowerCase()) ||
-                    (userProfile?.email && baseTarget?.email && String(baseTarget.email).toLowerCase() === String(userProfile.email).toLowerCase())
-                  );
-                  const rawWs = prof?.registered_workspaces || prof?.workspaces || (isTargetSelf ? (userProfile?.registered_workspaces || userProfile?.workspaces) : []) || [];
-                  const workspaces = Array.isArray(rawWs)
-                    ? rawWs.map((w: any) => (typeof w === 'string' ? w.toLowerCase() : w?.type?.toLowerCase() || ''))
-                    : [];
-                  const isPro = prof?.is_pro === true;
-                  const badgesToRender: Array<{ label: string; classes: string }> = [];
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  const upcomingShows = promoterManagedShows.filter((s: any) => {
+                    const d = String(s?.date || s?.show_date || '').slice(0, 10);
+                    return !d || d >= todayIso;
+                  });
 
-                  const r = (prof?.portalRole || prof?.role || prof?.account_type || '').toLowerCase();
-                  const isProfExplicitFan = (prof?.account_type === 'fan' || prof?.account_type === 'fan_only' || r === 'fan' || r === 'fan_only' || r === 'fan listener') && !isPro;
-                  const isBandProfile = !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
-
-                  if (!isBandProfile) {
-                    if (isProAccount) {
-                      badgesToRender.push({
-                        label: '⚡ INDUSTRY PRO',
-                        classes: 'bg-violet-950/80 border border-violet-500/50 text-violet-300'
-                      });
-                    } else {
-                      badgesToRender.push({
-                        label: '🤘 FAN SUPPORTER',
-                        classes: 'bg-cyan-950/80 border border-cyan-500/50 text-cyan-300'
-                      });
+                  const parseCalendarParts = (rawDate?: string) => {
+                    const clean = String(rawDate || '').trim();
+                    const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    const dt = isoMatch
+                      ? new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+                      : clean
+                      ? new Date(clean)
+                      : null;
+                    if (!dt || Number.isNaN(dt.getTime())) {
+                      return { month: 'TBA', day: '--', weekday: 'DATE', full: clean || 'TBA' };
                     }
-                  }
-
-                  const isMiguelProfile = !selectedUserProfile.isBandProfile && selectedUserProfile.type !== 'band' && isMiguelNameOrProfile(selectedUserProfile);
-
-                  if (isMiguelProfile) {
-                    badgesToRender.push({
-                      label: '👑 Founder',
-                      classes: 'bg-rose-950/85 border border-rose-500 text-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.4)]'
-                    });
-                    badgesToRender.push({
-                      label: '🌀 Nexus Overlord',
-                      classes: 'bg-amber-950/85 border border-amber-500 text-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
-                    });
-                  }
-
-                  const confirmedBandId = prof?.band_id && String(prof.band_id) !== String(prof?.id || '') ? prof.band_id : null;
-                  const confirmedBandProfileId = prof?.band_profile_id && String(prof.band_profile_id) !== String(prof?.id || '') ? prof.band_profile_id : null;
-
-                  // 🎸 Musician Badge: Associated with anyone tied to a confirmed band profile
-                  const isTiedToBand = Boolean(
-                    (!isProfExplicitFan && workspaces.includes('band')) ||
-                    confirmedBandId ||
-                    confirmedBandProfileId ||
-                    (typeof prof?.band_name === 'string' && prof.band_name.trim()) ||
-                    prof?.is_musician === true ||
-                    prof?.isMusician === true ||
-                    (prof?.role && typeof prof.role === 'string' && (
-                      prof.role.toLowerCase() === 'musician' ||
-                      prof.role.toLowerCase().includes('guitar') ||
-                      prof.role.toLowerCase().includes('drum') ||
-                      prof.role.toLowerCase().includes('vocal') ||
-                      prof.role.toLowerCase().includes('bass')
-                    )) ||
-                    (isTargetSelf && ((userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || '')) || (typeof userProfile?.band_name === 'string' && userProfile.band_name.trim()) || userProfile?.band_profile_id)) ||
-                    (isTargetSelf && isMiguelProfile)
-                  );
-
-                  if (isTiedToBand) {
-                    badgesToRender.push({
-                      label: '🎸 Musician',
-                      classes: 'bg-emerald-950/80 border border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
-                    });
-                  }
-
-                  const isProfMiguel = isMiguelNameOrProfile(prof);
-                  const cleanBadgeName = (val: any, forbidden: string) => {
-                    const s = typeof val === 'string' ? val.trim() : '';
-                    if (!s) return '';
-                    if (!isProfMiguel && s.toLowerCase() === forbidden.toLowerCase()) return '';
-                    return s;
+                    return {
+                      month: dt.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
+                      day: String(dt.getDate()).padStart(2, '0'),
+                      weekday: dt.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
+                      full: formatDateWithPreference(dt, localePrefs.dateFormat),
+                    };
                   };
-                  const validPromoterMetaBrand = cleanBadgeName(prof?.promoter_metadata?.brand_name || prof?.promoter_metadata?.agency_name || prof?.promoter_metadata?.promoter_name, 'Nexus Live Productions');
-                  const validPromoterTopName = cleanBadgeName(prof?.promoter_name || prof?.promoter_agency || prof?.promoter_brand || prof?.agency_name, 'Nexus Live Productions');
-                  const confirmedPromoterIdBadge = prof?.promoter_id && String(prof.promoter_id) !== String(prof?.id || '') ? prof.promoter_id : null;
-
-                  const hasPromoterBadge = Boolean(
-                    prof?.account_type === 'promoter' ||
-                    prof?.active_workspace === 'promoter' ||
-                    isProfMiguel ||
-                    (prof?.promoter_metadata && typeof prof.promoter_metadata === 'object' && (
-                      Boolean(validPromoterMetaBrand) ||
-                      (!isProfExplicitFan && prof.promoter_metadata.is_registered === true && prof.promoter_metadata.brand_name !== 'Nexus Live Productions' && prof.promoter_metadata.agency_name !== 'Nexus Live Productions')
-                    )) ||
-                    Boolean(validPromoterTopName) ||
-                    Boolean(confirmedPromoterIdBadge) ||
-                    (!isProfExplicitFan && workspaces.includes('promoter') && (Boolean(validPromoterMetaBrand) || Boolean(validPromoterTopName) || Boolean(confirmedPromoterIdBadge)))
-                  );
-
-                  if (hasPromoterBadge) {
-                    badgesToRender.push({
-                      label: '🏟️ Promoter',
-                      classes: 'bg-yellow-950/80 border border-yellow-500 text-yellow-400 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
-                    });
-                  }
-
-                  const confirmedLabelIdBadge = prof?.label_id && String(prof.label_id) !== String(prof?.id || '') ? prof.label_id : null;
-                  const validLabelNameBadge = (typeof prof?.label_name === 'string' && prof.label_name.trim()) || (typeof prof?.labelName === 'string' && prof.labelName.trim()) || (typeof prof?.label_metadata?.label_name === 'string' && prof.label_metadata.label_name.trim()) || '';
-
-                  const hasLabelBadge = Boolean(
-                    (!isProfExplicitFan && workspaces.includes('label')) ||
-                    confirmedLabelIdBadge ||
-                    validLabelNameBadge ||
-                    (!isProfExplicitFan && prof?.label_metadata && typeof prof.label_metadata === 'object' && prof.label_metadata.is_registered === true)
-                  );
-
-                  if (hasLabelBadge) {
-                    badgesToRender.push({
-                      label: '💿 Record Label',
-                      classes: 'bg-orange-950/80 border border-orange-500 text-orange-400 shadow-[0_0_8px_rgba(249,115,22,0.2)]'
-                    });
-                  }
-
-                  const validCreativeMetaBrand = cleanBadgeName(prof?.creative_metadata?.business_name || prof?.creative_metadata?.creative_name, 'Vortex Graphics');
-                  const validCreativeTopName = cleanBadgeName(prof?.creative_name || prof?.creative_business_name || prof?.business_name, 'Vortex Graphics');
-                  const confirmedCreativeIdBadge = prof?.creative_id && String(prof.creative_id) !== String(prof?.id || '') ? prof.creative_id : null;
-
-                  const hasCreativeBadge = Boolean(
-                    isProfMiguel ||
-                    Boolean(validCreativeTopName) ||
-                    Boolean(validCreativeMetaBrand) ||
-                    Boolean(confirmedCreativeIdBadge) ||
-                    (prof?.category === 'creative') ||
-                    (!isProfExplicitFan && prof?.creative_metadata && typeof prof.creative_metadata === 'object' && prof.creative_metadata.is_registered === true && prof.creative_metadata.business_name !== 'Vortex Graphics' && prof.creative_metadata.creative_name !== 'Vortex Graphics') ||
-                    (!isProfExplicitFan && workspaces.includes('creative') && (Boolean(validCreativeTopName) || Boolean(validCreativeMetaBrand) || Boolean(confirmedCreativeIdBadge)))
-                  );
-
-                  if (hasCreativeBadge) {
-                    badgesToRender.push({
-                      label: '🎨 Creative',
-                      classes: 'bg-fuchsia-950/80 border border-fuchsia-500 text-fuchsia-400 shadow-[0_0_8px_rgba(217,70,239,0.2)]'
-                    });
-                  }
-
-                  const uniqueBadges = Array.from(new Map(badgesToRender.map(b => [b.label, b])).values());
-                  if (uniqueBadges.length === 0) return null;
-
-                  return (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {uniqueBadges.map((b, idx) => (
-                        <span 
-                          key={`promoter-badge-${b.label || ''}-${idx}`} 
-                          className={`inline-flex items-center gap-1 text-[9px] font-mono font-black px-2 py-0.5 rounded uppercase tracking-wider ${b.classes}`}
-                        >
-                          {b.label}
-                        </span>
-                      ))}
-                    </div>
-                  );
-                })()}
-
-                {/* ASSOCIATED ENTITIES (2x2 GRID) */}
-                {(() => {
-                  const isTargetSelf = Boolean(
-                    effTarget?.isYou ||
-                    baseTarget?.isYou ||
-                    selectedUserProfile?.isYou ||
-                    (userProfile?.id && effTarget?.id && String(effTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.id && baseTarget?.id && String(baseTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.email && effTarget?.email && String(effTarget.email).toLowerCase() === String(userProfile.email).toLowerCase()) ||
-                    (userProfile?.email && baseTarget?.email && String(baseTarget.email).toLowerCase() === String(userProfile.email).toLowerCase())
-                  );
-                  const registeredWorkspaces = isTargetSelf
-                    ? (userProfile?.registered_workspaces || effTarget?.registered_workspaces || effTarget?.workspaces || [])
-                    : (effTarget?.registered_workspaces || effTarget?.workspaces || []);
-
-                  const hasWorkspaceType = (type: string) => {
-                    if (!registeredWorkspaces || !Array.isArray(registeredWorkspaces)) return false;
-                    const targetType = type.toLowerCase();
-                    return registeredWorkspaces.some((w: any) => {
-                      if (!w) return false;
-                      if (typeof w === 'string') return w.toLowerCase() === targetType;
-                      if (typeof w === 'object' && w.type) return w.type.toLowerCase() === targetType;
-                      return false;
-                    });
-                  };
-                  
-                  const bandWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'band') || (typeof w === 'string' && w.toLowerCase() === 'band')) 
-                    : null;
-                  const promoterWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'promoter') || (typeof w === 'string' && w.toLowerCase() === 'promoter')) 
-                    : null;
-                  const creativeWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'creative') || (typeof w === 'string' && w.toLowerCase() === 'creative')) 
-                    : null;
-                  const labelWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'label') || (typeof w === 'string' && w.toLowerCase() === 'label')) 
-                    : null;
-
-                  const entities: Array<{
-                    key: string;
-                    icon: string;
-                    badgeClass: string;
-                    borderHoverClass: string;
-                    typeLabel: string;
-                    name: string;
-                    logo: string;
-                    subtitle: string;
-                    onClick: () => void;
-                  }> = [];
-
-                  // 1. BAND / ARTIST WORKSPACE
-                  const isCurrentProfileBand = Boolean(
-                    effTarget?.type === 'band' || 
-                    effTarget?.isBandProfile || 
-                    effTarget?.account_type === 'band' ||
-                    (targetRole && targetRole.toLowerCase() === 'band')
-                  );
-
-                  const isEffTargetMiguel = (isTargetSelf && isMiguelNameOrProfile(userProfile)) || (!isTargetSelf && (isMiguelNameOrProfile(effTarget) || isMiguelNameOrProfile(baseTarget) || isMiguelNameOrProfile(selectedUserProfile)));
-                  const targetAccTypeLower = String(effTarget?.account_type || baseTarget?.account_type || '').toLowerCase();
-                  const isTargetFanAccount = (targetAccTypeLower === 'fan' || targetAccTypeLower === 'fan_only' || targetAccTypeLower === 'listener') && effTarget?.is_pro !== true;
-                  const cleanNonMiguelPromoterName = (val: any) => {
-                    const s = typeof val === 'string' ? val.trim() : '';
-                    if (!s) return '';
-                    if (!isEffTargetMiguel && s.toLowerCase() === 'nexus live productions') return '';
-                    return s;
-                  };
-                  const cleanNonMiguelCreativeName = (val: any) => {
-                    const s = typeof val === 'string' ? val.trim() : '';
-                    if (!s) return '';
-                    if (!isEffTargetMiguel && s.toLowerCase() === 'vortex graphics') return '';
-                    return s;
-                  };
-
-                  const rawTargetBandId = isEffTargetMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (effTarget?.band_id || (isTargetSelf ? userProfile?.band_id : null));
-                  const targetBandId = rawTargetBandId && String(rawTargetBandId) !== String(effTarget?.id || '') ? rawTargetBandId : null;
-
-                  const targetBandNameDirect = (
-                    effTarget?.band_name ||
-                    effTarget?.bandName ||
-                    selectedUserProfile?.band_name ||
-                    selectedUserProfile?.bandName ||
-                    baseTarget?.band_name ||
-                    baseTarget?.bandName ||
-                    (isTargetSelf ? (userProfile?.band_name || userProfile?.bandName) : null) ||
-                    ''
-                  ).trim();
-
-                  const targetFullName = (
-                    effTarget?.full_name ||
-                    effTarget?.name ||
-                    effTarget?.display_name ||
-                    selectedUserProfile?.full_name ||
-                    selectedUserProfile?.name ||
-                    baseTarget?.full_name ||
-                    baseTarget?.name ||
-                    (isTargetSelf ? (userProfile?.full_name || userProfile?.name || userProfile?.display_name) : null) ||
-                    ''
-                  ).trim();
-
-                  let matchingBandProfile: any = null;
-
-                  if (isEffTargetMiguel) {
-                    matchingBandProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                      const isBandType = p.type === 'band' || p.isBandProfile || p.category === 'bands' || (p.role && p.role.toLowerCase() === 'band') || (p.portalRole && p.portalRole.toLowerCase() === 'band');
-                      if (!isBandType) return false;
-                      const pId = String(p.id || '').toLowerCase().trim();
-                      const rawId = String(p.raw_id || p.band_id || '').toLowerCase().trim();
-                      const cleanName = (p.name || p.band_name || '').toLowerCase().trim();
-                      return pId === 'cbddb810-259b-4230-9968-3d402dfdb872' || pId === 'real-b-cbddb810-259b-4230-9968-3d402dfdb872' || rawId === 'cbddb810-259b-4230-9968-3d402dfdb872' || cleanName === 'virulent excision';
-                    }) : null;
-                  } else if (targetBandNameDirect) {
-                    const commBand = communityBandManager.findByName(targetBandNameDirect) || communityBandManager.findMatch(targetBandNameDirect);
-                    if (commBand) {
-                      matchingBandProfile = commBand;
-                    } else if (Array.isArray(allProfiles)) {
-                      matchingBandProfile = allProfiles.find((p: any) => {
-                        const isBandType = p.type === 'band' || p.isBandProfile || p.category === 'bands' || (p.role && p.role.toLowerCase() === 'band') || (p.portalRole && p.portalRole.toLowerCase() === 'band');
-                        if (!isBandType) return false;
-                        return (p.name?.toLowerCase() === targetBandNameDirect.toLowerCase() || p.band_name?.toLowerCase() === targetBandNameDirect.toLowerCase());
-                      });
-                    }
-                  } else if (targetBandId) {
-                    const commBand = communityBandManager.getById(targetBandId);
-                    if (commBand) {
-                      matchingBandProfile = commBand;
-                    } else if (Array.isArray(allProfiles)) {
-                      matchingBandProfile = allProfiles.find((p: any) => {
-                        const isBandType = p.type === 'band' || p.isBandProfile || p.category === 'bands' || (p.role && p.role.toLowerCase() === 'band') || (p.portalRole && p.portalRole.toLowerCase() === 'band');
-                        if (!isBandType) return false;
-                        return p.id === targetBandId || p.band_id === targetBandId || p.id === `real-b-${targetBandId}`;
-                      });
-                    }
-                  } else if (typeof bandWsRef === 'object' && bandWsRef?.name) {
-                    const commBand = communityBandManager.findByName(bandWsRef.name) || communityBandManager.findMatch(bandWsRef.name);
-                    if (commBand) {
-                      matchingBandProfile = commBand;
-                    } else if (Array.isArray(allProfiles)) {
-                      matchingBandProfile = allProfiles.find((p: any) => (p.type === 'band' || p.isBandProfile || p.category === 'bands' || p.role === 'Band') && p.name?.toLowerCase() === bandWsRef.name.toLowerCase());
-                    }
-                  }
-
-                  // Only apply verified email band overrides for confirmed accounts (no unconfirmed name-based auto-assignment)
-                  if (!matchingBandProfile && !isEffTargetMiguel) {
-                    const targetEmailLower = (effTarget?.email || baseTarget?.email || selectedUserProfile?.email || (isTargetSelf ? userProfile?.email : '') || '').toLowerCase();
-                    if (targetEmailLower.includes('exposedentrails')) {
-                      matchingBandProfile = communityBandManager.findByName('Cordyceps');
-                    } else if (targetEmailLower.includes('wirstrom84')) {
-                      matchingBandProfile = communityBandManager.findByName('Cranial Impalement');
-                    }
-                  }
-
-                  let localSavedBand: any = null;
-                  if (isTargetSelf) {
-                    try {
-                      const localStr = localStorage.getItem('nexus_my_band_profile');
-                      if (localStr) localSavedBand = JSON.parse(localStr);
-                    } catch (e) {}
-                  }
-
-                  const lbd = matchingBandProfile || (
-                    isTargetSelf && (userProfile?.band_name || (userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || ''))) ? (
-                      (typeof fetchedBandData !== 'undefined' && fetchedBandData) ? fetchedBandData : localSavedBand
-                    ) : null
-                  );
-
-                  let rawBandName = isEffTargetMiguel
-                    ? 'Virulent Excision'
-                    : (
-                      matchingBandProfile?.name ||
-                      matchingBandProfile?.band_name ||
-                      targetBandNameDirect ||
-                      lbd?.band_name ||
-                      lbd?.name ||
-                      (isTargetSelf ? (localSavedBand?.name || userProfile?.band_name || userProfile?.bandName) : null) ||
-                      (typeof bandWsRef === 'object' && bandWsRef?.name ? bandWsRef.name : null) ||
-                      null
-                    );
-
-                  const hasBandWorkspace = (
-                    isEffTargetMiguel ||
-                    Boolean(matchingBandProfile) ||
-                    Boolean(targetBandNameDirect) ||
-                    Boolean(targetBandId) ||
-                    (typeof bandWsRef === 'object' && Boolean(bandWsRef?.name)) ||
-                    (isTargetSelf && Boolean(userProfile?.band_name || (userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || ''))))
-                  ) && Boolean(rawBandName) && String(rawBandName).trim() !== '';
-
-                   const hasBand = !isCurrentProfileBand && hasBandWorkspace;
-
-                   const promoterRefLogo = effTarget?.promoter_logo || effTarget?.promoter_metadata?.logo_url || (isTargetSelf ? (userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url) : null) || (isTargetSelf ? readScopedStorageItem('nexus_promoter_logo', userProfile?.id) : null);
-
-                   const isLogoPromoterLogo = (candidateLogo?: string | null) => {
-                     if (!candidateLogo) return false;
-                     if (promoterRefLogo && candidateLogo === promoterRefLogo) return true;
-                     if (effTarget?.promoter_logo && candidateLogo === effTarget.promoter_logo) return true;
-                     if (effTarget?.promoter_metadata?.logo_url && candidateLogo === effTarget.promoter_metadata.logo_url) return true;
-                     if (isTargetSelf && userProfile?.promoter_logo && candidateLogo === userProfile.promoter_logo) return true;
-                     if (isTargetSelf && userProfile?.promoter_metadata?.logo_url && candidateLogo === userProfile.promoter_metadata.logo_url) return true;
-                     if (isTargetSelf && readScopedStorageItem('nexus_promoter_logo', userProfile?.id) === candidateLogo) return true;
-                     return false;
-                   };
-
-                   const isPersonalOrOtherAvatar = (candidateLogo?: string | null) => {
-                     if (!candidateLogo) return false;
-                     if (effTarget?.avatar && candidateLogo === effTarget.avatar) return true;
-                     if (effTarget?.avatar_url && candidateLogo === effTarget.avatar_url) return true;
-                     if (baseTarget?.avatar && candidateLogo === baseTarget.avatar) return true;
-                     if (baseTarget?.avatar_url && candidateLogo === baseTarget.avatar_url) return true;
-                     if (selectedUserProfile?.avatar && candidateLogo === selectedUserProfile.avatar) return true;
-                     if (selectedUserProfile?.avatar_url && candidateLogo === selectedUserProfile.avatar_url) return true;
-                     if (isTargetSelf && userProfile?.avatar && candidateLogo === userProfile.avatar) return true;
-                     if (isTargetSelf && userProfile?.avatar_url && candidateLogo === userProfile.avatar_url) return true;
-                     if (isTargetSelf && userProfile?.creative_avatar && candidateLogo === userProfile.creative_avatar) return true;
-                     if (isTargetSelf && userProfile?.label_avatar && candidateLogo === userProfile.label_avatar) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_user_avatar') === candidateLogo) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_creative_avatar') === candidateLogo) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_label_avatar') === candidateLogo) return true;
-                     return false;
-                   };
-
-                   const isValidBandLogo = (candidateLogo?: string | null) => {
-                     if (!candidateLogo || typeof candidateLogo !== 'string') return false;
-                     if (candidateLogo.trim() === '') return false;
-                     if (candidateLogo.includes('unsplash')) return false;
-                     if (candidateLogo.startsWith('data:image')) return false;
-                     if (candidateLogo.includes('default') || candidateLogo.includes('photo-')) return false;
-                     if (isLogoPromoterLogo(candidateLogo)) return false;
-                     if (isPersonalOrOtherAvatar(candidateLogo)) return false;
-                     return true;
-                   };
-
-                   if (hasBand) {
-                    const isVeOverride = isEffTargetMiguel || (typeof rawBandName === 'string' && rawBandName.toLowerCase() === 'virulent excision');
-                    const name = isVeOverride ? 'Virulent Excision' : String(rawBandName).trim();
-                    const isVirulentExcision = name.toLowerCase() === 'virulent excision' || isVeOverride;
-                    const veLogo = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
-                    const veBanner = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123';
-                    
-                    const savedCoreBandLogo = (typeof window !== 'undefined') ? (
-                      (isVirulentExcision ? (localStorage.getItem('nexus_core_band_logo_cbddb810-259b-4230-9968-3d402dfdb872') || localStorage.getItem('nexus_band_logo_cbddb810-259b-4230-9968-3d402dfdb872')) : null) ||
-                      (isTargetSelf && targetBandId ? localStorage.getItem(`nexus_core_band_logo_${targetBandId}`) : null)
-                    ) : null;
-
-                    const candidateBandLogo = (
-                      (!isVirulentExcision && matchingBandProfile?.logo_url && isValidBandLogo(matchingBandProfile.logo_url) ? matchingBandProfile.logo_url : null) ||
-                      (!isVirulentExcision && matchingBandProfile?.avatar_url && isValidBandLogo(matchingBandProfile.avatar_url) ? matchingBandProfile.avatar_url : null) ||
-                      (!isVirulentExcision && matchingBandProfile?.avatar && isValidBandLogo(matchingBandProfile.avatar) ? matchingBandProfile.avatar : null) ||
-                      (savedCoreBandLogo && isValidBandLogo(savedCoreBandLogo) ? savedCoreBandLogo : null) ||
-                      (isTargetSelf && userProfile?.band_logo && isValidBandLogo(userProfile.band_logo) ? userProfile.band_logo : null) ||
-                      (isTargetSelf && userProfile?.band_metadata?.logo_url && isValidBandLogo(userProfile.band_metadata.logo_url) ? userProfile.band_metadata.logo_url : null) ||
-                      (isTargetSelf && localSavedBand?.logo_url && isValidBandLogo(localSavedBand.logo_url) ? localSavedBand.logo_url : null) ||
-                      (lbd?.logo_url && isValidBandLogo(lbd.logo_url) ? lbd.logo_url : null) ||
-                      (lbd?.avatar_url && isValidBandLogo(lbd.avatar_url) ? lbd.avatar_url : null) ||
-                      (lbd?.avatar && isValidBandLogo(lbd.avatar) ? lbd.avatar : null) ||
-                      null
-                    );
-
-                    const logo = isVirulentExcision
-                      ? ((candidateBandLogo && isValidBandLogo(candidateBandLogo) && (candidateBandLogo.includes('band-logo') || candidateBandLogo.includes('cbddb810') || candidateBandLogo.includes('virulent'))) ? candidateBandLogo : veLogo)
-                      : (candidateBandLogo || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300');
-                    const subtitle = isVirulentExcision
-                      ? 'Brutal Death Metal • Slamming BDM • Death Metal'
-                      : (matchingBandProfile?.genre || (matchingBandProfile?.micro_genres && Array.isArray(matchingBandProfile.micro_genres) && matchingBandProfile.micro_genres.length > 0 ? matchingBandProfile.micro_genres.join(' • ') : (lbd?.genre || 'Metal / Hardcore')));
-
-                    entities.push({
-                      key: 'band',
-                      icon: '🎸',
-                      badgeClass: 'bg-purple-950/80 border border-purple-500/50 text-purple-300',
-                      borderHoverClass: 'hover:border-purple-400/80',
-                      typeLabel: 'Band',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const targetBandProfile = matchingBandProfile || lbd;
-
-                        const bandProfileObj = {
-                          ...(isVirulentExcision ? {} : (targetBandProfile || {})),
-                          id: isVirulentExcision ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (targetBandProfile?.id || lbd?.id || targetBandId || `band_${effTarget?.id || Date.now()}`),
-                          name,
-                          band_name: name,
-                          bandName: name,
-                          type: 'band',
-                          role: 'Band',
-                          portalRole: 'band',
-                          account_type: 'band',
-                          isBandProfile: true,
-                          isPersonal: false,
-                          avatar: logo,
-                          avatar_url: logo,
-                          banner: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || matchingBandProfile?.banner_url || lbd?.cover_url || lbd?.banner_url || targetBandProfile?.banner_url || effTarget.banner_url),
-                          banner_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || matchingBandProfile?.banner_url || lbd?.cover_url || lbd?.banner_url || targetBandProfile?.banner_url || effTarget.banner_url),
-                          cover_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || lbd?.cover_url || targetBandProfile?.cover_url),
-                          logo_url: logo,
-                          genre: isVirulentExcision ? 'Brutal Death Metal' : subtitle,
-                          micro_genres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : (matchingBandProfile?.micro_genres || lbd?.micro_genres || targetBandProfile?.micro_genres || []),
-                          subgenres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          genre_tags: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          homebase: isVirulentExcision ? 'Denison, TX, USA' : (lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || 'Global Scene'),
-                          city: isVirulentExcision ? 'Denison' : undefined,
-                          state_province: isVirulentExcision ? 'TX' : undefined,
-                          country: isVirulentExcision ? 'USA' : undefined,
-                          custom_slug: isVirulentExcision ? 'virulent-excision' : (lbd?.custom_slug || targetBandProfile?.custom_slug),
-                          handle: isVirulentExcision ? '@virulent-excision' : (lbd?.custom_slug ? `@${lbd.custom_slug}` : undefined),
-                          console_handle: isVirulentExcision ? '@virulent-excision' : undefined,
-                          record_label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          metal_archives_url: isVirulentExcision ? 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437' : undefined,
-                          bio: isVirulentExcision ? 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..' : (lbd?.bio || lbd?.description || targetBandProfile?.bio || `Official Nexus Artist Profile for ${name}.`)
-                        };
-                        setSelectedUserProfile(bandProfileObj);
-                      }
-                    });
-                  }
-
-                  // 2. PROMOTER WORKSPACE
-                  const isCurrentProfilePromoter = Boolean(
-                    effTarget?.type === 'promoter' || 
-                    effTarget?.account_type === 'promoter' ||
-                    (targetRole && targetRole.toLowerCase() === 'promoter')
-                  );
-
-                  const rawMatchingPromoterProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                    const isPromoterType = p.type === 'promoter' || p.role === 'Promoter' || p.category === 'venues' || p.account_type === 'promoter';
-                    if (!isPromoterType) return false;
-                    if (effTarget.promoter_id && String(effTarget.promoter_id) !== String(effTarget.id || '') && (p.id === effTarget.promoter_id || p.promoter_id === effTarget.promoter_id)) return true;
-                    if (effTarget.id && (p.user_id === effTarget.id || p.owner_id === effTarget.id)) return true;
-                    if (typeof promoterWsRef === 'object' && promoterWsRef?.workspace_id && (p.id === promoterWsRef.workspace_id || p.promoter_id === promoterWsRef.workspace_id)) return true;
-                    return false;
-                  }) : null;
-                  const matchingPromoterProfile = rawMatchingPromoterProfile && (
-                    isEffTargetMiguel ||
-                    cleanNonMiguelPromoterName(rawMatchingPromoterProfile.brand_name || rawMatchingPromoterProfile.promoter_name || rawMatchingPromoterProfile.agency_name || rawMatchingPromoterProfile.name) !== ''
-                  ) ? rawMatchingPromoterProfile : null;
-
-                  const confirmedPromoterId = effTarget.promoter_id && String(effTarget.promoter_id) !== String(effTarget.id || '') ? effTarget.promoter_id : null;
-                  const rawPromoterName = 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.brand_name) ||
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.promoter_name) || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.promoterName) || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.agency_name) || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.company_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_agency) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_brand) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_name) || 
-                    cleanNonMiguelPromoterName(effTarget.promoterName) || 
-                    cleanNonMiguelPromoterName(effTarget.agency_name) || 
-                    cleanNonMiguelPromoterName(effTarget.company_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_metadata?.brand_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_metadata?.agency_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_metadata?.promoter_name) ||
-                    (isTargetSelf ? (cleanNonMiguelPromoterName(userProfile?.promoter_metadata?.brand_name) || cleanNonMiguelPromoterName(userProfile?.promoter_metadata?.agency_name) || cleanNonMiguelPromoterName(userProfile?.promoter_agency) || cleanNonMiguelPromoterName(userProfile?.promoter_brand) || cleanNonMiguelPromoterName(userProfile?.promoter_name)) : '') ||
-                    (typeof promoterWsRef === 'object' && promoterWsRef?.name ? cleanNonMiguelPromoterName(promoterWsRef.name) : '') ||
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.name) ||
-                    (isEffTargetMiguel ? 'Nexus Live Productions' : '');
-
-                  const hasPromoterWorkspace = (
-                    isEffTargetMiguel ||
-                    Boolean(matchingPromoterProfile) ||
-                    (!isTargetFanAccount && (
-                      hasWorkspaceType('promoter') ||
-                      Boolean(confirmedPromoterId) ||
-                      Boolean(cleanNonMiguelPromoterName(effTarget.agency_name || effTarget.promoter_name || effTarget.promoter_agency || effTarget.promoter_brand || effTarget.promoter_metadata?.brand_name || effTarget.promoter_metadata?.agency_name))
-                    ))
-                  ) && Boolean(rawPromoterName) && String(rawPromoterName).trim() !== '';
-
-                  const hasPromoter = !isCurrentProfilePromoter && hasPromoterWorkspace;
-
-                  if (hasPromoter) {
-                    const name = String(rawPromoterName).trim();
-                    const logo = matchingPromoterProfile?.promoter_logo || matchingPromoterProfile?.logo_url || effTarget?.promoter_logo || effTarget?.promoter_metadata?.logo_url || (isTargetSelf ? (userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url) : null) || resolvePromoterLogo(effTarget);
-                    const rawSub = effTarget?.promoter_metadata?.region || effTarget?.target_region || (isTargetSelf ? (userProfile?.promoter_metadata?.region || userProfile?.target_region) : null) || effTarget.venue || effTarget.location || 'Promoter & Venue Booking';
-                    const subtitle = rawSub && rawSub !== 'Promoter & Venue Booking' ? (formatCleanLocation(rawSub) || rawSub) : rawSub;
-
-                    entities.push({
-                      key: 'promoter',
-                      icon: '🎪',
-                      badgeClass: 'bg-emerald-950/80 border border-emerald-500/50 text-emerald-300',
-                      borderHoverClass: 'hover:border-emerald-400/80',
-                      typeLabel: 'Promoter',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const promoterProfileObj = {
-                          ...effTarget,
-                          id: confirmedPromoterId || (typeof promoterWsRef === 'object' && promoterWsRef?.id) || (isEffTargetMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : `promoter_${effTarget.id || Date.now()}`),
-                          name,
-                          agency_name: name,
-                          type: 'promoter',
-                          role: 'Promoter',
-                          portalRole: 'promoter',
-                          account_type: 'promoter',
-                          isPersonal: false,
-                          avatar: logo,
-                          avatar_url: logo,
-                          location: subtitle,
-                          bio: effTarget.bio || `Official Promoter & Booking entity for ${name}.`
-                        };
-                        setSelectedUserProfile(promoterProfileObj);
-                      }
-                    });
-                  }
-
-                  // 3. CREATIVE WORKSPACE
-                  const isCurrentProfileCreative = Boolean(
-                    effTarget?.type === 'creative' || 
-                    effTarget?.account_type === 'creative' ||
-                    (targetRole && targetRole.toLowerCase() === 'creative')
-                  );
-
-                  const rawMatchingCreativeProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                    const isCreativeType = p.type === 'creative' || p.role === 'Creative' || p.category === 'creatives' || p.account_type === 'creative';
-                    if (!isCreativeType) return false;
-                    if (effTarget.creative_id && String(effTarget.creative_id) !== String(effTarget.id || '') && (p.id === effTarget.creative_id || p.creative_id === effTarget.creative_id)) return true;
-                    if (effTarget.id && (p.user_id === effTarget.id || p.owner_id === effTarget.id)) return true;
-                    if (typeof creativeWsRef === 'object' && creativeWsRef?.workspace_id && (p.id === creativeWsRef.workspace_id || p.creative_id === creativeWsRef.workspace_id)) return true;
-                    return false;
-                  }) : null;
-                  const matchingCreativeProfile = rawMatchingCreativeProfile && (
-                    isEffTargetMiguel ||
-                    cleanNonMiguelCreativeName(rawMatchingCreativeProfile.creative_name || rawMatchingCreativeProfile.creative_business_name || rawMatchingCreativeProfile.business_name || rawMatchingCreativeProfile.name) !== ''
-                  ) ? rawMatchingCreativeProfile : null;
-
-                  const confirmedCreativeId = effTarget.creative_id && String(effTarget.creative_id) !== String(effTarget.id || '') ? effTarget.creative_id : null;
-                  const rawCreativeName = 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.creative_name) || 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.creative_business_name) || 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.business_name) || 
-                    cleanNonMiguelCreativeName(effTarget.creative_name) || 
-                    cleanNonMiguelCreativeName(effTarget.creative_business_name) || 
-                    cleanNonMiguelCreativeName(effTarget.business_name) || 
-                    cleanNonMiguelCreativeName(effTarget.creative_metadata?.business_name) ||
-                    cleanNonMiguelCreativeName(effTarget.creative_metadata?.creative_name) ||
-                    (isTargetSelf ? (cleanNonMiguelCreativeName(userProfile?.creative_business_name) || cleanNonMiguelCreativeName(userProfile?.creative_name) || cleanNonMiguelCreativeName(userProfile?.creative_metadata?.business_name)) : '') ||
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.name) || 
-                    (typeof creativeWsRef === 'object' && creativeWsRef?.name ? cleanNonMiguelCreativeName(creativeWsRef.name) : '') || 
-                    (isEffTargetMiguel ? 'Vortex Graphics' : '');
-                  const hasCreativeWorkspace = (
-                    isEffTargetMiguel ||
-                    Boolean(matchingCreativeProfile) ||
-                    (!isTargetFanAccount && (
-                      hasWorkspaceType('creative') ||
-                      Boolean(confirmedCreativeId) ||
-                      Boolean(cleanNonMiguelCreativeName(effTarget.business_name || effTarget.creative_name || effTarget.creative_business_name || effTarget.creative_metadata?.business_name)) ||
-                      (isTargetSelf && Boolean((userProfile?.creative_id && String(userProfile.creative_id) !== String(userProfile?.id || '')) || cleanNonMiguelCreativeName(userProfile?.creative_name || userProfile?.creative_business_name)))
-                    ))
-                  ) && Boolean(rawCreativeName) && String(rawCreativeName).trim() !== '';
-
-                  const hasCreative = !isCurrentProfileCreative && hasCreativeWorkspace;
-
-                  if (hasCreative) {
-                    const name = String(rawCreativeName).trim();
-                    const logo = matchingCreativeProfile?.creative_avatar || effTarget?.creative_avatar || (isTargetSelf ? userProfile?.creative_avatar : null) || 'https://images.unsplash.com/photo-1626544827763-d516dce335e2?w=150';
-                    const subtitle = effTarget.primary_specialty || effTarget.specialty || 'Creative Media & Sound Design';
-
-                    entities.push({
-                      key: 'creative',
-                      icon: '🎨',
-                      badgeClass: 'bg-amber-950/80 border border-amber-500/50 text-amber-300',
-                      borderHoverClass: 'hover:border-amber-400/80',
-                      typeLabel: 'Creative',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const creativeBanner = matchingCreativeProfile?.creative_banner || matchingCreativeProfile?.banner_url || matchingCreativeProfile?.cover_url || effTarget?.creative_banner || (isTargetSelf ? userProfile?.creative_banner : null) || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1200';
-                        const creativeHandle = matchingCreativeProfile?.creative_handle || matchingCreativeProfile?.console_handle || matchingCreativeProfile?.handle || effTarget?.creative_handle || (isTargetSelf ? userProfile?.creative_handle : null) || (isEffTargetMiguel ? 'vortexgraphics' : name.toLowerCase().replace(/[^a-z0-9]/g, ''));
-                        const creativeName = name;
-
-                        const creativeProfileObj = {
-                          ...(matchingCreativeProfile || {}),
-                          ...(!matchingCreativeProfile ? effTarget : {}),
-                          id: matchingCreativeProfile?.id || confirmedCreativeId || (typeof creativeWsRef === 'object' && creativeWsRef?.id) || (isEffTargetMiguel ? 'c-vortex' : `creative_${effTarget.id || Date.now()}`),
-                          name: creativeName,
-                          business_name: creativeName,
-                          creative_name: creativeName,
-                          creative_business_name: creativeName,
-                          type: 'creative',
-                          role: 'Creative',
-                          portalRole: 'creative',
-                          account_type: 'creative',
-                          isPersonal: false,
-                          isIndustryProPersonal: false,
-                          avatar: logo,
-                          avatar_url: logo,
-                          creative_avatar: logo,
-                          creative_banner: creativeBanner,
-                          banner: creativeBanner,
-                          banner_url: creativeBanner,
-                          cover_url: creativeBanner,
-                          creative_handle: creativeHandle,
-                          console_handle: creativeHandle,
-                          handle: creativeHandle,
-                          specialty: subtitle,
-                          bio: matchingCreativeProfile?.bio || effTarget.bio || `Official Creative Specialist Profile for ${creativeName}.`
-                        };
-                        setSelectedUserProfile(creativeProfileObj);
-                      }
-                    });
-                  }
-
-                  // 4. RECORD LABEL WORKSPACE
-                  const isCurrentProfileLabel = Boolean(
-                    effTarget?.type === 'label' || 
-                    effTarget?.account_type === 'label' ||
-                    (targetRole && targetRole.toLowerCase() === 'label')
-                  );
-
-                  const matchingLabelProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                    const isLabelType = p.type === 'label' || p.role === 'Label' || p.category === 'labels' || p.account_type === 'label';
-                    if (!isLabelType) return false;
-                    if (effTarget.label_id && String(effTarget.label_id) !== String(effTarget.id || '') && (p.id === effTarget.label_id || p.label_id === effTarget.label_id)) return true;
-                    if (effTarget.id && (p.user_id === effTarget.id || p.owner_id === effTarget.id)) return true;
-                    if (typeof labelWsRef === 'object' && labelWsRef?.workspace_id && (p.id === labelWsRef.workspace_id || p.label_id === labelWsRef.workspace_id)) return true;
-                    return false;
-                  }) : null;
-
-                  const confirmedLabelId = effTarget.label_id && String(effTarget.label_id) !== String(effTarget.id || '') ? effTarget.label_id : null;
-                  const rawLabelName = 
-                    matchingLabelProfile?.label_company_name || 
-                    matchingLabelProfile?.label_name || 
-                    matchingLabelProfile?.labelName || 
-                    effTarget.label_company_name || 
-                    effTarget.label_name || 
-                    effTarget.labelName || 
-                    effTarget.label_metadata?.label_name ||
-                    (isTargetSelf ? userProfile?.label_company_name : null) ||
-                    matchingLabelProfile?.name || 
-                    (typeof labelWsRef === 'object' && labelWsRef?.name ? labelWsRef.name : null) || 
-                    null;
-                  const hasLabelWorkspace = (
-                    Boolean(matchingLabelProfile) ||
-                    (!isTargetFanAccount && (
-                      Boolean(effTarget?.label_name) ||
-                      Boolean(effTarget?.labelName) ||
-                      Boolean(effTarget?.label_company_name) ||
-                      Boolean(effTarget?.label_metadata?.label_name) ||
-                      Boolean(confirmedLabelId) ||
-                      (typeof labelWsRef === 'object' && Boolean(labelWsRef?.name)) ||
-                      (isTargetSelf && Boolean((userProfile?.label_id && String(userProfile.label_id) !== String(userProfile?.id || '')) || userProfile?.label_company_name))
-                    ))
-                  ) && Boolean(rawLabelName) && String(rawLabelName).trim() !== '';
-
-                  const hasLabel = !isCurrentProfileLabel && hasLabelWorkspace;
-
-                  if (hasLabel) {
-                    const name = String(rawLabelName).trim();
-                    const logo = matchingLabelProfile?.label_avatar || effTarget?.label_avatar || (isTargetSelf ? userProfile?.label_avatar : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300';
-                    const subtitle = effTarget.label_region || effTarget.location || 'Independent Label Group';
-
-                    entities.push({
-                      key: 'label',
-                      icon: '🏷️',
-                      badgeClass: 'bg-fuchsia-950/80 border border-fuchsia-500/50 text-fuchsia-300',
-                      borderHoverClass: 'hover:border-fuchsia-400/80',
-                      typeLabel: 'Record Label',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const rawLabelObj = typeof labelWsRef === 'object' ? labelWsRef : null;
-                        const labelId =
-                          matchingLabelProfile?.id ||
-                          confirmedLabelId ||
-                          rawLabelObj?.id ||
-                          `label_${effTarget.id || Date.now()}`;
-                        const labelSlugRaw =
-                          matchingLabelProfile?.slug ||
-                          matchingLabelProfile?.label_url_slug ||
-                          effTarget?.label_url_slug ||
-                          effTarget?.label_metadata?.label_url_slug ||
-                          (isTargetSelf ? userProfile?.label_url_slug : null) ||
-                          name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
-                          'record-label';
-                        const labelSlug = String(labelSlugRaw).replace(/^@+/, '').trim();
-                        const labelHandle = `@${labelSlug}`;
-                        const labelBanner =
-                          matchingLabelProfile?.banner_url ||
-                          matchingLabelProfile?.label_banner ||
-                          effTarget?.label_banner ||
-                          effTarget?.label_metadata?.banner_url ||
-                          (isTargetSelf ? userProfile?.label_banner : null) ||
-                          null;
-                        const labelBio =
-                          matchingLabelProfile?.bio ||
-                          effTarget?.label_bio ||
-                          effTarget?.label_metadata?.bio ||
-                          (isTargetSelf ? (userProfile as any)?.label_bio || (userProfile as any)?.label_metadata?.bio : null) ||
-                          `Official Record Label Profile for ${name}.`;
-                        const labelProfileObj = {
-                          id: labelId,
-                          label_id: labelId,
-                          owner_user_id: effTarget?.id || undefined,
-                          name,
-                          label_company_name: name,
-                          label_name: name,
-                          labelName: name,
-                          handle: labelHandle,
-                          console_handle: labelHandle,
-                          slug: labelSlug,
-                          label_url_slug: labelSlug,
-                          type: 'label',
-                          role: 'Record Label',
-                          portalRole: 'label',
-                          workspace_type: 'label',
-                          account_type: 'label',
-                          isLabelProfile: true,
-                          isPersonal: false,
-                          isBandProfile: false,
-                          isYou: isTargetSelf,
-                          avatar: logo,
-                          avatar_url: logo,
-                          logo_url: logo,
-                          label_avatar: logo,
-                          banner: labelBanner,
-                          banner_url: labelBanner,
-                          cover_url: labelBanner,
-                          label_banner: labelBanner,
-                          location: subtitle,
-                          headquarters: subtitle,
-                          founded_year: effTarget?.label_founded_year || effTarget?.label_metadata?.founded_year,
-                          genres: effTarget?.label_genres || effTarget?.label_metadata?.genres || [],
-                          bio: labelBio,
-                        };
-                        setSelectedUserProfile(labelProfileObj);
-                      }
-                    });
-                  }
-
-                  if (entities.length === 0) return null;
 
                   return (
                     <div className="mt-4 text-left">
-                      <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
-                        <span className="text-[10px] font-mono font-black text-purple-300 uppercase tracking-widest flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse shadow-[0_0_8px_rgba(168,85,247,0.8)]" />
-                          Associated Entities
+                      <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-white/[0.08]">
+                        <span className="text-[10px] font-mono font-black text-amber-300 uppercase tracking-widest flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>Upcoming Shows</span>
+                          {upcomingShows.length > 0 && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[9px] tabular-nums">
+                              {upcomingShows.length}
+                            </span>
+                          )}
                         </span>
-                        <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
-                          {entities.length} {entities.length === 1 ? 'Workspace' : 'Workspaces'}
-                        </span>
-                      </div>
 
-                      <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                        {entities.map((item, idx) => (
-                          <div
-                            key={`assoc-${item.key}-${idx}`}
-                            onClick={item.onClick}
-                            className={`p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border border-zinc-800 ${item.borderHoverClass} rounded-lg sm:rounded-xl transition-all cursor-pointer group relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md hover:shadow-purple-950/30 hover:scale-[1.01]`}
+                        <div className="flex items-center gap-1">
+                          {upcomingShows.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => calendarRailRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+                                className="hidden sm:flex w-6 h-6 rounded-md bg-[#0e1017] hover:bg-zinc-800 border border-white/[0.08] hover:border-amber-400/50 text-zinc-400 hover:text-amber-300 items-center justify-center transition-colors cursor-pointer"
+                                title="Previous shows"
+                              >
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => calendarRailRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                                className="hidden sm:flex w-6 h-6 rounded-md bg-[#0e1017] hover:bg-zinc-800 border border-white/[0.08] hover:border-amber-400/50 text-zinc-400 hover:text-amber-300 items-center justify-center transition-colors cursor-pointer"
+                                title="Next shows"
+                              >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setProfileActiveTab('events')}
+                            className="text-[9.5px] font-mono font-bold text-amber-300/90 hover:text-amber-200 uppercase tracking-wider px-1.5 py-0.5 rounded hover:bg-amber-500/10 transition-colors cursor-pointer"
                           >
-                            {/* Logo */}
-                            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-md sm:rounded-lg bg-zinc-950 border border-zinc-700/60 overflow-hidden shrink-0 group-hover:border-purple-400/80 transition-colors shadow-inner flex items-center justify-center">
-                              <img
-                                src={item.logo}
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-
-                            {/* Info */}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1">
-                                <span className={`text-[7px] sm:text-[8px] font-mono font-black uppercase px-1 sm:px-1.5 py-0.2 rounded ${item.badgeClass}`}>
-                                  {item.icon} {item.typeLabel}
-                                </span>
-                              </div>
-                              <h5 className="text-[10px] sm:text-xs font-black text-white group-hover:text-purple-300 truncate tracking-tight mt-0.5 font-display">
-                                {item.name}
-                              </h5>
-                              <p className="text-[7.5px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
-                                {item.subtitle}
-                              </p>
-                            </div>
-
-                            {/* Arrow */}
-                            <div className="shrink-0 pr-0.5 sm:pr-1 text-zinc-500 group-hover:text-purple-300 transition-colors text-[10px] sm:text-xs font-bold hidden xs:block sm:block">
-                              →
-                            </div>
-                          </div>
-                        ))}
+                            All Events →
+                          </button>
+                        </div>
                       </div>
+
+                      {upcomingShows.length === 0 ? (
+                        <div className="px-3 py-2.5 rounded-xl bg-[#0e1017] border border-white/[0.07] flex items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-mono text-zinc-400 truncate">
+                            {isCardYou
+                              ? 'No upcoming shows announced yet — confirmed dates appear here.'
+                              : 'No upcoming dates announced yet — follow for show alerts.'}
+                          </span>
+                          {isCardYou && (
+                            <button
+                              type="button"
+                              onClick={() => setShowEventsModal(true)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-mono font-bold text-[9.5px] uppercase tracking-wider shrink-0 cursor-pointer transition-colors"
+                            >
+                              Calendar
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          ref={calendarRailRef}
+                          className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-1.5 -mx-0.5 px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                        >
+                          {upcomingShows.map((s: any, idx: number) => {
+                            const dateParts = parseCalendarParts(s.date || s.show_date);
+                            const showTitle = s.festival_name || s.show_name || s.tour_name || s.name || s.title || 'Live Show';
+                            const lineupStr = Array.isArray(s.lineup)
+                              ? s.lineup.map((item: any) => (typeof item === 'string' ? item : item?.band_name || item?.name || '')).filter(Boolean).join(', ')
+                              : (s.lineup || s.headliner || '');
+                            const venueLabel = [s.venue_name || s.venue, s.city, s.state_province || s.state].filter(Boolean).join(', ') || 'Venue TBA';
+                            const currencyCode = s.currency || s.settlement_currency || localePrefs.currency;
+                            const numericPrice = s.price != null
+                              ? Number(String(s.price).replace(/[^0-9.]/g, ''))
+                              : s.ticket_price != null
+                              ? Number(String(s.ticket_price).replace(/[^0-9.]/g, ''))
+                              : NaN;
+                            const priceLabel = Number.isFinite(numericPrice) && numericPrice > 0
+                              ? formatCurrency(numericPrice, currencyCode)
+                              : numericPrice === 0
+                              ? 'FREE'
+                              : 'TBA';
+                            const statusLabel = s.ticket_status
+                              ? String(s.ticket_status).replace(/_/g, ' ').toUpperCase()
+                              : 'ON SALE';
+                            const doorsFormatted = s.doors_time
+                              ? formatTimeWithPreference(s.doors_time, localePrefs.timeFormat)
+                              : '';
+
+                            return (
+                              <div
+                                key={`cal-strip-${s.id || showTitle}-${idx}`}
+                                className="min-w-[240px] max-w-[260px] shrink-0 snap-start rounded-xl bg-[#0e1017] hover:bg-[#131722] border border-white/[0.08] hover:border-amber-400/50 p-2.5 transition-all flex flex-col justify-between gap-2 shadow-sm"
+                              >
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  {/* Calendar Date Tile */}
+                                  <div className="w-12 shrink-0 rounded-lg bg-[#090a0f] border border-amber-500/35 overflow-hidden text-center shadow-inner">
+                                    <div className="bg-amber-500/20 text-amber-300 text-[8.5px] font-mono font-black uppercase tracking-widest py-0.5 border-b border-amber-500/25">
+                                      {dateParts.month}
+                                    </div>
+                                    <div className="text-base font-black text-white leading-tight pt-0.5 tabular-nums font-mono">
+                                      {dateParts.day}
+                                    </div>
+                                    <div className="text-[8px] font-mono font-bold text-zinc-400 pb-0.5 uppercase">
+                                      {dateParts.weekday}
+                                    </div>
+                                  </div>
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[8px] font-mono font-black uppercase tracking-wider">
+                                        {statusLabel}
+                                      </span>
+                                      {doorsFormatted && (
+                                        <span className="text-[8.5px] font-mono text-zinc-500 truncate">
+                                          {doorsFormatted}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <h4 className="text-[11.5px] font-black text-white uppercase tracking-tight truncate mt-0.5">
+                                      {showTitle}
+                                    </h4>
+                                    {lineupStr && (
+                                      <p className="text-[9.5px] font-mono text-zinc-300 truncate">
+                                        {lineupStr}
+                                      </p>
+                                    )}
+                                    <p className="text-[9px] font-mono text-zinc-500 truncate flex items-center gap-1 mt-0.5">
+                                      <MapPin className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                                      <span className="truncate">{venueLabel}</span>
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+                                  <span className="text-[10.5px] font-mono font-black text-amber-300 tabular-nums">
+                                    {priceLabel}
+                                  </span>
+                                  {(s.external_ticket_url || s.ticket_url) ? (
+                                    <a
+                                      href={s.external_ticket_url || s.ticket_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-mono font-black text-[9.5px] uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      <Ticket className="w-3 h-3" />
+                                      <span>Tickets</span>
+                                    </a>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openCheckout?.('ticket', {
+                                          id: s.id,
+                                          showId: s.id,
+                                          name: showTitle,
+                                          price: Number.isFinite(numericPrice) && numericPrice > 0 ? numericPrice : 25,
+                                          currency: currencyCode,
+                                          venue: venueLabel,
+                                          date: dateParts.full,
+                                        });
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-mono font-black text-[9.5px] uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      <Ticket className="w-3 h-3" />
+                                      <span>Tickets</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
 
                 <AffiliatedEntitiesSection
                   variant="cards"
+                  cardsHeading="Affiliated Network"
                   userProfile={userProfile}
                   targetProfile={effTarget}
                   isOwnProfile={Boolean(selectedUserProfile?.isYou)}
                   triggerNotification={triggerNotification}
                 />
-
-
-                {/* Custom badges */}
-                {selectedUserProfile.customBadges && selectedUserProfile.customBadges.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {selectedUserProfile.customBadges
-                      .filter((badge: string) => {
-                        const bLower = badge.toLowerCase();
-                        if ((selectedUserProfile?.role || '').toLowerCase().includes('label')) {
-                          return !bLower.includes('overlord') && !bLower.includes('founder');
-                        }
-                        if (
-                          bLower.includes('fan') ||
-                          bLower.includes('supporter') ||
-                          bLower.includes('industry') ||
-                          bLower.includes('pro') ||
-                          bLower.includes('member') ||
-                          bLower === 'fan_only' ||
-                          bLower === 'fan only' ||
-                          bLower === 'listener' ||
-                          bLower === 'operator' ||
-                          bLower === selectedUserProfile.role?.toLowerCase()
-                        ) {
-                          return false;
-                        }
-                        return true;
-                      })
-                      .map((badge: string, idx: number) => (
-                        <span key={`promoter-secbadge-${badge}-${idx}`} className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full uppercase tracking-widest ${
-                          (selectedUserProfile?.role || '').toLowerCase().includes('label') 
-                            ? 'bg-orange-500/5 text-orange-400 border border-orange-950' 
-                            : 'bg-rose-500/5 text-rose-400 border border-rose-950'
-                        }`}>
-                          {badge}
-                        </span>
-                      ))}
-                  </div>
-                )}
 
                 {/* Interactive Festival Billing Card (when viewing a Festival Entity) & Affiliated Entities */}
                 {(() => {
@@ -2341,154 +2278,148 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   return null;
                 })()}
 
-                {/* Positioned directly under Associated Entities */}
-                                   {/* Glowing Scrolling Marquee Text Box for Live Updates */}
-                  <div className="mt-3.5 space-y-1">
-                    <div className="flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-bold text-yellow-400 font-mono tracking-wider uppercase flex items-center gap-1.5">
-                        <span className="relative flex h-2 w-2 shrink-0">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-yellow-500"></span>
-                        </span>
-                        📢 LIVE UPDATE
-                      </span>
-                      {selectedUserProfile.isYou && !isEditingTicker && (
+                {/* Live Update Ticker (Hidden from public visitors when empty; compact prompt for owner) */}
+                {(() => {
+                  const hasLiveUpdate = Boolean(tickerUpdateText && tickerUpdateText.trim().length > 0);
+                  if (!hasLiveUpdate && !isEditingTicker) {
+                    if (!isCardYou) return null;
+                    return (
+                      <div className="mt-3.5">
                         <button
                           type="button"
                           onClick={() => setIsEditingTicker(true)}
-                          title="Edit Marquee Update"
-                          className="px-2 py-0.5 bg-yellow-950/60 hover:bg-yellow-900/80 border border-yellow-800/60 text-yellow-300 hover:text-white rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold group"
+                          className="w-full px-3 py-2.5 rounded-xl bg-[#0e1017] hover:bg-[#131620] border border-dashed border-amber-500/30 hover:border-amber-400/55 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer group"
                         >
-                          <Pencil className="w-3 h-3 text-yellow-400 group-hover:text-yellow-300" /> Edit Update
+                          <span className="text-[11px] font-mono text-zinc-400 group-hover:text-amber-200 truncate">
+                            Add a booking alert or tour update...
+                          </span>
+                          <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-amber-400 shrink-0 flex items-center gap-1">
+                            <Pencil className="w-3 h-3" /> Add
+                          </span>
                         </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="mt-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-[10px] font-bold text-amber-400 font-mono tracking-wider uppercase flex items-center gap-1.5">
+                          <span className="relative flex h-2 w-2 shrink-0">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                          </span>
+                          LIVE UPDATE
+                        </span>
+                        {isCardYou && !isEditingTicker && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingTicker(true)}
+                            title="Edit Live Update"
+                            className="px-2 py-0.5 bg-amber-950/50 hover:bg-amber-900/70 border border-amber-500/40 text-amber-300 hover:text-white rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold"
+                          >
+                            <Pencil className="w-3 h-3 text-amber-400" /> Edit
+                          </button>
+                        )}
+                      </div>
+
+                      {isEditingTicker ? (
+                        <div className="bg-[#0e1017] border border-amber-500/45 rounded-xl p-3 space-y-2 shadow-[0_0_15px_rgba(245,158,11,0.12)] relative">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[9.5px] font-mono text-amber-400 font-bold uppercase tracking-wider">
+                              Edit Live Update
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[9px] font-mono text-zinc-400 font-bold">
+                                {tickerUpdateText.length}/200
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveTickerUpdate(tickerUpdateText)}
+                                className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-300 hover:text-amber-200 text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" /> Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTickerUpdateText(resolvePromoterLiveUpdate());
+                                  setIsEditingTicker(false);
+                                }}
+                                className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 text-[9.5px] font-mono font-bold rounded-lg transition-all cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                          <textarea
+                            maxLength={200}
+                            value={tickerUpdateText}
+                            onChange={(e) => setTickerUpdateText(e.target.value.slice(0, 200))}
+                            placeholder="Add a booking alert, tour routing gap, or show announcement (leave blank to hide)..."
+                            className="w-full bg-[#090a0f] border border-white/[0.08] focus:border-amber-400 rounded-lg p-2.5 text-xs text-amber-100 font-mono tracking-wide focus:outline-none focus:ring-1 focus:ring-amber-400/30 resize-none"
+                            rows={2}
+                            autoFocus
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-center border rounded-xl overflow-hidden bg-amber-950/20 border-amber-500/35 shadow-[0_0_15px_rgba(245,158,11,0.1)] py-2.5 px-1 relative group/marquee cursor-default">
+                          <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#090a0f] to-transparent z-[5] pointer-events-none" />
+                          <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#090a0f] to-transparent z-[5] pointer-events-none" />
+                          <div className="w-full relative flex items-center overflow-hidden">
+                            <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
+                              <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-amber-300 px-6 flex items-center gap-2">
+                                {tickerUpdateText}
+                              </span>
+                              <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-amber-300 px-6 flex items-center gap-2">
+                                {tickerUpdateText}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
                       )}
                     </div>
+                  );
+                })()}
 
-                    {isEditingTicker ? (
-                      <div className="bg-zinc-950/90 border border-yellow-500/50 rounded-xl p-3 space-y-2 shadow-[0_0_15px_rgba(234,179,8,0.15)] relative">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[9.5px] font-mono text-yellow-400 font-bold uppercase tracking-wider flex items-center gap-1">
-                            ✍️ EDIT TICKER
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[9px] font-mono text-zinc-400 font-bold">
-                              {tickerUpdateText.length}/200
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveTickerUpdate(tickerUpdateText)}
-                              className="px-2.5 py-1 bg-yellow-500/20 hover:bg-yellow-500/30 border border-yellow-400/50 text-yellow-300 hover:text-yellow-200 text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer"
-                            >
-                              <Check className="w-3 h-3" /> Save
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setIsEditingTicker(false)}
-                              className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 text-[9.5px] font-mono font-bold rounded-lg transition-all cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                        <textarea
-                          maxLength={200}
-                          value={tickerUpdateText}
-                          onChange={(e) => setTickerUpdateText(e.target.value.slice(0, 200))}
-                          placeholder="Post a quick live update, gig news, tape drop, or announcement (max 200 chars)..."
-                          className="w-full bg-black/80 border border-zinc-800 focus:border-yellow-400 rounded-lg p-2.5 text-xs text-yellow-200 font-mono tracking-wide focus:outline-none focus:ring-1 focus:ring-yellow-400/30 resize-none"
-                          rows={2.5}
-                          autoFocus
-                        />
-                      </div>
-                    ) : (
-                      <div className="flex items-center border rounded-xl overflow-hidden bg-yellow-950/20 border-yellow-500/40 shadow-[0_0_15px_rgba(234,179,8,0.15)] py-2.5 px-1 relative group/marquee cursor-default">
-                        <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
-                        <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
-                        <div className="w-full relative flex items-center overflow-hidden">
-                          <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
-                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-yellow-300 px-6 drop-shadow-[0_0_6px_rgba(234,179,8,0.6)] flex items-center gap-2">
-                              ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
-                            </span>
-                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-yellow-300 px-6 drop-shadow-[0_0_6px_rgba(234,179,8,0.6)] flex items-center gap-2">
-                              ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-
-                {/* Label action buttons: Message and Submit EPK */}
-                {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
-                  <div className="mt-4 grid grid-cols-2 gap-2 w-full">
-                    <button
-                      onClick={() => {
-                        const targetUser = selectedUserProfile;
-                        setSelectedUserProfile(null);
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2 px-3 bg-orange-600/10 hover:bg-orange-600/20 border border-orange-500/30 hover:border-orange-500/60 text-orange-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" /> Message Label
-                    </button>
-                    <button
-                      onClick={() => {
-                        setShowSubmitEpkModal?.(true);
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-500/30 hover:border-emerald-500/60 text-emerald-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
-                    >
-                      <FileUp className="w-3.5 h-3.5" /> Submit EPK
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const targetData = selectedUserProfile || effTarget;
-                        setStorefrontPromoterData(targetData);
-                        setIsIsolatedStorefrontOpen(true);
-                      }}
-                      className="col-span-2 mt-2 w-full flex items-center justify-center gap-2 py-2 px-3 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white text-[10px] font-black rounded-xl uppercase tracking-widest font-mono transition-all cursor-pointer shadow-[0_0_15px_rgba(249,115,22,0.3)] border border-orange-400/40 hover:scale-[1.01]"
-                    >
-                      <ShoppingBag className="w-3.5 h-3.5" /> Enter Official Storefront
-                    </button>
-                  </div>
-                )}
-
-                 {/* ACTIVE PIT/RITUAL PORTAL STATE OR SCROLLING BANNER */}
-                 {selectedUserProfile.isYou && isEditingBio ? (
-                   <div className="mt-3 bg-zinc-950/20 border border-zinc-900 rounded-xl p-3 relative">
+                 {/* PROMOTER BIO */}
+                 {isCardYou && isEditingBio ? (
+                   <div className="mt-3.5 bg-[#0e1017] border border-amber-500/40 rounded-xl p-3 relative">
                      <div className="flex items-center justify-between mb-1.5">
-                       <label className="text-[10px] uppercase font-bold text-[#39ff14] font-mono tracking-wider flex items-center gap-1">
-                         ✍️ EDIT PROMOTER BIO
+                       <label className="text-[10px] uppercase font-bold text-amber-400 font-mono tracking-wider flex items-center gap-1">
+                         EDIT PROMOTER BIO
                        </label>
                        <div className="flex items-center gap-2">
                          <span className="text-[9px] font-mono text-zinc-500 font-bold">{(promoterBioText || '').length}/500</span>
                          <button
-                           onClick={() => {
+                           type="button"
+                           onClick={async () => {
                              setIsEditingBio(false);
                              const cleanVal = (promoterBioText || '').trim();
                              try {
-                               writeScopedStorageItem('nexus_promoter_bio', userProfile?.id || promoterCardScopeId, cleanVal);
-                             } catch(e) {}
-                             const supabase = getSupabase();
-                             if (supabase && userProfile?.id) {
-                               const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
-                               if (promoterId) {
-                                 supabase.from('promoters').update({ bio: cleanVal, description: cleanVal }).eq('id', promoterId).then();
+                               writeScopedStorageItem('nexus_promoter_bio', promoterCardScopeId, cleanVal);
+                             } catch {}
+                             const sb = supabase || getSupabase();
+                             if (sb && userProfile?.id) {
+                               const targetPromoterId = promoterEntityUuid || userProfile?.promoter_id || userProfile?.registered_promoter_id;
+                               if (targetPromoterId) {
+                                 await executeWithSchemaResilience(
+                                   async (payload) => sb.from('promoters').update(payload).eq('id', targetPromoterId),
+                                   { bio: cleanVal, description: cleanVal }
+                                 ).catch(() => {});
+                                 invalidateSupabaseQueryCache('promoters:');
                                }
-                               supabase.from('profiles').update({
+                               await sb.from('profiles').update({
                                  promoter_metadata: {
-                                   ...(userProfile?.promoter_metadata || {}),
-                                   bio: cleanVal
-                                 }
-                               }).eq('id', userProfile.id).then();
+                                   ...(promoterMetaSource || {}),
+                                   bio: cleanVal,
+                                 },
+                               }).eq('id', userProfile.id).then(() => {}).catch(() => {});
+                               invalidateSupabaseQueryCache('profile:detail:');
                              }
+                             triggerNotification?.('Promoter bio saved.');
                            }}
-                           className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
+                           className="px-2.5 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-300 text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
                          >
                            <Check className="w-3 h-3" /> Save Bio
                          </button>
@@ -2509,246 +2440,170 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                promoter_metadata: {
                                  ...(pPrev.promoter_metadata || {}),
                                  bio: val
-                                }
+                               }
                              } : null);
                            });
                          }
                          try {
-                           writeScopedStorageItem('nexus_promoter_bio', userProfile?.id || promoterCardScopeId, val);
-                         } catch(err){}
+                           writeScopedStorageItem('nexus_promoter_bio', promoterCardScopeId, val);
+                         } catch {}
                        }}
-                       onBlur={() => {
-                         const cleanVal = (promoterBioText || '').trim();
-                         const supabase = getSupabase();
-                         if (supabase && userProfile?.id) {
-                           const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
-                           if (promoterId) {
-                             supabase.from('promoters').update({ bio: cleanVal, description: cleanVal }).eq('id', promoterId).then();
-                           }
-                           supabase.from('profiles').update({
-                             promoter_metadata: {
-                               ...(userProfile?.promoter_metadata || {}),
-                               bio: cleanVal
-                             }
-                           }).eq('id', userProfile.id).then();
-                         }
-                       }}
-                       placeholder="Promoter & booking management for underground extreme music festivals and venue tours across North America."
-                       className="w-full bg-black/60 border border-zinc-850 hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono italic"
+                       placeholder="Describe your booking company, markets, festivals, and venue partnerships..."
+                       className="w-full bg-[#090a0f] border border-white/[0.08] hover:border-amber-500/35 focus:border-amber-400/65 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-amber-400/25 font-mono"
                        rows={3}
                        autoFocus
                      />
                    </div>
                  ) : (
-                   <div className="mt-3 space-y-1">
+                   <div className="mt-3.5 space-y-1.5">
                      <div className="flex items-center justify-between px-0.5">
-                       <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase flex items-center gap-1">
-                         📖 PROMOTER BIO
+                       <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase">
+                         PROMOTER BIO
                        </span>
-                       {selectedUserProfile.isYou && (
+                       {isCardYou && (
                          <button
+                           type="button"
                            onClick={() => setIsEditingBio(true)}
                            title="Edit Bio"
-                           className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
+                           className="px-2 py-0.5 bg-[#0e1017] hover:bg-amber-950/40 border border-white/[0.08] hover:border-amber-500/40 text-zinc-300 hover:text-amber-300 rounded-md transition-all cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
                          >
-                           <Pencil className="w-3 h-3 text-zinc-400 group-hover:text-[#39ff14]" /> Edit Bio
+                           <Pencil className="w-3 h-3 text-amber-400" /> Edit Bio
                          </button>
                        )}
                      </div>
-                     <div className="bg-zinc-950/40 border border-zinc-900/60 rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
-                       {(() => {
-                         const isOwner = Boolean(
-                           selectedUserProfile?.isYou ||
-                           effTarget?.isYou ||
-                           baseTarget?.isYou ||
-                           (userProfile?.id && (selectedUserProfile?.id === userProfile.id || effTarget?.id === userProfile.id || baseTarget?.id === userProfile.id))
-                         );
-                         const defaultPromoterBio = 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.';
-                         const personalBio = (userProfile as any)?.bio || (typeof window !== 'undefined' ? localStorage.getItem('nexus_user_bio') : null) || 'Extreme metal musician, archivist, and underground pit warrior.';
-
-                         let b = (
-                           promoterBioText ||
-                           effTarget?.promoter_metadata?.bio ||
-                           effTarget?.promoter_bio ||
-                           effTarget?.bio ||
-                           (userProfile as any)?.promoter_metadata?.bio ||
-                           (userProfile as any)?.promoter_bio ||
-                           readScopedStorageItem('nexus_promoter_bio', effTarget?.user_id || effTarget?.id || userProfile?.id) ||
-                           ''
-                         ).trim();
-
-                         if (!b || b === personalBio || b.toLowerCase().includes('booking management for underground')) {
-                           b = defaultPromoterBio;
-                         }
-                         return `"${b}"`;
-                       })()}
+                     <div className="bg-[#0e1017] border border-white/[0.08] rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
+                       {`"${resolvedPromoterBioFinal}"`}
                      </div>
                    </div>
                  )}
 
-                  {/* Stats are surfaced in the machined hero ProfileStatsStrip above */}
-
-                {/* Genres We Book Section for Promoter Profiles */}
+                {/* Genres We Book Section — Strictly from this Promoter's Supabase Record */}
                 {(() => {
-                  const targetRoleStr = (effTarget?.portalRole || effTarget?.role || effTarget?.account_type || '').toLowerCase();
-                  const isTargetBand = !!(
-                    effTarget?.isBandProfile ||
-                    effTarget?.type === 'band' ||
-                    ((targetRoleStr.includes('artist') || targetRoleStr.includes('band')) && !effTarget?.isPersonal && effTarget?.type !== 'user' && !targetRoleStr.includes('industry') && !targetRoleStr.includes('creative') && !targetRoleStr.includes('pro'))
-                  );
+                  const allGenres = promoterGenresList;
+                  if (allGenres.length === 0 && !isCardYou && !isEditingGenres) return null;
 
-                  // Band profiles do NOT render badge block here
-                  if (isTargetBand) return null;
-
-                  let rawList: string[] = [];
-
-                  if (effTarget?.isYou || isTargetExplicitSelf) {
-                    rawList = [
-                      ...(userProfile?.promoter_metadata?.genres || []),
-                      ...(userProfile?.genres || []),
-                      ...(userProfile?.genre_tags || []),
-                      ...(userProfile?.fan_genres || []),
-                      ...(profileMicroGenres || []),
-                      ...(profilePrimaryGenres || []),
-                      ...(profileGenres || []),
-                      ...(effTarget?.promoter_metadata?.genres || []),
-                      ...(effTarget?.genres || []),
-                      ...(effTarget?.genre_tags || []),
-                    ];
-                  }
-                  if (rawList.length === 0 && (effTarget?.promoter_metadata?.genres || (effTarget as any)?.genres_booked || (effTarget as any)?.genres_served)) {
-                    const pg = effTarget?.promoter_metadata?.genres || (effTarget as any)?.genres_booked || (effTarget as any)?.genres_served;
-                    if (Array.isArray(pg)) rawList = [...pg];
-                  }
-                  if (rawList.length === 0 && effTarget?.fan_genres && Array.isArray(effTarget.fan_genres)) {
-                    rawList = [...effTarget.fan_genres];
-                  }
-                  if (rawList.length === 0 && effTarget?.genres && Array.isArray(effTarget.genres)) {
-                    rawList = [...effTarget.genres];
-                  }
-                  if (rawList.length === 0 && effTarget?.genre_tags && Array.isArray(effTarget.genre_tags)) {
-                    rawList = [...effTarget.genre_tags];
-                  }
-                  if (rawList.length === 0 && effTarget?.genre) {
-                    if (typeof effTarget.genre === 'string') {
-                      rawList = effTarget.genre.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean);
-                    } else if (Array.isArray(effTarget.genre)) {
-                      rawList = effTarget.genre;
-                    }
-                  }
-                  if (rawList.length === 0 && effTarget?.profileMicroGenres && Array.isArray(effTarget.profileMicroGenres)) {
-                    rawList = [...rawList, ...effTarget.profileMicroGenres];
-                  }
-                  if (rawList.length === 0 && effTarget?.profilePrimaryGenres && Array.isArray(effTarget.profilePrimaryGenres)) {
-                    rawList = [...rawList, ...effTarget.profilePrimaryGenres];
-                  }
-                  if (rawList.length === 0 && typeof window !== 'undefined') {
-                    try {
-                      const stored =
-                        readScopedStorageItem('nexus_promoter_genres', effTarget?.user_id || effTarget?.id || userProfile?.id) ||
-                        readScopedStorageItem('nexus_user_genres', effTarget?.user_id || effTarget?.id || userProfile?.id);
-                      if (stored) {
-                        const parsed = JSON.parse(stored);
-                        if (Array.isArray(parsed)) rawList = [...parsed];
-                      }
-                    } catch (e) {}
-                  }
-
-                  const allGenres = Array.from(new Set(rawList.filter(Boolean)));
-                  if (allGenres.length === 0) return null;
+                  const addDraftGenre = () => {
+                    const clean = genreDraftInput.trim();
+                    if (!clean) return;
+                    const parts = clean.split(',').map((s) => s.trim()).filter(Boolean);
+                    const next = Array.from(new Set([...allGenres, ...parts]));
+                    setGenreDraftInput('');
+                    handleSavePromoterGenres(next);
+                  };
 
                   return (
-                    <div className="mt-3 bg-[#0e1017] border border-white/[0.08] rounded-xl p-3 transition-colors">
-                      <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center justify-between">
+                    <div className="mt-3.5 bg-[#0e1017] border border-white/[0.08] rounded-xl p-3 transition-colors">
+                      <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5">
-                          <Tag className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
+                          <Tag className="w-3.5 h-3.5 text-amber-400" />
                           <span>Genres We Book</span>
                         </span>
-                        <span className="text-[9px] text-zinc-500 font-mono font-medium">
-                          {allGenres.length} {allGenres.length === 1 ? 'Genre' : 'Genres'}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          {allGenres.length > 0 && (
+                            <span className="text-[9px] text-zinc-500 font-mono font-medium">
+                              {allGenres.length} {allGenres.length === 1 ? 'Genre' : 'Genres'}
+                            </span>
+                          )}
+                          {isCardYou && (
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingGenres((prev) => !prev)}
+                              className="px-2 py-0.5 rounded-md bg-amber-950/40 hover:bg-amber-950/70 border border-amber-500/35 text-amber-300 text-[9px] font-mono font-bold uppercase cursor-pointer transition-colors"
+                            >
+                              {isEditingGenres ? 'Done' : 'Edit'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto custom-scrollbar p-0.5">
-                        {allGenres.map((genre, idx) => (
-                          <span
-                            key={`promoter-profile-item-${idx}`}
-                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] leading-tight font-mono font-semibold border transition-colors bg-yellow-950/35 border-yellow-500/30 text-yellow-300"
+
+                      {allGenres.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto custom-scrollbar p-0.5">
+                          {allGenres.map((genre, idx) => (
+                            <span
+                              key={`promoter-genre-${genre}-${idx}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] leading-tight font-mono font-semibold border transition-colors bg-amber-950/35 border-amber-500/30 text-amber-300"
+                            >
+                              <span>#{genre}</span>
+                              {isCardYou && isEditingGenres && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSavePromoterGenres(allGenres.filter((g) => g !== genre))}
+                                  className="text-amber-400/70 hover:text-rose-400 cursor-pointer"
+                                  aria-label={`Remove ${genre}`}
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] font-mono text-zinc-500">
+                          No booking genres configured yet. Click Edit to add genres you book.
+                        </p>
+                      )}
+
+                      {isCardYou && isEditingGenres && (
+                        <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={genreDraftInput}
+                            onChange={(e) => setGenreDraftInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                addDraftGenre();
+                              }
+                            }}
+                            placeholder="Add genre (e.g. Brutal Death Metal, Slam)..."
+                            className="flex-1 min-w-0 bg-[#090a0f] border border-white/[0.08] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={addDraftGenre}
+                            disabled={!genreDraftInput.trim()}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-zinc-950 text-[10px] font-mono font-black uppercase cursor-pointer shrink-0"
                           >
-                            #{genre}
-                          </span>
-                        ))}
-                      </div>
+                            Add
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
 
-
-
-              {/* Ever-Present Embedded Player Card */}
+              {/* Unified Single-Source Featured Promo Video / Track */}
               {(() => {
-                const r = (selectedUserProfile?.role || '').toLowerCase();
-                const isArtist = r.includes('artist') || r.includes('band');
-                const isLabel = r.includes('label');
-                const isPromoter = r.includes('promoter');
-                const isCreative = r.includes('creative');
-
-                let playerTitle = 'CURRENT TOP SONG / ANTHEM';
-                let badgeTheme = 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20';
-                let cardBorder = 'border-cyan-500/30 hover:border-cyan-500/60';
-                let glowEffect = 'shadow-[0_0_15px_rgba(6,182,212,0.12)]';
-
-                if (isArtist) {
-                  playerTitle = 'NEWEST VIDEO / HIGHLIGHTED TRACK';
-                  badgeTheme = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-                  cardBorder = 'border-emerald-500/30 hover:border-emerald-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(16,185,129,0.12)]';
-                } else if (isLabel) {
-                  playerTitle = 'FEATURED RELEASE / HIGHLIGHTED VIDEO';
-                  badgeTheme = 'bg-orange-500/10 text-orange-400 border-orange-500/20';
-                  cardBorder = 'border-orange-500/30 hover:border-orange-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(249,115,22,0.12)]';
-                } else if (isCreative) {
-                  playerTitle = 'CURRENT HIGHLIGHT TRACK';
-                  badgeTheme = 'bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20';
-                  cardBorder = 'border-fuchsia-500/30 hover:border-fuchsia-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(217,70,239,0.12)]';
-                } else if (isPromoter) {
-                  playerTitle = 'FEATURED PROMO TRACK / TEASER';
-                  badgeTheme = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20';
-                  cardBorder = 'border-yellow-500/30 hover:border-yellow-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(234,179,8,0.12)]';
-                }
-
-                const isSelf = Boolean(selectedUserProfile?.isYou || effTarget?.isYou);
-                const songUrl = isSelf
-                  ? (localAnthemUrl !== undefined ? localAnthemUrl : '')
-                  : (effTarget?.top_song_url || effTarget?.featured_youtube_url || selectedUserProfile?.top_song_url || selectedUserProfile?.featured_youtube_url || (selectedUserProfile as any)?.promoter_metadata?.top_song_url || (userProfile as any)?.promoter_metadata?.top_song_url || '');
+                const songUrl = promoterAnthem.url;
                 const embedUrl = getEmbedUrl(songUrl);
-                
-                let songTitle = '';
-                if (localAnthemArtist && localAnthemTitle) {
-                  songTitle = `${localAnthemArtist} - ${localAnthemTitle}`;
-                } else if (localAnthemTitle) {
-                  songTitle = localAnthemTitle;
-                } else if (effTarget?.top_song_artist && effTarget?.top_song_title) {
-                  songTitle = `${effTarget.top_song_artist} - ${effTarget.top_song_title}`;
-                } else if (effTarget?.top_song_title) {
-                  songTitle = effTarget.top_song_title;
-                } else if (effTarget?.favoriteSong && effTarget.favoriteSong !== 'None Selected') {
-                  songTitle = effTarget.favoriteSong;
-                } else if (effTarget?.isBandProfile || effTarget?.type === 'band' || isArtistOrBand) {
-                  songTitle = effTarget?.name ? `${effTarget.name} - Newest Release` : 'Newest Release Video';
-                } else if (isSelf && profileTopSongArtist && profileTopSongTitle) {
-                  songTitle = `${profileTopSongArtist} - ${profileTopSongTitle}`;
-                } else {
-                  songTitle = '';
+                const songTitle = unifiedAnthemTitle;
+                const hasPromoMedia = Boolean(songUrl || songTitle);
+
+                if (!hasPromoMedia && !isEditingTopSong) {
+                  if (!isCardYou) return null;
+                  return (
+                    <div className="mt-4 mb-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingTopSong(true)}
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#0e1017] hover:bg-[#131620] border border-dashed border-amber-500/30 hover:border-amber-400/55 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer group"
+                      >
+                        <span className="text-[11px] font-mono text-zinc-400 group-hover:text-amber-200 truncate">
+                          Add a featured promo video, festival teaser, or track...
+                        </span>
+                        <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-amber-400 shrink-0 flex items-center gap-1">
+                          <Plus className="w-3 h-3" /> Add Promo
+                        </span>
+                      </button>
+                    </div>
+                  );
                 }
 
                 return (
                   <div className="mt-4 mb-2 flex flex-col relative transition-all">
                     <ProfileAnthemHeader
                       theme={cardTheme}
-                      label={playerTitle}
+                      label="FEATURED PROMO VIDEO / TRACK"
                       trackTitle={songTitle || undefined}
                       songUrl={songUrl || undefined}
                       isActive={Boolean(embedUrl || songUrl)}
@@ -2760,7 +2615,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           embedUrl={embedUrl || songUrl}
                           pageUrl={songUrl}
                           trackTitle={songTitle}
-                          artist={localAnthemArtist || effTarget?.top_song_artist || effTarget?.name || selectedUserProfile?.name}
+                          artist={promoterAnthem.artist || cardDisplayName}
                           compact={true}
                           variant="profile"
                         />
@@ -2802,11 +2657,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 />
                               )
                             ) : (
-                              <div className="flex items-center gap-3 p-2 h-full bg-zinc-950/80">
-                                <Disc className="w-8 h-8 text-yellow-400 animate-spin-slow shrink-0" />
+                              <div className="flex items-center gap-3 p-3 h-full bg-[#090a0f]">
+                                <Disc className="w-8 h-8 text-amber-400 animate-spin-slow shrink-0" />
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-[9px] font-mono uppercase text-zinc-500 tracking-wider">FEATURED PROMO VIDEO MATRIX</div>
-                                  <div className="text-xs font-bold text-white truncate">{songTitle || ((selectedUserProfile?.isYou || effTarget?.isYou) ? "No Anthem / Video Selected (Click Edit Anthem to add YouTube or promo link)" : "No Anthem Selected")}</div>
+                                  <div className="text-[9px] font-mono uppercase text-zinc-500 tracking-wider">FEATURED PROMO VIDEO</div>
+                                  <div className="text-xs font-bold text-white truncate">
+                                    {songTitle || (isCardYou ? 'Click Edit Promo to add a YouTube, Spotify, or Bandcamp link' : 'No promo video linked')}
+                                  </div>
                                 </div>
                               </div>
                             )}
@@ -2816,142 +2673,123 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     )}
 
                     {songTitle && (
-                      <div className="w-full overflow-hidden bg-zinc-950/60 border border-zinc-900/80 rounded px-2 py-1 mb-1">
+                      <div className="w-full overflow-hidden bg-[#0e1017] border border-white/[0.08] rounded-lg px-2.5 py-1 mb-1">
                         <MarqueeText
-                          text={`CURRENT TRACK: ${songTitle}`}
-                          className="text-[9.5px] font-mono text-zinc-300 font-bold uppercase tracking-wide"
+                          text={`FEATURED: ${songTitle}`}
+                          className="text-[9.5px] font-mono text-amber-200/90 font-bold uppercase tracking-wide"
                         />
                       </div>
                     )}
 
-                    {selectedUserProfile.isYou && (
-                      <div className="mt-2 pt-2 border-t border-zinc-900/80 text-left relative">
+                    {isCardYou && (
+                      <div className="mt-2 pt-2 border-t border-white/[0.07] text-left relative">
                         {!isEditingTopSong ? (
                           <div className="flex justify-end">
                             <button
+                              type="button"
                               onClick={() => setIsEditingTopSong(true)}
-                              className="px-2 py-1 bg-yellow-950/40 hover:bg-yellow-950/70 border border-yellow-700/60 text-yellow-300 hover:text-yellow-200 rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-widest"
-                              title="Edit Featured Video / Anthem"
+                              className="px-2.5 py-1 bg-amber-950/40 hover:bg-amber-950/70 border border-amber-500/40 text-amber-300 hover:text-amber-200 rounded-md transition-all cursor-pointer flex items-center gap-1.5 text-[9.5px] font-mono uppercase tracking-wider"
+                              title="Edit Featured Promo Video / Track"
                             >
-                              <Pencil className="w-3 h-3" /> Edit Anthem
+                              <Pencil className="w-3 h-3" /> Edit Promo Video
                             </button>
                           </div>
                         ) : (
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-center mb-1">
-                              <span className="text-[9px] text-yellow-400 font-mono uppercase tracking-widest">Update Anthem / Featured Video Matrix</span>
-                              <button
-                                onClick={handleSaveAnthem}
-                                className="px-2 py-0.5 bg-yellow-500/20 hover:bg-yellow-500/30 border border-yellow-500/50 text-yellow-300 text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
-                              >
-                                <Check className="w-3 h-3" /> Save Anthem
-                              </button>
+                          <div className="space-y-2.5 bg-[#0e1017] border border-amber-500/35 rounded-xl p-3">
+                            <div className="flex justify-between items-center">
+                              <span className="text-[9.5px] text-amber-400 font-mono font-bold uppercase tracking-widest">
+                                Featured Promo Video / Track
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={handleSaveAnthem}
+                                  className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[9.5px] font-mono font-black rounded-md flex items-center gap-1 transition-all cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3" /> Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPromoterAnthem(resolveAtomicPromoterAnthem());
+                                    setIsEditingTopSong(false);
+                                  }}
+                                  className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 text-[9.5px] font-mono font-bold rounded-md cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
                             </div>
+
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               <div>
                                 <div className="flex justify-between items-center text-[9px] text-zinc-400 font-mono uppercase tracking-widest mb-1">
-                                  <span>🎸 Band / Artist Name</span>
-                                  {localAnthemArtist && (
-                                    <button 
-                                      type="button" 
+                                  <span>Artist / Event</span>
+                                  {promoterAnthem.artist && (
+                                    <button
+                                      type="button"
                                       onClick={() => handleAnthemArtistChange('')}
-                                      className="text-zinc-500 hover:text-red-400 text-[8.5px] cursor-pointer"
+                                      className="text-zinc-500 hover:text-rose-400 text-[8.5px] cursor-pointer"
                                     >
                                       Clear
                                     </button>
                                   )}
                                 </div>
-                                <div className="relative">
-                                  <input
-                                    type="text"
-                                    value={localAnthemArtist}
-                                    onChange={(e) => handleAnthemArtistChange(e.target.value)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') handleSaveAnthem(); }}
-                                    placeholder="e.g. Excrescence"
-                                    className="w-full bg-black/80 border border-zinc-800 focus:border-yellow-500 rounded px-2 py-1 text-xs text-white font-mono outline-none pr-6"
-                                  />
-                                  {localAnthemArtist && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleAnthemArtistChange('')}
-                                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-0.5"
-                                      title="Clear"
-                                    >
-                                      <X className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
+                                <input
+                                  type="text"
+                                  value={promoterAnthem.artist}
+                                  onChange={(e) => handleAnthemArtistChange(e.target.value)}
+                                  onKeyDown={(e) => { if (e.key === 'Enter') handleSaveAnthem(); }}
+                                  placeholder="e.g. Nexus Live Productions"
+                                  className="w-full bg-[#090a0f] border border-white/[0.08] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                                />
                               </div>
 
                               <div>
                                 <div className="flex justify-between items-center text-[9px] text-zinc-400 font-mono uppercase tracking-widest mb-1">
-                                  <span>🎵 Song / Track Name</span>
-                                  {localAnthemTitle && (
-                                    <button 
-                                      type="button" 
+                                  <span>Video / Track Title</span>
+                                  {promoterAnthem.title && (
+                                    <button
+                                      type="button"
                                       onClick={() => handleAnthemTitleChange('')}
-                                      className="text-zinc-500 hover:text-red-400 text-[8.5px] cursor-pointer"
+                                      className="text-zinc-500 hover:text-rose-400 text-[8.5px] cursor-pointer"
                                     >
                                       Clear
                                     </button>
                                   )}
                                 </div>
-                                <div className="relative">
-                                  <input
-                                    type="text"
-                                    value={localAnthemTitle}
-                                    onChange={(e) => handleAnthemTitleChange(e.target.value)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') handleSaveAnthem(); }}
-                                    placeholder="e.g. Masticated Labia Coagulation"
-                                    className="w-full bg-black/80 border border-zinc-800 focus:border-yellow-500 rounded px-2 py-1 text-xs text-white font-mono outline-none pr-6"
-                                  />
-                                  {localAnthemTitle && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleAnthemTitleChange('')}
-                                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-0.5"
-                                      title="Clear"
-                                    >
-                                      <X className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
+                                <input
+                                  type="text"
+                                  value={promoterAnthem.title}
+                                  onChange={(e) => handleAnthemTitleChange(e.target.value)}
+                                  onKeyDown={(e) => { if (e.key === 'Enter') handleSaveAnthem(); }}
+                                  placeholder="e.g. Official Festival Teaser 2026"
+                                  className="w-full bg-[#090a0f] border border-white/[0.08] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                                />
                               </div>
                             </div>
 
                             <div>
                               <div className="flex justify-between items-center text-[9px] text-zinc-400 font-mono uppercase tracking-widest mb-1">
-                                <span>🔗 Embed URL (YouTube / Spotify / SoundCloud)</span>
-                                {localAnthemUrl && (
-                                  <button 
-                                    type="button" 
-                                    onClick={() => handleAnthemUrlChange('')}
-                                    className="text-zinc-500 hover:text-red-400 text-[8.5px] cursor-pointer font-bold"
-                                  >
-                                    Erase URL
-                                  </button>
-                                )}
-                              </div>
-                              <div className="relative">
-                                <input
-                                  type="text"
-                                  value={localAnthemUrl}
-                                  onChange={(e) => handleAnthemUrlChange(e.target.value)}
-                                  onKeyDown={(e) => { if (e.key === 'Enter') handleSaveAnthem(); }}
-                                  placeholder="Paste YouTube, Spotify or SoundCloud URL (or leave blank to clear)"
-                                  className="w-full bg-black/80 border border-zinc-800 focus:border-yellow-500 rounded px-2 py-1.5 text-xs text-white font-mono outline-none pr-7"
-                                />
-                                {localAnthemUrl && (
+                                <span>Embed URL (YouTube / Spotify / Bandcamp / SoundCloud)</span>
+                                {promoterAnthem.url && (
                                   <button
                                     type="button"
                                     onClick={() => handleAnthemUrlChange('')}
-                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-red-400 p-1 cursor-pointer transition-colors"
-                                    title="Erase and clear URL"
+                                    className="text-zinc-500 hover:text-rose-400 text-[8.5px] cursor-pointer font-bold"
                                   >
-                                    <X className="w-3.5 h-3.5" />
+                                    Clear URL
                                   </button>
                                 )}
                               </div>
+                              <input
+                                type="text"
+                                value={promoterAnthem.url}
+                                onChange={(e) => handleAnthemUrlChange(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === 'Enter') handleSaveAnthem(); }}
+                                placeholder="Paste YouTube, Spotify, Bandcamp, or SoundCloud URL"
+                                className="w-full bg-[#090a0f] border border-white/[0.08] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                              />
                             </div>
                           </div>
                         )}
@@ -2961,180 +2799,26 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 );
               })()}
 
-              {/* Label specific: Upcoming Tours/Shows */}
-              {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
-                <div className="mt-4">
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-mono mb-2 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-orange-400" /> Upcoming Roster Tours
-                  </h3>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">European Annihilation Tour</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Devourment, Gorgasm & Putrid Pile</p>
-                      </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">AUG 2026</span>
-                    </div>
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">East Coast Deathfest Showcase</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Putrid Pile, Cephalotripsy & Lust of Decay</p>
-                      </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">SEP 2026</span>
-                    </div>
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">Asian Sickness Campaign</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Devourment & Virulent Excision</p>
-                      </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">OCT 2026</span>
-                    </div>
-                  </div>
-                </div>
-              )}
+              {/* Booking CTA moved above the fold into the top action strip */}
 
-              {/* VIBE ENDORSEMENTS - GAMIFIED ENGAGEMENT */}
-              {!(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
-                <div className="mt-4">
-                  {(() => {
-                    const r = (selectedUserProfile?.role || selectedUserProfile?.account_type || selectedUserProfile?.portalRole || selectedUserProfile?.type || '').toLowerCase();
-                    const isArtist = r.includes('artist') || r.includes('band') || selectedUserProfile?.isBandProfile === true || selectedUserProfile?.isBand === true;
-                    const isPromoter = r.includes('promoter') || r.includes('venue') || selectedUserProfile?.isPromoterProfile === true || selectedUserProfile?.type === 'promoter';
-                    const isWorkspace = isArtist || 
-                      isPromoter ||
-                      selectedUserProfile?.isCreativeProfile === true || 
-                      selectedUserProfile?.isLabelProfile === true || 
-                      selectedUserProfile?.isPromoterProfile === true || 
-                      r.includes('creative') || 
-                      r.includes('designer') || 
-                      r.includes('photographer') || 
-                      r.includes('videographer') || 
-                      r.includes('label') || 
-                      r.includes('promoter') || 
-                      r.includes('venue');
-                    
-                    if (isPromoter) {
-                      return (
-                        <>
-                          <h3 className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center gap-1.5 flex-wrap">
-                            <Radio className="w-3.5 h-3.5 text-yellow-400 animate-pulse" />
-                            Gig Booking & Show Submissions
-                          </h3>
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-yellow-950/20 border border-yellow-800/40 p-3 rounded-xl shadow-[0_0_20px_rgba(234,179,8,0.08)]">
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[9.5px] font-black uppercase tracking-wider text-yellow-400 leading-none flex items-center gap-1.5">
-                                <Flame className="w-3.5 h-3.5 text-yellow-400" />
-                                Submit Band To Play
-                              </div>
-                              <p className="text-zinc-400 text-[10px] font-mono mt-1 leading-snug">
-                                Pitch your band to play upcoming local gigs, festival lineups, or tour support with this promoter.
-                              </p>
-                              <p className="text-[9px] text-yellow-500/80 font-mono mt-1 italic">
-                                * All submissions will be reviewed but not guaranteed to result in an offer.
-                              </p>
-                            </div>
-                            <button 
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                setShowSubmitBandModal(true);
-                              }}
-                              className="bg-yellow-400 hover:bg-yellow-300 text-black font-black text-[10.5px] px-3.5 py-2 rounded-lg transition-all uppercase tracking-wider font-mono shrink-0 shadow-[0_0_15px_rgba(250,204,21,0.3)] hover:shadow-[0_0_20px_rgba(250,204,21,0.5)] flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 relative z-20"
-                            >
-                              🎸 Submit Band to Play
-                            </button>
-                          </div>
-                        </>
-                      );
-                    }
+              {/* Full-Bleed Profile Tabs & Content Section (edge-to-edge up to card border) */}
+              <div className="mt-5 -mx-5">
+                <ProfileTabBar
+                  theme={cardTheme}
+                  fullBleed
+                  tabs={[
+                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+                    { id: 'events', label: 'EVENTS', icon: <Calendar className="w-3.5 h-3.5 shrink-0" /> },
+                    { id: 'archives', label: 'ARCHIVES', icon: <History className="w-3.5 h-3.5 shrink-0" /> },
+                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
+                  ]}
+                  activeTab={profileActiveTab}
+                  onSelectTab={setProfileActiveTab}
+                  layoutGroupId="promoter-profile-tabs"
+                />
 
-                    if (isArtist) {
-                      return (
-                        <>
-                          <h3 className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-mono mb-2 flex items-center gap-1.5 flex-wrap">
-                            <Award className="w-3.5 h-3.5 text-emerald-500" />
-                            EPK Analytics & Booking
-                          </h3>
-                          <div className="flex items-center justify-between gap-3 bg-zinc-900/30 border border-zinc-900/60 p-2.5 rounded-xl">
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[9px] font-black uppercase tracking-wider text-zinc-500 leading-none">Live Routing Status</div>
-                              <div className="text-zinc-400 text-[10px] font-mono mt-1 font-bold">
-                                {liveRoutingStats.toursCount} {liveRoutingStats.toursCount === 1 ? 'Tour' : 'Tours'} • {liveRoutingStats.showsCount} Active {liveRoutingStats.showsCount === 1 ? 'Date' : 'Dates'}
-                              </div>
-                            </div>
-                            <button 
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                setShowBandBookingModal(true);
-                              }}
-                              className="bg-emerald-600 hover:bg-emerald-500 text-neutral-950 font-black text-[10px] px-3 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 shadow-md flex items-center gap-1 cursor-pointer active:scale-95 relative z-20"
-                            >
-                              📥 Book Band
-                            </button>
-                          </div>
-                        </>
-                      );
-                    }
-                    
-                    // Personal Sonic Footprint is strictly Fan & Industry Pro only (never Promoter workspace cards)
-                    return null;
-                  })()}
-                </div>
-              )}
-
-              {/* Profile Tabs Navigation */}
-              {(() => {
-                const r = (selectedUserProfile?.role || '').toLowerCase();
-                const isArtist = r.includes('artist') || r.includes('band');
-                const isLabel = r.includes('label');
-                const isPromoter = r.includes('promoter');
-                const isCreative = r.includes('creative');
-
-                let tabButtons = [];
-                if (isArtist || isLabel) {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'music', label: 'MUSIC', icon: <Disc className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'shop', label: 'MERCH', icon: <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                } else if (isPromoter) {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'events', label: 'EVENTS', icon: <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'archives', label: 'ARCHIVES', icon: <History className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                } else if (isCreative) {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'portfolio', label: 'PORTFOLIO', icon: <Briefcase className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                } else {
-                  tabButtons = [
-                    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> },
-                    { id: 'collection', label: 'COLLECTION', icon: <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> }
-                  ];
-                }
-
-                return (
-                  <ProfileTabBar
-                    theme={cardTheme}
-                    tabs={tabButtons}
-                    activeTab={profileActiveTab}
-                    onSelectTab={setProfileActiveTab}
-                    layoutGroupId="promoter-profile-tabs"
-                  />
-                );
-              })()}
-
-              {/* Profile Tabs Content */}
-              <div className="mt-4 min-h-[200px]">
+                {/* Profile Tabs Content */}
+                <div className="mt-3 px-1.5 sm:px-2 min-h-[200px]">
                 {profileActiveTab === 'portfolio' && (
                   <div className="space-y-4 text-left">
                     <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
@@ -3222,57 +2906,50 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                     <div className="space-y-3">
                       {(() => {
-                        let customStored: any[] = [];
-                        try {
-                          const stored = readScopedStorageItem(
-                            'nexus_promoter_custom_events',
-                            effTarget?.user_id || effTarget?.id || userProfile?.id
-                          );
-                          if (stored) customStored = JSON.parse(stored);
-                        } catch (_) {}
-
-                        let dbShowsStored: any[] = [];
-                        try {
-                          const dbRaw = localStorage.getItem('nexus_db_shows') || localStorage.getItem('nexus_community_shows_cache');
-                          if (dbRaw) dbShowsStored = JSON.parse(dbRaw);
-                        } catch (_) {}
-
-                        const activeLiveShows = [
-                          ...customStored,
-                          ...(Array.isArray(dbShowsStored) ? dbShowsStored : []).filter((s: any) => {
-                            if (s.is_published === false || s.publication_status === 'embargoed_private' || s.publication_status === 'draft' || s.status === 'Draft' || s.status === 'Embargoed') {
-                              return false;
-                            }
-                            return true;
-                          }).map((s: any) => {
-                            const lineupStr = Array.isArray(s.lineup) ? s.lineup.join(', ') : (s.lineup || s.headliner || s.name || 'Live Lineup');
-                            return {
-                              title: s.festival_name || s.tour_name || s.name || s.title || 'Upcoming Live Show',
-                              lineup: lineupStr,
-                              venue: `${s.venue_address || s.venue_name || s.venue || 'Underground Venue'}${s.city ? `, ${s.city}` : ''}`,
-                              date: `${s.date || s.show_date || 'TBA'}${s.doors_time ? ` • ${s.doors_time}` : ''}`,
-                              currency: s.currency || s.settlement_currency || localePrefs.currency,
-                              price: s.price != null && !isNaN(Number(String(s.price).replace(/[^0-9.]/g, '')))
-                                ? formatCurrency(Number(String(s.price).replace(/[^0-9.]/g, '')), s.currency || s.settlement_currency || localePrefs.currency)
-                                : formatCurrency(25, s.currency || s.settlement_currency || localePrefs.currency),
-                              status: s.ticket_status ? String(s.ticket_status).replace('_', ' ').toUpperCase() : 'ON SALE',
-                              thumbnail: s.flyer_url || s.image_url || s.cover_url || 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&q=80&w=200'
-                            };
-                          })
-                        ];
+                        const activeLiveShows = promoterManagedShows.map((s: any) => {
+                          const lineupStr = Array.isArray(s.lineup)
+                            ? s.lineup.map((item: any) => (typeof item === 'string' ? item : item?.band_name || item?.name || '')).filter(Boolean).join(', ')
+                            : (s.lineup || s.headliner || s.name || 'Live Lineup');
+                          const rawDate = s.date || s.show_date || '';
+                          const formattedDate = rawDate ? formatDateWithPreference(rawDate, localePrefs.dateFormat) : 'TBA';
+                          const formattedDoors = s.doors_time ? formatTimeWithPreference(s.doors_time, localePrefs.timeFormat) : '';
+                          const currencyCode = s.currency || s.settlement_currency || localePrefs.currency;
+                          const numericPrice = s.price != null
+                            ? Number(String(s.price).replace(/[^0-9.]/g, ''))
+                            : s.ticket_price != null
+                            ? Number(String(s.ticket_price).replace(/[^0-9.]/g, ''))
+                            : NaN;
+                          return {
+                            id: s.id,
+                            title: s.festival_name || s.show_name || s.tour_name || s.name || s.title || 'Upcoming Live Show',
+                            lineup: lineupStr,
+                            venue: [s.venue_address || s.venue_name || s.venue || 'Venue TBA', s.city, s.state_province || s.state].filter(Boolean).join(', '),
+                            date: `${formattedDate}${formattedDoors ? ` • ${formattedDoors}` : ''}`,
+                            currency: currencyCode,
+                            price: Number.isFinite(numericPrice) && numericPrice > 0
+                              ? formatCurrency(numericPrice, currencyCode)
+                              : numericPrice === 0
+                              ? 'FREE'
+                              : 'TBA',
+                            numericPrice: Number.isFinite(numericPrice) && numericPrice > 0 ? numericPrice : 25,
+                            externalTicketUrl: s.external_ticket_url || s.ticket_url || '',
+                            status: s.ticket_status ? String(s.ticket_status).replace(/_/g, ' ').toUpperCase() : 'ON SALE',
+                            thumbnail: s.flyer_url || s.image_url || s.cover_url || null,
+                          };
+                        });
 
                         if (activeLiveShows.length === 0) {
                           return (
-                            <div className="bg-zinc-950/60 border border-zinc-900 rounded-xl p-8 text-center space-y-3">
-                              <Calendar className="w-10 h-10 text-zinc-600 mx-auto animate-pulse" />
-                              <h4 className="text-xs font-mono font-bold text-zinc-400 uppercase tracking-wider">No Upcoming Shows Currently Listed</h4>
+                            <div className="bg-[#0e1017] border border-white/[0.08] rounded-xl p-8 text-center space-y-3">
+                              <Calendar className="w-10 h-10 text-amber-400/60 mx-auto" />
+                              <h4 className="text-xs font-mono font-bold text-zinc-300 uppercase tracking-wider">No Promoter-Managed Shows Listed</h4>
                               <p className="text-[10px] text-zinc-500 font-mono max-w-sm mx-auto">
-                                Confirmed tour dates, club gigs, and festival appearances will appear here once announced.
+                                Confirmed shows, tours, and festivals managed by {cardDisplayName} will appear here once published.
                               </p>
                               <button
                                 type="button"
                                 onClick={() => setShowEventsModal(true)}
-                                className="mt-2 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black text-[10px] uppercase font-mono rounded-lg transition-colors shadow-md cursor-pointer"
+                                className="mt-2 px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-black font-black text-[10px] uppercase font-mono rounded-lg transition-colors shadow-md cursor-pointer"
                               >
                                 Open Live Calendar
                               </button>
@@ -3281,31 +2958,43 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         }
 
                         return activeLiveShows.map((event, idx) => (
-                          <div key={`promoter-ticket-${event.title}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-yellow-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row items-center gap-4 transition-all">
+                          <div key={`promoter-ticket-${event.id || event.title}-${idx}`} className="bg-[#0e1017] border border-white/[0.08] hover:border-amber-400/45 rounded-xl p-3.5 flex flex-col sm:flex-row items-center gap-4 transition-all">
                             {event.thumbnail && (
-                              <img src={event.thumbnail} alt={event.title} className="w-20 h-20 rounded-lg object-cover border border-zinc-800 shrink-0" />
+                              <img src={event.thumbnail} alt={event.title} className="w-20 h-20 rounded-lg object-cover border border-white/[0.08] shrink-0" />
                             )}
                             <div className="flex-1 min-w-0 text-left">
                               <div className="flex items-center gap-2">
-                                <span className="px-1.5 py-0.5 bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 rounded text-[8px] font-mono font-bold uppercase">{event.status}</span>
-                                <span className="text-[10px] font-mono text-zinc-500">{event.date}</span>
+                                <span className="px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded text-[8px] font-mono font-bold uppercase">{event.status}</span>
+                                <span className="text-[10px] font-mono text-zinc-400">{event.date}</span>
                               </div>
                               <h4 className="text-sm font-bold text-white uppercase tracking-wider mt-1 truncate">{event.title}</h4>
                               <div className="text-[11px] text-zinc-300 font-mono mt-0.5 truncate">{event.lineup}</div>
                               <div className="text-[10px] text-zinc-500 font-mono mt-0.5 flex items-center gap-1">
-                                <MapPin className="w-3 h-3 text-yellow-500" /> {event.venue}
+                                <MapPin className="w-3 h-3 text-amber-400 shrink-0" /> {event.venue}
                               </div>
                             </div>
-                            <div className="flex flex-col items-center sm:items-end justify-between w-full sm:w-auto border-t sm:border-t-0 border-zinc-900 pt-2 sm:pt-0">
-                              <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
-                              <button
-                                onClick={() => {
-                                  openCheckout?.('ticket', { id: event.id, showId: event.id, name: event.title, price: parseFloat(String(event.price).replace(/[^0-9.]/g, '')) || 25, currency: event.currency || localePrefs.currency, venue: event.venue, date: event.date });
-                                }}
-                                className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg cursor-pointer"
-                              >
-                                Buy Tickets
-                              </button>
+                            <div className="flex flex-col items-center sm:items-end justify-between w-full sm:w-auto border-t sm:border-t-0 border-white/[0.06] pt-2 sm:pt-0">
+                              <span className="text-sm font-mono font-black text-amber-300 tabular-nums">{event.price}</span>
+                              {event.externalTicketUrl ? (
+                                <a
+                                  href={event.externalTicketUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="mt-1.5 px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-black font-black rounded-lg text-[10px] uppercase font-mono transition-colors shadow-lg cursor-pointer inline-flex items-center justify-center"
+                                >
+                                  Buy Tickets
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openCheckout?.('ticket', { id: event.id, showId: event.id, name: event.title, price: event.numericPrice, currency: event.currency || localePrefs.currency, venue: event.venue, date: event.date });
+                                  }}
+                                  className="mt-1.5 px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-black font-black rounded-lg text-[10px] uppercase font-mono transition-colors shadow-lg cursor-pointer"
+                                >
+                                  Buy Tickets
+                                </button>
+                              )}
                             </div>
                           </div>
                         ));
@@ -3545,12 +3234,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {profileActiveTab === 'timeline' && (
                   <TimelineTab
-                    profileId={selectedUserProfile?.promoter_id || selectedUserProfile?.id}
-                    userId={selectedUserProfile?.promoter_id || selectedUserProfile?.id}
-                    profileName={selectedUserProfile?.name}
-                    isYou={selectedUserProfile?.isYou}
-                    selectedUserProfile={selectedUserProfile}
-                    targetProfile={targetProfile}
+                    profileId={promoterEntityUuid || selectedUserProfile?.promoter_id || selectedUserProfile?.id}
+                    userId={promoterEntityUuid || selectedUserProfile?.promoter_id || selectedUserProfile?.id}
+                    profileName={cardDisplayName}
+                    isYou={isCardYou}
+                    selectedUserProfile={effTarget}
+                    targetProfile={effTarget}
                     workspaceType="promoter"
                     portalRole="promoter"
                     triggerPictureViewer={triggerPictureViewer}
@@ -3886,6 +3575,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     )
                   )
                 )}
+                </div>
               </div>
 
               {/* Centered Report Button at bottom of card */}

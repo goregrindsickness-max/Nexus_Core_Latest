@@ -3528,7 +3528,25 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         let activeId: string | null = resolveFollowTargetUuid(activeTarget);
 
         if (isPromoterTarget) {
-          const promoterSearchName = (activeTarget.agency_name || activeTarget.promoter_name || activeTarget.promoterName || activeTarget.name || '').trim();
+          const promoterSearchName = (
+            activeTarget.agency_name ||
+            activeTarget.brand_name ||
+            activeTarget.promoter_name ||
+            activeTarget.promoterName ||
+            activeTarget.name ||
+            ''
+          ).trim();
+          const ownerPersonalUuid = normalizeUuid(
+            activeTarget.user_id ||
+              activeTarget.owner_id ||
+              (activeTarget.isYou ? userProfile?.id : null)
+          );
+
+          // Never let a promoter entity reuse its owner's personal auth/profile UUID for follows
+          if (activeId && ownerPersonalUuid && activeId.toLowerCase() === ownerPersonalUuid.toLowerCase()) {
+            activeId = null;
+          }
+
           if ((!activeId || !isValidUUID(activeId)) && promoterSearchName) {
             try {
               const { data: pMatch } = await supabase
@@ -3536,21 +3554,30 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
                 .select('id, promoter_id')
                 .or(`full_name.ilike.%${promoterSearchName}%,console_handle.ilike.%${promoterSearchName}%`)
                 .limit(1);
-              if (pMatch?.[0]?.promoter_id && isValidUUID(pMatch[0].promoter_id)) {
-                activeId = pMatch[0].promoter_id;
-              } else if (pMatch?.[0]?.id && isValidUUID(pMatch[0].id) && !activeTarget.isYou && activeTarget.id !== userProfile?.id) {
-                activeId = pMatch[0].id;
+              const matchedPromId = pMatch?.[0]?.promoter_id;
+              if (
+                matchedPromId &&
+                isValidUUID(matchedPromId) &&
+                (!ownerPersonalUuid || matchedPromId.toLowerCase() !== ownerPersonalUuid.toLowerCase())
+              ) {
+                activeId = matchedPromId;
               }
             } catch (e) {}
           }
 
-          if ((!activeId || !isValidUUID(activeId)) && (activeTarget.isYou || activeTarget.id === userProfile?.id) && (userProfile?.promoter_id || userProfile?.registered_promoter_id)) {
+          if (
+            (!activeId || !isValidUUID(activeId)) &&
+            (activeTarget.isYou || activeTarget.id === userProfile?.id) &&
+            (userProfile?.promoter_id || userProfile?.registered_promoter_id)
+          ) {
             const upId = userProfile.promoter_id || userProfile.registered_promoter_id;
-            if (isValidUUID(upId)) activeId = upId;
+            if (isValidUUID(upId) && (!ownerPersonalUuid || upId.toLowerCase() !== ownerPersonalUuid.toLowerCase())) {
+              activeId = upId;
+            }
           }
 
           if (!activeId || !isValidUUID(activeId)) {
-            const seed = `promoter-page-${promoterSearchName || activeTarget.id || 'promoter-entity'}`;
+            const seed = `promoter-page-${(promoterSearchName || ownerPersonalUuid || activeTarget.id || 'promoter-entity').toLowerCase()}`;
             activeId = generateDeterministicUUID(seed);
           }
         } else if (isBandTarget) {
@@ -4010,51 +4037,87 @@ const getProfileForUser = (userParam: any) => {
   );
 
   if (isNexusLiveQuery) {
-    const NEXUS_LIVE_LOGO = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
-    const NEXUS_LIVE_COVER = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635';
+    const paramObj = typeof userParam === 'object' && userParam ? userParam : {};
     const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
+    const livePm = (isOwnerMiguel ? (userProfile as any)?.promoter_metadata : null) || paramObj.promoter_metadata || {};
+    const resolvedPromoterId =
+      paramObj.promoter_id ||
+      (isOwnerMiguel ? ((userProfile as any)?.promoter_id || (userProfile as any)?.registered_promoter_id) : null) ||
+      livePm?.id ||
+      livePm?.promoter_id ||
+      undefined;
+    const resolvedLogo =
+      paramObj.promoter_logo ||
+      paramObj.logo_url ||
+      (isOwnerMiguel ? resolvePromoterLogo(userProfile) : null) ||
+      'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
+    const resolvedCover =
+      paramObj.promoter_cover_image ||
+      paramObj.banner_url ||
+      (isOwnerMiguel ? resolvePromoterCover(userProfile) : null) ||
+      'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635';
+    const resolvedName =
+      livePm?.brand_name ||
+      livePm?.agency_name ||
+      paramObj.brand_name ||
+      paramObj.agency_name ||
+      paramObj.name ||
+      'Nexus Live Productions';
+    const resolvedBio =
+      livePm?.bio ||
+      paramObj.promoter_bio ||
+      paramObj.bio ||
+      'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. Lengthy history in the underground extreme metal scene with several festivals under our name most notably the Chicago/Texas Domination Fest that ran from 2014-2024.';
+    const rawHandle =
+      paramObj.promoter_handle ||
+      (isOwnerMiguel ? resolvePromoterHandle(userProfile) : null) ||
+      'NexusLive';
+    const cleanH = String(rawHandle).replace(/^@+/, '');
 
     return {
-      id: 'promoter-nexus-live-official',
-      raw_id: 'promoter-nexus-live-official',
-      user_id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
+      id: resolvedPromoterId || 'promoter-nexus-live-official',
+      raw_id: resolvedPromoterId || 'promoter-nexus-live-official',
+      ...(resolvedPromoterId ? { promoter_id: resolvedPromoterId } : {}),
+      user_id: isOwnerMiguel ? (userProfile?.id || '5403162d-1947-43aa-b5f6-38a1bd2a1b80') : '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
       creator_id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
       owner_id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
-      name: 'Nexus Live Productions',
-      brand_name: 'Nexus Live Productions',
-      agency_name: 'Nexus Live Productions',
-      promoter_name: 'Nexus Live Productions',
-      legalName: 'Nexus Live Productions',
-      avatar: NEXUS_LIVE_LOGO,
-      avatar_url: NEXUS_LIVE_LOGO,
-      logo: NEXUS_LIVE_LOGO,
-      logo_url: NEXUS_LIVE_LOGO,
-      promoter_logo: NEXUS_LIVE_LOGO,
-      image: NEXUS_LIVE_COVER,
-      banner: NEXUS_LIVE_COVER,
-      banner_url: NEXUS_LIVE_COVER,
-      cover_url: NEXUS_LIVE_COVER,
-      promoter_cover_image: NEXUS_LIVE_COVER,
-      location: 'Chicago, IL / Texas / National Tour Booking',
-      role: 'Promoter / Venue',
+      email: paramObj.email || (isOwnerMiguel ? userProfile?.email : '') || '',
+      name: resolvedName,
+      brand_name: resolvedName,
+      agency_name: resolvedName,
+      promoter_name: resolvedName,
+      legalName: resolvedName,
+      avatar: resolvedLogo,
+      avatar_url: resolvedLogo,
+      logo: resolvedLogo,
+      logo_url: resolvedLogo,
+      promoter_logo: resolvedLogo,
+      image: resolvedCover,
+      banner: resolvedCover,
+      banner_url: resolvedCover,
+      cover_url: resolvedCover,
+      promoter_cover_image: resolvedCover,
+      promoter_metadata: livePm,
+      ...(livePm?.city ? { city: livePm.city } : {}),
+      ...(livePm?.state_province || livePm?.state ? { state_province: livePm.state_province || livePm.state } : {}),
+      ...(livePm?.country ? { country: livePm.country } : {}),
+      role: 'Promoter',
       account_type: 'promoter',
       type: 'promoter',
       portalRole: 'promoter',
+      workspace_type: 'promoter',
       isPersonal: false,
       isBandProfile: false,
       isPromoterProfile: true,
       is_promoter: true,
       isYou: isOwnerMiguel,
-      badges: ['🎪 Event Promoter', '⚡ Nexus Live'],
-      customBadges: ['🎪 Event Promoter', '⚡ Nexus Live'],
-      bio: 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. Lengthy history in the underground extreme metal scene with several festivals under our name most notably the Chicago/Texas Domination Fest that ran from 2014-2024.',
-      handle: 'NexusLive',
-      console_handle: '@NexusLive',
-      followersCount: 2900,
-      followingCount: 45,
+      bio: resolvedBio,
+      promoter_bio: resolvedBio,
+      handle: cleanH,
+      console_handle: `@${cleanH}`,
       hasProAccess: true,
-      isFollowed: isProfileFollowedGlobally({ id: 'promoter-nexus-live-official', name: 'Nexus Live Productions', type: 'promoter', isPromoterProfile: true }, allFollows, userProfile?.id),
-      isFollowedByMe: isProfileFollowedGlobally({ id: 'promoter-nexus-live-official', name: 'Nexus Live Productions', type: 'promoter', isPromoterProfile: true }, allFollows, userProfile?.id)
+      isFollowed: isProfileFollowedGlobally({ id: resolvedPromoterId || 'promoter-nexus-live-official', name: resolvedName, type: 'promoter', isPromoterProfile: true }, allFollows, userProfile?.id),
+      isFollowedByMe: isProfileFollowedGlobally({ id: resolvedPromoterId || 'promoter-nexus-live-official', name: resolvedName, type: 'promoter', isPromoterProfile: true }, allFollows, userProfile?.id)
     };
   }
 

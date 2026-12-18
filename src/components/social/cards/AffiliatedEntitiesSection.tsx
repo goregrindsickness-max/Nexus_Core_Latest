@@ -36,6 +36,7 @@ export interface AffiliatedEntitiesSectionProps {
   isOwnProfile?: boolean;
   showPromoterWorkspacePointer?: boolean;
   variant?: 'manage' | 'cards';
+  cardsHeading?: string;
   triggerNotification?: (msg: string) => void;
   onSelectPostAsEntity?: (entity: NetworkEntity) => void;
 }
@@ -47,6 +48,7 @@ export const AffiliatedEntitiesSection: React.FC<AffiliatedEntitiesSectionProps>
   isOwnProfile = true,
   showPromoterWorkspacePointer = false,
   variant = 'manage',
+  cardsHeading = 'Public Pages & Entities',
   triggerNotification,
   onSelectPostAsEntity,
 }) => {
@@ -122,7 +124,7 @@ export const AffiliatedEntitiesSection: React.FC<AffiliatedEntitiesSectionProps>
         <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
           <span className="text-[10px] font-mono font-black text-amber-300 uppercase tracking-widest flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(245,158,11,0.8)]" />
-            Public Pages & Entities
+            {cardsHeading}
           </span>
           <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
             {entities.length} {entities.length === 1 ? 'Page' : 'Pages'}
